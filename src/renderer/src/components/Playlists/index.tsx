@@ -1,0 +1,206 @@
+import { useEffect, useState } from 'react'
+import { useAppStore } from '../../state/store'
+import PlaylistTree from './PlaylistTree'
+import AddVideosModal from './AddVideosModal'
+
+function formatDuration(seconds: number): string {
+  const m = Math.floor(seconds / 60)
+  const s = Math.round(seconds % 60)
+  return `${m}:${String(s).padStart(2, '0')}`
+}
+
+export default function Playlists(): JSX.Element {
+  const playlists = useAppStore((s) => s.playlists)
+  const loadPlaylists = useAppStore((s) => s.loadPlaylists)
+  const createPlaylist = useAppStore((s) => s.createPlaylist)
+  const renamePlaylist = useAppStore((s) => s.renamePlaylist)
+  const removePlaylist = useAppStore((s) => s.removePlaylist)
+  const activePlaylistId = useAppStore((s) => s.activePlaylistId)
+  const selectPlaylist = useAppStore((s) => s.selectPlaylist)
+  const playlistDetail = useAppStore((s) => s.playlistDetail)
+  const addGroup = useAppStore((s) => s.addGroup)
+  const addLinkedFolder = useAppStore((s) => s.addLinkedFolder)
+  const startPlayAll = useAppStore((s) => s.startPlayAll)
+
+  const [creating, setCreating] = useState(false)
+  const [newName, setNewName] = useState('')
+  const [renamingTitle, setRenamingTitle] = useState(false)
+  const [titleValue, setTitleValue] = useState('')
+  const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
+  const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
+
+  useEffect(() => {
+    void loadPlaylists()
+  }, [loadPlaylists])
+
+  async function handleCreate(): Promise<void> {
+    const name = newName.trim() || 'New playlist'
+    const playlist = await createPlaylist(name)
+    setCreating(false)
+    setNewName('')
+    void selectPlaylist(playlist.id)
+  }
+
+  async function handleNewFromFolder(): Promise<void> {
+    const folder = await window.api.playlists.selectFolder()
+    if (!folder) return
+    const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? 'New playlist'
+    const playlist = await createPlaylist(name)
+    await window.api.playlists.addLinkedFolder(playlist.id, null, folder)
+    await loadPlaylists()
+    void selectPlaylist(playlist.id)
+  }
+
+  return (
+    <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <div style={{ width: 320, flex: 'none', background: 'var(--bg-panel)', borderRight: '1px solid var(--border)', display: 'flex', flexDirection: 'column' }}>
+        <div style={{ padding: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+          {creating ? (
+            <input
+              autoFocus
+              value={newName}
+              onChange={(e) => setNewName(e.target.value)}
+              onBlur={() => void handleCreate()}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') e.currentTarget.blur()
+                if (e.key === 'Escape') setCreating(false)
+              }}
+              placeholder="Playlist name"
+              style={{ height: 40, padding: '0 10px', borderRadius: 8, border: '1px solid var(--accent)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 15 }}
+            />
+          ) : (
+            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+              + New playlist
+            </button>
+          )}
+          <button className="btn" onClick={() => void handleNewFromFolder()}>
+            New playlist from folder…
+          </button>
+        </div>
+        <div style={{ flex: 1, overflow: 'auto', padding: '0 8px 8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {playlists.map((p) => (
+            <div
+              key={p.id}
+              role="button"
+              tabIndex={0}
+              onClick={() => void selectPlaylist(p.id)}
+              style={{
+                padding: '10px 12px',
+                borderRadius: 8,
+                cursor: 'pointer',
+                background: activePlaylistId === p.id ? 'rgba(47,163,191,.18)' : 'transparent',
+                border: activePlaylistId === p.id ? '1px solid var(--accent)' : '1px solid transparent'
+              }}
+            >
+              <div style={{ fontSize: 15, fontWeight: 600 }}>{p.name}</div>
+              <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                {p.itemCount} video{p.itemCount === 1 ? '' : 's'} &middot; {formatDuration(p.totalDuration)}
+              </div>
+            </div>
+          ))}
+          {playlists.length === 0 ? <div style={{ padding: 20, fontSize: 14, color: 'var(--text-muted)', textAlign: 'center' }}>No playlists yet.</div> : null}
+        </div>
+      </div>
+
+      <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+        {!playlistDetail ? (
+          <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 15 }}>
+            Pick a playlist on the left, or create a new one.
+          </div>
+        ) : (
+          <>
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
+              {renamingTitle ? (
+                <input
+                  autoFocus
+                  value={titleValue}
+                  onChange={(e) => setTitleValue(e.target.value)}
+                  onBlur={() => {
+                    setRenamingTitle(false)
+                    if (titleValue.trim()) void renamePlaylist(playlistDetail.id, titleValue.trim())
+                  }}
+                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                  style={{ fontSize: 20, fontWeight: 700, flex: 1, background: 'var(--bg-input)', border: '1px solid var(--accent)', borderRadius: 6, padding: '4px 8px', color: 'var(--text)' }}
+                />
+              ) : (
+                <div
+                  style={{ fontSize: 20, fontWeight: 700, flex: 1 }}
+                  onDoubleClick={() => {
+                    setTitleValue(playlistDetail.name)
+                    setRenamingTitle(true)
+                  }}
+                >
+                  {playlistDetail.name}
+                </div>
+              )}
+              <button
+                className="btn"
+                onClick={() => {
+                  setTitleValue(playlistDetail.name)
+                  setRenamingTitle(true)
+                }}
+              >
+                Rename
+              </button>
+              <button className="btn btn-danger" onClick={() => setConfirmDelete(playlistDetail.id)}>
+                Delete
+              </button>
+              <button className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
+                ▶ Play all
+              </button>
+            </div>
+
+            <div style={{ display: 'flex', gap: 8, padding: '12px 20px' }}>
+              <button className="btn" onClick={() => void addGroup(playlistDetail.id, null, 'New group')}>
+                + Group
+              </button>
+              <button className="btn" onClick={() => void addLinkedFolder(playlistDetail.id, null)}>
+                + Linked folder…
+              </button>
+            </div>
+
+            <div style={{ flex: 1, overflow: 'auto', padding: '0 20px 20px' }}>
+              <PlaylistTree items={playlistDetail.items} onAddVideos={(groupId) => setAddVideosTarget(groupId)} />
+            </div>
+
+            <div style={{ padding: '0 20px 20px' }}>
+              <button
+                onClick={() => setAddVideosTarget(null)}
+                style={{ width: '100%', height: 46, border: '2px dashed var(--border)', borderRadius: 8, background: 'transparent', color: 'var(--accent-light)', fontSize: 15, fontWeight: 600 }}
+              >
+                + Add videos
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+
+      {addVideosTarget !== 'none' && playlistDetail ? (
+        <AddVideosModal playlistId={playlistDetail.id} parentGroupId={addVideosTarget} onClose={() => setAddVideosTarget('none')} />
+      ) : null}
+
+      {confirmDelete !== null ? (
+        <div onClick={() => setConfirmDelete(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
+          <div onClick={(e) => e.stopPropagation()} style={{ width: 380, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>Delete this playlist?</div>
+            <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>This removes the playlist and its groups and linked folders. The video files themselves aren&apos;t deleted.</div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button className="btn" onClick={() => setConfirmDelete(null)}>
+                Cancel
+              </button>
+              <button
+                className="btn btn-danger"
+                onClick={() => {
+                  void removePlaylist(confirmDelete)
+                  setConfirmDelete(null)
+                }}
+              >
+                Delete
+              </button>
+            </div>
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+}

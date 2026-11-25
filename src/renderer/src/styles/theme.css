@@ -1,0 +1,159 @@
+:root {
+  --bg-app: #0e1621;
+  --bg-titlebar: #0a1118;
+  --bg-header: #121c27;
+  --bg-panel: #121c27;
+  --bg-rail: #0b131b;
+  --bg-input: #0b131b;
+  --bg-button: #1d2b3a;
+  --bg-button-hover: #25374a;
+  --border: #2a3a4b;
+  --text: #e6edf3;
+  --text-muted: #9fb0c0;
+  --text-faint: #7d8fa0;
+  --accent: #2fa3bf;
+  --accent-light: #5cc3dc;
+  --accent-bg: #1a4a5a;
+  --success: #1f9d55;
+  --success-hover: #27b765;
+  --danger: #c42b1c;
+  --danger-bg: #3a1a17;
+  --danger-text: #f08a7e;
+  --mark-green: #7fe0a8;
+  --radius: 8px;
+  --radius-sm: 6px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+}
+
+body {
+  margin: 0;
+  background: #000;
+  color: var(--text);
+  font-family:
+    'Segoe UI',
+    system-ui,
+    -apple-system,
+    sans-serif;
+  font-size: 14.5px;
+}
+
+a {
+  color: var(--accent-light);
+}
+
+a:hover {
+  color: #8fd8ea;
+}
+
+button {
+  font-family: inherit;
+  cursor: pointer;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+[role='button']:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 2px;
+}
+
+input::placeholder {
+  color: var(--text-faint);
+}
+
+input[type='range'] {
+  accent-color: var(--accent);
+}
+
+::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+::-webkit-scrollbar-thumb {
+  background: var(--border);
+  border-radius: 5px;
+}
+
+.btn {
+  height: 40px;
+  padding: 0 14px;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--bg-button);
+  color: var(--text);
+  font-size: 15px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.btn:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+}
+
+.btn:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-primary {
+  background: var(--success);
+  border-color: transparent;
+  color: #06220f;
+}
+
+.btn-primary:hover:not(:disabled) {
+  background: var(--success-hover);
+}
+
+.btn-danger {
+  border-color: var(--danger);
+  color: var(--danger-text);
+  background: transparent;
+}
+
+.btn-danger:hover:not(:disabled) {
+  background: var(--danger-bg);
+}
+
+.icon-btn {
+  width: 36px;
+  height: 36px;
+  border-radius: var(--radius);
+  background: var(--bg-button);
+  border: none;
+  color: var(--text);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.icon-btn:hover {
+  background: var(--bg-button-hover);
+}
+
+.badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  color: #fff;
+}

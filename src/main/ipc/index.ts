@@ -1,0 +1,16 @@
+import type { BrowserWindow } from 'electron'
+import { registerLibraryHandlers } from './library'
+import { registerPlaybackHandlers } from './playback'
+import { registerMarkHandlers } from './marks'
+import { registerVideoNoteHandlers } from './videoNotes'
+import { registerSettingsHandlers } from './settings'
+import { registerPlaylistHandlers } from './playlists'
+
+export function registerAllIpcHandlers(getWindow: () => BrowserWindow | null): void {
+  registerLibraryHandlers()
+  registerPlaybackHandlers()
+  registerMarkHandlers()
+  registerVideoNoteHandlers()
+  registerSettingsHandlers(getWindow)
+  registerPlaylistHandlers(getWindow)
+}

@@ -1,0 +1,102 @@
+import { useMemo, useState } from 'react'
+import { useAppStore } from '../../state/store'
+import type { Recording } from '@shared/types'
+
+interface Props {
+  playlistId: number
+  parentGroupId: number | null
+  onClose: () => void
+}
+
+export default function AddVideosModal({ playlistId, parentGroupId, onClose }: Props): JSX.Element {
+  const patients = useAppStore((s) => s.patients)
+  const addRecordingToPlaylist = useAppStore((s) => s.addRecordingToPlaylist)
+  const [query, setQuery] = useState('')
+  const [selected, setSelected] = useState<Set<number>>(new Set())
+  const [adding, setAdding] = useState(false)
+
+  const allRecordings = useMemo(() => {
+    const out: { recording: Recording; patientName: string }[] = []
+    for (const p of patients) {
+      for (const a of p.assessments) {
+        for (const r of a.recordings) out.push({ recording: r, patientName: p.name })
+      }
+    }
+    return out
+  }, [patients])
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return allRecordings
+    return allRecordings.filter((r) => r.recording.fileName.toLowerCase().includes(q) || r.patientName.toLowerCase().includes(q))
+  }, [allRecordings, query])
+
+  function toggle(id: number): void {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  async function handleAdd(): Promise<void> {
+    setAdding(true)
+    try {
+      for (const id of selected) {
+        await addRecordingToPlaylist(playlistId, id, parentGroupId)
+      }
+      onClose()
+    } finally {
+      setAdding(false)
+    }
+  }
+
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: 520, maxHeight: '80%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Add videos</div>
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
+            &#10005;
+          </button>
+        </div>
+        <div style={{ padding: '12px 16px' }}>
+          <input
+            autoFocus
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Search by file or patient name…"
+            style={{ width: '100%', boxSizing: 'border-box', height: 40, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 14, outline: 'none' }}
+          />
+        </div>
+        <div style={{ flex: 1, overflow: 'auto', padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: 4 }}>
+          {filtered.length === 0 ? (
+            <div style={{ padding: 20, textAlign: 'center', color: 'var(--text-muted)', fontSize: 14 }}>No recordings found.</div>
+          ) : (
+            filtered.map(({ recording, patientName }) => (
+              <label
+                key={recording.id}
+                style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 6, cursor: 'pointer', background: selected.has(recording.id) ? 'rgba(47,163,191,.14)' : 'transparent' }}
+              >
+                <input type="checkbox" checked={selected.has(recording.id)} onChange={() => toggle(recording.id)} />
+                <div style={{ minWidth: 0, flex: 1 }}>
+                  <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{recording.fileName}</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{patientName}</div>
+                </div>
+              </label>
+            ))
+          )}
+        </div>
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
+          <button className="btn" onClick={onClose}>
+            Cancel
+          </button>
+          <button className="btn btn-primary" disabled={selected.size === 0 || adding} onClick={() => void handleAdd()}>
+            {adding ? 'Adding…' : `Add ${selected.size || ''} video${selected.size === 1 ? '' : 's'}`.trim()}
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

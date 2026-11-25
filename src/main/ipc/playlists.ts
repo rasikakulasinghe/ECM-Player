@@ -1,0 +1,60 @@
+import { BrowserWindow, dialog, ipcMain } from 'electron'
+import * as playlists from '../playlists'
+import type { LinkedFolderScanResult, PlaylistDetail, PlaylistItemNode, PlaylistSummary } from '@shared/types'
+
+export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null): void {
+  ipcMain.handle('playlists:list', (): PlaylistSummary[] => playlists.listPlaylists())
+
+  ipcMain.handle('playlists:getTree', (_event, playlistId: number): PlaylistDetail =>
+    playlists.getPlaylistTree(playlistId)
+  )
+
+  ipcMain.handle('playlists:create', (_event, name: string): PlaylistSummary => playlists.createPlaylist(name))
+
+  ipcMain.handle('playlists:rename', (_event, playlistId: number, name: string): void =>
+    playlists.renamePlaylist(playlistId, name)
+  )
+
+  ipcMain.handle('playlists:remove', (_event, playlistId: number): void => playlists.removePlaylist(playlistId))
+
+  ipcMain.handle(
+    'playlists:addRecording',
+    (_event, playlistId: number, recordingId: number, parentGroupId: number | null): void =>
+      playlists.addRecordingToPlaylist(playlistId, recordingId, parentGroupId)
+  )
+
+  ipcMain.handle(
+    'playlists:addGroup',
+    (_event, playlistId: number, parentGroupId: number | null, name: string): PlaylistItemNode =>
+      playlists.addGroup(playlistId, parentGroupId, name)
+  )
+
+  ipcMain.handle('playlists:renameItem', (_event, itemId: number, name: string): void =>
+    playlists.renameItem(itemId, name)
+  )
+
+  ipcMain.handle('playlists:removeItem', (_event, itemId: number): void => playlists.removeItem(itemId))
+
+  ipcMain.handle('playlists:moveItem', (_event, itemId: number, direction: 'up' | 'down'): void =>
+    playlists.moveItem(itemId, direction)
+  )
+
+  ipcMain.handle(
+    'playlists:addLinkedFolder',
+    async (_event, playlistId: number, parentGroupId: number | null, folderPath: string): Promise<LinkedFolderScanResult> =>
+      playlists.addLinkedFolder(playlistId, parentGroupId, folderPath)
+  )
+
+  ipcMain.handle(
+    'playlists:rescanLinkedFolder',
+    async (_event, itemId: number): Promise<LinkedFolderScanResult> => playlists.rescanLinkedFolder(itemId)
+  )
+
+  ipcMain.handle('playlists:selectFolder', async (): Promise<string | null> => {
+    const win = getWindow()
+    const options = { properties: ['openDirectory' as const], title: 'Choose a folder to link' }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+}

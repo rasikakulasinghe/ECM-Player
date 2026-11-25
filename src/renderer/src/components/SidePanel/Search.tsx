@@ -1,0 +1,181 @@
+import { useMemo, useState } from 'react'
+import { useAppStore } from '../../state/store'
+import type { Recording } from '@shared/types'
+
+function kindBadge(recording: Recording): { label: string; color: string } {
+  if (recording.studyType) return { label: recording.studyType, color: '#2fa3bf' }
+  if (recording.kind === 'image') return { label: 'IMG', color: '#b9842f' }
+  return { label: 'VIDEO', color: '#5a4fb0' }
+}
+
+export default function Search(): JSX.Element {
+  const patients = useAppStore((s) => s.patients)
+  const query = useAppStore((s) => s.query)
+  const selectRecording = useAppStore((s) => s.selectRecording)
+  const selectedRecording = useAppStore((s) => s.selectedRecording)
+  const scanning = useAppStore((s) => s.scanning)
+  const scanError = useAppStore((s) => s.scanError)
+  const rescan = useAppStore((s) => s.rescan)
+
+  const [expandedPatients, setExpandedPatients] = useState<Set<string>>(new Set())
+  const [expandedAssessments, setExpandedAssessments] = useState<Set<number>>(new Set())
+
+  const filtered = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    if (!q) return patients
+    return patients.filter((p) => p.name.toLowerCase().includes(q) || p.id.includes(q))
+  }, [patients, query])
+
+  function togglePatient(id: string): void {
+    setExpandedPatients((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  function toggleAssessment(id: number): void {
+    setExpandedAssessments((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div style={{ padding: '14px 14px 10px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ flex: 1, fontSize: 18, fontWeight: 600 }}>Find a patient</div>
+        <button className="icon-btn" title="Rescan library" onClick={() => void rescan()} disabled={scanning}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6" />
+          </svg>
+        </button>
+      </div>
+
+      {scanError ? (
+        <div style={{ margin: '0 14px 10px', padding: 10, borderRadius: 8, background: 'var(--danger-bg)', color: 'var(--danger-text)', fontSize: 13 }}>
+          {scanError}
+        </div>
+      ) : null}
+
+      <div style={{ flex: 1, overflow: 'auto', padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {filtered.length === 0 ? (
+          <div style={{ padding: '24px 8px', fontSize: 15, color: 'var(--text-muted)' }}>
+            {patients.length === 0
+              ? scanning
+                ? 'Scanning your library…'
+                : 'No patients yet. Open Settings and choose your data folder, then Rescan.'
+              : `No patient matches "${query}".`}
+          </div>
+        ) : (
+          filtered.map((patient) => {
+            const open = expandedPatients.has(patient.id)
+            const recordingCount = patient.assessments.reduce((n, a) => n + a.recordings.length, 0)
+            return (
+              <div key={patient.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                <div
+                  role="button"
+                  tabIndex={0}
+                  onClick={() => togglePatient(patient.id)}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'center',
+                    gap: 10,
+                    padding: '10px 8px',
+                    borderRadius: 8,
+                    background: open ? 'rgba(47,163,191,.10)' : 'transparent',
+                    cursor: 'pointer'
+                  }}
+                >
+                  <div style={{ fontSize: 16, width: 14, color: 'var(--text-muted)' }}>{open ? '▾' : '▸'}</div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 17, fontWeight: 600 }}>{patient.name}</div>
+                    <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                      ID {patient.id} &middot; {recordingCount} item{recordingCount === 1 ? '' : 's'}
+                    </div>
+                  </div>
+                </div>
+                {open ? (
+                  <div style={{ marginLeft: 14, borderLeft: '2px solid var(--accent)', paddingLeft: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                    {patient.assessments.map((assessment) => {
+                      const aOpen = expandedAssessments.has(assessment.id)
+                      return (
+                        <div key={assessment.id} style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+                          <div
+                            role="button"
+                            tabIndex={0}
+                            onClick={() => toggleAssessment(assessment.id)}
+                            style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px', cursor: 'pointer', color: 'var(--text-muted)' }}
+                          >
+                            <span style={{ fontSize: 14, width: 12 }}>{aOpen ? '▾' : '▸'}</span>
+                            <span style={{ fontSize: 14 }}>{assessment.date ?? 'Undated assessment'}</span>
+                            <span style={{ fontSize: 12 }}>&middot; {assessment.recordings.length} file{assessment.recordings.length === 1 ? '' : 's'}</span>
+                          </div>
+                          {aOpen
+                            ? assessment.recordings.map((recording) => {
+                                const badge = kindBadge(recording)
+                                const active = selectedRecording?.id === recording.id
+                                return (
+                                  <div
+                                    key={recording.id}
+                                    role="button"
+                                    tabIndex={0}
+                                    onClick={() => selectRecording(recording, patient.id)}
+                                    style={{
+                                      display: 'flex',
+                                      alignItems: 'center',
+                                      gap: 8,
+                                      padding: '6px 8px',
+                                      borderRadius: 6,
+                                      cursor: 'pointer',
+                                      background: active ? 'rgba(47,163,191,.18)' : 'transparent'
+                                    }}
+                                  >
+                                    <div
+                                      style={{
+                                        width: 46,
+                                        height: 30,
+                                        borderRadius: 6,
+                                        background: badge.color,
+                                        color: '#fff',
+                                        fontSize: 10,
+                                        fontWeight: 700,
+                                        display: 'flex',
+                                        alignItems: 'center',
+                                        justifyContent: 'center',
+                                        flex: 'none'
+                                      }}
+                                    >
+                                      {badge.label}
+                                    </div>
+                                    <div style={{ minWidth: 0, flex: 1 }}>
+                                      <div style={{ fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                                        {recording.fileName}
+                                      </div>
+                                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                                        {recording.capturedAt ?? ''} {recording.duration ? `· ${recording.duration.toFixed(1)}s` : ''}
+                                      </div>
+                                    </div>
+                                  </div>
+                                )
+                              })
+                            : null}
+                          {aOpen && assessment.recordings.length === 0 ? (
+                            <div style={{ padding: '4px 8px', fontSize: 13, color: 'var(--text-muted)' }}>No recordings found.</div>
+                          ) : null}
+                        </div>
+                      )
+                    })}
+                  </div>
+                ) : null}
+              </div>
+            )
+          })
+        )}
+      </div>
+    </div>
+  )
+}

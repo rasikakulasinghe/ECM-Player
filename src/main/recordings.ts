@@ -1,0 +1,84 @@
+import { getDb } from './db'
+import { probe, thumbnail } from './ffmpeg'
+import type { Recording, RecordingKind, StudyType } from '@shared/types'
+
+export interface RecordingRow {
+  id: number
+  assessment_id: number | null
+  file_path: string
+  file_name: string
+  kind: RecordingKind
+  study_type: StudyType
+  captured_at: string | null
+  fps: number | null
+  frame_count: number | null
+  duration: number | null
+  codec: string | null
+  thumb_path: string | null
+}
+
+export function toRecording(row: RecordingRow): Recording {
+  return {
+    id: row.id,
+    assessmentId: row.assessment_id,
+    filePath: row.file_path,
+    fileName: row.file_name,
+    kind: row.kind,
+    studyType: row.study_type,
+    capturedAt: row.captured_at,
+    fps: row.fps,
+    frameCount: row.frame_count,
+    duration: row.duration,
+    codec: row.codec,
+    thumbPath: row.thumb_path
+  }
+}
+
+export function getRecordingById(id: number): Recording | null {
+  const row = getDb().prepare('SELECT * FROM recordings WHERE id = ?').get(id) as RecordingRow | undefined
+  return row ? toRecording(row) : null
+}
+
+export function getRecordingByPath(filePath: string): Recording | null {
+  const row = getDb().prepare('SELECT * FROM recordings WHERE file_path = ?').get(filePath) as
+    | RecordingRow
+    | undefined
+  return row ? toRecording(row) : null
+}
+
+/**
+ * Finds or creates a library-independent recording for a file discovered
+ * through a playlist's linked folder (not part of any scanned patient
+ * assessment — `assessment_id` is left null). Probes/thumbnails only once
+ * per file, same as the main library scan.
+ */
+export async function ensureRecordingForFile(filePath: string, fileName: string, kind: 'video' | 'image'): Promise<Recording> {
+  const existing = getRecordingByPath(filePath)
+  if (existing) return existing
+
+  let fps: number | null = null
+  let frameCount: number | null = null
+  let duration: number | null = null
+  let codec: string | null = null
+  let thumbPath: string | null = null
+
+  if (kind === 'video') {
+    const info = await probe(filePath)
+    fps = info.fps
+    frameCount = info.frameCount
+    duration = info.duration
+    codec = info.codec
+    thumbPath = await thumbnail(filePath, false).catch(() => null)
+  } else {
+    thumbPath = await thumbnail(filePath, true).catch(() => null)
+  }
+
+  const info = getDb()
+    .prepare(
+      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
+       VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+    )
+    .run(filePath, fileName, kind, fps, frameCount, duration, codec, thumbPath)
+
+  return getRecordingById(Number(info.lastInsertRowid))!
+}
