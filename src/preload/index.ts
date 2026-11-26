@@ -12,6 +12,7 @@ import type {
   PlaylistItemNode,
   PlaylistSummary,
   PreloadApi,
+  ProjectorSyncPayload,
   Recording,
   ScanResult,
   StudyType,
@@ -37,7 +38,9 @@ const api: PreloadApi = {
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
-      ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<{ path: string }>
+      ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<{ path: string }>,
+    saveAnnotatedFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
+      ipcRenderer.invoke('library:saveAnnotatedFrame', recordingId, frame, pngData) as Promise<{ path: string }>
   },
   playback: {
     ensurePlayable: (recordingId: number) =>
@@ -86,7 +89,19 @@ const api: PreloadApi = {
     run: (request: ExportRequest) => ipcRenderer.invoke('export:run', request) as Promise<ExportResult>
   },
   projector: {
-    open: (recordingId: number) => ipcRenderer.send('projector:open', recordingId)
+    toggle: (recordingId: number) => ipcRenderer.send('projector:toggle', recordingId),
+    setBlank: (blank: boolean) => ipcRenderer.send('projector:setBlank', blank),
+    pushSync: (payload: ProjectorSyncPayload) => ipcRenderer.send('projector:sync', payload),
+    onSync: (cb: (payload: ProjectorSyncPayload) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, payload: ProjectorSyncPayload): void => cb(payload)
+      ipcRenderer.on('projector:sync', listener)
+      return () => ipcRenderer.removeListener('projector:sync', listener)
+    },
+    onClosed: (cb: () => void) => {
+      const listener = (): void => cb()
+      ipcRenderer.on('projector:closed', listener)
+      return () => ipcRenderer.removeListener('projector:closed', listener)
+    }
   }
 }
 

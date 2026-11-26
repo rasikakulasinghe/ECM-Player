@@ -131,6 +131,54 @@ export interface ExportResult {
   totalBytes: number
 }
 
+// Draw/Annotate overlay + projector mirror -------------------------------
+//
+// Shape points/bounds are always expressed in the recording's native media
+// pixel space (0,0 at the top-left of the frame, matching
+// video.videoWidth/videoHeight or img.naturalWidth/naturalHeight) -- never in
+// on-screen CSS pixels. That keeps a shape's position meaningful regardless
+// of the current zoom/pan, the window's size, or which window (main stage vs.
+// projector) is rendering it: each renderer fits an SVG viewBox of exactly
+// that size into its own box with the same "contain" semantics the <video>/
+// <img> element itself uses, so they always line up.
+
+export interface Point {
+  x: number
+  y: number
+}
+
+export type DrawTool = 'pen' | 'line' | 'arrow' | 'circle' | 'rect' | 'text' | 'laser' | 'eraser'
+
+interface ShapeBase {
+  id: string
+  color: string
+  /** Stroke width (or font size basis, for text), in native media pixels. */
+  width: number
+}
+
+export type Shape =
+  | (ShapeBase & { kind: 'pen'; points: Point[] })
+  | (ShapeBase & { kind: 'line'; from: Point; to: Point })
+  | (ShapeBase & { kind: 'arrow'; from: Point; to: Point })
+  | (ShapeBase & { kind: 'circle'; from: Point; to: Point })
+  | (ShapeBase & { kind: 'rect'; from: Point; to: Point })
+  | (ShapeBase & { kind: 'text'; at: Point; text: string; fontSize: number; bg: string | null })
+  | (ShapeBase & { kind: 'laser'; points: Point[]; createdAt: number })
+
+/** Pushed from the main renderer (Stage) to the main process and forwarded to the projector window. */
+export interface ProjectorSyncPayload {
+  frame: number
+  zoom: number
+  pan: Point
+  brightness: number
+  contrast: number
+  shapes: Shape[]
+  /** The shape currently being drawn, if any -- so the projector mirrors mid-stroke too. */
+  inProgress?: Shape | null
+  /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */
+  blank?: boolean
+}
+
 // The API surface exposed on `window.api` by the preload script.
 export interface PreloadApi {
   windowControls: {
@@ -149,6 +197,7 @@ export interface PreloadApi {
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
+    saveAnnotatedFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
   }
   playback: {
     ensurePlayable: (recordingId: number) => Promise<PlayableResult>
@@ -190,6 +239,13 @@ export interface PreloadApi {
     run: (request: ExportRequest) => Promise<ExportResult>
   }
   projector: {
-    open: (recordingId: number) => void
+    /** Opens the projector window for this recording, or closes it if already open. */
+    toggle: (recordingId: number) => void
+    setBlank: (blank: boolean) => void
+    pushSync: (payload: ProjectorSyncPayload) => void
+    /** Returns an unsubscribe function. */
+    onSync: (cb: (payload: ProjectorSyncPayload) => void) => () => void
+    /** Fires when the projector window closes, however that happened (toggle, or the user closing it directly). Returns an unsubscribe function. */
+    onClosed: (cb: () => void) => () => void
   }
 }

@@ -3,10 +3,12 @@ import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
+import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel from './ComparePanel'
 import MoreToolsMenu from './MoreToolsMenu'
+import type { DrawTool, Point, ProjectorSyncPayload, Shape } from '@shared/types'
 
 const ZOOM_MIN = 1
 const ZOOM_MAX = 4
@@ -19,6 +21,141 @@ const BRIGHTNESS_MIN = 50
 const BRIGHTNESS_MAX = 150
 const CONTRAST_MIN = 50
 const CONTRAST_MAX = 150
+
+// Draw/Annotate -------------------------------------------------------------
+
+const DEFAULT_COLOR = '#ff3b30'
+const DEFAULT_STROKE_WIDTH_PX = 3
+const DEFAULT_TEXT_SIZE_PX = 18
+const ERASER_RADIUS_PX = 14
+
+const TOOLS: { tool: DrawTool; label: string; key: string }[] = [
+  { tool: 'pen', label: 'Pen', key: '1' },
+  { tool: 'line', label: 'Line', key: '2' },
+  { tool: 'arrow', label: 'Arrow', key: '3' },
+  { tool: 'circle', label: 'Circle', key: '4' },
+  { tool: 'rect', label: 'Rect', key: '5' },
+  { tool: 'text', label: 'Text', key: '6' },
+  { tool: 'laser', label: 'Laser', key: '7' },
+  { tool: 'eraser', label: 'Eraser', key: '8' }
+]
+
+const TOOL_BY_DIGIT: Record<string, DrawTool> = {
+  '1': 'pen',
+  '2': 'line',
+  '3': 'arrow',
+  '4': 'circle',
+  '5': 'rect',
+  '6': 'text',
+  '7': 'laser',
+  '8': 'eraser'
+}
+
+type HistoryAction = { type: 'add'; shape: Shape } | { type: 'erase'; removed: Shape[] }
+
+interface TextEditorState {
+  id: string
+  /** Position relative to `stageContainerRef`, in real on-screen CSS px -- this input lives outside the zoom/pan transform. */
+  screenX: number
+  screenY: number
+  /** Where the finished shape will be anchored, in native media pixels. */
+  mediaPoint: Point
+  value: string
+}
+
+interface InProgressDraw {
+  id: string
+  tool: DrawTool
+  start: Point
+  points: Point[]
+  widthNative: number
+  eraserRadiusNative: number
+  erased: Shape[]
+}
+
+let shapeIdSeq = 0
+function newShapeId(): string {
+  shapeIdSeq += 1
+  return `shape_${Date.now()}_${shapeIdSeq}`
+}
+
+/** How much a 1-native-pixel stroke is shown on screen right now: min(container/media) per axis, "contain" fit, same as the <video>/<img> element's own sizing and the SVG overlay's `preserveAspectRatio`. */
+function computeFitScale(containerRect: { width: number; height: number }, mediaW: number, mediaH: number): number {
+  if (!mediaW || !mediaH) return 1
+  return Math.min(containerRect.width / mediaW, containerRect.height / mediaH) || 1
+}
+
+/** Converts a mouse event's screen position into the recording's native media pixel space, accounting for the stage's current pan/zoom. */
+function clientToMediaPoint(
+  clientX: number,
+  clientY: number,
+  containerRect: { left: number; top: number; width: number; height: number },
+  pan: Point,
+  zoom: number,
+  scale: number,
+  mediaW: number,
+  mediaH: number
+): Point {
+  const qx = clientX - containerRect.left - containerRect.width / 2
+  const qy = clientY - containerRect.top - containerRect.height / 2
+  const localX = (qx - pan.x) / zoom
+  const localY = (qy - pan.y) / zoom
+  return { x: mediaW / 2 + localX / scale, y: mediaH / 2 + localY / scale }
+}
+
+function distToSegment(p: Point, a: Point, b: Point): number {
+  const dx = b.x - a.x
+  const dy = b.y - a.y
+  const lenSq = dx * dx + dy * dy
+  if (lenSq === 0) return Math.hypot(p.x - a.x, p.y - a.y)
+  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq
+  t = Math.max(0, Math.min(1, t))
+  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
+}
+
+function hitTestShape(shape: Shape, p: Point, radius: number): boolean {
+  switch (shape.kind) {
+    case 'pen':
+    case 'laser':
+      return shape.points.some((pt) => Math.hypot(pt.x - p.x, pt.y - p.y) <= radius)
+    case 'line':
+    case 'arrow':
+      return distToSegment(p, shape.from, shape.to) <= radius
+    case 'circle':
+    case 'rect': {
+      const minX = Math.min(shape.from.x, shape.to.x) - radius
+      const maxX = Math.max(shape.from.x, shape.to.x) + radius
+      const minY = Math.min(shape.from.y, shape.to.y) - radius
+      const maxY = Math.max(shape.from.y, shape.to.y) + radius
+      return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY
+    }
+    case 'text': {
+      const boxW = Math.max(shape.fontSize, shape.text.length * shape.fontSize * 0.6) + 8
+      const boxH = shape.fontSize * 1.4
+      return p.x >= shape.at.x - radius && p.x <= shape.at.x + boxW + radius && p.y >= shape.at.y - boxH - radius && p.y <= shape.at.y + radius
+    }
+    default:
+      return false
+  }
+}
+
+function buildDraggableShape(d: InProgressDraw, currentPoint: Point, color: string): Shape {
+  switch (d.tool) {
+    case 'pen':
+      return { id: d.id, kind: 'pen', points: d.points, color, width: d.widthNative }
+    case 'laser':
+      return { id: d.id, kind: 'laser', points: d.points, color, width: d.widthNative, createdAt: Date.now() }
+    case 'line':
+      return { id: d.id, kind: 'line', from: d.start, to: currentPoint, color, width: d.widthNative }
+    case 'arrow':
+      return { id: d.id, kind: 'arrow', from: d.start, to: currentPoint, color, width: d.widthNative }
+    case 'circle':
+      return { id: d.id, kind: 'circle', from: d.start, to: currentPoint, color, width: d.widthNative }
+    case 'rect':
+    default:
+      return { id: d.id, kind: 'rect', from: d.start, to: currentPoint, color, width: d.widthNative }
+  }
+}
 
 export default function Stage(): JSX.Element {
   const selectedRecording = useAppStore((s) => s.selectedRecording)
@@ -61,6 +198,29 @@ export default function Stage(): JSX.Element {
 
   const [isFullscreen, setIsFullscreen] = useState(false)
 
+  // Draw/Annotate state -- in memory only, cleared when the selected
+  // recording changes (same session lifecycle as zoom/pan/brightness/contrast).
+  const [drawMode, setDrawMode] = useState(false)
+  const [tool, setTool] = useState<DrawTool>('pen')
+  const [color, setColor] = useState(DEFAULT_COLOR)
+  const [strokeWidthPx, setStrokeWidthPx] = useState(DEFAULT_STROKE_WIDTH_PX)
+  const [textSizePx, setTextSizePx] = useState(DEFAULT_TEXT_SIZE_PX)
+  const [textBgOn, setTextBgOn] = useState(true)
+
+  const [shapes, setShapes] = useState<Shape[]>([])
+  const [laserStrokes, setLaserStrokes] = useState<Shape[]>([])
+  const [undoStack, setUndoStack] = useState<HistoryAction[]>([])
+  const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
+  const [inProgress, setInProgress] = useState<Shape | null>(null)
+  const [textEditor, setTextEditor] = useState<TextEditorState | null>(null)
+  const drawingRef = useRef<InProgressDraw | null>(null)
+  const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
+
+  const [projectorOpen, setProjectorOpen] = useState(false)
+  const [projectorBlank, setProjectorBlank] = useState(false)
+  const syncStateRef = useRef<ProjectorSyncPayload | null>(null)
+  const syncScheduledRef = useRef(false)
+
   const fps = selectedRecording?.fps ?? null
   const frameCount = selectedRecording?.frameCount ?? null
   const filterCss = `brightness(${brightness}%) contrast(${contrast}%)`
@@ -73,6 +233,20 @@ export default function Stage(): JSX.Element {
     setBrightness(BRIGHTNESS_DEFAULT)
     setContrast(CONTRAST_DEFAULT)
   }, [playbackPath])
+
+  // Drawing layers are per-recording and in-memory only -- clear them (but
+  // not drawMode/tool/color, which are toolbar preferences) whenever the
+  // selected recording changes.
+  useEffect(() => {
+    setShapes([])
+    setUndoStack([])
+    setRedoStack([])
+    setLaserStrokes([])
+    setInProgress(null)
+    setTextEditor(null)
+    setMediaSize(null)
+    drawingRef.current = null
+  }, [selectedRecording?.id])
 
   function syncFrame(time: number): void {
     setCurrentTime(time)
@@ -102,8 +276,9 @@ export default function Stage(): JSX.Element {
   }
 
   // Resume a saved position once, the first time this recording's metadata loads.
-  function handleLoadedMetadata(d: number): void {
+  function handleLoadedMetadata(d: number, mediaW: number, mediaH: number): void {
     setDuration(d)
+    setMediaSize({ w: mediaW, h: mediaH })
     const resumeAt = consumeResumeSeek()
     if (resumeAt) seekTo(resumeAt)
   }
@@ -236,6 +411,336 @@ export default function Stage(): JSX.Element {
     }
   }
 
+  // Ctrl+S: same source-frame capture as above, plus every non-laser drawn
+  // shape composited on top (shapes are already stored in native media pixel
+  // space, matching this canvas 1:1 -- no extra scaling needed).
+  function saveAnnotatedFrame(): void {
+    if (!selectedRecording) return
+
+    let source: HTMLVideoElement | HTMLImageElement | null
+    let width: number
+    let height: number
+    let frame: number
+
+    if (isImage) {
+      source = imgRef.current
+      if (!source) {
+        showToast('No image to capture.')
+        return
+      }
+      width = source.naturalWidth
+      height = source.naturalHeight
+      frame = 0
+    } else {
+      source = videoRef.current
+      if (!source) {
+        showToast('No video to capture.')
+        return
+      }
+      width = source.videoWidth
+      height = source.videoHeight
+      frame = fps ? Math.round(source.currentTime * fps) : 0
+    }
+
+    if (!width || !height) {
+      showToast('Nothing to capture yet.')
+      return
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      showToast('Could not prepare the capture.')
+      return
+    }
+
+    try {
+      ctx.filter = filterCss
+      ctx.drawImage(source, 0, 0, width, height)
+      ctx.filter = 'none'
+      drawShapesToCanvas(ctx, shapes)
+
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showToast('Could not create the annotated capture image.')
+          return
+        }
+        void blob
+          .arrayBuffer()
+          .then((buf) => window.api.library.saveAnnotatedFrame(selectedRecording.id, frame, buf))
+          .then(({ path }) => showToast(`Saved annotated frame to ${path}`))
+          .catch((err) => showToast(`Could not save annotated frame: ${(err as Error).message}`))
+      }, 'image/png')
+    } catch (err) {
+      showToast(`Could not capture this frame: ${(err as Error).message}`)
+    }
+  }
+
+  // Draw/Annotate: pointer handling -------------------------------------
+
+  function beginDraw(e: ReactMouseEvent): void {
+    const container = stageContainerRef.current
+    if (!container || !mediaSize) {
+      showToast('Still loading media — try again in a moment.')
+      return
+    }
+    const rect = container.getBoundingClientRect()
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    const point = clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, mediaSize.w, mediaSize.h)
+
+    if (tool === 'text') {
+      setTextEditor({
+        id: newShapeId(),
+        screenX: e.clientX - rect.left,
+        screenY: e.clientY - rect.top,
+        mediaPoint: point,
+        value: ''
+      })
+      return
+    }
+
+    const widthNative = strokeWidthPx / scale
+    const eraserRadiusNative = ERASER_RADIUS_PX / scale
+    const d: InProgressDraw = { id: newShapeId(), tool, start: point, points: [point], widthNative, eraserRadiusNative, erased: [] }
+    drawingRef.current = d
+
+    if (tool === 'eraser') {
+      eraseAt(point, eraserRadiusNative)
+      return
+    }
+    setInProgress(buildDraggableShape(d, point, color))
+  }
+
+  function continueDraw(e: ReactMouseEvent): void {
+    const d = drawingRef.current
+    const container = stageContainerRef.current
+    if (!d || !container || !mediaSize) return
+    const rect = container.getBoundingClientRect()
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    const point = clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, mediaSize.w, mediaSize.h)
+
+    if (d.tool === 'eraser') {
+      eraseAt(point, d.eraserRadiusNative)
+      return
+    }
+    d.points.push(point)
+    setInProgress(buildDraggableShape(d, point, color))
+  }
+
+  function endDraw(): void {
+    const d = drawingRef.current
+    drawingRef.current = null
+    if (!d) return
+
+    if (d.tool === 'eraser') {
+      if (d.erased.length) {
+        setUndoStack([...undoStack, { type: 'erase', removed: d.erased }])
+        setRedoStack([])
+      }
+      return
+    }
+
+    setInProgress(null)
+    const finalShape = buildDraggableShape(d, d.points[d.points.length - 1] ?? d.start, color)
+
+    if (d.tool === 'laser') {
+      setLaserStrokes([...laserStrokes, finalShape])
+      return
+    }
+
+    setShapes([...shapes, finalShape])
+    setUndoStack([...undoStack, { type: 'add', shape: finalShape }])
+    setRedoStack([])
+  }
+
+  function eraseAt(p: Point, radius: number): void {
+    const d = drawingRef.current
+    if (!d) return
+    const erasedIds = new Set(d.erased.map((s) => s.id))
+    const remaining: Shape[] = []
+    let changed = false
+    for (const s of shapes) {
+      if (!erasedIds.has(s.id) && hitTestShape(s, p, radius)) {
+        d.erased.push(s)
+        changed = true
+      } else {
+        remaining.push(s)
+      }
+    }
+    if (changed) setShapes(remaining)
+  }
+
+  function onStageMouseDown(e: ReactMouseEvent): void {
+    if (drawMode && selectedRecording) {
+      beginDraw(e)
+      return
+    }
+    onCanvasMouseDown(e)
+  }
+
+  function onStageMouseMove(e: ReactMouseEvent): void {
+    if (drawingRef.current) {
+      continueDraw(e)
+      return
+    }
+    onCanvasMouseMove(e)
+  }
+
+  function onStageMouseUp(): void {
+    if (drawingRef.current) {
+      endDraw()
+      return
+    }
+    onCanvasMouseUp()
+  }
+
+  function undo(): void {
+    if (!undoStack.length) return
+    const action = undoStack[undoStack.length - 1]
+    if (action.type === 'add') {
+      setShapes(shapes.filter((s) => s.id !== action.shape.id))
+    } else {
+      setShapes([...shapes, ...action.removed])
+    }
+    setUndoStack(undoStack.slice(0, -1))
+    setRedoStack([...redoStack, action])
+  }
+
+  function redo(): void {
+    if (!redoStack.length) return
+    const action = redoStack[redoStack.length - 1]
+    if (action.type === 'add') {
+      setShapes([...shapes, action.shape])
+    } else {
+      const removedIds = new Set(action.removed.map((r) => r.id))
+      setShapes(shapes.filter((s) => !removedIds.has(s.id)))
+    }
+    setRedoStack(redoStack.slice(0, -1))
+    setUndoStack([...undoStack, action])
+  }
+
+  function commitText(): void {
+    if (!textEditor) return
+    const value = textEditor.value.trim()
+    const editor = textEditor
+    setTextEditor(null)
+    if (!value) return
+
+    let fontSizeNative = textSizePx
+    const container = stageContainerRef.current
+    if (container && mediaSize) {
+      const rect = container.getBoundingClientRect()
+      const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+      fontSizeNative = textSizePx / scale
+    }
+
+    const shape: Shape = {
+      id: editor.id,
+      kind: 'text',
+      at: editor.mediaPoint,
+      text: value,
+      color,
+      width: fontSizeNative,
+      fontSize: fontSizeNative,
+      bg: textBgOn ? 'rgba(0,0,0,0.6)' : null
+    }
+    setShapes([...shapes, shape])
+    setUndoStack([...undoStack, { type: 'add', shape }])
+    setRedoStack([])
+  }
+
+  function cancelText(): void {
+    setTextEditor(null)
+  }
+
+  function exitDrawMode(): void {
+    setTextEditor(null)
+    setDrawMode(false)
+  }
+
+  function toggleDrawMode(): void {
+    if (drawMode) exitDrawMode()
+    else setDrawMode(true)
+  }
+
+  // Draw/Annotate: projector ----------------------------------------------
+
+  function toggleProjectorWindow(): void {
+    if (!selectedRecording) return
+    window.api.projector.toggle(selectedRecording.id)
+    const wasOpen = projectorOpen
+    setProjectorOpen(!wasOpen)
+    if (wasOpen) setProjectorBlank(false)
+  }
+
+  function toggleBlank(): void {
+    const next = !projectorBlank
+    setProjectorBlank(next)
+    window.api.projector.setBlank(next)
+  }
+
+  useEffect(() => {
+    const off = window.api.projector.onClosed(() => {
+      setProjectorOpen(false)
+      setProjectorBlank(false)
+    })
+    return off
+  }, [])
+
+  // The projector has no way to know the selected recording changed on its
+  // own -- it would otherwise keep mirroring frame/zoom/shape data computed
+  // for the new recording onto a window still showing the old one's video.
+  // Close it instead of trying to re-point it at the new recording.
+  const prevRecordingIdRef = useRef<number | null>(selectedRecording?.id ?? null)
+  useEffect(() => {
+    const prevId = prevRecordingIdRef.current
+    const currentId = selectedRecording?.id ?? null
+    prevRecordingIdRef.current = currentId
+    if (prevId === currentId || !projectorOpen) return
+    window.api.projector.toggle(prevId ?? currentId ?? 0)
+    setProjectorOpen(false)
+    setProjectorBlank(false)
+    showToast('Projector closed because the recording changed.')
+  }, [selectedRecording?.id, projectorOpen, showToast])
+
+  // Throttled live sync push -- coalesces bursts of state changes (e.g. an
+  // in-progress freehand stroke) into at most one `pushSync` per animation
+  // frame, never one per uncoalesced pointermove tick.
+  useEffect(() => {
+    if (!projectorOpen || !selectedRecording) return
+    syncStateRef.current = {
+      frame: currentFrame,
+      zoom,
+      pan,
+      brightness,
+      contrast,
+      shapes: [...shapes, ...laserStrokes],
+      inProgress: inProgress ?? null
+    }
+    if (syncScheduledRef.current) return
+    syncScheduledRef.current = true
+    requestAnimationFrame(() => {
+      syncScheduledRef.current = false
+      if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
+    })
+  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, shapes, laserStrokes, inProgress])
+
+  // Laser strokes fade over ~1s, then disappear entirely -- they never enter
+  // the undo stack or a Ctrl+S save.
+  useEffect(() => {
+    if (!laserStrokes.length) return
+    let raf = 0
+    const tick = (): void => {
+      const now = Date.now()
+      setLaserStrokes((ls) => ls.filter((s) => s.kind === 'laser' && now - s.createdAt < 1000))
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [laserStrokes.length])
+
   function onCanvasMouseDown(e: ReactMouseEvent): void {
     if (zoom <= 1) return
     dragState.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
@@ -255,6 +760,23 @@ export default function Stage(): JSX.Element {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
       if (tab !== 'player' || !selectedRecording || isTypingTarget(e.target)) return
+
+      if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
+        e.preventDefault()
+        undo()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
+        e.preventDefault()
+        redo()
+        return
+      }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
+        e.preventDefault()
+        saveAnnotatedFrame()
+        return
+      }
+
       switch (e.key) {
         case ' ':
           e.preventDefault()
@@ -286,6 +808,28 @@ export default function Stage(): JSX.Element {
         case 'C':
           captureFrame()
           break
+        case 'd':
+        case 'D':
+          if (!e.ctrlKey && !e.metaKey) toggleDrawMode()
+          break
+        case 'u':
+        case 'U':
+          if (!e.ctrlKey && !e.metaKey) toggleProjectorWindow()
+          break
+        case 'k':
+        case 'K':
+          if (!e.ctrlKey && !e.metaKey && projectorOpen) toggleBlank()
+          break
+        case '1':
+        case '2':
+        case '3':
+        case '4':
+        case '5':
+        case '6':
+        case '7':
+        case '8':
+          if (drawMode && !e.ctrlKey && !e.metaKey) setTool(TOOL_BY_DIGIT[e.key])
+          break
         default:
           break
       }
@@ -293,7 +837,24 @@ export default function Stage(): JSX.Element {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, selectedRecording, currentTime, currentFrame, fps, duration, zoom, brightness, contrast, isImage])
+  }, [
+    tab,
+    selectedRecording,
+    currentTime,
+    currentFrame,
+    fps,
+    duration,
+    zoom,
+    brightness,
+    contrast,
+    isImage,
+    drawMode,
+    shapes,
+    undoStack,
+    redoStack,
+    projectorOpen,
+    projectorBlank
+  ])
 
   // Ctrl+wheel zoom, centered on the pointer position, clamped to ZOOM_MIN/MAX.
   // Reads zoom/pan directly from component state (re-attaching on change) and
@@ -355,14 +916,14 @@ export default function Stage(): JSX.Element {
   }, [bcOpen])
 
   // Layered Esc handling for this component's own view-state layers: the
-  // brightness/contrast popover, then full screen, then zoom -- one layer per
-  // press. Attached with `capture: true` and, when a layer is actually
-  // closed, stops the event with `stopImmediatePropagation` so it never also
-  // reaches App.tsx's own (bubble-phase) Escape handler. When the Settings
-  // dialog is open, this does nothing and lets that bubble-phase handler close
-  // it first, per the frozen Esc-layering order. When none of this
-  // component's layers are open, it does nothing and lets the keypress fall
-  // through exactly as before (e.g. clearing search in App.tsx).
+  // brightness/contrast popover, then draw mode, then full screen, then zoom
+  // -- one layer per press. Attached with `capture: true` and, when a layer is
+  // actually closed, stops the event with `stopImmediatePropagation` so it
+  // never also reaches App.tsx's own (bubble-phase) Escape handler. When the
+  // Settings dialog is open, this does nothing and lets that bubble-phase
+  // handler close it first, per the frozen Esc-layering order. When none of
+  // this component's layers are open, it does nothing and lets the keypress
+  // fall through exactly as before (e.g. clearing search in App.tsx).
   useEffect(() => {
     function onKeyDownCapture(e: KeyboardEvent): void {
       if (e.key !== 'Escape') return
@@ -370,6 +931,11 @@ export default function Stage(): JSX.Element {
 
       if (bcOpen) {
         setBcOpen(false)
+        e.stopImmediatePropagation()
+        return
+      }
+      if (drawMode) {
+        exitDrawMode()
         e.stopImmediatePropagation()
         return
       }
@@ -386,7 +952,7 @@ export default function Stage(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDownCapture, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDownCapture, { capture: true })
-  }, [bcOpen, zoom])
+  }, [bcOpen, zoom, drawMode])
 
   const marks = fps ? videoNotes.map((n) => n.frame / fps) : []
 
@@ -413,6 +979,7 @@ export default function Stage(): JSX.Element {
   }, [isImage, playbackPath, playQueue?.index])
 
   const badge = selectedRecording ? badgeFor(selectedRecording) : null
+  const liveShapes = inProgress ? [...shapes, ...laserStrokes, inProgress] : [...shapes, ...laserStrokes]
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
@@ -522,18 +1089,97 @@ export default function Stage(): JSX.Element {
         <button
           className="btn"
           disabled={!selectedRecording}
-          onClick={() => selectedRecording && window.api.projector.open(selectedRecording.id)}
-          title="Open this recording in a separate window for a second monitor or projector"
+          onClick={toggleDrawMode}
+          title="Draw / annotate (D)"
+          style={{ flex: 'none', fontWeight: drawMode ? 700 : 400 }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 19l7-7 3 3-7 7-3-3z" />
+            <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
+            <path d="M2 2l7.586 7.586" />
+          </svg>
+          {drawMode ? 'Exit draw' : 'Draw'}
+        </button>
+
+        <button
+          className="btn"
+          disabled={!selectedRecording}
+          onClick={toggleProjectorWindow}
+          title="Open this recording in a separate window for a second monitor or projector (U)"
           style={{ flex: 'none' }}
         >
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
             <rect x="3" y="4" width="18" height="12" rx="1" />
             <path d="M8 20h8M12 16v4" />
           </svg>
-          Projector
+          {projectorOpen ? 'Close projector' : 'Projector'}
         </button>
         <MoreToolsMenu />
       </div>
+
+      {drawMode && selectedRecording ? (
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--border)', flex: 'none', flexWrap: 'wrap' }}>
+          {TOOLS.map((t) => (
+            <button
+              key={t.tool}
+              className="btn"
+              onClick={() => setTool(t.tool)}
+              title={`${t.label} (${t.key})`}
+              style={{
+                padding: '4px 10px',
+                fontWeight: tool === t.tool ? 700 : 400,
+                outline: tool === t.tool ? '2px solid #4caf7d' : 'none'
+              }}
+            >
+              {t.label}
+            </button>
+          ))}
+          <span style={{ width: 1, height: 20, background: 'var(--border)' }} />
+          <input
+            type="color"
+            value={color}
+            onChange={(e) => setColor(e.target.value)}
+            title="Color"
+            style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'none' }}
+          />
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+            Width
+            <input type="range" min={1} max={12} value={strokeWidthPx} onChange={(e) => setStrokeWidthPx(Number(e.target.value))} />
+          </label>
+          {tool === 'text' ? (
+            <>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
+                Size
+                <input type="range" min={10} max={40} value={textSizePx} onChange={(e) => setTextSizePx(Number(e.target.value))} />
+              </label>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
+                <input type="checkbox" checked={textBgOn} onChange={(e) => setTextBgOn(e.target.checked)} />
+                Background
+              </label>
+            </>
+          ) : null}
+          <span style={{ width: 1, height: 20, background: 'var(--border)' }} />
+          <button className="btn" onClick={undo} disabled={!undoStack.length} title="Undo (Ctrl+Z)">
+            Undo
+          </button>
+          <button className="btn" onClick={redo} disabled={!redoStack.length} title="Redo (Ctrl+Y)">
+            Redo
+          </button>
+          <button className="btn" onClick={saveAnnotatedFrame} title="Save frame with drawings (Ctrl+S)">
+            Save annotated
+          </button>
+          <div style={{ flex: 1 }} />
+          {projectorOpen ? (
+            <span
+              title="Drawings are showing live on the projector"
+              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}
+            >
+              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#2ecc71', display: 'inline-block' }} />
+              Live
+            </span>
+          ) : null}
+        </div>
+      ) : null}
 
       {playQueue ? (
         <PlayAllBanner
@@ -551,11 +1197,13 @@ export default function Stage(): JSX.Element {
         <div
           ref={stageContainerRef}
           style={{ flex: 1, background: '#000', position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}
-          onMouseDown={onCanvasMouseDown}
-          onMouseMove={onCanvasMouseMove}
-          onMouseUp={onCanvasMouseUp}
-          onMouseLeave={onCanvasMouseUp}
-          onDoubleClick={() => void toggleFullscreen()}
+          onMouseDown={onStageMouseDown}
+          onMouseMove={onStageMouseMove}
+          onMouseUp={onStageMouseUp}
+          onMouseLeave={onStageMouseUp}
+          onDoubleClick={() => {
+            if (!drawMode) void toggleFullscreen()
+          }}
         >
           {selectedRecording ? (
             <div
@@ -568,7 +1216,8 @@ export default function Stage(): JSX.Element {
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                 transformOrigin: 'center center',
                 filter: filterCss,
-                cursor: zoom > 1 ? 'grab' : 'default'
+                position: 'relative',
+                cursor: drawMode ? (tool === 'eraser' ? 'cell' : 'crosshair') : zoom > 1 ? 'grab' : 'default'
               }}
             >
               {playbackPath && isImage ? (
@@ -577,6 +1226,7 @@ export default function Stage(): JSX.Element {
                   src={toFileUrl(playbackPath)}
                   alt={selectedRecording.fileName}
                   draggable={false}
+                  onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
                   style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                 />
               ) : playbackPath ? (
@@ -587,7 +1237,7 @@ export default function Stage(): JSX.Element {
                   style={{ maxWidth: '100%', maxHeight: '100%' }}
                   onPlay={() => setPlaying(true)}
                   onPause={() => setPlaying(false)}
-                  onLoadedMetadata={(e) => handleLoadedMetadata(e.currentTarget.duration)}
+                  onLoadedMetadata={(e) => handleLoadedMetadata(e.currentTarget.duration, e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
                   onTimeUpdate={(e) => syncFrame(e.currentTarget.currentTime)}
                   onSeeked={(e) => syncFrame(e.currentTarget.currentTime)}
                   onEnded={() => {
@@ -597,10 +1247,45 @@ export default function Stage(): JSX.Element {
               ) : (
                 <div style={{ color: 'var(--text-muted)' }}>Preparing video…</div>
               )}
+
+              {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
             </div>
           ) : (
             <div style={{ color: 'var(--text-muted)', fontSize: 15 }}>Select a recording from the left to begin.</div>
           )}
+
+          {textEditor ? (
+            <div style={{ position: 'absolute', left: textEditor.screenX, top: textEditor.screenY, transform: 'translate(-2px, -100%)', zIndex: 20 }}>
+              <textarea
+                autoFocus
+                rows={1}
+                value={textEditor.value}
+                onChange={(e) => setTextEditor({ ...textEditor, value: e.target.value })}
+                onBlur={commitText}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => e.stopPropagation()}
+                onKeyDown={(e) => {
+                  if (e.key === 'Enter' && !e.shiftKey) {
+                    e.preventDefault()
+                    commitText()
+                  } else if (e.key === 'Escape') {
+                    e.preventDefault()
+                    cancelText()
+                  }
+                }}
+                style={{
+                  fontFamily: 'Consolas, monospace',
+                  fontSize: textSizePx,
+                  color,
+                  background: textBgOn ? 'rgba(0,0,0,0.6)' : 'transparent',
+                  border: '1px dashed var(--border)',
+                  padding: '2px 4px',
+                  minWidth: 80,
+                  resize: 'none'
+                }}
+              />
+            </div>
+          ) : null}
 
           {selectedRecording ? (
             <div style={{ position: 'absolute', top: 10, left: 12, display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>

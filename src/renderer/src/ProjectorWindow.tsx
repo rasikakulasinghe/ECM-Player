@@ -1,7 +1,8 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
-import type { PatientTreeNode, Recording } from '@shared/types'
+import { DrawingLayer } from './lib/drawingShapes'
+import type { PatientTreeNode, ProjectorSyncPayload, Recording } from '@shared/types'
 
 function findPatientName(patients: PatientTreeNode[], recordingId: number): string | null {
   for (const p of patients) {
@@ -12,44 +13,112 @@ function findPatientName(patients: PatientTreeNode[], recordingId: number): stri
   return null
 }
 
-/** A second, chrome-light window for showing the current recording large on a projector or second monitor. */
+/**
+ * A second, chrome-light window that live-mirrors the main Stage: the same
+ * recording, played/seeked to the same frame, under the same zoom/pan/
+ * brightness/contrast, with the same drawings on top (including the stroke
+ * currently being drawn). It has no interactive controls of its own --
+ * everything here follows `projector:sync` pushes from the Stage. The header
+ * row is read-only identification (badge/patient/file), not a control.
+ *
+ * The video/image file is loaded locally (same recordingId, same
+ * `ensurePlayable`/local path as the main window) rather than streaming
+ * frames over IPC; sync just tells this window which frame to show.
+ */
 export default function ProjectorWindow({ recordingId }: { recordingId: number }): JSX.Element {
   const [recording, setRecording] = useState<Recording | null>(null)
   const [patientName, setPatientName] = useState<string | null>(null)
   const [path, setPath] = useState<string | null>(null)
+  const [payload, setPayload] = useState<ProjectorSyncPayload | null>(null)
+  const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
     void (async () => {
-      const [rec, patients] = await Promise.all([window.api.library.getRecording(recordingId), window.api.library.getPatientTree()])
+      const [rec, patients, playable] = await Promise.all([
+        window.api.library.getRecording(recordingId),
+        window.api.library.getPatientTree(),
+        window.api.playback.ensurePlayable(recordingId)
+      ])
       setRecording(rec)
       setPatientName(findPatientName(patients, recordingId))
-      const result = await window.api.playback.ensurePlayable(recordingId)
-      setPath(result.path)
+      setPath(playable.path)
     })()
   }, [recordingId])
 
+  useEffect(() => {
+    const off = window.api.projector.onSync(setPayload)
+    return off
+  }, [])
+
+  // Follow the mirrored frame by seeking the local <video> -- this window has
+  // no transport controls of its own, it just tracks the Stage's position.
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el || !payload || !recording?.fps) return
+    const target = payload.frame / recording.fps
+    if (Math.abs(el.currentTime - target) > 1 / recording.fps) {
+      el.currentTime = target
+    }
+  }, [payload?.frame, recording?.fps])
+
+  if (payload?.blank) {
+    return <div style={{ width: '100vw', height: '100vh', background: '#000' }} />
+  }
+
+  const isImage = recording?.kind === 'image'
+  const filterCss = payload ? `brightness(${payload.brightness}%) contrast(${payload.contrast}%)` : 'none'
+  const shapes = payload ? (payload.inProgress ? [...payload.shapes, payload.inProgress] : payload.shapes) : []
   const badge = recording ? badgeFor(recording) : null
-  const found = recording ? { recording, patientName: patientName ?? 'Linked file' } : null
 
   return (
     <div style={{ height: '100vh', width: '100vw', background: '#000', display: 'flex', flexDirection: 'column', color: 'var(--text)' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', background: 'var(--bg-titlebar)' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 16px', background: 'var(--bg-titlebar)', flex: 'none', pointerEvents: 'none' }}>
         {badge ? (
           <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badge.color, color: '#fff' }}>{badge.label}</span>
         ) : null}
-        <span style={{ fontSize: 15, fontWeight: 600 }}>{found?.patientName ?? 'Projector'}</span>
-        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{found?.recording.fileName ?? ''}</span>
+        <span style={{ fontSize: 15, fontWeight: 600 }}>{patientName ?? 'Linked file'}</span>
+        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{recording?.fileName ?? ''}</span>
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>ECM Player — Projector</span>
       </div>
-      <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
-        {path && found?.recording.kind === 'image' ? (
-          <img src={toFileUrl(path)} alt={found.recording.fileName} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-        ) : path ? (
-          <video src={toFileUrl(path)} controls loop style={{ maxWidth: '100%', maxHeight: '100%' }} />
-        ) : (
-          <div style={{ color: 'var(--text-muted)' }}>Loading…</div>
-        )}
+      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
+      {path ? (
+        <div
+          style={{
+            width: '100%',
+            height: '100%',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            position: 'relative',
+            transform: `translate(${payload?.pan.x ?? 0}px, ${payload?.pan.y ?? 0}px) scale(${payload?.zoom ?? 1})`,
+            transformOrigin: 'center center',
+            filter: filterCss
+          }}
+        >
+          {isImage ? (
+            <img
+              src={toFileUrl(path)}
+              alt=""
+              draggable={false}
+              onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+              style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+            />
+          ) : (
+            <video
+              ref={videoRef}
+              src={toFileUrl(path)}
+              muted
+              onLoadedMetadata={(e) => setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+              style={{ maxWidth: '100%', maxHeight: '100%' }}
+            />
+          )}
+          {mediaSize ? <DrawingLayer shapes={shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
+        </div>
+      ) : (
+        <div style={{ color: 'var(--text-muted)' }}>Loading…</div>
+      )}
       </div>
     </div>
   )

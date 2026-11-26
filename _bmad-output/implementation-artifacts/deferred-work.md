@@ -21,3 +21,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-video-player-stage-tools.md`
   summary: Restructure Settings (src/renderer/src/components/SettingsModal.tsx) from its current 3 sections (general/shortcuts/about) into the mockup's 5 (General, Playback, Import & export, Keyboard & mouse, About Developer), adding the new General toggles (Hide patient names, Always save captures to the patient's images folder, Text size, File list position) and Playback prefs (picture dwell time during Play All, after-video-ends behavior).
   evidence: Split from the "Video Player" goal for token-budget reasons. The "Always save captures to images folder" toggle in particular needs a per-patient images-folder convention that doesn't exist yet in this codebase (scan.ts treats each assessment folder as flat) — worth resolving together with whoever defines that convention, possibly alongside the deferred Converter work's "Library, under each patient" save-copies scheme.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-draw-annotate-projector.md`
+  summary: Extract the `projector:*` IPC handlers (toggle, setBlank, sync — 5 handlers total) out of `src/main/index.ts` into a dedicated `src/main/ipc/projector.ts`, per AGENTS.md's "one file per IPC domain" convention.
+  evidence: Review finding (Blind Hunter) — the original `projector:open` handler was already placed directly in `src/main/index.ts` before this story, so this is a pre-existing deviation that this change grew rather than introduced; not this story's problem to fix, but worth a cleanup pass.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-draw-annotate-projector.md`
+  summary: `recording.kind === 'other'` recordings render as a bare `<video>` element in both `Stage.tsx` and `ProjectorWindow.tsx`; `onLoadedMetadata` never fires for a non-media file, so `mediaSize` stays null and the draw/annotate overlay never appears for that recording kind.
+  evidence: Review finding (Edge Case Hunter) — `Stage.tsx` already had the identical `isImage ? <img> : <video>` branching for `recording.kind` before this change, unmodified by this diff; pre-existing gap, not caused by this story.
