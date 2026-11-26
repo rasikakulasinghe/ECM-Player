@@ -57,3 +57,15 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-playlists-manager-refresh.md`
   summary: The mockup has a right-click context menu on sidebar playlist rows (Export…, Rename, Delete) as a shortcut alongside the detail-header buttons.
   evidence: Found reading the mockup's Playlists Manager screen; today those actions are only reachable via the detail-pane header buttons (plus the new F2/Delete keys from the refresh spec).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-playlists-sidebar-context-menu.md`
+  summary: The new Playlists sidebar context menu (and `MoreToolsMenu.tsx`, the dropdown pattern it reuses) has no `role="menu"`/`role="menuitem"` ARIA semantics and doesn't move focus into the menu on open or restore it to the triggering row on close.
+  evidence: Review finding (Blind Hunter) — confirmed `MoreToolsMenu.tsx` has the identical gap already, so this is a pre-existing pattern this change reused rather than introduced; worth a focus-management pass across both menus together.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-playlists-sidebar-context-menu.md`
+  summary: Neither the new Playlists sidebar context menu nor `MoreToolsMenu.tsx`'s `menuItemStyle` has a hover/focus-visible state, so mouse users get no feedback about which item they're about to click until the click lands.
+  evidence: Review finding (Blind Hunter) — confirmed `menuItemStyle` in `MoreToolsMenu.tsx` has the same gap; a shared hover style for this dropdown-menu-item pattern would fix both at once.
+
+- source_spec: none
+  summary: `tsconfig.web.tsbuildinfo` is a committed, tracked file that changes on every `npm run build`/`typecheck`, showing up as unrelated diff noise in every feature's changes going forward. Add `*.tsbuildinfo` to `.gitignore` and untrack the file.
+  evidence: Review finding (Blind Hunter) on this story — confirmed via `git status`/`.gitignore` that the file is tracked with no ignore entry; unrelated to this story's feature, a repo-hygiene chore.

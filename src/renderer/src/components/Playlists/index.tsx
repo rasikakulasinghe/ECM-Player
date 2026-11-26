@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState, type CSSProperties } from 'react'
 import { useAppStore } from '../../state/store'
 import { isTypingTarget } from '../../lib/isTypingTarget'
 import PlaylistTree from './PlaylistTree'
@@ -10,6 +10,20 @@ function formatDuration(seconds: number): string {
   const s = Math.round(seconds % 60)
   return `${m}:${String(s).padStart(2, '0')}`
 }
+
+const CTX_MENU_WIDTH = 180
+
+const ctxMenuItemStyle: CSSProperties = {
+  textAlign: 'left',
+  padding: '8px 10px',
+  borderRadius: 6,
+  border: 'none',
+  background: 'transparent',
+  color: 'var(--text)',
+  fontSize: 13.5
+}
+
+type CtxMenuState = { playlistId: number; name: string; x: number; y: number }
 
 export default function Playlists(): JSX.Element {
   const tab = useAppStore((s) => s.tab)
@@ -32,14 +46,33 @@ export default function Playlists(): JSX.Element {
   const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
+  const [ctxExportTarget, setCtxExportTarget] = useState<number | null>(null)
+  const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null)
+  const ctxMenuRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     void loadPlaylists()
   }, [loadPlaylists])
 
   useEffect(() => {
+    if (!ctxMenu) return
+    function onClickOutside(e: MouseEvent): void {
+      if (ctxMenuRef.current && !ctxMenuRef.current.contains(e.target as Node)) setCtxMenu(null)
+    }
     function onKeyDown(e: KeyboardEvent): void {
-      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target) || addVideosTarget !== 'none' || exportOpen) return
+      if (e.key === 'Escape') setCtxMenu(null)
+    }
+    window.addEventListener('mousedown', onClickOutside)
+    window.addEventListener('keydown', onKeyDown)
+    return () => {
+      window.removeEventListener('mousedown', onClickOutside)
+      window.removeEventListener('keydown', onKeyDown)
+    }
+  }, [ctxMenu])
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent): void {
+      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target) || addVideosTarget !== 'none' || exportOpen || ctxMenu) return
       if (e.key === 'F2') {
         e.preventDefault()
         setTitleValue(playlistDetail.name)
@@ -51,7 +84,7 @@ export default function Playlists(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [tab, playlistDetail, addVideosTarget, exportOpen])
+  }, [tab, playlistDetail, addVideosTarget, exportOpen, ctxMenu])
 
   async function handleCreate(): Promise<void> {
     const name = newName.trim() || 'New playlist'
@@ -110,12 +143,26 @@ export default function Playlists(): JSX.Element {
               role="button"
               tabIndex={0}
               onClick={() => void selectPlaylist(p.id)}
+              onContextMenu={(e) => {
+                e.preventDefault()
+                setCtxMenu({
+                  playlistId: p.id,
+                  name: p.name,
+                  x: Math.min(e.clientX, window.innerWidth - CTX_MENU_WIDTH - 8),
+                  y: Math.min(e.clientY, window.innerHeight - 140)
+                })
+              }}
               style={{
                 padding: '10px 12px',
                 borderRadius: 8,
                 cursor: 'pointer',
                 background: activePlaylistId === p.id ? 'var(--accent-bg)' : 'var(--bg-button)',
-                border: activePlaylistId === p.id ? '1px solid var(--accent)' : '1px solid var(--border)'
+                border:
+                  activePlaylistId === p.id
+                    ? '1px solid var(--accent)'
+                    : ctxMenu?.playlistId === p.id
+                      ? '1px dashed var(--accent)'
+                      : '1px solid var(--border)'
               }}
             >
               <div style={{ fontSize: 15, fontWeight: 600 }}>{p.name}</div>
@@ -213,7 +260,80 @@ export default function Playlists(): JSX.Element {
         <AddVideosModal playlistId={playlistDetail.id} parentGroupId={addVideosTarget} onClose={() => setAddVideosTarget('none')} />
       ) : null}
 
-      {exportOpen ? <ExportModal initialPlaylistId={playlistDetail?.id ?? null} onClose={() => setExportOpen(false)} /> : null}
+      {exportOpen ? (
+        <ExportModal
+          initialPlaylistId={ctxExportTarget ?? playlistDetail?.id ?? null}
+          onClose={() => {
+            setExportOpen(false)
+            setCtxExportTarget(null)
+          }}
+        />
+      ) : null}
+
+      {ctxMenu ? (
+        <div
+          ref={ctxMenuRef}
+          style={{
+            position: 'fixed',
+            top: ctxMenu.y,
+            left: ctxMenu.x,
+            width: CTX_MENU_WIDTH,
+            background: 'var(--bg-panel)',
+            border: '1px solid var(--border)',
+            borderRadius: 8,
+            boxShadow: '0 12px 28px rgba(0,0,0,.45)',
+            padding: 6,
+            zIndex: 50,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 2
+          }}
+        >
+          <div
+            style={{
+              padding: '4px 10px 6px',
+              fontSize: 12,
+              fontWeight: 600,
+              color: 'var(--text-muted)',
+              whiteSpace: 'nowrap',
+              overflow: 'hidden',
+              textOverflow: 'ellipsis'
+            }}
+          >
+            {ctxMenu.name}
+          </div>
+          <button
+            style={ctxMenuItemStyle}
+            onClick={() => {
+              setCtxExportTarget(ctxMenu.playlistId)
+              setExportOpen(true)
+              setCtxMenu(null)
+            }}
+          >
+            Export…
+          </button>
+          <button
+            style={ctxMenuItemStyle}
+            onClick={() => {
+              if (activePlaylistId !== ctxMenu.playlistId) void selectPlaylist(ctxMenu.playlistId)
+              setTitleValue(ctxMenu.name)
+              setRenamingTitle(true)
+              setCtxMenu(null)
+            }}
+          >
+            Rename
+          </button>
+          <button
+            style={{ ...ctxMenuItemStyle, color: 'var(--danger-text)' }}
+            onClick={() => {
+              setConfirmDelete(ctxMenu.playlistId)
+              setCtxMenu(null)
+            }}
+          >
+            Delete
+          </button>
+        </div>
+      ) : null}
 
       {confirmDelete !== null ? (
         <div onClick={() => setConfirmDelete(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
