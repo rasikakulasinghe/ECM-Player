@@ -6,7 +6,7 @@ import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
-import ComparePanel from './ComparePanel'
+import ComparePanel, { type ComparePanelHandle } from './ComparePanel'
 import MoreToolsMenu from './MoreToolsMenu'
 import type { DrawTool, Point, ProjectorSyncPayload, Shape } from '@shared/types'
 
@@ -172,6 +172,11 @@ export default function Stage(): JSX.Element {
   const playQueuePrev = useAppStore((s) => s.playQueuePrev)
   const stopPlayAll = useAppStore((s) => s.stopPlayAll)
   const compareOpen = useAppStore((s) => s.compareOpen)
+  const compareRecording = useAppStore((s) => s.compareRecording)
+  const compareLinked = useAppStore((s) => s.compareLinked)
+  const compareActivePane = useAppStore((s) => s.compareActivePane)
+  const toggleCompareLink = useAppStore((s) => s.toggleCompareLink)
+  const setCompareActivePane = useAppStore((s) => s.setCompareActivePane)
   const consumeResumeSeek = useAppStore((s) => s.consumeResumeSeek)
   const saveResumePoint = useAppStore((s) => s.saveResumePoint)
   const showToast = useAppStore((s) => s.showToast)
@@ -182,6 +187,7 @@ export default function Stage(): JSX.Element {
   const videoRef = useRef<HTMLVideoElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const stageContainerRef = useRef<HTMLDivElement>(null)
+  const comparePanelRef = useRef<ComparePanelHandle>(null)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -345,7 +351,107 @@ export default function Stage(): JSX.Element {
     setContrast(CONTRAST_DEFAULT)
   }
 
+  // Compare mode, active pane === 1: capture from the compare pane's own
+  // current frame via the existing saveCapture IPC call, targeted at the
+  // compare recording rather than the main one. Returns false (without
+  // saving) when there's no ready compare video/image to capture, so the
+  // caller can fall back to the main-stage capture.
+  function tryCaptureComparePane(): boolean {
+    if (!compareRecording) return false
+    const capture = comparePanelRef.current?.getCaptureSource()
+    if (!capture || !capture.width || !capture.height) return false
+
+    const canvas = document.createElement('canvas')
+    canvas.width = capture.width
+    canvas.height = capture.height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) return false
+
+    try {
+      ctx.drawImage(capture.el, 0, 0, capture.width, capture.height)
+    } catch {
+      return false
+    }
+
+    const frame = compareRecording.fps ? Math.round(capture.currentTime * compareRecording.fps) : 0
+    canvas.toBlob((blob) => {
+      if (!blob) {
+        showToast('Could not create the capture image.')
+        return
+      }
+      void blob
+        .arrayBuffer()
+        .then((buf) => window.api.library.saveCapture(compareRecording.id, frame, buf))
+        .then(({ path }) => showToast(`Saved frame to ${path}`))
+        .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
+    }, 'image/png')
+    return true
+  }
+
+  // Shift+C: composite the main stage's current frame and the compare pane's
+  // current frame side by side into one canvas, scaled to a shared height,
+  // and save via the saveCompareFrame IPC call (mirrors saveCapture/
+  // saveAnnotatedFrame, but writes beside the main recording with a
+  // `_compare` suffix).
+  function saveCombinedComparePng(): void {
+    if (!selectedRecording) return
+
+    const mainSource: HTMLVideoElement | HTMLImageElement | null = isImage ? imgRef.current : videoRef.current
+    const mainWidth = isImage ? imgRef.current?.naturalWidth : videoRef.current?.videoWidth
+    const mainHeight = isImage ? imgRef.current?.naturalHeight : videoRef.current?.videoHeight
+    const mainTime = isImage ? 0 : videoRef.current?.currentTime ?? 0
+
+    const compareCapture = comparePanelRef.current?.getCaptureSource()
+
+    if (!mainSource || !mainWidth || !mainHeight || !compareCapture || !compareCapture.width || !compareCapture.height) {
+      showToast('Nothing to capture yet.')
+      return
+    }
+
+    const targetHeight = Math.round(Math.max(mainHeight, compareCapture.height))
+    const mainDrawWidth = Math.round(mainWidth * (targetHeight / mainHeight))
+    const compareDrawWidth = Math.round(compareCapture.width * (targetHeight / compareCapture.height))
+
+    const canvas = document.createElement('canvas')
+    canvas.width = mainDrawWidth + compareDrawWidth
+    canvas.height = targetHeight
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      showToast('Could not prepare the capture.')
+      return
+    }
+
+    try {
+      ctx.filter = filterCss
+      ctx.drawImage(mainSource, 0, 0, mainDrawWidth, targetHeight)
+      ctx.filter = 'none'
+      ctx.drawImage(compareCapture.el, mainDrawWidth, 0, compareDrawWidth, targetHeight)
+
+      const frame = fps ? Math.round(mainTime * fps) : 0
+
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showToast('Could not create the capture image.')
+          return
+        }
+        void blob
+          .arrayBuffer()
+          .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
+          .then(({ path }) => showToast(`Saved combined frame to ${path}`))
+          .catch((err) => showToast(`Could not save combined frame: ${(err as Error).message}`))
+      }, 'image/png')
+    } catch (err) {
+      showToast(`Could not capture this frame: ${(err as Error).message}`)
+    }
+  }
+
   function captureFrame(): void {
+    if (compareOpen && compareActivePane === 1) {
+      const captured = tryCaptureComparePane()
+      if (captured) return
+      showToast('Compare pane not ready — trying main stage instead.')
+    }
+
     if (!selectedRecording) return
 
     let source: HTMLVideoElement | HTMLImageElement | null
@@ -806,11 +912,34 @@ export default function Stage(): JSX.Element {
           break
         case 'c':
         case 'C':
-          captureFrame()
+          if (e.shiftKey && !e.ctrlKey && !e.metaKey && compareOpen) {
+            saveCombinedComparePng()
+          } else {
+            captureFrame()
+          }
           break
         case 'd':
         case 'D':
           if (!e.ctrlKey && !e.metaKey) toggleDrawMode()
+          break
+        case 'l':
+        case 'L':
+          if (!e.ctrlKey && !e.metaKey && compareOpen) {
+            if (!compareRecording) showToast('Pick a file to compare first.')
+            else toggleCompareLink()
+          }
+          break
+        case '[':
+          if (!e.ctrlKey && !e.metaKey && compareOpen) {
+            if (!compareRecording) showToast('Pick a file to compare first.')
+            else setCompareActivePane(0)
+          }
+          break
+        case ']':
+          if (!e.ctrlKey && !e.metaKey && compareOpen) {
+            if (!compareRecording) showToast('Pick a file to compare first.')
+            else setCompareActivePane(1)
+          }
           break
         case 'u':
         case 'U':
@@ -853,7 +982,10 @@ export default function Stage(): JSX.Element {
     undoStack,
     redoStack,
     projectorOpen,
-    projectorBlank
+    projectorBlank,
+    compareOpen,
+    compareRecording,
+    compareActivePane
   ])
 
   // Ctrl+wheel zoom, centered on the pointer position, clamped to ZOOM_MIN/MAX.
@@ -1196,7 +1328,18 @@ export default function Stage(): JSX.Element {
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         <div
           ref={stageContainerRef}
-          style={{ flex: 1, background: '#000', position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}
+          style={{
+            flex: 1,
+            background: '#000',
+            position: 'relative',
+            overflow: 'hidden',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            minHeight: 0,
+            outline: compareOpen && compareActivePane === 0 ? '2px solid var(--accent)' : 'none',
+            outlineOffset: -2
+          }}
           onMouseDown={onStageMouseDown}
           onMouseMove={onStageMouseMove}
           onMouseUp={onStageMouseUp}
@@ -1310,7 +1453,17 @@ export default function Stage(): JSX.Element {
           ) : null}
         </div>
 
-        {compareOpen ? <ComparePanel patientId={selectedPatientId} /> : null}
+        {compareOpen ? (
+          <ComparePanel
+            ref={comparePanelRef}
+            patientId={selectedPatientId}
+            linked={compareLinked}
+            activePane={compareActivePane}
+            mainCurrentTime={currentTime}
+            mainPlaying={playing}
+            mainDuration={duration}
+          />
+        ) : null}
       </div>
 
       {!isImage ? (

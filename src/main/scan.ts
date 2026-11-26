@@ -12,10 +12,11 @@ const NAME_PATTERN = /^(\d+)_(\d+)_(.+?)_(\d{8}(?:\d{9})?)$/
 
 // Frame captures saved by the Video Player's "Save frame as PNG" tool
 // (`<stem>_f<frame>.png`, see `src/main/ipc/library.ts`'s `library:saveCapture`
-// handler) or its annotated variant (`<stem>_f<frame>_annotated.png`, from
-// `library:saveAnnotatedFrame`) must never be re-ingested as clinical
-// recordings on a rescan.
-const CAPTURE_FILE_PATTERN = /_f\d+(_annotated)?$/i
+// handler), its annotated variant (`<stem>_f<frame>_annotated.png`, from
+// `library:saveAnnotatedFrame`), or the Compare mode combined-pane save
+// (`<stem>_f<frame>_compare.png`, from `library:saveCompareFrame`) must never
+// be re-ingested as clinical recordings on a rescan.
+const CAPTURE_FILE_PATTERN = /_f\d+(_annotated|_compare)?$/i
 
 interface ParsedName {
   patientId: string

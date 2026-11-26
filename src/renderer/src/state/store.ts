@@ -125,8 +125,12 @@ interface AppState {
 
   compareOpen: boolean
   compareRecording: Recording | null
+  compareLinked: boolean
+  compareActivePane: 0 | 1
   toggleCompare: () => void
   setCompareRecording: (recording: Recording | null) => void
+  toggleCompareLink: () => void
+  setCompareActivePane: (pane: 0 | 1) => void
 
   resumePrompt: { recording: Recording; patientId: string | null; positionSeconds: number } | null
   checkResumePrompt: () => void
@@ -373,8 +377,20 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   compareOpen: false,
   compareRecording: null,
-  toggleCompare: () => set((state) => (state.compareOpen ? { compareOpen: false, compareRecording: null } : { compareOpen: true })),
+  compareLinked: true,
+  compareActivePane: 0,
+  toggleCompare: () =>
+    set((state) =>
+      state.compareOpen
+        ? { compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0 }
+        : { compareOpen: true }
+    ),
   setCompareRecording: (recording) => set({ compareRecording: recording }),
+  toggleCompareLink: () => {
+    set((state) => ({ compareLinked: !state.compareLinked }))
+    get().showToast(get().compareLinked ? 'Panes linked.' : 'Panes unlinked.')
+  },
+  setCompareActivePane: (pane) => set({ compareActivePane: pane }),
 
   resumePrompt: null,
   checkResumePrompt: () => {

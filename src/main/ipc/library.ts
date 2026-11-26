@@ -113,4 +113,20 @@ export function registerLibraryHandlers(): void {
       return { path: outPath }
     }
   )
+
+  ipcMain.handle(
+    'library:saveCompareFrame',
+    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<{ path: string }> => {
+      const recording = getRecordingById(recordingId)
+      if (!recording) {
+        throw new Error('Recording not found.')
+      }
+      const dir = dirname(recording.filePath)
+      const ext = extname(recording.filePath)
+      const stem = basename(recording.filePath, ext)
+      const outPath = join(dir, `${stem}_f${frame}_compare.png`)
+      await writeFile(outPath, Buffer.from(pngData))
+      return { path: outPath }
+    }
+  )
 }

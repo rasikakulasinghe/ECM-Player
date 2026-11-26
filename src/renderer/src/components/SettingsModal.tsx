@@ -10,7 +10,10 @@ const SHORTCUTS: [string, string][] = [
   ['Z', 'Toggle zoom (100% / 2x)'],
   ['Ctrl + wheel', 'Zoom in/out centered at the pointer'],
   ['F / double-click', 'Toggle full screen'],
-  ['C', 'Save the current frame as a PNG beside the recording'],
+  ['C', 'Save the current frame as a PNG beside the recording (compare mode: from whichever pane is active)'],
+  ['L', 'Compare mode: link/unlink both panes’ playback'],
+  ['[ / ]', 'Compare mode: switch the active pane'],
+  ['Shift + C', 'Compare mode: save both panes as one PNG beside the recording'],
   ['Esc', 'Close this dialog, then (in order) the brightness/contrast popover, full screen, or zoom, then clear search']
 ]
 

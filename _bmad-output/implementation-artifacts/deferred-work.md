@@ -29,3 +29,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-draw-annotate-projector.md`
   summary: `recording.kind === 'other'` recordings render as a bare `<video>` element in both `Stage.tsx` and `ProjectorWindow.tsx`; `onLoadedMetadata` never fires for a non-media file, so `mediaSize` stays null and the draw/annotate overlay never appears for that recording kind.
   evidence: Review finding (Edge Case Hunter) — `Stage.tsx` already had the identical `isImage ? <img> : <video>` branching for `recording.kind` before this change, unmodified by this diff; pre-existing gap, not caused by this story.
+
+- source_spec: none
+  summary: Refresh Playlists Manager UI/UX to match the attached mockup (resource docs/ECM Player mockup design.html) — groups, linked-folder badges, reorder/rename affordances, and overall visual styling.
+  evidence: Split from a combined intent to tackle two deferred-work.md items at once (this item + Compare-panel enhancements). Compare-panel enhancements was picked first as the smaller, more contained piece continuing directly off the just-finished video-stage/projector work; this item remains queued.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-compare-panel-enhancements.md`
+  summary: `saveCapture` (and the new compare-pane single-frame capture path that reuses it) silently overwrites any existing `<stem>_fN.png` with no warning, since the output path depends only on (recordingId, frame). Compare mode makes this easier to hit — the compare dropdown doesn't exclude the recording already open on the main stage, so capturing the same frame number of the same recording from either pane collides.
+  evidence: Review finding (Blind Hunter) — confirmed the (recordingId, frame) → path collision is pre-existing `saveCapture` behavior, not introduced by the compare-panel story; this story only added a second caller that can reach it.

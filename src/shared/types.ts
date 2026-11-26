@@ -198,6 +198,7 @@ export interface PreloadApi {
     getRecording: (recordingId: number) => Promise<Recording | null>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
     saveAnnotatedFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
+    saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
   }
   playback: {
     ensurePlayable: (recordingId: number) => Promise<PlayableResult>

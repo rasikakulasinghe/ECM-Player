@@ -40,7 +40,9 @@ const api: PreloadApi = {
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<{ path: string }>,
     saveAnnotatedFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
-      ipcRenderer.invoke('library:saveAnnotatedFrame', recordingId, frame, pngData) as Promise<{ path: string }>
+      ipcRenderer.invoke('library:saveAnnotatedFrame', recordingId, frame, pngData) as Promise<{ path: string }>,
+    saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
+      ipcRenderer.invoke('library:saveCompareFrame', recordingId, frame, pngData) as Promise<{ path: string }>
   },
   playback: {
     ensurePlayable: (recordingId: number) =>
