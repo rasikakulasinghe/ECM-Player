@@ -10,6 +10,11 @@ import type { ScanResult } from '@shared/types'
 //   file:   05996_26_BONAKA_20261031120551887         -> id_code_NAME_YYYYMMDDHHMMSSfff
 const NAME_PATTERN = /^(\d+)_(\d+)_(.+?)_(\d{8}(?:\d{9})?)$/
 
+// Frame captures saved by the Video Player's "Save frame as PNG" tool
+// (`<stem>_f<frame>.png`, see `src/main/ipc/library.ts`'s `library:saveCapture`
+// handler) must never be re-ingested as clinical recordings on a rescan.
+const CAPTURE_FILE_PATTERN = /_f\d+$/i
+
 interface ParsedName {
   patientId: string
   code: string
@@ -123,6 +128,12 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
       if (kind === 'other') {
         // Metadata / sidecar file of an unknown format — tracked but not parsed yet.
+        continue
+      }
+
+      if (ext.toLowerCase() === '.png' && CAPTURE_FILE_PATTERN.test(stem)) {
+        // A PNG saved by the stage's frame-capture tool, not a clinical recording.
+        skipped.push(`${filePath} (skipped: looks like a saved frame capture, not a clinical recording)`)
         continue
       }
 

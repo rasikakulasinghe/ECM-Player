@@ -148,6 +148,7 @@ export interface PreloadApi {
     getPatientTree: () => Promise<PatientTreeNode[]>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>
+    saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
   }
   playback: {
     ensurePlayable: (recordingId: number) => Promise<PlayableResult>

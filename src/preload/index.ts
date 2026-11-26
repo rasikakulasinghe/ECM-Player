@@ -35,7 +35,9 @@ const api: PreloadApi = {
     getPatientTree: () => ipcRenderer.invoke('library:getPatientTree') as Promise<PatientTreeNode[]>,
     setStudyType: (recordingId: number, studyType: StudyType) =>
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
-    getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>
+    getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
+    saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
+      ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<{ path: string }>
   },
   playback: {
     ensurePlayable: (recordingId: number) =>

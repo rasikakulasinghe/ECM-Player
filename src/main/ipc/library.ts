@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import { readdirSync, existsSync } from 'node:fs'
-import { extname, join } from 'node:path'
+import { writeFile } from 'node:fs/promises'
+import { basename, dirname, extname, join } from 'node:path'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
 import { classify } from '../mediaTypes'
@@ -80,4 +81,20 @@ export function registerLibraryHandlers(): void {
   )
 
   ipcMain.handle('library:getRecording', (_event, recordingId: number) => getRecordingById(recordingId))
+
+  ipcMain.handle(
+    'library:saveCapture',
+    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<{ path: string }> => {
+      const recording = getRecordingById(recordingId)
+      if (!recording) {
+        throw new Error('Recording not found.')
+      }
+      const dir = dirname(recording.filePath)
+      const ext = extname(recording.filePath)
+      const stem = basename(recording.filePath, ext)
+      const outPath = join(dir, `${stem}_f${frame}.png`)
+      await writeFile(outPath, Buffer.from(pngData))
+      return { path: outPath }
+    }
+  )
 }

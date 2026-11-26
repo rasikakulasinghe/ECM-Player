@@ -11,6 +11,14 @@ import MoreToolsMenu from './MoreToolsMenu'
 const ZOOM_MIN = 1
 const ZOOM_MAX = 4
 const ZOOM_STEP = 0.25
+const ZOOM_TOGGLE = 2
+
+const BRIGHTNESS_DEFAULT = 100
+const CONTRAST_DEFAULT = 100
+const BRIGHTNESS_MIN = 50
+const BRIGHTNESS_MAX = 150
+const CONTRAST_MIN = 50
+const CONTRAST_MAX = 150
 
 export default function Stage(): JSX.Element {
   const selectedRecording = useAppStore((s) => s.selectedRecording)
@@ -29,11 +37,14 @@ export default function Stage(): JSX.Element {
   const compareOpen = useAppStore((s) => s.compareOpen)
   const consumeResumeSeek = useAppStore((s) => s.consumeResumeSeek)
   const saveResumePoint = useAppStore((s) => s.saveResumePoint)
+  const showToast = useAppStore((s) => s.showToast)
 
   const patient = patients.find((p) => p.id === selectedPatientId)
   const isImage = selectedRecording?.kind === 'image'
 
   const videoRef = useRef<HTMLVideoElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const stageContainerRef = useRef<HTMLDivElement>(null)
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
@@ -43,14 +54,24 @@ export default function Stage(): JSX.Element {
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const dragState = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
 
+  const [brightness, setBrightness] = useState(BRIGHTNESS_DEFAULT)
+  const [contrast, setContrast] = useState(CONTRAST_DEFAULT)
+  const [bcOpen, setBcOpen] = useState(false)
+  const bcPopoverRef = useRef<HTMLDivElement>(null)
+
+  const [isFullscreen, setIsFullscreen] = useState(false)
+
   const fps = selectedRecording?.fps ?? null
   const frameCount = selectedRecording?.frameCount ?? null
+  const filterCss = `brightness(${brightness}%) contrast(${contrast}%)`
 
   useEffect(() => {
     setPlaying(false)
     setCurrentTime(0)
     setZoom(1)
     setPan({ x: 0, y: 0 })
+    setBrightness(BRIGHTNESS_DEFAULT)
+    setContrast(CONTRAST_DEFAULT)
   }, [playbackPath])
 
   function syncFrame(time: number): void {
@@ -116,6 +137,105 @@ export default function Stage(): JSX.Element {
     setPan({ x: 0, y: 0 })
   }
 
+  function toggleZoom(): void {
+    if (zoom > ZOOM_MIN) {
+      resetZoom()
+    } else {
+      setZoom(ZOOM_TOGGLE)
+      setPan({ x: 0, y: 0 })
+    }
+  }
+
+  async function toggleFullscreen(): Promise<void> {
+    if (!selectedRecording) return
+    if (document.fullscreenElement) {
+      try {
+        await document.exitFullscreen()
+      } catch (err) {
+        showToast(`Could not exit full screen: ${(err as Error).message}`)
+      }
+      return
+    }
+    const el = stageContainerRef.current
+    if (!el) return
+    try {
+      await el.requestFullscreen()
+    } catch (err) {
+      showToast(`Could not enter full screen: ${(err as Error).message}`)
+    }
+  }
+
+  function resetBrightnessContrast(): void {
+    setBrightness(BRIGHTNESS_DEFAULT)
+    setContrast(CONTRAST_DEFAULT)
+  }
+
+  function captureFrame(): void {
+    if (!selectedRecording) return
+
+    let source: HTMLVideoElement | HTMLImageElement | null
+    let width: number
+    let height: number
+    let frame: number
+
+    if (isImage) {
+      source = imgRef.current
+      if (!source) {
+        showToast('No image to capture.')
+        return
+      }
+      width = source.naturalWidth
+      height = source.naturalHeight
+      frame = 0
+    } else {
+      source = videoRef.current
+      if (!source) {
+        showToast('No video to capture.')
+        return
+      }
+      width = source.videoWidth
+      height = source.videoHeight
+      // Use the <video> element's own currentTime, not the store's currentFrame
+      // (which only updates on timeupdate/seeked and can lag the painted frame).
+      frame = fps ? Math.round(source.currentTime * fps) : 0
+    }
+
+    if (!width || !height) {
+      showToast('Nothing to capture yet.')
+      return
+    }
+
+    const canvas = document.createElement('canvas')
+    canvas.width = width
+    canvas.height = height
+    const ctx = canvas.getContext('2d')
+    if (!ctx) {
+      showToast('Could not prepare the capture.')
+      return
+    }
+
+    try {
+      // Bake in the on-screen brightness/contrast adjustment so the saved PNG
+      // matches what's actually visible, not the raw source frame.
+      ctx.filter = filterCss
+      ctx.drawImage(source, 0, 0, width, height)
+
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          showToast('Could not create the capture image.')
+          return
+        }
+        void blob
+          .arrayBuffer()
+          .then((buf) => window.api.library.saveCapture(selectedRecording.id, frame, buf))
+          .then(({ path }) => showToast(`Saved frame to ${path}`))
+          .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
+      }, 'image/png')
+    } catch (err) {
+      showToast(`Could not capture this frame: ${(err as Error).message}`)
+    }
+  }
+
   function onCanvasMouseDown(e: ReactMouseEvent): void {
     if (zoom <= 1) return
     dragState.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
@@ -154,6 +274,18 @@ export default function Stage(): JSX.Element {
         case 'R':
           setLoop((v) => !v)
           break
+        case 'z':
+        case 'Z':
+          toggleZoom()
+          break
+        case 'f':
+        case 'F':
+          void toggleFullscreen()
+          break
+        case 'c':
+        case 'C':
+          captureFrame()
+          break
         default:
           break
       }
@@ -161,7 +293,100 @@ export default function Stage(): JSX.Element {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, selectedRecording, currentTime, currentFrame, fps, duration])
+  }, [tab, selectedRecording, currentTime, currentFrame, fps, duration, zoom, brightness, contrast, isImage])
+
+  // Ctrl+wheel zoom, centered on the pointer position, clamped to ZOOM_MIN/MAX.
+  // Reads zoom/pan directly from component state (re-attaching on change) and
+  // issues setZoom/setPan once each as plain values -- never nests one setter
+  // inside the other's updater callback, which would double-apply under
+  // <React.StrictMode>'s dev-mode double-invoke of updater functions.
+  useEffect(() => {
+    const el = stageContainerRef.current
+    if (!el) return
+    const container = el
+    function onWheel(e: WheelEvent): void {
+      if (!e.ctrlKey) return
+      e.preventDefault()
+      if (tab !== 'player' || !selectedRecording) return
+      if (e.deltaY === 0) return
+
+      const sOld = zoom
+      const sNew = clampZoom(sOld + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP))
+      if (sNew === sOld) return
+
+      if (sNew === ZOOM_MIN) {
+        setZoom(sNew)
+        setPan({ x: 0, y: 0 })
+        return
+      }
+
+      const rect = container.getBoundingClientRect()
+      const qx = e.clientX - rect.left - rect.width / 2
+      const qy = e.clientY - rect.top - rect.height / 2
+      const panX = qx - (sNew / sOld) * (qx - pan.x)
+      const panY = qy - (sNew / sOld) * (qy - pan.y)
+      setZoom(sNew)
+      setPan({ x: panX, y: panY })
+    }
+    container.addEventListener('wheel', onWheel, { passive: false })
+    return () => container.removeEventListener('wheel', onWheel)
+  }, [tab, selectedRecording, zoom, pan])
+
+  // Sync local fullscreen state off the browser event (covers Esc-driven exits
+  // too), and reset a zoomed/panned view so the stage's changed pixel
+  // dimensions don't leave the content visibly shifted.
+  useEffect(() => {
+    function onFullscreenChange(): void {
+      setIsFullscreen(document.fullscreenElement === stageContainerRef.current)
+      if (zoom > ZOOM_MIN) setPan({ x: 0, y: 0 })
+    }
+    document.addEventListener('fullscreenchange', onFullscreenChange)
+    return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
+  }, [zoom])
+
+  // Brightness/contrast popover: click-outside-to-close, same pattern as MoreToolsMenu.
+  useEffect(() => {
+    if (!bcOpen) return
+    function onClickOutside(e: MouseEvent): void {
+      if (bcPopoverRef.current && !bcPopoverRef.current.contains(e.target as Node)) setBcOpen(false)
+    }
+    window.addEventListener('mousedown', onClickOutside)
+    return () => window.removeEventListener('mousedown', onClickOutside)
+  }, [bcOpen])
+
+  // Layered Esc handling for this component's own view-state layers: the
+  // brightness/contrast popover, then full screen, then zoom -- one layer per
+  // press. Attached with `capture: true` and, when a layer is actually
+  // closed, stops the event with `stopImmediatePropagation` so it never also
+  // reaches App.tsx's own (bubble-phase) Escape handler. When the Settings
+  // dialog is open, this does nothing and lets that bubble-phase handler close
+  // it first, per the frozen Esc-layering order. When none of this
+  // component's layers are open, it does nothing and lets the keypress fall
+  // through exactly as before (e.g. clearing search in App.tsx).
+  useEffect(() => {
+    function onKeyDownCapture(e: KeyboardEvent): void {
+      if (e.key !== 'Escape') return
+      if (useAppStore.getState().settingsOpen) return
+
+      if (bcOpen) {
+        setBcOpen(false)
+        e.stopImmediatePropagation()
+        return
+      }
+      if (document.fullscreenElement) {
+        void document.exitFullscreen().catch(() => {})
+        e.stopImmediatePropagation()
+        return
+      }
+      if (zoom > ZOOM_MIN) {
+        resetZoom()
+        e.stopImmediatePropagation()
+        return
+      }
+    }
+    window.addEventListener('keydown', onKeyDownCapture, { capture: true })
+    return () => window.removeEventListener('keydown', onKeyDownCapture, { capture: true })
+  }, [bcOpen, zoom])
 
   const marks = fps ? videoNotes.map((n) => n.frame / fps) : []
 
@@ -207,6 +432,93 @@ export default function Stage(): JSX.Element {
           <span style={{ fontSize: 15, color: 'var(--text-muted)' }}>No recording selected</span>
         )}
         <div style={{ flex: 1 }} />
+
+        <div ref={bcPopoverRef} style={{ position: 'relative', flex: 'none' }}>
+          <button
+            className="btn"
+            disabled={!selectedRecording}
+            onClick={() => setBcOpen((v) => !v)}
+            title="Brightness & contrast"
+          >
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <circle cx="12" cy="12" r="4" />
+              <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
+            </svg>
+            Brightness
+          </button>
+          {bcOpen ? (
+            <div
+              style={{
+                position: 'absolute',
+                top: '100%',
+                right: 0,
+                marginTop: 6,
+                width: 240,
+                background: 'var(--bg-panel)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                boxShadow: '0 12px 28px rgba(0,0,0,.45)',
+                padding: 14,
+                zIndex: 30,
+                display: 'flex',
+                flexDirection: 'column',
+                gap: 10
+              }}
+            >
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                Brightness {brightness}%
+                <input
+                  type="range"
+                  min={BRIGHTNESS_MIN}
+                  max={BRIGHTNESS_MAX}
+                  value={brightness}
+                  onChange={(e) => setBrightness(Number(e.target.value))}
+                />
+              </label>
+              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                Contrast {contrast}%
+                <input
+                  type="range"
+                  min={CONTRAST_MIN}
+                  max={CONTRAST_MAX}
+                  value={contrast}
+                  onChange={(e) => setContrast(Number(e.target.value))}
+                />
+              </label>
+              <button className="btn" onClick={resetBrightnessContrast} style={{ alignSelf: 'flex-start' }}>
+                Reset
+              </button>
+            </div>
+          ) : null}
+        </div>
+
+        <button
+          className="btn"
+          disabled={!selectedRecording}
+          onClick={() => void toggleFullscreen()}
+          title="Full screen (F / double-click)"
+          style={{ flex: 'none' }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
+          </svg>
+          {isFullscreen ? 'Exit full screen' : 'Full screen'}
+        </button>
+
+        <button
+          className="btn"
+          disabled={!selectedRecording || !playbackPath}
+          onClick={captureFrame}
+          title="Save current frame as PNG (C)"
+          style={{ flex: 'none' }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+            <circle cx="12" cy="13" r="4" />
+          </svg>
+          Save frame
+        </button>
+
         <button
           className="btn"
           disabled={!selectedRecording}
@@ -237,11 +549,13 @@ export default function Stage(): JSX.Element {
 
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         <div
+          ref={stageContainerRef}
           style={{ flex: 1, background: '#000', position: 'relative', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}
           onMouseDown={onCanvasMouseDown}
           onMouseMove={onCanvasMouseMove}
           onMouseUp={onCanvasMouseUp}
           onMouseLeave={onCanvasMouseUp}
+          onDoubleClick={() => void toggleFullscreen()}
         >
           {selectedRecording ? (
             <div
@@ -253,11 +567,18 @@ export default function Stage(): JSX.Element {
                 justifyContent: 'center',
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                 transformOrigin: 'center center',
+                filter: filterCss,
                 cursor: zoom > 1 ? 'grab' : 'default'
               }}
             >
               {playbackPath && isImage ? (
-                <img src={toFileUrl(playbackPath)} alt={selectedRecording.fileName} draggable={false} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                <img
+                  ref={imgRef}
+                  src={toFileUrl(playbackPath)}
+                  alt={selectedRecording.fileName}
+                  draggable={false}
+                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                />
               ) : playbackPath ? (
                 <video
                   ref={videoRef}

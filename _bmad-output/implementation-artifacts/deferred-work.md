@@ -1,0 +1,23 @@
+- source_spec: none
+  summary: Refresh Playlists Manager UI/UX to match the attached mockup (resource docs/ECM Player mockup design.html) — groups, linked-folder badges, reorder/rename affordances, and overall visual styling.
+  evidence: Split from a multi-goal intent ("update existing ui/ux and functionalities according to attached software Mockup design"). Playlists Manager already has partial groups/linked-folder support in code, so this is mostly a visual/interaction refresh, but is an independently shippable deliverable from the Video Player and Converter work.
+
+- source_spec: none
+  summary: Build the Converter feature end-to-end per the mockup — add-sources flow, output format/preset selection, save-copies path template, de-identify toggle, plus the backing ffmpeg transcode/IPC work.
+  evidence: Split from a multi-goal intent ("update existing ui/ux and functionalities according to attached software Mockup design"). Converter is currently a ComingSoon placeholder (src/renderer/src/components/ComingSoon.tsx) with no backend — a ground-up build, not a UI tweak, and independently shippable from the other two goals.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-video-player-stage-tools.md`
+  summary: Add a Draw/Annotate tool on the video stage (pen, line, arrow, circle, rectangle, text, laser, eraser via keys 1-8, Shift for perfect circle/square, Ctrl+Z/Y undo/redo, Ctrl+S saves `<video>_f<frame>_annotated.png`) and rework the Projector window (src/renderer/src/ProjectorWindow.tsx) from its current independent `<video controls>` into a live, undecorated mirror of the main stage's current frame/zoom/drawings, with U to open/close and K to blank/unblank.
+  evidence: Split from the "Video Player" goal (resource docs/ECM Player mockup design.html, Keyboard & mouse shortcuts section) for token-budget reasons. Bundled together because drawings must render live on the projector, coupling the two features. Biggest net-new subsystem in the Video Player mockup — needs its own spec.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-video-player-stage-tools.md`
+  summary: Compare-panel enhancements per the mockup — `L` link/unlink the two panes, `[`/`]` to switch the active pane, and `Shift+C` to save both panes as one combined PNG (src/renderer/src/components/ComparePanel.tsx).
+  evidence: Split from the "Video Player" goal for token-budget reasons. Compare side-by-side already works; these are incremental additions independent of the stage view/capture tools spec.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-video-player-stage-tools.md`
+  summary: File list panel refresh per the mockup (src/renderer/src/components/FileListPanel.tsx) — add an Echo/Cath study-type filter row, expand the 3 view modes to the mockup's 6 (single/double column, list, small/medium/large icons), add a "Hide file list" toggle, and show the folder path footer. Likely pairs with a general side-panel/title-bar visual pass.
+  evidence: Split from the "Video Player" goal for token-budget reasons. Purely additive filters/view-modes and cosmetic polish, independent of the stage view/capture tools spec.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-video-player-stage-tools.md`
+  summary: Restructure Settings (src/renderer/src/components/SettingsModal.tsx) from its current 3 sections (general/shortcuts/about) into the mockup's 5 (General, Playback, Import & export, Keyboard & mouse, About Developer), adding the new General toggles (Hide patient names, Always save captures to the patient's images folder, Text size, File list position) and Playback prefs (picture dwell time during Play All, after-video-ends behavior).
+  evidence: Split from the "Video Player" goal for token-budget reasons. The "Always save captures to images folder" toggle in particular needs a per-patient images-folder convention that doesn't exist yet in this codebase (scan.ts treats each assessment folder as flat) — worth resolving together with whoever defines that convention, possibly alongside the deferred Converter work's "Library, under each patient" save-copies scheme.

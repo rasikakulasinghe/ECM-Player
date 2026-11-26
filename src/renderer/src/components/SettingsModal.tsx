@@ -7,7 +7,11 @@ const SHORTCUTS: [string, string][] = [
   ['Shift + ← / →', 'Seek one second'],
   ['R', 'Toggle repeat'],
   ['P', 'Add the open recording to the playlist selected in the Lists tab'],
-  ['Esc', 'Close this dialog / clear search']
+  ['Z', 'Toggle zoom (100% / 2x)'],
+  ['Ctrl + wheel', 'Zoom in/out centered at the pointer'],
+  ['F / double-click', 'Toggle full screen'],
+  ['C', 'Save the current frame as a PNG beside the recording'],
+  ['Esc', 'Close this dialog, then (in order) the brightness/contrast popover, full screen, or zoom, then clear search']
 ]
 
 type Section = 'general' | 'shortcuts' | 'about'
