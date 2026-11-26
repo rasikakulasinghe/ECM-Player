@@ -113,6 +113,7 @@ interface AppState {
   renameItem: (itemId: number, name: string) => Promise<void>
   removeItem: (itemId: number) => Promise<void>
   moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
+  moveItemToGroup: (itemId: number, newParentGroupId: number) => Promise<void>
   addLinkedFolder: (playlistId: number, parentGroupId: number | null) => Promise<void>
   rescanLinkedFolder: (itemId: number) => Promise<void>
   addCurrentRecordingToActivePlaylist: () => Promise<void>
@@ -319,6 +320,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   moveItem: async (itemId, direction) => {
     await window.api.playlists.moveItem(itemId, direction)
+    await get().refreshActivePlaylist()
+  },
+  moveItemToGroup: async (itemId, newParentGroupId) => {
+    await window.api.playlists.moveItemToGroup(itemId, newParentGroupId)
     await get().refreshActivePlaylist()
   },
   addLinkedFolder: async (playlistId, parentGroupId) => {

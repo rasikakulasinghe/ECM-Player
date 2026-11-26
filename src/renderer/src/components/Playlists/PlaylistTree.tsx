@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { toFileUrl } from '../../lib/fileUrl'
 import type { PlaylistItemNode } from '@shared/types'
@@ -34,18 +34,43 @@ function ReorderButtons(props: RowButtonsProps): JSX.Element {
   )
 }
 
-function TreeNode({ node, siblings, index, onAddVideos }: { node: PlaylistItemNode; siblings: PlaylistItemNode[]; index: number; onAddVideos: (groupId: number) => void }): JSX.Element {
+function TreeNode({
+  node,
+  siblings,
+  index,
+  onAddVideos,
+  insideLinkedFolder
+}: {
+  node: PlaylistItemNode
+  siblings: PlaylistItemNode[]
+  index: number
+  onAddVideos: (groupId: number) => void
+  insideLinkedFolder: boolean
+}): JSX.Element {
   const [open, setOpen] = useState(true)
   const [renaming, setRenaming] = useState(false)
   const [renameValue, setRenameValue] = useState(node.name ?? '')
+  const [dragOver, setDragOver] = useState(false)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const setTab = useAppStore((s) => s.setTab)
   const moveItem = useAppStore((s) => s.moveItem)
+  const moveItemToGroup = useAppStore((s) => s.moveItemToGroup)
   const removeItem = useAppStore((s) => s.removeItem)
   const renameItem = useAppStore((s) => s.renameItem)
   const rescanLinkedFolder = useAppStore((s) => s.rescanLinkedFolder)
   const patients = useAppStore((s) => s.patients)
+
+  useEffect(() => {
+    if (node.kind !== 'group') return
+    const clear = (): void => setDragOver(false)
+    window.addEventListener('dragend', clear)
+    window.addEventListener('drop', clear)
+    return () => {
+      window.removeEventListener('dragend', clear)
+      window.removeEventListener('drop', clear)
+    }
+  }, [node.kind])
 
   const reorderProps: RowButtonsProps = {
     canMoveUp: index > 0,
@@ -61,6 +86,11 @@ function TreeNode({ node, siblings, index, onAddVideos }: { node: PlaylistItemNo
     const active = selectedRecording?.id === rec.id
     return (
       <div
+        draggable={!insideLinkedFolder}
+        onDragStart={(e) => {
+          e.dataTransfer.setData('text/plain', String(node.id))
+          e.dataTransfer.effectAllowed = 'move'
+        }}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -99,6 +129,39 @@ function TreeNode({ node, siblings, index, onAddVideos }: { node: PlaylistItemNo
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       <div
+        onDragOver={
+          !isLinked
+            ? (e) => {
+                e.preventDefault()
+                e.dataTransfer.dropEffect = 'move'
+              }
+            : undefined
+        }
+        onDragEnter={
+          !isLinked
+            ? (e) => {
+                e.preventDefault()
+                setDragOver(true)
+              }
+            : undefined
+        }
+        onDragLeave={
+          !isLinked
+            ? (e) => {
+                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
+              }
+            : undefined
+        }
+        onDrop={
+          !isLinked
+            ? (e) => {
+                e.preventDefault()
+                setDragOver(false)
+                const itemId = Number(e.dataTransfer.getData('text/plain'))
+                if (Number.isFinite(itemId) && itemId > 0) void moveItemToGroup(itemId, node.id)
+              }
+            : undefined
+        }
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -106,7 +169,7 @@ function TreeNode({ node, siblings, index, onAddVideos }: { node: PlaylistItemNo
           padding: '6px 8px',
           borderRadius: 8,
           background: isLinked ? '#221d12' : '#1b1a2b',
-          border: isLinked ? '1px solid #4a3d1c' : '1px solid transparent'
+          border: isLinked ? '1px solid #4a3d1c' : dragOver ? '1px dashed var(--mark-green)' : '1px solid #3a2f4f'
         }}
       >
         <button onClick={() => setOpen((v) => !v)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', width: 14, padding: 0 }}>
@@ -175,7 +238,14 @@ function TreeNode({ node, siblings, index, onAddVideos }: { node: PlaylistItemNo
         <div style={{ marginLeft: 20, borderLeft: '2px solid var(--border)', paddingLeft: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
           {node.children.length === 0 ? <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '4px 0' }}>Empty.</div> : null}
           {node.children.map((child, i) => (
-            <TreeNode key={child.id} node={child} siblings={node.children} index={i} onAddVideos={onAddVideos} />
+            <TreeNode
+              key={child.id}
+              node={child}
+              siblings={node.children}
+              index={i}
+              onAddVideos={onAddVideos}
+              insideLinkedFolder={isLinked ? true : insideLinkedFolder}
+            />
           ))}
         </div>
       ) : null}
@@ -190,7 +260,7 @@ export default function PlaylistTree({ items, onAddVideos }: { items: PlaylistIt
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
       {items.map((item, i) => (
-        <TreeNode key={item.id} node={item} siblings={items} index={i} onAddVideos={onAddVideos} />
+        <TreeNode key={item.id} node={item} siblings={items} index={i} onAddVideos={onAddVideos} insideLinkedFolder={false} />
       ))}
     </div>
   )

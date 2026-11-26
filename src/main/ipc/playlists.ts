@@ -39,6 +39,10 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     playlists.moveItem(itemId, direction)
   )
 
+  ipcMain.handle('playlists:moveItemToGroup', (_event, itemId: number, newParentGroupId: number): void =>
+    playlists.moveItemToGroup(itemId, newParentGroupId)
+  )
+
   ipcMain.handle(
     'playlists:addLinkedFolder',
     async (_event, playlistId: number, parentGroupId: number | null, folderPath: string): Promise<LinkedFolderScanResult> =>

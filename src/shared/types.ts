@@ -226,6 +226,7 @@ export interface PreloadApi {
     renameItem: (itemId: number, name: string) => Promise<void>
     removeItem: (itemId: number) => Promise<void>
     moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
+    moveItemToGroup: (itemId: number, newParentGroupId: number) => Promise<void>
     addLinkedFolder: (
       playlistId: number,
       parentGroupId: number | null,

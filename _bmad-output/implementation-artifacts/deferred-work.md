@@ -37,3 +37,23 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-panel-enhancements.md`
   summary: `saveCapture` (and the new compare-pane single-frame capture path that reuses it) silently overwrites any existing `<stem>_fN.png` with no warning, since the output path depends only on (recordingId, frame). Compare mode makes this easier to hit — the compare dropdown doesn't exclude the recording already open on the main stage, so capturing the same frame number of the same recording from either pane collides.
   evidence: Review finding (Blind Hunter) — confirmed the (recordingId, frame) → path collision is pre-existing `saveCapture` behavior, not introduced by the compare-panel story; this story only added a second caller that can reach it.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-playlists-manager-refresh.md`
+  summary: Linked folders in the Playlists Manager mockup show nested subfolder structure as their own indented, read-only rows (thin yellow-outline folder icon) instead of flattening everything into one list. Needs a `PlaylistItemKind`/data-model change (or a rendering-only grouping pass) plus backend support — bigger than a visual tweak.
+  evidence: Found reading the mockup's Playlists Manager screen for the refresh spec; current `PlaylistItemNode`/`buildTree` has no subfolder concept, only `recording`/`group`/`linked_folder`.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-playlists-manager-refresh.md`
+  summary: Files inside a linked folder that were indexed by a rescan after the folder was first linked show a green "NEW" badge in the mockup. Needs new tracking (e.g. an `added_at` or "since last rescan" flag per playlist item) — a backend/DB change, not styling.
+  evidence: Found reading the mockup's Playlists Manager screen; no such tracking exists today, `rescanLinkedFolder` just re-syncs flatly.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-playlists-manager-refresh.md`
+  summary: Deleting a playlist in the mockup shows a 6-second bottom "Undo" toast that restores it, instead of today's permanent delete-after-confirm. Doable by caching the full `PlaylistDetail` client-side and recreating it via existing `createPlaylist`/`addGroup`/`addLinkedFolder`/`addRecordingToPlaylist` calls, but reconstructing nested structure/order correctly is real work, not a styling pass.
+  evidence: Found reading the mockup's Playlists Manager screen; current delete is immediate and irreversible.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-playlists-manager-refresh.md`
+  summary: "New playlist from folder…" in the mockup opens a dialog showing the resolved path with a Change… button, found-file count, a de-dup note, a generated-name preview, and either a "New playlist" or (if a playlist is already open) an "Add to current playlist" button — richer than today's one-shot folder-picker-then-create flow.
+  evidence: Found reading the mockup's Playlists Manager screen; current `handleNewFromFolder` in `Playlists/index.tsx` just picks a folder and immediately creates+links it.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-playlists-manager-refresh.md`
+  summary: The mockup has a right-click context menu on sidebar playlist rows (Export…, Rename, Delete) as a shortcut alongside the detail-header buttons.
+  evidence: Found reading the mockup's Playlists Manager screen; today those actions are only reachable via the detail-pane header buttons (plus the new F2/Delete keys from the refresh spec).

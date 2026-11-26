@@ -204,6 +204,24 @@ export function moveItem(itemId: number, direction: 'up' | 'down'): void {
   update.run(a.position, b.id)
 }
 
+export function moveItemToGroup(itemId: number, newParentGroupId: number): void {
+  const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
+    | PlaylistItemRow
+    | undefined
+  if (!item) return
+  if (newParentGroupId === item.parent_group_id) return
+
+  const group = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(newParentGroupId) as
+    | PlaylistItemRow
+    | undefined
+  if (!group || group.kind !== 'group' || group.playlist_id !== item.playlist_id) return
+
+  const position = nextPosition(item.playlist_id, newParentGroupId)
+  getDb()
+    .prepare('UPDATE playlist_items SET parent_group_id = ?, position = ? WHERE id = ?')
+    .run(newParentGroupId, position, itemId)
+}
+
 /**
  * Walks a folder's video/image files and mirrors it under the given parent
  * playlist item: existing children (matched by recording file path, or by

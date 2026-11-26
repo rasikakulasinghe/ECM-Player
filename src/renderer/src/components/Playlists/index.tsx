@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { isTypingTarget } from '../../lib/isTypingTarget'
 import PlaylistTree from './PlaylistTree'
 import AddVideosModal from './AddVideosModal'
 import ExportModal from './ExportModal'
@@ -11,6 +12,7 @@ function formatDuration(seconds: number): string {
 }
 
 export default function Playlists(): JSX.Element {
+  const tab = useAppStore((s) => s.tab)
   const playlists = useAppStore((s) => s.playlists)
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const createPlaylist = useAppStore((s) => s.createPlaylist)
@@ -34,6 +36,22 @@ export default function Playlists(): JSX.Element {
   useEffect(() => {
     void loadPlaylists()
   }, [loadPlaylists])
+
+  useEffect(() => {
+    function onKeyDown(e: KeyboardEvent): void {
+      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target) || addVideosTarget !== 'none' || exportOpen) return
+      if (e.key === 'F2') {
+        e.preventDefault()
+        setTitleValue(playlistDetail.name)
+        setRenamingTitle(true)
+      } else if (e.key === 'Delete') {
+        e.preventDefault()
+        setConfirmDelete(playlistDetail.id)
+      }
+    }
+    window.addEventListener('keydown', onKeyDown)
+    return () => window.removeEventListener('keydown', onKeyDown)
+  }, [tab, playlistDetail, addVideosTarget, exportOpen])
 
   async function handleCreate(): Promise<void> {
     const name = newName.trim() || 'New playlist'
@@ -71,7 +89,7 @@ export default function Playlists(): JSX.Element {
               style={{ height: 40, padding: '0 10px', borderRadius: 8, border: '1px solid var(--accent)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 15 }}
             />
           ) : (
-            <button className="btn btn-primary" onClick={() => setCreating(true)}>
+            <button className="btn btn-accent" onClick={() => setCreating(true)}>
               + New playlist
             </button>
           )}
@@ -96,8 +114,8 @@ export default function Playlists(): JSX.Element {
                 padding: '10px 12px',
                 borderRadius: 8,
                 cursor: 'pointer',
-                background: activePlaylistId === p.id ? 'rgba(47,163,191,.18)' : 'transparent',
-                border: activePlaylistId === p.id ? '1px solid var(--accent)' : '1px solid transparent'
+                background: activePlaylistId === p.id ? 'var(--accent-bg)' : 'var(--bg-button)',
+                border: activePlaylistId === p.id ? '1px solid var(--accent)' : '1px solid var(--border)'
               }}
             >
               <div style={{ fontSize: 15, fontWeight: 600 }}>{p.name}</div>
@@ -159,10 +177,18 @@ export default function Playlists(): JSX.Element {
             </div>
 
             <div style={{ display: 'flex', gap: 8, padding: '12px 20px' }}>
-              <button className="btn" onClick={() => void addGroup(playlistDetail.id, null, 'New group')}>
+              <button
+                className="btn"
+                style={{ border: '1px dashed #b48ee0', color: '#d6c1f2', background: 'transparent' }}
+                onClick={() => void addGroup(playlistDetail.id, null, 'New group')}
+              >
                 + Group
               </button>
-              <button className="btn" onClick={() => void addLinkedFolder(playlistDetail.id, null)}>
+              <button
+                className="btn"
+                style={{ border: '1px dashed #c98a1a', color: '#f2d68a', background: 'transparent' }}
+                onClick={() => void addLinkedFolder(playlistDetail.id, null)}
+              >
                 + Linked folder…
               </button>
             </div>
