@@ -35,7 +35,7 @@ export default function TabBar(): JSX.Element {
   const setTab = useAppStore((s) => s.setTab)
 
   return (
-    <div role="tablist" aria-label="Main sections" style={{ display: 'flex', alignSelf: 'stretch', gap: 2, marginLeft: -6 }}>
+    <div role="tablist" aria-label="Main sections" style={{ display: 'flex', alignSelf: 'stretch', gap: 2 }}>
       {TABS.map((t) => {
         const active = t.id === tab
         return (

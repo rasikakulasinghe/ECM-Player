@@ -1,16 +1,11 @@
 import { useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
-import type { Recording } from '@shared/types'
-
-function kindBadge(recording: Recording): { label: string; color: string } {
-  if (recording.studyType) return { label: recording.studyType, color: '#2fa3bf' }
-  if (recording.kind === 'image') return { label: 'IMG', color: '#b9842f' }
-  return { label: 'VIDEO', color: '#5a4fb0' }
-}
+import { badgeFor } from '../../lib/badge'
 
 export default function Search(): JSX.Element {
   const patients = useAppStore((s) => s.patients)
   const query = useAppStore((s) => s.query)
+  const setQuery = useAppStore((s) => s.setQuery)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const scanning = useAppStore((s) => s.scanning)
@@ -53,6 +48,32 @@ export default function Search(): JSX.Element {
             <path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6" />
           </svg>
         </button>
+      </div>
+
+      <div style={{ padding: '0 14px 10px 16px' }}>
+        <div
+          style={{
+            height: 40,
+            padding: '0 10px 0 12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            borderRadius: 8,
+            border: '1px solid var(--border)',
+            background: 'var(--bg-input)'
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="var(--text-faint)" strokeWidth={2} strokeLinecap="round" style={{ flex: 'none' }}>
+            <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l5 5" />
+          </svg>
+          <input
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="Name or patient ID…"
+            aria-label="Search patients"
+            style={{ flex: 1, background: 'transparent', border: 'none', color: 'var(--text)', fontSize: 14.5, outline: 'none' }}
+          />
+        </div>
       </div>
 
       {scanError ? (
@@ -116,7 +137,7 @@ export default function Search(): JSX.Element {
                           </div>
                           {aOpen
                             ? assessment.recordings.map((recording) => {
-                                const badge = kindBadge(recording)
+                                const badge = badgeFor(recording)
                                 const active = selectedRecording?.id === recording.id
                                 return (
                                   <div

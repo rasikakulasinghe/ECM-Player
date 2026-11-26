@@ -30,6 +30,16 @@ function patientIdForRecording(patients: PatientTreeNode[], recording: Recording
   return null
 }
 
+function findRecordingById(patients: PatientTreeNode[], recordingId: number): Recording | null {
+  for (const p of patients) {
+    for (const a of p.assessments) {
+      const rec = a.recordings.find((r) => r.id === recordingId)
+      if (rec) return rec
+    }
+  }
+  return null
+}
+
 interface PlayQueue {
   playlistId: number
   playlistName: string
@@ -112,13 +122,27 @@ interface AppState {
   stopPlayAll: () => void
   playQueueNext: () => void
   playQueuePrev: () => void
+
+  compareOpen: boolean
+  compareRecording: Recording | null
+  toggleCompare: () => void
+  setCompareRecording: (recording: Recording | null) => void
+
+  resumePrompt: { recording: Recording; patientId: string | null; positionSeconds: number } | null
+  checkResumePrompt: () => void
+  dismissResumePrompt: () => void
+  applyResumePrompt: () => void
+
+  resumeSeekSeconds: number | null
+  consumeResumeSeek: () => number | null
+  saveResumePoint: (recordingId: number, positionSeconds: number) => void
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
   setTab: (tab) => set({ tab }),
 
-  settings: { rootFolder: null },
+  settings: { rootFolder: null, lastRecordingId: null, lastPositionSeconds: null },
   settingsOpen: false,
   openSettings: () => set({ settingsOpen: true }),
   closeSettings: () => set({ settingsOpen: false }),
@@ -129,7 +153,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   chooseRootFolder: async () => {
     const folder = await window.api.settings.selectRootFolder()
     if (folder) {
-      set({ settings: { rootFolder: folder } })
+      set((state) => ({ settings: { ...state.settings, rootFolder: folder } }))
       await get().rescan()
     }
   },
@@ -345,5 +369,39 @@ export const useAppStore = create<AppState>((set, get) => ({
     const index = q.index - 1
     set({ playQueue: { ...q, index } })
     get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
+  },
+
+  compareOpen: false,
+  compareRecording: null,
+  toggleCompare: () => set((state) => (state.compareOpen ? { compareOpen: false, compareRecording: null } : { compareOpen: true })),
+  setCompareRecording: (recording) => set({ compareRecording: recording }),
+
+  resumePrompt: null,
+  checkResumePrompt: () => {
+    const { settings, patients } = get()
+    if (!settings.lastRecordingId || !settings.lastPositionSeconds || settings.lastPositionSeconds < 3) return
+    const recording = findRecordingById(patients, settings.lastRecordingId)
+    if (!recording) return
+    set({ resumePrompt: { recording, patientId: patientIdForRecording(patients, recording), positionSeconds: settings.lastPositionSeconds } })
+  },
+  dismissResumePrompt: () => {
+    set({ resumePrompt: null })
+    void window.api.settings.setResume(null, 0)
+  },
+  applyResumePrompt: () => {
+    const prompt = get().resumePrompt
+    if (!prompt) return
+    set({ resumePrompt: null, resumeSeekSeconds: prompt.positionSeconds })
+    get().selectRecording(prompt.recording, prompt.patientId)
+  },
+
+  resumeSeekSeconds: null,
+  consumeResumeSeek: () => {
+    const value = get().resumeSeekSeconds
+    set({ resumeSeekSeconds: null })
+    return value
+  },
+  saveResumePoint: (recordingId, positionSeconds) => {
+    void window.api.settings.setResume(recordingId, positionSeconds)
   }
 }))

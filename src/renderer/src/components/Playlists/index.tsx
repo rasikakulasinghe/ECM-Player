@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import PlaylistTree from './PlaylistTree'
 import AddVideosModal from './AddVideosModal'
+import ExportModal from './ExportModal'
 
 function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -28,6 +29,7 @@ export default function Playlists(): JSX.Element {
   const [titleValue, setTitleValue] = useState('')
   const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
   const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
+  const [exportOpen, setExportOpen] = useState(false)
 
   useEffect(() => {
     void loadPlaylists()
@@ -75,6 +77,12 @@ export default function Playlists(): JSX.Element {
           )}
           <button className="btn" onClick={() => void handleNewFromFolder()}>
             New playlist from folder…
+          </button>
+          <button className="btn" onClick={() => setExportOpen(true)} disabled={playlists.length === 0}>
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+              <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+            </svg>
+            Export…
           </button>
         </div>
         <div style={{ flex: 1, overflow: 'auto', padding: '0 8px 8px', display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -178,6 +186,8 @@ export default function Playlists(): JSX.Element {
       {addVideosTarget !== 'none' && playlistDetail ? (
         <AddVideosModal playlistId={playlistDetail.id} parentGroupId={addVideosTarget} onClose={() => setAddVideosTarget('none')} />
       ) : null}
+
+      {exportOpen ? <ExportModal initialPlaylistId={playlistDetail?.id ?? null} onClose={() => setExportOpen(false)} /> : null}
 
       {confirmDelete !== null ? (
         <div onClick={() => setConfirmDelete(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>

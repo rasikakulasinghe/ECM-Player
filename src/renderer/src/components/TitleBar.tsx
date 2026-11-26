@@ -1,15 +1,20 @@
 import type { CSSProperties } from 'react'
+import { useAppStore } from '../state/store'
+import TabBar from './TabBar'
 
 export default function TitleBar(): JSX.Element {
+  const openSettings = useAppStore((s) => s.openSettings)
+
   return (
     <div
       style={{
-        height: 32,
+        height: 'var(--titlebar-height)',
         background: 'var(--bg-titlebar)',
+        borderBottom: '1px solid var(--border)',
         display: 'flex',
         alignItems: 'center',
         paddingLeft: 14,
-        gap: 10,
+        gap: 14,
         fontSize: 13,
         color: 'var(--text-muted)',
         flex: 'none',
@@ -17,7 +22,7 @@ export default function TitleBar(): JSX.Element {
         WebkitAppRegion: 'drag'
       }}
     >
-      <span style={{ display: 'flex', borderRadius: 5, boxShadow: '0 0 0 1px rgba(255,255,255,.16)' }}>
+      <span style={{ display: 'flex', borderRadius: 5, boxShadow: '0 0 0 1px rgba(255,255,255,.16)', flex: 'none' }}>
         <svg width="18" height="18" viewBox="0 0 100 100" aria-hidden="true" style={{ flex: 'none', display: 'block' }}>
           <rect width="100" height="100" rx="23" fill="#0C2340" />
           <path
@@ -37,24 +42,27 @@ export default function TitleBar(): JSX.Element {
           </g>
         </svg>
       </span>
-      <span style={{ flex: 1, minWidth: 0, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        <span style={{ fontWeight: 700, color: '#fff' }}>ECM</span>{' '}
-        <span style={{ color: '#3CC8F2' }}>Player</span>
-        <span style={{ color: '#AFC0D6' }}> &nbsp;&middot;&nbsp; Every loop, every frame, every detail.</span>
+      <span style={{ flex: 'none', whiteSpace: 'nowrap', fontSize: 15 }}>
+        <span style={{ fontWeight: 700, color: '#fff' }}>ECM</span> <span style={{ color: '#3CC8F2' }}>Player</span>
       </span>
+      <div style={{ width: 1, height: 24, background: 'var(--border)' }} />
       <div style={{ display: 'flex', height: '100%', WebkitAppRegion: 'no-drag' } as CSSProperties}>
-        <button
-          onClick={() => window.api.windowControls.minimize()}
-          aria-label="Minimize"
-          style={windowBtnStyle}
-        >
+        <TabBar />
+      </div>
+      <div style={{ flex: 1 }} />
+      <div style={{ display: 'flex', alignItems: 'center', gap: 4, WebkitAppRegion: 'no-drag' } as CSSProperties}>
+        <button className="icon-btn" onClick={openSettings} title="Settings" aria-label="Settings" style={{ background: 'transparent' }}>
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinejoin="round">
+            <path d="M19.27 10.60 L21.54 10.89 L21.54 13.11 L19.27 13.40 L18.13 16.15 L19.53 17.96 L17.96 19.53 L16.15 18.13 L13.40 19.27 L13.11 21.54 L10.89 21.54 L10.60 19.27 L7.85 18.13 L6.04 19.53 L4.47 17.96 L5.87 16.15 L4.73 13.40 L2.46 13.11 L2.46 10.89 L4.73 10.60 L5.87 7.85 L4.47 6.04 L6.04 4.47 L7.85 5.87 L10.60 4.73 L10.89 2.46 L13.11 2.46 L13.40 4.73 L16.15 5.87 L17.96 4.47 L19.53 6.04 L18.13 7.85Z" />
+            <circle cx="12" cy="12" r="3.2" />
+          </svg>
+        </button>
+      </div>
+      <div style={{ display: 'flex', height: '100%', WebkitAppRegion: 'no-drag' } as CSSProperties}>
+        <button onClick={() => window.api.windowControls.minimize()} aria-label="Minimize" style={windowBtnStyle}>
           &ndash;
         </button>
-        <button
-          onClick={() => window.api.windowControls.maximize()}
-          aria-label="Maximize"
-          style={windowBtnStyle}
-        >
+        <button onClick={() => window.api.windowControls.maximize()} aria-label="Maximize" style={windowBtnStyle}>
           &#9633;
         </button>
         <button

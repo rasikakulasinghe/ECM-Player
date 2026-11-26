@@ -1,0 +1,192 @@
+import { useEffect, useMemo, useState } from 'react'
+import type { ExportPlaylistOption, ExportResult } from '@shared/types'
+
+function formatBytes(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
+  return `${(bytes / (1024 * 1024)).toFixed(0)} MB`
+}
+
+export default function ExportModal({ initialPlaylistId, onClose }: { initialPlaylistId: number | null; onClose: () => void }): JSX.Element {
+  const [options, setOptions] = useState<ExportPlaylistOption[] | null>(null)
+  const [selected, setSelected] = useState<Set<number>>(new Set(initialPlaylistId !== null ? [initialPlaylistId] : []))
+  const [hidePatientNames, setHidePatientNames] = useState(false)
+  const [destination, setDestination] = useState<string | null>(null)
+  const [exporting, setExporting] = useState(false)
+  const [result, setResult] = useState<ExportResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+
+  useEffect(() => {
+    void window.api.export.estimate().then(setOptions)
+  }, [])
+
+  function toggle(id: number): void {
+    setSelected((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  const chosen = useMemo(() => (options ?? []).filter((o) => selected.has(o.id)), [options, selected])
+  const totalBytes = chosen.reduce((sum, o) => sum + o.estimatedBytes, 0)
+  const totalFiles = chosen.reduce((sum, o) => sum + o.itemCount, 0)
+
+  async function pickDestination(): Promise<void> {
+    const folder = await window.api.export.selectDestination()
+    if (folder) setDestination(folder)
+  }
+
+  async function handleExport(): Promise<void> {
+    if (!destination || selected.size === 0) return
+    setExporting(true)
+    setError(null)
+    try {
+      const outcome = await window.api.export.run({
+        playlistIds: Array.from(selected),
+        hidePatientNames,
+        destinationFolder: destination
+      })
+      setResult(outcome)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setExporting(false)
+    }
+  }
+
+  return (
+    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: 760, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Export playlists</div>
+          <button className="icon-btn" onClick={onClose} aria-label="Close">
+            &#10005;
+          </button>
+        </div>
+
+        {result ? (
+          <div style={{ padding: 24, display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--mark-green)' }}>Export complete</div>
+            <div style={{ fontSize: 14 }}>
+              {result.fileCount} file{result.fileCount === 1 ? '' : 's'} &middot; {formatBytes(result.totalBytes)}
+            </div>
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', wordBreak: 'break-all' }}>{result.destinationPath}</div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
+              <button className="btn btn-primary" onClick={onClose}>
+                Done
+              </button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div style={{ flex: 1, display: 'flex', minHeight: 0, overflow: 'auto' }}>
+              <div style={{ width: '55%', padding: 16, display: 'flex', flexDirection: 'column', gap: 14, borderRight: '1px solid var(--border)' }}>
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
+                    Playlists to export
+                  </div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {(options ?? []).map((o) => (
+                      <label
+                        key={o.id}
+                        style={{
+                          display: 'flex',
+                          alignItems: 'center',
+                          gap: 10,
+                          padding: '10px 12px',
+                          borderRadius: 8,
+                          border: selected.has(o.id) ? '1px solid var(--accent)' : '1px solid var(--border)',
+                          background: selected.has(o.id) ? 'rgba(47,163,191,.12)' : 'transparent',
+                          cursor: 'pointer'
+                        }}
+                      >
+                        <input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} />
+                        <div style={{ flex: 1 }}>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}>{o.name}</div>
+                          <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                            {o.itemCount} item{o.itemCount === 1 ? '' : 's'} &middot; {formatBytes(o.estimatedBytes)}
+                          </div>
+                        </div>
+                      </label>
+                    ))}
+                    {options && options.length === 0 ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No playlists yet.</div> : null}
+                  </div>
+                </div>
+
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
+                    Included in the package
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
+                    <div>&#10003; Video &amp; picture files</div>
+                    <div>&#10003; Video notes</div>
+                    <div>&#10003; Bookmarks</div>
+                    <div>&#10003; Patient records</div>
+                  </div>
+                </div>
+
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
+                  <input type="checkbox" checked={hidePatientNames} onChange={(e) => setHidePatientNames(e.target.checked)} />
+                  <div>
+                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>Hide patient names</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Names become Patient 01, 02&hellip; and folders P01, P02&hellip;</div>
+                  </div>
+                </label>
+
+                <div>
+                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
+                    Save to
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                      {destination ?? 'Choose a folder…'}
+                    </div>
+                    <button className="btn" onClick={() => void pickDestination()}>
+                      Browse&hellip;
+                    </button>
+                  </div>
+                </div>
+              </div>
+
+              <div style={{ width: '45%', padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em' }}>
+                  Package preview
+                </div>
+                <div style={{ fontSize: 12.5, fontFamily: 'Consolas, monospace', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 3, overflow: 'auto' }}>
+                  <div>manifest.json</div>
+                  <div>patients.json</div>
+                  <div>notes.json</div>
+                  <div>bookmarks.json</div>
+                  <div style={{ marginTop: 4 }}>playlists/</div>
+                  {chosen.map((o) => (
+                    <div key={o.id} style={{ paddingLeft: 14 }}>
+                      {o.name}.json
+                    </div>
+                  ))}
+                  <div style={{ marginTop: 4 }}>media/</div>
+                  <div style={{ paddingLeft: 14, color: 'var(--text-faint)' }}>&lt;patient&gt;/video, image&hellip;</div>
+                </div>
+              </div>
+            </div>
+
+            {error ? <div style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 14, borderTop: '1px solid var(--border)' }}>
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                {selected.size} playlist{selected.size === 1 ? '' : 's'} &middot; {totalFiles} file{totalFiles === 1 ? '' : 's'} &middot; {formatBytes(totalBytes)}
+              </div>
+              <div style={{ flex: 1 }} />
+              <button className="btn" onClick={onClose}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" disabled={selected.size === 0 || !destination || exporting} onClick={() => void handleExport()}>
+                {exporting ? 'Exporting…' : 'Export'}
+              </button>
+            </div>
+          </>
+        )}
+      </div>
+    </div>
+  )
+}

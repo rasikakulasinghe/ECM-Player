@@ -4,7 +4,7 @@ import { extname, join } from 'node:path'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
 import { classify } from '../mediaTypes'
-import { toRecording, type RecordingRow } from '../recordings'
+import { getRecordingById, toRecording, type RecordingRow } from '../recordings'
 import type { OtherFile, PatientTreeNode, ScanResult, StudyType } from '@shared/types'
 
 function otherFilesIn(folderPath: string): OtherFile[] {
@@ -78,4 +78,6 @@ export function registerLibraryHandlers(): void {
       getDb().prepare('UPDATE recordings SET study_type = ? WHERE id = ?').run(studyType, recordingId)
     }
   )
+
+  ipcMain.handle('library:getRecording', (_event, recordingId: number) => getRecordingById(recordingId))
 }

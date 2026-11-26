@@ -1,6 +1,9 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
+  ExportPlaylistOption,
+  ExportRequest,
+  ExportResult,
   LinkedFolderScanResult,
   Mark,
   PatientTreeNode,
@@ -9,6 +12,7 @@ import type {
   PlaylistItemNode,
   PlaylistSummary,
   PreloadApi,
+  Recording,
   ScanResult,
   StudyType,
   VideoNote
@@ -22,13 +26,16 @@ const api: PreloadApi = {
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get') as Promise<AppSettings>,
-    selectRootFolder: () => ipcRenderer.invoke('settings:selectRootFolder') as Promise<string | null>
+    selectRootFolder: () => ipcRenderer.invoke('settings:selectRootFolder') as Promise<string | null>,
+    setResume: (recordingId, positionSeconds) =>
+      ipcRenderer.invoke('settings:setResume', recordingId, positionSeconds) as Promise<void>
   },
   library: {
     scan: () => ipcRenderer.invoke('library:scan') as Promise<ScanResult>,
     getPatientTree: () => ipcRenderer.invoke('library:getPatientTree') as Promise<PatientTreeNode[]>,
     setStudyType: (recordingId: number, studyType: StudyType) =>
-      ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>
+      ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
+    getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>
   },
   playback: {
     ensurePlayable: (recordingId: number) =>
@@ -70,6 +77,14 @@ const api: PreloadApi = {
     rescanLinkedFolder: (itemId) =>
       ipcRenderer.invoke('playlists:rescanLinkedFolder', itemId) as Promise<LinkedFolderScanResult>,
     selectFolder: () => ipcRenderer.invoke('playlists:selectFolder') as Promise<string | null>
+  },
+  export: {
+    estimate: () => ipcRenderer.invoke('export:estimate') as Promise<ExportPlaylistOption[]>,
+    selectDestination: () => ipcRenderer.invoke('export:selectDestination') as Promise<string | null>,
+    run: (request: ExportRequest) => ipcRenderer.invoke('export:run', request) as Promise<ExportResult>
+  },
+  projector: {
+    open: (recordingId: number) => ipcRenderer.send('projector:open', recordingId)
   }
 }
 

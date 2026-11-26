@@ -94,17 +94,34 @@ function TreeNode({ node, siblings, index, onAddVideos }: { node: PlaylistItemNo
   }
 
   const isLinked = node.kind === 'linked_folder'
+  const meta = isLinked ? node.folderPath ?? '' : `Group · ${node.children.length} item${node.children.length === 1 ? '' : 's'}`
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 6, padding: '6px 8px' }}>
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          padding: '6px 8px',
+          borderRadius: 8,
+          background: isLinked ? '#221d12' : '#1b1a2b',
+          border: isLinked ? '1px solid #4a3d1c' : '1px solid transparent'
+        }}
+      >
         <button onClick={() => setOpen((v) => !v)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', width: 14, padding: 0 }}>
           {open ? '▾' : '▸'}
         </button>
-        <span style={{ color: isLinked ? 'var(--accent-light)' : 'var(--text-muted)', flex: 'none', display: 'flex' }}>
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-          </svg>
+        <span style={{ color: isLinked ? '#f2c14e' : '#b48ee0', flex: 'none', display: 'flex' }}>
+          {isLinked ? (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="#c98a1a" stroke="#f2c14e" strokeWidth={1.2} strokeLinejoin="round">
+              <path d="M3 6h6l2 2h10v11H3z" />
+            </svg>
+          ) : (
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round">
+              <path d="M4 7h16v12H4zM7 4h10M9 11h6" />
+            </svg>
+          )}
         </span>
         {renaming ? (
           <input
@@ -125,16 +142,13 @@ function TreeNode({ node, siblings, index, onAddVideos }: { node: PlaylistItemNo
             style={{ flex: 1, height: 26, fontSize: 14, background: 'var(--bg-input)', border: '1px solid var(--accent)', borderRadius: 4, color: 'var(--text)', padding: '0 6px' }}
           />
         ) : (
-          <div
-            onDoubleClick={() => setRenaming(true)}
-            style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
-            title="Double-click to rename"
-          >
-            {node.name}
+          <div onDoubleClick={() => setRenaming(true)} style={{ flex: 1, minWidth: 0 }} title="Double-click to rename">
+            <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{node.name}</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</div>
           </div>
         )}
         {isLinked ? (
-          <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: 'var(--accent-bg)', color: 'var(--accent-light)', flex: 'none' }}>
+          <span style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: '#4a3d1c', color: '#f2d68a', flex: 'none' }}>
             LINKED
           </span>
         ) : null}

@@ -46,7 +46,7 @@ export default function Transport(props: TransportProps): JSX.Element {
               width: 2,
               height: 10,
               transform: 'translate(-1px,-50%)',
-              background: '#ff6b81',
+              background: 'var(--mark-pink)',
               pointerEvents: 'none'
             }}
           />
@@ -57,10 +57,10 @@ export default function Transport(props: TransportProps): JSX.Element {
           className="btn btn-primary"
           disabled={disabled}
           onClick={onTogglePlay}
-          style={{ width: 46, height: 46, borderRadius: '50%', justifyContent: 'center', padding: 0 }}
+          style={{ height: 44, padding: '0 22px', justifyContent: 'center', fontSize: 15 }}
           aria-label={playing ? 'Pause' : 'Play'}
         >
-          {playing ? '❚❚' : '▶'}
+          {playing ? '❚❚' : '▶'} {playing ? 'Pause' : 'Play'}
         </button>
         <button
           className="btn"

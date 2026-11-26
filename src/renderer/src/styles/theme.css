@@ -20,8 +20,14 @@
   --danger-bg: #3a1a17;
   --danger-text: #f08a7e;
   --mark-green: #7fe0a8;
+  --mark-pink: #ff6b81;
+  --badge-echo: #2fa3bf;
+  --badge-cath: #8b5fd1;
+  --badge-img: #b9842f;
+  --badge-video: #5a4fb0;
   --radius: 8px;
   --radius-sm: 6px;
+  --titlebar-height: 48px;
 }
 
 * {

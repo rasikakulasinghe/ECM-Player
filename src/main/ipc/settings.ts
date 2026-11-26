@@ -4,7 +4,18 @@ import type { AppSettings } from '@shared/types'
 
 export function registerSettingsHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('settings:get', (): AppSettings => {
-    return { rootFolder: getSetting('root_folder') }
+    const lastRecordingId = getSetting('last_recording_id')
+    const lastPositionSeconds = getSetting('last_position_seconds')
+    return {
+      rootFolder: getSetting('root_folder'),
+      lastRecordingId: lastRecordingId ? Number(lastRecordingId) : null,
+      lastPositionSeconds: lastPositionSeconds ? Number(lastPositionSeconds) : null
+    }
+  })
+
+  ipcMain.handle('settings:setResume', (_event, recordingId: number | null, positionSeconds: number): void => {
+    setSetting('last_recording_id', recordingId ? String(recordingId) : '')
+    setSetting('last_position_seconds', recordingId ? String(positionSeconds) : '0')
   })
 
   ipcMain.handle('settings:selectRootFolder', async (): Promise<string | null> => {

@@ -74,6 +74,8 @@ export interface ScanResult {
 
 export interface AppSettings {
   rootFolder: string | null
+  lastRecordingId: number | null
+  lastPositionSeconds: number | null
 }
 
 export interface PlaylistSummary {
@@ -110,6 +112,25 @@ export interface LinkedFolderScanResult {
   skipped: string[]
 }
 
+export interface ExportPlaylistOption {
+  id: number
+  name: string
+  itemCount: number
+  estimatedBytes: number
+}
+
+export interface ExportRequest {
+  playlistIds: number[]
+  hidePatientNames: boolean
+  destinationFolder: string
+}
+
+export interface ExportResult {
+  destinationPath: string
+  fileCount: number
+  totalBytes: number
+}
+
 // The API surface exposed on `window.api` by the preload script.
 export interface PreloadApi {
   windowControls: {
@@ -120,11 +141,13 @@ export interface PreloadApi {
   settings: {
     get: () => Promise<AppSettings>
     selectRootFolder: () => Promise<string | null>
+    setResume: (recordingId: number | null, positionSeconds: number) => Promise<void>
   }
   library: {
     scan: () => Promise<ScanResult>
     getPatientTree: () => Promise<PatientTreeNode[]>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
+    getRecording: (recordingId: number) => Promise<Recording | null>
   }
   playback: {
     ensurePlayable: (recordingId: number) => Promise<PlayableResult>
@@ -159,5 +182,13 @@ export interface PreloadApi {
     ) => Promise<LinkedFolderScanResult>
     rescanLinkedFolder: (itemId: number) => Promise<LinkedFolderScanResult>
     selectFolder: () => Promise<string | null>
+  }
+  export: {
+    estimate: () => Promise<ExportPlaylistOption[]>
+    selectDestination: () => Promise<string | null>
+    run: (request: ExportRequest) => Promise<ExportResult>
+  }
+  projector: {
+    open: (recordingId: number) => void
   }
 }

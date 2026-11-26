@@ -1,7 +1,6 @@
 import { useEffect } from 'react'
 import { useAppStore } from './state/store'
 import TitleBar from './components/TitleBar'
-import Header from './components/Header'
 import SideRail from './components/SideRail'
 import SidePanel from './components/SidePanel'
 import Stage from './components/Stage'
@@ -9,6 +8,7 @@ import FileListPanel from './components/FileListPanel'
 import SettingsModal from './components/SettingsModal'
 import ComingSoon from './components/ComingSoon'
 import Playlists from './components/Playlists'
+import ResumeDialog from './components/ResumeDialog'
 import { isTypingTarget } from './lib/isTypingTarget'
 
 export default function App(): JSX.Element {
@@ -20,6 +20,7 @@ export default function App(): JSX.Element {
   const settings = useAppStore((s) => s.settings)
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const toast = useAppStore((s) => s.toast)
+  const checkResumePrompt = useAppStore((s) => s.checkResumePrompt)
 
   useEffect(() => {
     void (async () => {
@@ -28,6 +29,7 @@ export default function App(): JSX.Element {
       await loadMarks()
       await loadPlaylists()
       if (!useAppStore.getState().settings.rootFolder) openSettings()
+      else checkResumePrompt()
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -57,7 +59,6 @@ export default function App(): JSX.Element {
   return (
     <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}>
       <TitleBar />
-      <Header />
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {tab === 'player' ? (
           <>
@@ -84,11 +85,13 @@ export default function App(): JSX.Element {
         }}
       >
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: settings.rootFolder ? '#1f9d55' : '#9fb0c0' }} />
-        <span>{settings.rootFolder ? 'Library connected' : 'No folder selected'}</span>
+        <span>{settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}</span>
+        <span>&middot; Folder: {settings.rootFolder ?? '—'}</span>
         <span style={{ flex: 1 }} />
-        <span>{settings.rootFolder ?? ''}</span>
+        <span>Space play &middot; &larr;/&rarr; frame &middot; F full screen &middot; ? shortcuts</span>
       </div>
       <SettingsModal />
+      <ResumeDialog />
       {toast ? (
         <div
           style={{

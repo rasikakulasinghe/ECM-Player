@@ -14,6 +14,7 @@ export default function SideRail(): JSX.Element {
   const marksCount = useAppStore((s) => s.marks.length)
   const notesCount = useAppStore((s) => s.videoNotes.length)
   const playlistsCount = useAppStore((s) => s.playlists.length)
+  const openSettings = useAppStore((s) => s.openSettings)
 
   const badgeFor = (id: SideTab): number | null => {
     if (id === 'bookmarks') return marksCount || null
@@ -92,6 +93,31 @@ export default function SideRail(): JSX.Element {
           </div>
         )
       })}
+      <div style={{ flex: 1 }} />
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={openSettings}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') openSettings()
+        }}
+        title="Setup"
+        style={{
+          padding: '10px 4px',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 6,
+          cursor: 'pointer',
+          color: 'var(--text-muted)'
+        }}
+      >
+        <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+          <path d="M19.27 10.60 L21.54 10.89 L21.54 13.11 L19.27 13.40 L18.13 16.15 L19.53 17.96 L17.96 19.53 L16.15 18.13 L13.40 19.27 L13.11 21.54 L10.89 21.54 L10.60 19.27 L7.85 18.13 L6.04 19.53 L4.47 17.96 L5.87 16.15 L4.73 13.40 L2.46 13.11 L2.46 10.89 L4.73 10.60 L5.87 7.85 L4.47 6.04 L6.04 4.47 L7.85 5.87 L10.60 4.73 L10.89 2.46 L13.11 2.46 L13.40 4.73 L16.15 5.87 L17.96 4.47 L19.53 6.04 L18.13 7.85Z" />
+          <circle cx="12" cy="12" r="3.2" />
+        </svg>
+        <div style={{ fontSize: 12, fontWeight: 500, textAlign: 'center', lineHeight: 1.15 }}>Setup</div>
+      </div>
     </div>
   )
 }

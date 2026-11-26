@@ -5,6 +5,7 @@ import { registerMarkHandlers } from './marks'
 import { registerVideoNoteHandlers } from './videoNotes'
 import { registerSettingsHandlers } from './settings'
 import { registerPlaylistHandlers } from './playlists'
+import { registerExportHandlers } from './export'
 
 export function registerAllIpcHandlers(getWindow: () => BrowserWindow | null): void {
   registerLibraryHandlers()
@@ -13,4 +14,5 @@ export function registerAllIpcHandlers(getWindow: () => BrowserWindow | null): v
   registerVideoNoteHandlers()
   registerSettingsHandlers(getWindow)
   registerPlaylistHandlers(getWindow)
+  registerExportHandlers(getWindow)
 }
