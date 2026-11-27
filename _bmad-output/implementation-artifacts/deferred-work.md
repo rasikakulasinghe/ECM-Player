@@ -69,3 +69,11 @@
 - source_spec: none
   summary: `tsconfig.web.tsbuildinfo` is a committed, tracked file that changes on every `npm run build`/`typecheck`, showing up as unrelated diff noise in every feature's changes going forward. Add `*.tsbuildinfo` to `.gitignore` and untrack the file.
   evidence: Review finding (Blind Hunter) on this story — confirmed via `git status`/`.gitignore` that the file is tracked with no ignore entry; unrelated to this story's feature, a repo-hygiene chore.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-panel-refresh.md`
+  summary: Stage.tsx's own header/secondary toolbar row (Brightness/Full screen/Save frame/Draw/Projector/More tools, around the former line 1253) doesn't wrap or clip cleanly at reduced Stage widths — at some window sizes its buttons visually overlap the adjacent FileListPanel's header row instead of wrapping within Stage's own box, making FileListPanel's "Hide file list" button unreachable by a click at its expected position.
+  evidence: Found live while manually verifying the file-list-panel-refresh story in the running app. Confirmed via DevTools that FileListPanel's own elements render with correct, non-overlapping geometry; the overlap is Stage.tsx's toolbar row painting past its own bounds, a pre-existing gap this story's panel-visibility fix (adding `minWidth: 0` to Stage.tsx's flex containers) exposed but didn't cause.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-panel-refresh.md`
+  summary: Toggle-style buttons across the app (FileListPanel's new layout/size/study-type/kind pills, the original pre-existing filter buttons, SettingsModal's section tabs) show active/selected state via background-color change alone, with no `aria-pressed`/`aria-current` and fairly low color contrast — no non-color signal for screen-reader or low-vision users.
+  evidence: Review finding (Blind Hunter) on this story — confirmed the identical color-only pattern already existed in this file's pre-diff filter buttons and in `SettingsModal.tsx`'s tabs, so this is a repo-wide convention this story continued rather than introduced; worth a shared fix across all toggle-button instances at once.

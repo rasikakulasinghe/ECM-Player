@@ -1,105 +1,345 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import type { Recording } from '@shared/types'
 
-type Filter = 'all' | 'video' | 'image'
-type ViewMode = 'grid2' | 'grid1' | 'list'
+type Kind = 'all' | 'video' | 'image'
+type StudyFilter = 'all' | 'ECHO' | 'CATH'
+type Layout = '1' | '2' | 'list'
+type Size = 's' | 'm' | 'l'
+
+interface PersistedView {
+  layout: Layout
+  size: Size
+  collapsed: boolean
+}
+
+const STORAGE_KEY = 'ecm.fileListView'
+
+const DEFAULT_VIEW: PersistedView = { layout: '2', size: 'm', collapsed: false }
+
+function loadPersistedView(): PersistedView {
+  try {
+    const raw = localStorage.getItem(STORAGE_KEY)
+    if (!raw) return DEFAULT_VIEW
+    const parsed = JSON.parse(raw) as Partial<PersistedView>
+    const layout: Layout = parsed.layout === '1' || parsed.layout === '2' || parsed.layout === 'list' ? parsed.layout : DEFAULT_VIEW.layout
+    const size: Size = parsed.size === 's' || parsed.size === 'm' || parsed.size === 'l' ? parsed.size : DEFAULT_VIEW.size
+    const collapsed = typeof parsed.collapsed === 'boolean' ? parsed.collapsed : DEFAULT_VIEW.collapsed
+    return { layout, size, collapsed }
+  } catch {
+    return DEFAULT_VIEW
+  }
+}
+
+// Panel width (px) by (layout, size), per mockup lookup table.
+const PANEL_WIDTH: Record<Layout, Record<Size, number>> = {
+  '1': { s: 270, m: 320, l: 400 },
+  '2': { s: 330, m: 430, l: 540 },
+  list: { s: 300, m: 340, l: 390 }
+}
+
+function gapFor(layout: Layout, size: Size): number {
+  if (layout === 'list') return 6
+  return size === 's' ? 8 : 10
+}
+
+const LAYOUT_OPTIONS: { id: Layout; title: string; d: string }[] = [
+  { id: '1', title: 'Single column', d: 'M5 5h14v14H5z' },
+  { id: '2', title: 'Double column', d: 'M5 5h6v14H5zM13 5h6v14h-6z' },
+  { id: 'list', title: 'List', d: 'M5 6h14M5 12h14M5 18h14' }
+]
+
+const SIZE_OPTIONS: { id: Size; title: string; label: string }[] = [
+  { id: 's', title: 'Small icons', label: 'S' },
+  { id: 'm', title: 'Medium icons', label: 'M' },
+  { id: 'l', title: 'Large icons', label: 'L' }
+]
+
+const STUDY_FILTERS: { id: StudyFilter; label: string; dot?: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'ECHO', label: 'Echo', dot: 'var(--badge-echo)' },
+  { id: 'CATH', label: 'Cath', dot: 'var(--badge-cath)' }
+]
+
+const KIND_FILTERS: { id: Kind; label: string; dot?: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'video', label: 'Videos', dot: 'var(--badge-video)' },
+  { id: 'image', label: 'Images', dot: 'var(--badge-img)' }
+]
+
+function PillButton({
+  active,
+  onClick,
+  title,
+  children
+}: {
+  active: boolean
+  onClick: () => void
+  title: string
+  children: ReactNode
+}): JSX.Element {
+  return (
+    <button
+      onClick={onClick}
+      title={title}
+      style={{
+        width: 26,
+        height: 26,
+        display: 'flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        borderRadius: 6,
+        border: 'none',
+        background: active ? 'var(--accent)' : 'var(--bg-button)',
+        color: active ? '#06222b' : 'var(--text-muted)',
+        fontSize: 11,
+        fontWeight: 700
+      }}
+    >
+      {children}
+    </button>
+  )
+}
+
+function FilterButton({
+  active,
+  onClick,
+  label,
+  dot
+}: {
+  active: boolean
+  onClick: () => void
+  label: string
+  dot?: string
+}): JSX.Element {
+  return (
+    <button
+      onClick={onClick}
+      style={{
+        height: 28,
+        padding: '0 10px',
+        borderRadius: 6,
+        border: '1px solid var(--border)',
+        background: active ? 'var(--accent-bg)' : 'transparent',
+        color: active ? 'var(--accent-light)' : 'var(--text-muted)',
+        fontSize: 12,
+        fontWeight: 600,
+        display: 'flex',
+        alignItems: 'center',
+        gap: 6
+      }}
+    >
+      {dot ? <span style={{ width: 7, height: 7, borderRadius: '50%', background: dot, flex: 'none' }} /> : null}
+      {label}
+    </button>
+  )
+}
 
 export default function FileListPanel(): JSX.Element | null {
   const patients = useAppStore((s) => s.patients)
   const selectedPatientId = useAppStore((s) => s.selectedPatientId)
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const selectRecording = useAppStore((s) => s.selectRecording)
-  const [filter, setFilter] = useState<Filter>('all')
-  const [view, setView] = useState<ViewMode>('grid2')
+
+  const [kind, setKind] = useState<Kind>('all')
+  const [studyType, setStudyType] = useState<StudyFilter>('all')
+  const [view, setView] = useState<PersistedView>(() => loadPersistedView())
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(view))
+    } catch {
+      // ignore storage failures (e.g. private browsing / quota)
+    }
+  }, [view])
 
   const patient = patients.find((p) => p.id === selectedPatientId)
 
-  const recordings = useMemo<Recording[]>(() => {
+  const allRecordings = useMemo<Recording[]>(() => {
     if (!patient) return []
-    const all = patient.assessments.flatMap((a) => a.recordings)
-    if (filter === 'all') return all
-    return all.filter((r) => r.kind === filter)
-  }, [patient, filter])
+    return patient.assessments.flatMap((a) => a.recordings)
+  }, [patient])
+
+  const recordings = useMemo<Recording[]>(() => {
+    return allRecordings.filter((r) => {
+      if (kind !== 'all' && r.kind !== kind) return false
+      if (studyType !== 'all' && r.studyType !== studyType) return false
+      return true
+    })
+  }, [allRecordings, kind, studyType])
 
   if (!patient) return null
 
+  const { layout, size, collapsed } = view
+  const setLayout = (layout: Layout): void => setView((v) => ({ ...v, layout }))
+  const setSize = (size: Size): void => setView((v) => ({ ...v, size }))
+  const setCollapsed = (collapsed: boolean): void => setView((v) => ({ ...v, collapsed }))
+
+  const filtersActive = kind !== 'all' || studyType !== 'all'
+  const clearFilters = (): void => {
+    setKind('all')
+    setStudyType('all')
+  }
+
+  if (collapsed) {
+    return (
+      <div
+        role="button"
+        tabIndex={0}
+        onClick={() => setCollapsed(false)}
+        onKeyDown={(e) => {
+          if (e.key === 'Enter' || e.key === ' ') {
+            e.preventDefault()
+            setCollapsed(false)
+          }
+        }}
+        title="Show file list"
+        style={{
+          width: 44,
+          flex: 'none',
+          background: 'var(--bg-panel)',
+          borderLeft: '1px solid var(--border)',
+          display: 'flex',
+          flexDirection: 'column',
+          alignItems: 'center',
+          gap: 12,
+          padding: '14px 0',
+          cursor: 'pointer'
+        }}
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth={2}
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          style={{ color: 'var(--text-muted)' }}
+        >
+          <path d="M15 18l-6-6 6-6" />
+        </svg>
+        <span
+          style={{
+            writingMode: 'vertical-rl',
+            transform: 'rotate(180deg)',
+            fontSize: 12,
+            fontWeight: 600,
+            color: 'var(--text-muted)',
+            letterSpacing: '.04em'
+          }}
+        >
+          Files ({recordings.length})
+        </span>
+      </div>
+    )
+  }
+
+  const width = PANEL_WIDTH[layout][size]
+  const gap = gapFor(layout, size)
+
   return (
-    <div style={{ width: 260, flex: 'none', background: 'var(--bg-panel)', borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    <div style={{ width, flex: 'none', background: 'var(--bg-panel)', borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <div style={{ padding: '14px 14px 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
         <div style={{ flex: 1, fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em' }}>
           Folder
         </div>
+        <button
+          onClick={() => setCollapsed(true)}
+          title="Hide file list"
+          style={{
+            width: 26,
+            height: 26,
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            borderRadius: 6,
+            border: 'none',
+            background: 'var(--bg-button)',
+            color: 'var(--text-muted)'
+          }}
+        >
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M9 18l6-6-6-6" />
+          </svg>
+        </button>
+      </div>
+
+      <div style={{ padding: '0 14px 10px', display: 'flex', alignItems: 'center', gap: 10 }}>
         <div style={{ display: 'flex', gap: 2 }}>
-          {(
-            [
-              { id: 'grid1', d: 'M5 5h14v14H5z' },
-              { id: 'grid2', d: 'M5 5h6v14H5zM13 5h6v14h-6z' },
-              { id: 'list', d: 'M5 6h14M5 12h14M5 18h14' }
-            ] as { id: ViewMode; d: string }[]
-          ).map((v) => (
-            <button
-              key={v.id}
-              onClick={() => setView(v.id)}
-              title={v.id === 'grid1' ? 'Large thumbnails' : v.id === 'grid2' ? 'Thumbnail grid' : 'List'}
-              style={{
-                width: 26,
-                height: 26,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                borderRadius: 6,
-                border: 'none',
-                background: view === v.id ? 'var(--accent)' : 'var(--bg-button)',
-                color: view === v.id ? '#06222b' : 'var(--text-muted)'
-              }}
-            >
+          {LAYOUT_OPTIONS.map((opt) => (
+            <PillButton key={opt.id} active={layout === opt.id} onClick={() => setLayout(opt.id)} title={opt.title}>
               <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                <path d={v.d} />
+                <path d={opt.d} />
               </svg>
-            </button>
+            </PillButton>
+          ))}
+        </div>
+        <div style={{ width: 1, height: 18, background: 'var(--border)' }} />
+        <div style={{ display: 'flex', gap: 2 }}>
+          {SIZE_OPTIONS.map((opt) => (
+            <PillButton key={opt.id} active={size === opt.id} onClick={() => setSize(opt.id)} title={opt.title}>
+              {opt.label}
+            </PillButton>
           ))}
         </div>
       </div>
+
       <div style={{ padding: '0 14px 10px', fontSize: 16, fontWeight: 600 }}>{patient.name}</div>
-      <div style={{ display: 'flex', gap: 6, padding: '0 14px 10px' }}>
-        {(['all', 'video', 'image'] as Filter[]).map((f) => (
-          <button
-            key={f}
-            onClick={() => setFilter(f)}
-            style={{
-              height: 30,
-              padding: '0 10px',
-              borderRadius: 6,
-              border: '1px solid var(--border)',
-              background: filter === f ? 'var(--accent-bg)' : 'transparent',
-              color: filter === f ? 'var(--accent-light)' : 'var(--text-muted)',
-              fontSize: 12,
-              fontWeight: 600,
-              textTransform: 'capitalize'
-            }}
-          >
-            {f}
-          </button>
+
+      <div style={{ display: 'flex', gap: 6, padding: '0 14px 8px' }}>
+        {STUDY_FILTERS.map((f) => (
+          <FilterButton key={f.id} active={studyType === f.id} onClick={() => setStudyType(f.id)} label={f.label} dot={f.dot} />
         ))}
       </div>
+      <div style={{ display: 'flex', gap: 6, padding: '0 14px 10px' }}>
+        {KIND_FILTERS.map((f) => (
+          <FilterButton key={f.id} active={kind === f.id} onClick={() => setKind(f.id)} label={f.label} dot={f.dot} />
+        ))}
+      </div>
+
+      {filtersActive ? (
+        <div style={{ padding: '0 14px 10px', fontSize: 11, color: 'var(--text-muted)', display: 'flex', alignItems: 'center', gap: 6 }}>
+          <span>
+            Showing {recordings.length} of {allRecordings.length}
+          </span>
+          <span>—</span>
+          <button
+            onClick={clearFilters}
+            style={{
+              background: 'none',
+              border: 'none',
+              padding: 0,
+              color: 'var(--accent-light)',
+              fontSize: 11,
+              fontWeight: 600,
+              cursor: 'pointer',
+              textDecoration: 'underline'
+            }}
+          >
+            Clear filters
+          </button>
+        </div>
+      ) : null}
+
       <div
         style={{
           flex: 1,
           overflow: 'auto',
           padding: '0 10px 10px',
-          display: view === 'list' ? 'flex' : 'grid',
-          flexDirection: view === 'list' ? 'column' : undefined,
-          gridTemplateColumns: view === 'grid2' ? '1fr 1fr' : view === 'grid1' ? '1fr' : undefined,
-          gap: 8
+          display: layout === 'list' ? 'flex' : 'grid',
+          flexDirection: layout === 'list' ? 'column' : undefined,
+          gridTemplateColumns: layout === '2' ? 'repeat(2, minmax(0,1fr))' : layout === '1' ? 'minmax(0,1fr)' : undefined,
+          gap
         }}
       >
         {recordings.map((r) => {
           const active = selectedRecording?.id === r.id
           const badge = badgeFor(r)
-          if (view === 'list') {
+          if (layout === 'list') {
             return (
               <div
                 key={r.id}

@@ -1114,7 +1114,7 @@ export default function Stage(): JSX.Element {
   const liveShapes = inProgress ? [...shapes, ...laserStrokes, inProgress] : [...shapes, ...laserStrokes]
 
   return (
-    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
       <div style={{ height: 52, display: 'flex', alignItems: 'center', gap: 10, padding: '0 16px', borderBottom: '1px solid var(--border)', flex: 'none' }}>
         {selectedRecording && badge ? (
           <>
@@ -1325,7 +1325,7 @@ export default function Stage(): JSX.Element {
         />
       ) : null}
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <div style={{ flex: 1, display: 'flex', minHeight: 0, minWidth: 0 }}>
         <div
           ref={stageContainerRef}
           style={{
@@ -1337,6 +1337,7 @@ export default function Stage(): JSX.Element {
             alignItems: 'center',
             justifyContent: 'center',
             minHeight: 0,
+            minWidth: 0,
             outline: compareOpen && compareActivePane === 0 ? '2px solid var(--accent)' : 'none',
             outlineOffset: -2
           }}
