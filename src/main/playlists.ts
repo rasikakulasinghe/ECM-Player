@@ -313,6 +313,23 @@ export async function addLinkedFolder(
   return result
 }
 
+/**
+ * Points an existing `linked_folder` item at a new path (the folder it used
+ * to point at having moved or become unreachable, per the Relink dialog) and
+ * immediately rescans it, so the UI's "missing" badge clears in one step.
+ */
+export async function relinkFolder(itemId: number, newFolderPath: string): Promise<LinkedFolderScanResult> {
+  const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
+    | PlaylistItemRow
+    | undefined
+  if (!item || item.kind !== 'linked_folder') {
+    throw new Error(`Playlist item ${itemId} is not a linked folder`)
+  }
+  if (!existsSync(newFolderPath)) throw new Error('That folder does not exist.')
+  getDb().prepare('UPDATE playlist_items SET folder_path = ? WHERE id = ?').run(newFolderPath, itemId)
+  return rescanLinkedFolder(itemId)
+}
+
 export async function rescanLinkedFolder(itemId: number): Promise<LinkedFolderScanResult> {
   const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
     | PlaylistItemRow

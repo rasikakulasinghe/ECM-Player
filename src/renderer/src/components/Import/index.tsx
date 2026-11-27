@@ -1,0 +1,305 @@
+import { useEffect, useMemo, useState } from 'react'
+import { useAppStore } from '../../state/store'
+import type {
+  ImportConflicts,
+  ImportProgress,
+  ImportResolutions,
+  ImportRunResult,
+  ImportVerifyResult,
+  PatientConflictResolution,
+  PlaylistConflictResolution
+} from '@shared/types'
+
+type Step = 'check' | 'resolve' | 'run' | 'done'
+
+export default function ImportModal(): JSX.Element | null {
+  const open = useAppStore((s) => s.importOpen)
+  const initialFolder = useAppStore((s) => s.importInitialFolder)
+  const closeImport = useAppStore((s) => s.closeImport)
+  const loadPatients = useAppStore((s) => s.loadPatients)
+  const loadPlaylists = useAppStore((s) => s.loadPlaylists)
+  const loadMarks = useAppStore((s) => s.loadMarks)
+  const loadSettings = useAppStore((s) => s.loadSettings)
+  const showToast = useAppStore((s) => s.showToast)
+
+  const [step, setStep] = useState<Step>('check')
+  const [folder, setFolder] = useState<string | null>(null)
+  const [progress, setProgress] = useState<ImportProgress | null>(null)
+  const [verifyResult, setVerifyResult] = useState<ImportVerifyResult | null>(null)
+  const [conflicts, setConflicts] = useState<ImportConflicts | null>(null)
+  const [patientChoices, setPatientChoices] = useState<Record<string, PatientConflictResolution>>({})
+  const [playlistChoices, setPlaylistChoices] = useState<Record<string, PlaylistConflictResolution>>({})
+  const [runResult, setRunResult] = useState<ImportRunResult | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  useEffect(() => {
+    if (!open) return
+    setStep('check')
+    setFolder(initialFolder)
+    setProgress(null)
+    setVerifyResult(null)
+    setConflicts(null)
+    setPatientChoices({})
+    setPlaylistChoices({})
+    setRunResult(null)
+    setError(null)
+  }, [open, initialFolder])
+
+  useEffect(() => {
+    if (!open) return
+    return window.api.import.onProgress(setProgress)
+  }, [open])
+
+  useEffect(() => {
+    if (folder && step === 'check' && !verifyResult && !busy) void runVerify(folder)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [folder])
+
+  async function pickFolder(): Promise<void> {
+    const picked = await window.api.import.selectPackageFolder()
+    if (picked) setFolder(picked)
+  }
+
+  async function runVerify(path: string): Promise<void> {
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await window.api.import.verify(path)
+      setVerifyResult(result)
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function continueToResolve(): Promise<void> {
+    if (!folder) return
+    setBusy(true)
+    setError(null)
+    try {
+      const result = await window.api.import.resolveConflicts(folder)
+      setConflicts(result)
+      // Left empty on purpose -- the user must explicitly pick a resolution
+      // for each conflict (merge or keep-separate) before Import enables;
+      // pre-filling a default would let it proceed without that choice.
+      setPatientChoices({})
+      setPlaylistChoices({})
+      setStep('resolve')
+    } catch (err) {
+      setError((err as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const allResolved = useMemo(() => {
+    if (!conflicts) return true
+    const patientsOk = conflicts.patientConflicts.every((c) => !!patientChoices[c.importedId])
+    const playlistsOk = conflicts.playlistConflicts.every((c) => !!playlistChoices[c.importedName])
+    return patientsOk && playlistsOk
+  }, [conflicts, patientChoices, playlistChoices])
+
+  async function runImport(): Promise<void> {
+    if (!folder) return
+    setStep('run')
+    setBusy(true)
+    setError(null)
+    try {
+      const resolutions: ImportResolutions = { patients: patientChoices, playlists: playlistChoices }
+      const result = await window.api.import.run(folder, resolutions)
+      setRunResult(result)
+      setStep('done')
+      await Promise.all([loadPatients(), loadPlaylists(), loadMarks(), loadSettings()])
+    } catch (err) {
+      setError((err as Error).message)
+      setStep('resolve')
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  function finish(): void {
+    if (runResult) showToast(`Imported ${runResult.recordings} file${runResult.recordings === 1 ? '' : 's'}.`)
+    closeImport()
+  }
+
+  if (!open) return null
+
+  const badFiles = verifyResult?.files.filter((f) => f.status !== 'ok') ?? []
+
+  return (
+    <div onClick={step === 'run' ? undefined : closeImport} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
+      <div onClick={(e) => e.stopPropagation()} style={{ width: 620, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
+          <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Import a package</div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginRight: 10 }}>
+            {(['check', 'resolve', 'run', 'done'] as Step[]).map((s, i) => (
+              <span key={s} style={{ color: step === s ? 'var(--accent-light)' : 'var(--text-faint)', fontWeight: step === s ? 700 : 400 }}>
+                {i > 0 ? ' → ' : ''}
+                {s}
+              </span>
+            ))}
+          </div>
+          {step !== 'run' ? (
+            <button className="icon-btn" onClick={closeImport} aria-label="Close">
+              &#10005;
+            </button>
+          ) : null}
+        </div>
+
+        <div style={{ padding: 20, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {step === 'check' ? (
+            <>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {folder ?? 'Choose an exported package folder (contains export.json)…'}
+                </div>
+                <button className="btn" onClick={() => void pickFolder()}>
+                  Browse&hellip;
+                </button>
+              </div>
+
+              {busy ? <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>Verifying checksums…</div> : null}
+              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+
+              {verifyResult ? (
+                <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+                  <div style={{ fontSize: 15, fontWeight: 600, color: verifyResult.ok ? 'var(--mark-green)' : 'var(--danger-text)' }}>
+                    {verifyResult.ok ? 'All files verified.' : `${verifyResult.badFileCount} file${verifyResult.badFileCount === 1 ? '' : 's'} damaged or missing`}
+                  </div>
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+                    {verifyResult.patients.length} patient{verifyResult.patients.length === 1 ? '' : 's'} &middot; {verifyResult.playlistNames.length} playlist
+                    {verifyResult.playlistNames.length === 1 ? '' : 's'} &middot; {verifyResult.files.length} file{verifyResult.files.length === 1 ? '' : 's'}
+                  </div>
+                  {badFiles.length > 0 ? (
+                    <div style={{ maxHeight: 160, overflow: 'auto', border: '1px solid var(--danger)', borderRadius: 8, padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+                      {badFiles.map((f) => (
+                        <div key={f.relativePath} style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>
+                          {f.status === 'missing' ? 'Missing: ' : 'Checksum mismatch: '}
+                          {f.relativePath}
+                        </div>
+                      ))}
+                    </div>
+                  ) : null}
+                </div>
+              ) : null}
+            </>
+          ) : null}
+
+          {step === 'resolve' ? (
+            <>
+              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+              {conflicts && conflicts.patientConflicts.length === 0 && conflicts.playlistConflicts.length === 0 ? (
+                <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>No conflicts found -- ready to import.</div>
+              ) : null}
+              {conflicts?.patientConflicts.map((c) => (
+                <div key={c.importedId} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 13.5 }}>
+                    Patient ID <b>{c.importedId}</b> is already used locally as <b>{c.localName}</b>, but this package has it as <b>{c.importedName}</b>.
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="btn"
+                      style={patientChoices[c.importedId] === 'keep-separate' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => setPatientChoices((prev) => ({ ...prev, [c.importedId]: 'keep-separate' }))}
+                    >
+                      Keep separate (new ID, e.g. {c.importedId}-2)
+                    </button>
+                    <button
+                      className="btn"
+                      style={patientChoices[c.importedId] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => setPatientChoices((prev) => ({ ...prev, [c.importedId]: 'merge' }))}
+                    >
+                      Merge into {c.localName}
+                    </button>
+                  </div>
+                </div>
+              ))}
+              {conflicts?.playlistConflicts.map((c) => (
+                <div key={c.importedName} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                  <div style={{ fontSize: 13.5 }}>
+                    A local playlist is already named <b>{c.importedName}</b>.
+                  </div>
+                  <div style={{ display: 'flex', gap: 8 }}>
+                    <button
+                      className="btn"
+                      style={playlistChoices[c.importedName] === 'keep-separate' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.importedName]: 'keep-separate' }))}
+                    >
+                      Keep both
+                    </button>
+                    <button
+                      className="btn"
+                      style={playlistChoices[c.importedName] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.importedName]: 'merge' }))}
+                    >
+                      Merge
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </>
+          ) : null}
+
+          {step === 'run' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ fontSize: 15 }}>Importing&hellip;</div>
+              <div style={{ height: 8, borderRadius: 4, background: 'var(--bg-input)', overflow: 'hidden' }}>
+                <div
+                  style={{
+                    height: '100%',
+                    background: 'var(--accent)',
+                    width: `${progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0}%`,
+                    transition: 'width .15s'
+                  }}
+                />
+              </div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{progress?.label ?? ''}</div>
+            </div>
+          ) : null}
+
+          {step === 'done' && runResult ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+              <div style={{ fontSize: 16, fontWeight: 600, color: 'var(--mark-green)' }}>Import complete</div>
+              <div style={{ fontSize: 14 }}>
+                {runResult.patients} patient{runResult.patients === 1 ? '' : 's'} &middot; {runResult.playlists} playlist{runResult.playlists === 1 ? '' : 's'} &middot;{' '}
+                {runResult.recordings} file{runResult.recordings === 1 ? '' : 's'} &middot; {runResult.notes} note{runResult.notes === 1 ? '' : 's'} &middot; {runResult.bookmarks} bookmark
+                {runResult.bookmarks === 1 ? '' : 's'}
+              </div>
+            </div>
+          ) : null}
+        </div>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
+          {step === 'check' ? (
+            <>
+              <button className="btn" onClick={closeImport}>
+                Cancel
+              </button>
+              <button className="btn btn-primary" disabled={!verifyResult || busy} onClick={() => void continueToResolve()}>
+                Continue
+              </button>
+            </>
+          ) : null}
+          {step === 'resolve' ? (
+            <>
+              <button className="btn" onClick={() => setStep('check')}>
+                Back
+              </button>
+              <button className="btn btn-primary" disabled={!allResolved || busy} onClick={() => void runImport()}>
+                Import
+              </button>
+            </>
+          ) : null}
+          {step === 'done' ? (
+            <button className="btn btn-primary" onClick={finish}>
+              Done
+            </button>
+          ) : null}
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -142,10 +142,16 @@ export default function FileListPanel(): JSX.Element | null {
   const selectedPatientId = useAppStore((s) => s.selectedPatientId)
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const selectRecording = useAppStore((s) => s.selectRecording)
+  const compareOpen = useAppStore((s) => s.compareOpen)
+  const toggleCompare = useAppStore((s) => s.toggleCompare)
+  const setCompareRecording = useAppStore((s) => s.setCompareRecording)
+  const showToast = useAppStore((s) => s.showToast)
 
   const [kind, setKind] = useState<Kind>('all')
   const [studyType, setStudyType] = useState<StudyFilter>('all')
   const [view, setView] = useState<PersistedView>(() => loadPersistedView())
+  // Ctrl+click two thumbnails here to open them side by side in Compare mode.
+  const [multiSelect, setMultiSelect] = useState<Recording[]>([])
 
   useEffect(() => {
     try {
@@ -181,6 +187,24 @@ export default function FileListPanel(): JSX.Element | null {
   const clearFilters = (): void => {
     setKind('all')
     setStudyType('all')
+  }
+
+  function onThumbnailClick(e: React.MouseEvent, r: Recording): void {
+    if (!e.ctrlKey && !e.metaKey) {
+      setMultiSelect([])
+      selectRecording(r, patient!.id)
+      return
+    }
+    const next = multiSelect.some((m) => m.id === r.id) ? multiSelect.filter((m) => m.id !== r.id) : [...multiSelect, r].slice(-2)
+    if (next.length === 2) {
+      selectRecording(next[0], patient!.id)
+      setCompareRecording(next[1])
+      if (!compareOpen) toggleCompare()
+      showToast('Opened both in Compare.')
+      setMultiSelect([])
+    } else {
+      setMultiSelect(next)
+    }
   }
 
   if (collapsed) {
@@ -325,6 +349,10 @@ export default function FileListPanel(): JSX.Element | null {
         </div>
       ) : null}
 
+      {multiSelect.length === 1 ? (
+        <div style={{ padding: '0 14px 8px', fontSize: 11.5, color: 'var(--mark-green)' }}>1 selected -- Ctrl+click one more to open them in Compare.</div>
+      ) : null}
+
       <div
         style={{
           flex: 1,
@@ -338,6 +366,7 @@ export default function FileListPanel(): JSX.Element | null {
       >
         {recordings.map((r) => {
           const active = selectedRecording?.id === r.id
+          const multiSelected = multiSelect.some((m) => m.id === r.id)
           const badge = badgeFor(r)
           if (layout === 'list') {
             return (
@@ -345,7 +374,7 @@ export default function FileListPanel(): JSX.Element | null {
                 key={r.id}
                 role="button"
                 tabIndex={0}
-                onClick={() => selectRecording(r, patient.id)}
+                onClick={(e) => onThumbnailClick(e, r)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -353,7 +382,8 @@ export default function FileListPanel(): JSX.Element | null {
                   padding: '6px 8px',
                   borderRadius: 6,
                   cursor: 'pointer',
-                  background: active ? 'rgba(47,163,191,.18)' : 'transparent'
+                  background: active ? 'rgba(47,163,191,.18)' : multiSelected ? 'rgba(127,224,168,.15)' : 'transparent',
+                  outline: multiSelected ? '1px dashed var(--mark-green)' : 'none'
                 }}
               >
                 <span style={{ fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4, background: badge.color, color: '#fff', flex: 'none' }}>
@@ -369,11 +399,11 @@ export default function FileListPanel(): JSX.Element | null {
               key={r.id}
               role="button"
               tabIndex={0}
-              onClick={() => selectRecording(r, patient.id)}
+              onClick={(e) => onThumbnailClick(e, r)}
               style={{
                 borderRadius: 8,
                 overflow: 'hidden',
-                border: active ? '2px solid var(--accent)' : '1px solid var(--border)',
+                border: active ? '2px solid var(--accent)' : multiSelected ? '2px dashed var(--mark-green)' : '1px solid var(--border)',
                 background: '#000',
                 cursor: 'pointer',
                 aspectRatio: '4 / 3',

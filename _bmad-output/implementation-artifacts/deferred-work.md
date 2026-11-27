@@ -77,3 +77,15 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-file-list-panel-refresh.md`
   summary: Toggle-style buttons across the app (FileListPanel's new layout/size/study-type/kind pills, the original pre-existing filter buttons, SettingsModal's section tabs) show active/selected state via background-color change alone, with no `aria-pressed`/`aria-current` and fairly low color contrast — no non-color signal for screen-reader or low-vision users.
   evidence: Review finding (Blind Hunter) on this story — confirmed the identical color-only pattern already existed in this file's pre-diff filter buttons and in `SettingsModal.tsx`'s tabs, so this is a repo-wide convention this story continued rather than introduced; worth a shared fix across all toggle-button instances at once.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-mockup-parity-full-app.md`
+  summary: Converter's in-memory job queue (`queue`/`sourcesByKey`/`allSources` in `src/main/converter.ts`) grows unbounded for the app process's lifetime — finished/errored/canceled jobs are never trimmed, bloating memory and the persisted `converter_queue_state` settings blob over a long session.
+  evidence: Review finding (Blind Hunter) — real but needs a retention-policy decision (how many finished jobs to keep, interaction with the resume-after-restart banner) rather than a one-line fix; unlikely to bite in normal (periodically-restarted) desktop use.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-mockup-parity-full-app.md`
+  summary: Three near-duplicate "probe + thumbnail + insert recording row" implementations now exist (`src/main/recordings.ts`'s `ensureRecordingForFile` and `insertRecordingForAssessment`, plus `src/main/import.ts`'s `importRecordingFile`) with no shared helper — a future fix to one (e.g. probe error handling) won't propagate to the others.
+  evidence: Review finding (Blind Hunter) — pre-existing duplication (2 of 3 sites) worsened to 3 by this story's Converter library-link fix; a real consolidation touches all three call sites and is a refactor, not a scoped patch.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-mockup-parity-full-app.md`
+  summary: No automated/scripted test exists for any of this spec's I/O & Edge-Case Matrix rows (search empty/typed query, converter unsupported preset/incompatible source, import checksum mismatch/patient collision, relink missing folder) — coverage relies entirely on the spec's manual verification checklist.
+  evidence: Review finding (Blind Hunter), explicitly raised to and accepted by the human during this story's verification pass: deliberate choice consistent with the project's pre-existing convention of having no test framework anywhere in its history (confirmed: no test script, no jest/vitest config, no `*.test.*`/`*.spec.*` files).

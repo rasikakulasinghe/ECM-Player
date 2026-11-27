@@ -1,16 +1,80 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { getSetting, setSetting } from '../db'
-import type { AppSettings } from '@shared/types'
+import type { AppSettings, AppSettingsUpdate, ImportedPackageStatus } from '@shared/types'
+
+function parseJson<T>(raw: string | null, fallback: T): T {
+  if (!raw) return fallback
+  try {
+    return JSON.parse(raw) as T
+  } catch {
+    return fallback
+  }
+}
+
+function readSettings(): AppSettings {
+  const lastRecordingId = getSetting('last_recording_id')
+  const lastPositionSeconds = getSetting('last_position_seconds')
+  return {
+    rootFolder: getSetting('root_folder'),
+    lastRecordingId: lastRecordingId ? Number(lastRecordingId) : null,
+    lastPositionSeconds: lastPositionSeconds ? Number(lastPositionSeconds) : null,
+
+    textSize: (getSetting('text_size') as AppSettings['textSize']) ?? 'medium',
+    fileListPosition: (getSetting('file_list_position') as AppSettings['fileListPosition']) ?? 'right',
+    hidePatientNames: getSetting('hide_patient_names') === '1',
+    alwaysSaveCaptures: getSetting('always_save_captures') !== '0',
+    firstRunTips: getSetting('first_run_tips') !== '0',
+
+    playAllPictureDurationSeconds: Number(getSetting('play_all_picture_duration_seconds') ?? '4'),
+    afterVideoEndsMode: (getSetting('after_video_ends_mode') as AppSettings['afterVideoEndsMode']) ?? 'stop',
+    playbackSpeed: Number(getSetting('playback_speed') ?? '1'),
+    wheelStepFrames: Number(getSetting('wheel_step_frames') ?? '1'),
+    rememberPosition: getSetting('remember_position') !== '0',
+
+    recentExportFolders: parseJson<string[]>(getSetting('recent_export_folders'), []),
+    recentImportFolders: parseJson<string[]>(getSetting('recent_import_folders'), []),
+    importedPackages: parseJson<ImportedPackageStatus[]>(getSetting('imported_packages'), [])
+  }
+}
+
+const SETTABLE_KEYS: Record<keyof AppSettingsUpdate, string> = {
+  textSize: 'text_size',
+  fileListPosition: 'file_list_position',
+  hidePatientNames: 'hide_patient_names',
+  alwaysSaveCaptures: 'always_save_captures',
+  firstRunTips: 'first_run_tips',
+  playAllPictureDurationSeconds: 'play_all_picture_duration_seconds',
+  afterVideoEndsMode: 'after_video_ends_mode',
+  playbackSpeed: 'playback_speed',
+  wheelStepFrames: 'wheel_step_frames',
+  rememberPosition: 'remember_position',
+  recentExportFolders: 'recent_export_folders',
+  recentImportFolders: 'recent_import_folders',
+  importedPackages: 'imported_packages'
+}
+
+function writeSettings(partial: AppSettingsUpdate): void {
+  for (const [key, column] of Object.entries(SETTABLE_KEYS) as [keyof AppSettingsUpdate, string][]) {
+    if (!(key in partial)) continue
+    const value = partial[key]
+    if (typeof value === 'boolean') {
+      setSetting(column, value ? '1' : '0')
+    } else if (typeof value === 'number') {
+      setSetting(column, String(value))
+    } else if (typeof value === 'string') {
+      setSetting(column, value)
+    } else if (value !== undefined) {
+      setSetting(column, JSON.stringify(value))
+    }
+  }
+}
 
 export function registerSettingsHandlers(getWindow: () => BrowserWindow | null): void {
-  ipcMain.handle('settings:get', (): AppSettings => {
-    const lastRecordingId = getSetting('last_recording_id')
-    const lastPositionSeconds = getSetting('last_position_seconds')
-    return {
-      rootFolder: getSetting('root_folder'),
-      lastRecordingId: lastRecordingId ? Number(lastRecordingId) : null,
-      lastPositionSeconds: lastPositionSeconds ? Number(lastPositionSeconds) : null
-    }
+  ipcMain.handle('settings:get', (): AppSettings => readSettings())
+
+  ipcMain.handle('settings:update', (_event, partial: AppSettingsUpdate): AppSettings => {
+    writeSettings(partial)
+    return readSettings()
   })
 
   ipcMain.handle('settings:setResume', (_event, recordingId: number | null, positionSeconds: number): void => {
@@ -26,5 +90,13 @@ export function registerSettingsHandlers(getWindow: () => BrowserWindow | null):
     const folder = result.filePaths[0]
     setSetting('root_folder', folder)
     return folder
+  })
+
+  ipcMain.handle('settings:pickFolder', async (_event, title: string): Promise<string | null> => {
+    const win = getWindow()
+    const options = { properties: ['openDirectory' as const], title: title || 'Choose a folder' }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
   })
 }

@@ -1,4 +1,4 @@
-import { useEffect } from 'react'
+import { useEffect, useMemo } from 'react'
 import { useAppStore } from './state/store'
 import TitleBar from './components/TitleBar'
 import SideRail from './components/SideRail'
@@ -6,10 +6,16 @@ import SidePanel from './components/SidePanel'
 import Stage from './components/Stage'
 import FileListPanel from './components/FileListPanel'
 import SettingsModal from './components/SettingsModal'
-import ComingSoon from './components/ComingSoon'
+import SearchEverything from './components/SearchEverything'
+import ImportModal from './components/Import'
+import ExportModal from './components/Playlists/ExportModal'
+import RelinkDialog from './components/RelinkDialog'
 import Playlists from './components/Playlists'
+import Converter from './components/Converter'
 import ResumeDialog from './components/ResumeDialog'
 import { isTypingTarget } from './lib/isTypingTarget'
+
+const TEXT_SIZE_PX: Record<string, number> = { small: 13, medium: 14.5, large: 16.5 }
 
 export default function App(): JSX.Element {
   const tab = useAppStore((s) => s.tab)
@@ -21,6 +27,13 @@ export default function App(): JSX.Element {
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const toast = useAppStore((s) => s.toast)
   const checkResumePrompt = useAppStore((s) => s.checkResumePrompt)
+  const openSearch = useAppStore((s) => s.openSearch)
+  const openImport = useAppStore((s) => s.openImport)
+  const exportOpen = useAppStore((s) => s.exportOpen)
+  const exportInitialPlaylistId = useAppStore((s) => s.exportInitialPlaylistId)
+  const closeExport = useAppStore((s) => s.closeExport)
+  const updateSettings = useAppStore((s) => s.updateSettings)
+  const firstRunTips = settings.firstRunTips
 
   useEffect(() => {
     void (async () => {
@@ -34,15 +47,30 @@ export default function App(): JSX.Element {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 
+  // Text-size preference scales the whole UI from its CSS root font-size.
+  useEffect(() => {
+    document.documentElement.style.fontSize = `${TEXT_SIZE_PX[settings.textSize] ?? TEXT_SIZE_PX.medium}px`
+  }, [settings.textSize])
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
+      if ((e.key === 'k' || e.key === 'K') && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        openSearch()
+        return
+      }
       if (e.key === '?' || (e.key === 'h' && (e.metaKey || e.ctrlKey))) {
-        openSettings()
+        e.preventDefault()
+        openSettings('shortcuts')
         return
       }
       if (e.key === 'Escape') {
         const state = useAppStore.getState()
-        if (state.settingsOpen) state.closeSettings()
+        if (state.searchOpen) state.closeSearch()
+        else if (state.relinkTarget) state.closeRelink()
+        else if (state.importOpen) state.closeImport()
+        else if (state.exportOpen) state.closeExport()
+        else if (state.settingsOpen) state.closeSettings()
         else if (state.query) state.setQuery('')
         return
       }
@@ -54,22 +82,69 @@ export default function App(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [openSettings])
+  }, [openSettings, openSearch])
+
+  const statusHint = useMemo(() => {
+    if (tab === 'playlists') return 'F2 rename · Delete remove · drag to reorder/group · ? shortcuts'
+    if (tab === 'converter') return 'Pick sources and a format, then start the conversion · ? shortcuts'
+    return 'Space play · ←/→ frame · F full screen · Ctrl+K search · ? shortcuts'
+  }, [tab])
+
+  function onDrop(e: React.DragEvent): void {
+    e.preventDefault()
+    const file = e.dataTransfer.files[0] as (File & { path?: string }) | undefined
+    const path = file?.path
+    if (path) openImport(path)
+  }
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}>
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={onDrop}
+      style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}
+    >
       <TitleBar />
+      {firstRunTips && settings.rootFolder ? (
+        <div
+          style={{
+            flex: 'none',
+            padding: '8px 14px',
+            background: 'rgba(47,163,191,.12)',
+            borderBottom: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            fontSize: 13
+          }}
+        >
+          <span style={{ flex: 1 }}>
+            Tip: press <b>Ctrl+K</b> to search everything, or use <b>Import&hellip;</b> / <b>Export&hellip;</b> in the title bar to move playlists between machines.
+          </span>
+          <button className="btn" style={{ height: 28, padding: '0 10px', fontSize: 12.5 }} onClick={() => void updateSettings({ firstRunTips: false })}>
+            Got it
+          </button>
+        </div>
+      ) : null}
       <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {tab === 'player' ? (
-          <>
-            <SideRail />
-            <SidePanel />
-            <Stage />
-            <FileListPanel />
-          </>
+          settings.fileListPosition === 'left' ? (
+            <>
+              <SideRail />
+              <FileListPanel />
+              <SidePanel />
+              <Stage />
+            </>
+          ) : (
+            <>
+              <SideRail />
+              <SidePanel />
+              <Stage />
+              <FileListPanel />
+            </>
+          )
         ) : null}
         {tab === 'playlists' ? <Playlists /> : null}
-        {tab === 'converter' ? <ComingSoon title="Converter" /> : null}
+        {tab === 'converter' ? <Converter /> : null}
       </div>
       <div
         style={{
@@ -88,9 +163,13 @@ export default function App(): JSX.Element {
         <span>{settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}</span>
         <span>&middot; Folder: {settings.rootFolder ?? '—'}</span>
         <span style={{ flex: 1 }} />
-        <span>Space play &middot; &larr;/&rarr; frame &middot; F full screen &middot; ? shortcuts</span>
+        <span>{statusHint}</span>
       </div>
       <SettingsModal />
+      <SearchEverything />
+      <ImportModal />
+      {exportOpen ? <ExportModal initialPlaylistId={exportInitialPlaylistId} onClose={closeExport} /> : null}
+      <RelinkDialog />
       <ResumeDialog />
       {toast ? (
         <div

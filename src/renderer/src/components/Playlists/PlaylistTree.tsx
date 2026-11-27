@@ -60,6 +60,7 @@ function TreeNode({
   const renameItem = useAppStore((s) => s.renameItem)
   const rescanLinkedFolder = useAppStore((s) => s.rescanLinkedFolder)
   const patients = useAppStore((s) => s.patients)
+  const openRelink = useAppStore((s) => s.openRelink)
 
   useEffect(() => {
     if (node.kind !== 'group') return
@@ -216,9 +217,18 @@ function TreeNode({
           </span>
         ) : null}
         {isLinked && node.missing ? (
-          <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={node.folderPath ?? ''}>
-            not found
-          </span>
+          <>
+            <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={node.folderPath ?? ''}>
+              not found
+            </span>
+            <button
+              className="btn"
+              style={{ height: 26, padding: '0 8px', fontSize: 11 }}
+              onClick={() => openRelink({ kind: 'linked_folder', itemId: node.id, deadPath: node.folderPath ?? '' })}
+            >
+              Locate&hellip;
+            </button>
+          </>
         ) : null}
         {isLinked && !node.missing ? (
           <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => void rescanLinkedFolder(node.id)} title="Rescan this folder">

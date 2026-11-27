@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, screen, shell } from 'electron'
 import { join } from 'node:path'
 import { is } from './is-dev'
 import { initDb } from './db'
+import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
 import type { ProjectorSyncPayload } from '@shared/types'
 
@@ -121,6 +122,7 @@ ipcMain.on('window:close', () => mainWindow?.close())
 
 app.whenReady().then(async () => {
   await initDb()
+  markImportedPackagesMissing()
   registerAllIpcHandlers(() => mainWindow)
   createWindow()
 

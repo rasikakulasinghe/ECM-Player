@@ -97,7 +97,7 @@ export default function SideRail(): JSX.Element {
       <div
         role="button"
         tabIndex={0}
-        onClick={openSettings}
+        onClick={() => openSettings()}
         onKeyDown={(e) => {
           if (e.key === 'Enter' || e.key === ' ') openSettings()
         }}

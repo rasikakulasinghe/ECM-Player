@@ -72,11 +72,115 @@ export interface ScanResult {
   skipped: string[]
 }
 
+export type TextSize = 'small' | 'medium' | 'large'
+export type FileListPosition = 'left' | 'right'
+export type AfterVideoEndsMode = 'stop' | 'loop' | 'next'
+
+export interface ImportedPackageStatus {
+  id: string
+  name: string
+  folderPath: string
+  importedAt: string
+  missing: boolean
+}
+
 export interface AppSettings {
   rootFolder: string | null
   lastRecordingId: number | null
   lastPositionSeconds: number | null
+
+  // General
+  textSize: TextSize
+  fileListPosition: FileListPosition
+  hidePatientNames: boolean
+  alwaysSaveCaptures: boolean
+  firstRunTips: boolean
+
+  // Playback
+  playAllPictureDurationSeconds: number
+  afterVideoEndsMode: AfterVideoEndsMode
+  playbackSpeed: number
+  wheelStepFrames: number
+  rememberPosition: boolean
+
+  // Import & export
+  recentExportFolders: string[]
+  recentImportFolders: string[]
+  importedPackages: ImportedPackageStatus[]
 }
+
+export type AppSettingsUpdate = Partial<
+  Omit<AppSettings, 'rootFolder' | 'lastRecordingId' | 'lastPositionSeconds'>
+>
+
+// Converter -----------------------------------------------------------------
+
+export type ConverterFormat = 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
+
+export interface ConverterEncoderSupport {
+  h265: boolean
+  jpegls: boolean
+}
+
+export type ConverterSourceKind = 'files' | 'folder' | 'patient' | 'playlist' | 'dicom'
+
+export interface ConverterSourceItem {
+  /** A stable key for this source item within the batch (file path, or `${seriesUid}` for a DICOM series). */
+  key: string
+  label: string
+  /** null for a DICOM series that hasn't been materialized into a file yet. */
+  filePath: string | null
+  kind: 'video' | 'image' | 'dicom-series'
+  isDicom: boolean
+  /** The source recording's assessment, when picked via Patient/Playlist -- lets the converted output be re-linked to the same patient. Null for a raw file/folder/DICOM pick with no known assessment. */
+  assessmentId: number | null
+}
+
+export interface ConverterJobOptions {
+  format: ConverterFormat
+  quality: number // CRF-ish, 0-51 (lower = better) for h264/h265; ignored for png/jpegls
+  scalePercent: number // 25-200, 100 = source size
+  stripAudio: boolean
+  deIdentify: boolean
+}
+
+export type ConverterJobStatus = 'queued' | 'running' | 'done' | 'error' | 'skipped' | 'canceled'
+
+export interface ConverterJobState {
+  id: string
+  sourceLabel: string
+  sourceKey: string
+  status: ConverterJobStatus
+  progressPct: number
+  outputPath: string | null
+  message: string | null
+  /** Set once the output has been inserted into the library (only when the source had an assessmentId and the format produces a single playable file). */
+  outputRecordingId: number | null
+}
+
+export interface ConverterQueueState {
+  destinationFolder: string
+  options: ConverterJobOptions
+  jobs: ConverterJobState[]
+  sources: ConverterSourceItem[]
+}
+
+export interface DicomSeriesSummary {
+  seriesUid: string
+  seriesDescription: string
+  patientName: string
+  patientId: string
+  studyDate: string | null
+  instanceCount: number
+  rootPath: string
+}
+
+export interface DicomDirResult {
+  series: DicomSeriesSummary[]
+  errors: string[]
+}
+
+// Import / Export -------------------------------------------------------
 
 export interface PlaylistSummary {
   id: number
@@ -129,6 +233,77 @@ export interface ExportResult {
   destinationPath: string
   fileCount: number
   totalBytes: number
+}
+
+/** Pushed from the main process during `export:run` via `export:progress`. */
+export interface ExportProgress {
+  phase: 'copying' | 'writing-manifest' | 'done'
+  current: number
+  total: number
+  label: string
+}
+
+// Import ------------------------------------------------------------------
+
+export interface ImportMediaCheck {
+  relativePath: string
+  status: 'ok' | 'mismatch' | 'missing'
+}
+
+export interface ImportVerifyResult {
+  ok: boolean
+  packageName: string
+  patients: { id: string; name: string }[]
+  playlistNames: string[]
+  files: ImportMediaCheck[]
+  badFileCount: number
+}
+
+/** Pushed from the main process during `import:verify` via `import:progress`. */
+export interface ImportProgress {
+  phase: 'verifying' | 'importing' | 'done'
+  current: number
+  total: number
+  label: string
+}
+
+export interface PatientConflict {
+  importedId: string
+  importedName: string
+  localName: string
+}
+
+export interface PlaylistConflict {
+  importedName: string
+}
+
+export interface ImportConflicts {
+  patientConflicts: PatientConflict[]
+  playlistConflicts: PlaylistConflict[]
+}
+
+export type PatientConflictResolution = 'merge' | 'keep-separate'
+export type PlaylistConflictResolution = 'merge' | 'keep-separate'
+
+export interface ImportResolutions {
+  patients: Record<string, PatientConflictResolution>
+  playlists: Record<string, PlaylistConflictResolution>
+}
+
+export interface ImportRunResult {
+  patients: number
+  playlists: number
+  recordings: number
+  notes: number
+  bookmarks: number
+}
+
+export interface RelinkCandidate {
+  path: string
+}
+
+export interface RelinkResult {
+  candidates: RelinkCandidate[]
 }
 
 // Draw/Annotate overlay + projector mirror -------------------------------
@@ -188,8 +363,11 @@ export interface PreloadApi {
   }
   settings: {
     get: () => Promise<AppSettings>
+    update: (partial: AppSettingsUpdate) => Promise<AppSettings>
     selectRootFolder: () => Promise<string | null>
     setResume: (recordingId: number | null, positionSeconds: number) => Promise<void>
+    /** Generic native folder picker, used for the Import & export tab's default-folder fields. */
+    pickFolder: (title: string) => Promise<string | null>
   }
   library: {
     scan: () => Promise<ScanResult>
@@ -234,11 +412,37 @@ export interface PreloadApi {
     ) => Promise<LinkedFolderScanResult>
     rescanLinkedFolder: (itemId: number) => Promise<LinkedFolderScanResult>
     selectFolder: () => Promise<string | null>
+    /** Points a linked folder item (or an imported package, via `import.relink`) at a new path and rescans it. */
+    relinkFolder: (itemId: number, newFolderPath: string) => Promise<LinkedFolderScanResult>
+    findRelinkCandidates: (deadPath: string) => Promise<RelinkResult>
   }
   export: {
     estimate: () => Promise<ExportPlaylistOption[]>
     selectDestination: () => Promise<string | null>
     run: (request: ExportRequest) => Promise<ExportResult>
+    onProgress: (cb: (progress: ExportProgress) => void) => () => void
+  }
+  import: {
+    selectPackageFolder: () => Promise<string | null>
+    verify: (folderPath: string) => Promise<ImportVerifyResult>
+    resolveConflicts: (folderPath: string) => Promise<ImportConflicts>
+    run: (folderPath: string, resolutions: ImportResolutions) => Promise<ImportRunResult>
+    relink: (packageId: string, newFolderPath: string) => Promise<void>
+    onProgress: (cb: (progress: ImportProgress) => void) => () => void
+  }
+  converter: {
+    listEncoders: () => Promise<ConverterEncoderSupport>
+    readDicomDir: (rootPath: string) => Promise<DicomDirResult>
+    selectSourceFiles: () => Promise<string[]>
+    /** Picks a folder and returns the video/image files found recursively inside it. */
+    selectSourceFolder: () => Promise<ConverterSourceItem[]>
+    selectDicomRoot: () => Promise<string | null>
+    selectDestination: () => Promise<string | null>
+    enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) => Promise<ConverterJobState[]>
+    cancelJob: (jobId: string) => Promise<void>
+    getQueueState: () => Promise<ConverterQueueState | null>
+    clearQueueState: () => Promise<void>
+    onProgress: (cb: (jobs: ConverterJobState[]) => void) => () => void
   }
   projector: {
     /** Opens the projector window for this recording, or closes it if already open. */

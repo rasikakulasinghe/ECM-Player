@@ -175,11 +175,13 @@ export default function Stage(): JSX.Element {
   const compareRecording = useAppStore((s) => s.compareRecording)
   const compareLinked = useAppStore((s) => s.compareLinked)
   const compareActivePane = useAppStore((s) => s.compareActivePane)
+  const toggleCompare = useAppStore((s) => s.toggleCompare)
   const toggleCompareLink = useAppStore((s) => s.toggleCompareLink)
   const setCompareActivePane = useAppStore((s) => s.setCompareActivePane)
   const consumeResumeSeek = useAppStore((s) => s.consumeResumeSeek)
   const saveResumePoint = useAppStore((s) => s.saveResumePoint)
   const showToast = useAppStore((s) => s.showToast)
+  const settings = useAppStore((s) => s.settings)
 
   const patient = patients.find((p) => p.id === selectedPatientId)
   const isImage = selectedRecording?.kind === 'image'
@@ -679,11 +681,25 @@ export default function Stage(): JSX.Element {
   }
 
   function onStageMouseDown(e: ReactMouseEvent): void {
+    if (e.altKey && zoom > ZOOM_MIN && !drawMode) {
+      // Alt+click (or right-click) zooms back out, matching the mockup's
+      // "Alt- or right-click to zoom out" convention -- skipped in draw mode
+      // so Alt+click there places a stroke instead of resetting zoom.
+      resetZoom()
+      return
+    }
     if (drawMode && selectedRecording) {
       beginDraw(e)
       return
     }
     onCanvasMouseDown(e)
+  }
+
+  function onStageContextMenu(e: ReactMouseEvent): void {
+    if (zoom > ZOOM_MIN) {
+      e.preventDefault()
+      resetZoom()
+    }
   }
 
   function onStageMouseMove(e: ReactMouseEvent): void {
@@ -882,6 +898,11 @@ export default function Stage(): JSX.Element {
         saveAnnotatedFrame()
         return
       }
+      if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
+        e.preventDefault()
+        toggleCompare()
+        return
+      }
 
       switch (e.key) {
         case ' ':
@@ -940,6 +961,10 @@ export default function Stage(): JSX.Element {
             if (!compareRecording) showToast('Pick a file to compare first.')
             else setCompareActivePane(1)
           }
+          break
+        case 'b':
+        case 'B':
+          if (!e.ctrlKey && !e.metaKey) setBcOpen((v) => !v)
           break
         case 'u':
         case 'U':
@@ -1025,6 +1050,28 @@ export default function Stage(): JSX.Element {
     return () => container.removeEventListener('wheel', onWheel)
   }, [tab, selectedRecording, zoom, pan])
 
+  // Plain wheel (no Ctrl) steps frames, per the "Mouse wheel steps" Playback setting.
+  useEffect(() => {
+    const el = stageContainerRef.current
+    if (!el) return
+    const container = el
+    function onPlainWheel(e: WheelEvent): void {
+      if (e.ctrlKey) return
+      if (tab !== 'player' || !selectedRecording || isImage || e.deltaY === 0) return
+      e.preventDefault()
+      stepFrame(e.deltaY < 0 ? settings.wheelStepFrames : -settings.wheelStepFrames)
+    }
+    container.addEventListener('wheel', onPlainWheel, { passive: false })
+    return () => container.removeEventListener('wheel', onPlainWheel)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab, selectedRecording, isImage, settings.wheelStepFrames, currentFrame, fps])
+
+  // Playback speed preference.
+  useEffect(() => {
+    const el = videoRef.current
+    if (el) el.playbackRate = settings.playbackSpeed
+  }, [settings.playbackSpeed, playbackPath])
+
   // Sync local fullscreen state off the browser event (covers Esc-driven exits
   // too), and reset a zoomed/panned view so the stage's changed pixel
   // dimensions don't leave the content visibly shifted.
@@ -1094,11 +1141,11 @@ export default function Stage(): JSX.Element {
   useEffect(() => {
     setDwellLeft(null)
     if (!isImage || !playQueue) return
-    const DWELL_SECONDS = 4
-    setDwellLeft(DWELL_SECONDS)
+    const dwellSeconds = settings.playAllPictureDurationSeconds
+    setDwellLeft(dwellSeconds)
     const start = Date.now()
     const tick = setInterval(() => {
-      const left = DWELL_SECONDS - (Date.now() - start) / 1000
+      const left = dwellSeconds - (Date.now() - start) / 1000
       if (left <= 0) {
         clearInterval(tick)
         playQueueNext()
@@ -1108,7 +1155,7 @@ export default function Stage(): JSX.Element {
     }, 200)
     return () => clearInterval(tick)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isImage, playbackPath, playQueue?.index])
+  }, [isImage, playbackPath, playQueue?.index, settings.playAllPictureDurationSeconds])
 
   const badge = selectedRecording ? badgeFor(selectedRecording) : null
   const liveShapes = inProgress ? [...shapes, ...laserStrokes, inProgress] : [...shapes, ...laserStrokes]
@@ -1345,6 +1392,7 @@ export default function Stage(): JSX.Element {
           onMouseMove={onStageMouseMove}
           onMouseUp={onStageMouseUp}
           onMouseLeave={onStageMouseUp}
+          onContextMenu={onStageContextMenu}
           onDoubleClick={() => {
             if (!drawMode) void toggleFullscreen()
           }}
@@ -1385,7 +1433,21 @@ export default function Stage(): JSX.Element {
                   onTimeUpdate={(e) => syncFrame(e.currentTarget.currentTime)}
                   onSeeked={(e) => syncFrame(e.currentTarget.currentTime)}
                   onEnded={() => {
-                    if (playQueue && !loop) playQueueNext()
+                    // The native `loop` attribute already intercepts "ended"
+                    // when the manual R-key loop toggle is on, but guard here
+                    // too. Beyond that, the Playback setting decides: 'stop'
+                    // never auto-advances (even inside a play-queue); 'loop'
+                    // replays the current item instead of advancing; 'next'
+                    // (and the pre-existing default) advances the queue when
+                    // there is one, and is a no-op otherwise.
+                    if (loop) return
+                    if (settings.afterVideoEndsMode === 'stop') return
+                    if (settings.afterVideoEndsMode === 'loop') {
+                      seekTo(0)
+                      void videoRef.current?.play()
+                      return
+                    }
+                    if (playQueue) playQueueNext()
                   }}
                 />
               ) : (

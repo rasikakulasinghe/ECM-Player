@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
-import type { ExportPlaylistOption, ExportResult } from '@shared/types'
+import { useAppStore } from '../../state/store'
+import type { ExportPlaylistOption, ExportProgress, ExportResult } from '@shared/types'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
@@ -7,17 +8,21 @@ function formatBytes(bytes: number): string {
 }
 
 export default function ExportModal({ initialPlaylistId, onClose }: { initialPlaylistId: number | null; onClose: () => void }): JSX.Element {
+  const defaultHidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
   const [options, setOptions] = useState<ExportPlaylistOption[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set(initialPlaylistId !== null ? [initialPlaylistId] : []))
-  const [hidePatientNames, setHidePatientNames] = useState(false)
+  const [hidePatientNames, setHidePatientNames] = useState(defaultHidePatientNames)
   const [destination, setDestination] = useState<string | null>(null)
   const [exporting, setExporting] = useState(false)
+  const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
   const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     void window.api.export.estimate().then(setOptions)
   }, [])
+
+  useEffect(() => window.api.export.onProgress(setProgress), [])
 
   function toggle(id: number): void {
     setSelected((prev) => {
@@ -154,7 +159,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                   Package preview
                 </div>
                 <div style={{ fontSize: 12.5, fontFamily: 'Consolas, monospace', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 3, overflow: 'auto' }}>
-                  <div>manifest.json</div>
+                  <div>export.json</div>
                   <div>patients.json</div>
                   <div>notes.json</div>
                   <div>bookmarks.json</div>
@@ -171,6 +176,22 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
             </div>
 
             {error ? <div style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+
+            {exporting ? (
+              <div style={{ padding: '0 16px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ height: 6, borderRadius: 3, background: 'var(--bg-input)', overflow: 'hidden' }}>
+                  <div
+                    style={{
+                      height: '100%',
+                      background: 'var(--accent)',
+                      width: `${progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0}%`,
+                      transition: 'width .15s'
+                    }}
+                  />
+                </div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{progress?.label ?? ''}</div>
+              </div>
+            ) : null}
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 14, borderTop: '1px solid var(--border)' }}>
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>

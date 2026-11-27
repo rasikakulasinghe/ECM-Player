@@ -1,7 +1,9 @@
 import { useState } from 'react'
-import { useAppStore } from '../state/store'
+import { useAppStore, type SettingsSection } from '../state/store'
+import type { AfterVideoEndsMode, FileListPosition, TextSize } from '@shared/types'
 
 const SHORTCUTS: [string, string][] = [
+  ['Ctrl + K', 'Open Search everything'],
   ['Space', 'Play / pause'],
   ['← / →', 'Step one frame'],
   ['Shift + ← / →', 'Seek one second'],
@@ -11,24 +13,89 @@ const SHORTCUTS: [string, string][] = [
   ['Ctrl + wheel', 'Zoom in/out centered at the pointer'],
   ['F / double-click', 'Toggle full screen'],
   ['C', 'Save the current frame as a PNG beside the recording (compare mode: from whichever pane is active)'],
+  ['B', 'Open/close the brightness & contrast popover'],
+  ['U', 'Open/close the projector (second-display mirror) window'],
+  ['K', 'Projector open: toggle a blank screen'],
+  ['D', 'Toggle draw/annotate mode'],
+  ['1 – 8', 'Draw mode: pick a tool (pen, line, arrow, circle, rect, text, laser, eraser)'],
   ['L', 'Compare mode: link/unlink both panes’ playback'],
   ['[ / ]', 'Compare mode: switch the active pane'],
   ['Shift + C', 'Compare mode: save both panes as one PNG beside the recording'],
-  ['Esc', 'Close this dialog, then (in order) the brightness/contrast popover, full screen, or zoom, then clear search']
+  ['Ctrl + D', 'Toggle Compare mode'],
+  ['Ctrl + click', 'In the file list: select two thumbnails, then Compare opens them side by side'],
+  ['Alt + click', 'On the stage: zoom back out to 100% while zoomed in'],
+  ['F2', 'Rename the selected playlist or playlist item'],
+  ['Delete', 'Delete the selected playlist or playlist item'],
+  ['Ctrl + Z / Ctrl + Y', 'Undo / redo a draw/annotate change'],
+  ['Ctrl + S', 'Save the annotated frame as a PNG'],
+  ['Esc', 'Close the frontmost dialog, then (in order) the brightness/contrast popover, full screen, or zoom, then clear search']
 ]
 
-type Section = 'general' | 'shortcuts' | 'about'
+const TEXT_SIZES: { id: TextSize; label: string }[] = [
+  { id: 'small', label: 'Small' },
+  { id: 'medium', label: 'Medium' },
+  { id: 'large', label: 'Large' }
+]
+
+const FILE_LIST_POSITIONS: { id: FileListPosition; label: string }[] = [
+  { id: 'right', label: 'Right of the player' },
+  { id: 'left', label: 'Left of the player' }
+]
+
+const AFTER_VIDEO_MODES: { id: AfterVideoEndsMode; label: string }[] = [
+  { id: 'stop', label: 'Stop' },
+  { id: 'loop', label: 'Loop' },
+  { id: 'next', label: 'Play next in playlist' }
+]
+
+const SECTIONS: { id: SettingsSection; label: string }[] = [
+  { id: 'general', label: 'General' },
+  { id: 'playback', label: 'Playback' },
+  { id: 'importExport', label: 'Import & export' },
+  { id: 'shortcuts', label: 'Keyboard & mouse shortcuts' },
+  { id: 'about', label: 'About Developer' }
+]
+
+const DEV_SOCIAL: { label: string; d: string }[] = [
+  { label: 'GitHub', d: 'M12 2a10 10 0 0 0-3.16 19.49c.5.1.68-.22.68-.48v-1.7c-2.78.6-3.37-1.34-3.37-1.34-.46-1.16-1.11-1.47-1.11-1.47-.91-.62.07-.6.07-.6 1 .07 1.53 1.03 1.53 1.03.9 1.52 2.34 1.08 2.91.83.09-.65.35-1.08.63-1.33-2.22-.25-4.56-1.11-4.56-4.94 0-1.09.39-1.98 1.03-2.68-.1-.25-.45-1.27.1-2.64 0 0 .84-.27 2.75 1.02a9.6 9.6 0 0 1 5 0c1.91-1.29 2.75-1.02 2.75-1.02.55 1.37.2 2.39.1 2.64.64.7 1.03 1.59 1.03 2.68 0 3.84-2.35 4.68-4.58 4.93.36.31.68.92.68 1.85v2.75c0 .26.18.57.69.48A10 10 0 0 0 12 2' },
+  { label: 'Instagram', d: 'M7 2h10a5 5 0 0 1 5 5v10a5 5 0 0 1-5 5H7a5 5 0 0 1-5-5V7a5 5 0 0 1 5-5m10 2H7a3 3 0 0 0-3 3v10a3 3 0 0 0 3 3h10a3 3 0 0 0 3-3V7a3 3 0 0 0-3-3M12 7a5 5 0 1 1 0 10a5 5 0 1 1 0-10m0 2a3 3 0 1 0 0 6a3 3 0 1 0 0-6m5-3.5a1 1 0 1 1 0 2a1 1 0 1 1 0-2' },
+  { label: 'Blogger', d: 'M3 3h18v18H3zM8 8h8M8 12h8M8 16h5' },
+  { label: 'Facebook', d: 'M14 21v-7h2.5l.5-3H14V9c0-1 .3-1.5 1.5-1.5H17V4.5C16.5 4.4 15.5 4 14 4c-3 0-4.5 1.8-4.5 4.8V11H7v3h2.5v7z' }
+]
 
 export default function SettingsModal(): JSX.Element | null {
   const settingsOpen = useAppStore((s) => s.settingsOpen)
   const closeSettings = useAppStore((s) => s.closeSettings)
+  const section = useAppStore((s) => s.settingsSection)
+  const setSection = useAppStore((s) => s.setSettingsSection)
   const settings = useAppStore((s) => s.settings)
   const chooseRootFolder = useAppStore((s) => s.chooseRootFolder)
   const rescan = useAppStore((s) => s.rescan)
   const scanning = useAppStore((s) => s.scanning)
-  const [section, setSection] = useState<Section>('general')
+  const updateSettings = useAppStore((s) => s.updateSettings)
+  const openRelink = useAppStore((s) => s.openRelink)
+  const [flashId, setFlashId] = useState<string | null>(null)
 
   if (!settingsOpen) return null
+
+  function flash(id: string): void {
+    setFlashId(id)
+    setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1500)
+  }
+
+  async function pickExportFolder(): Promise<void> {
+    const folder = await window.api.settings.pickFolder('Choose a default export folder')
+    if (!folder) return
+    const next = [folder, ...settings.recentExportFolders.filter((f) => f !== folder)].slice(0, 5)
+    await updateSettings({ recentExportFolders: next })
+  }
+
+  async function pickImportFolder(): Promise<void> {
+    const folder = await window.api.settings.pickFolder('Choose a default import folder')
+    if (!folder) return
+    const next = [folder, ...settings.recentImportFolders.filter((f) => f !== folder)].slice(0, 5)
+    await updateSettings({ recentImportFolders: next })
+  }
 
   return (
     <div
@@ -37,7 +104,7 @@ export default function SettingsModal(): JSX.Element | null {
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        style={{ width: 560, maxHeight: '80%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        style={{ width: 680, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Settings</div>
@@ -45,53 +112,266 @@ export default function SettingsModal(): JSX.Element | null {
             &#10005;
           </button>
         </div>
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--border)' }}>
-          {(['general', 'shortcuts', 'about'] as Section[]).map((s) => (
+        <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', overflowX: 'auto' }}>
+          {SECTIONS.map((s) => (
             <button
-              key={s}
-              onClick={() => setSection(s)}
+              key={s.id}
+              onClick={() => setSection(s.id)}
               style={{
-                padding: '10px 16px',
+                padding: '10px 14px',
                 border: 'none',
                 background: 'transparent',
-                color: section === s ? 'var(--accent-light)' : 'var(--text-muted)',
-                borderBottom: section === s ? '2px solid var(--accent)' : '2px solid transparent',
-                fontSize: 14,
+                color: section === s.id ? 'var(--accent-light)' : 'var(--text-muted)',
+                borderBottom: section === s.id ? '2px solid var(--accent)' : '2px solid transparent',
+                fontSize: 13.5,
                 fontWeight: 600,
-                textTransform: 'capitalize'
+                whiteSpace: 'nowrap'
               }}
             >
-              {s}
+              {s.label}
             </button>
           ))}
         </div>
         <div style={{ padding: 20, overflow: 'auto' }}>
           {section === 'general' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Data folder</div>
-              <div style={{ display: 'flex', gap: 8 }}>
-                <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {settings.rootFolder ?? 'No folder selected'}
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Data folder</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {settings.rootFolder ?? 'No folder selected'}
+                  </div>
+                  <button className="btn" onClick={() => void chooseRootFolder()}>
+                    Browse&hellip;
+                  </button>
                 </div>
-                <button className="btn" onClick={() => void chooseRootFolder()}>
-                  Browse&hellip;
+                <button className="btn" style={{ marginTop: 8 }} disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
+                  {scanning ? 'Scanning…' : 'Rescan library'}
                 </button>
               </div>
-              <button className="btn" disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
-                {scanning ? 'Scanning…' : 'Rescan library'}
-              </button>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Text size</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {TEXT_SIZES.map((t) => (
+                    <button
+                      key={t.id}
+                      className="btn"
+                      style={settings.textSize === t.id ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => void updateSettings({ textSize: t.id })}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>File list panel position</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {FILE_LIST_POSITIONS.map((t) => (
+                    <button
+                      key={t.id}
+                      className="btn"
+                      style={settings.fileListPosition === t.id ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => void updateSettings({ fileListPosition: t.id })}
+                    >
+                      {t.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <input type="checkbox" checked={settings.hidePatientNames} onChange={(e) => void updateSettings({ hidePatientNames: e.target.checked })} />
+                <span>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Hide patient names by default</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Pre-checks "Hide patient names" in Export and the Converter's de-identify toggle.</div>
+                </span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <input type="checkbox" checked={settings.alwaysSaveCaptures} onChange={(e) => void updateSettings({ alwaysSaveCaptures: e.target.checked })} />
+                <span>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Always save captures without asking</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Frame captures save next to the recording immediately (current behavior).</div>
+                </span>
+              </label>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <input type="checkbox" checked={settings.firstRunTips} onChange={(e) => void updateSettings({ firstRunTips: e.target.checked })} />
+                <span>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Show first-run tips</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Shows the dismissible tip banner under the title bar.</div>
+                </span>
+              </label>
+            </div>
+          ) : null}
+
+          {section === 'playback' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Play-all picture duration ({settings.playAllPictureDurationSeconds}s per still image)</div>
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  value={settings.playAllPictureDurationSeconds}
+                  onChange={(e) => void updateSettings({ playAllPictureDurationSeconds: Number(e.target.value) })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>After a video ends</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {AFTER_VIDEO_MODES.map((m) => (
+                    <button
+                      key={m.id}
+                      className="btn"
+                      style={settings.afterVideoEndsMode === m.id ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => void updateSettings({ afterVideoEndsMode: m.id })}
+                    >
+                      {m.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Playback speed ({settings.playbackSpeed.toFixed(2)}x)</div>
+                <input
+                  type="range"
+                  min={0.25}
+                  max={2}
+                  step={0.25}
+                  value={settings.playbackSpeed}
+                  onChange={(e) => void updateSettings({ playbackSpeed: Number(e.target.value) })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Mouse wheel steps ({settings.wheelStepFrames} frame{settings.wheelStepFrames === 1 ? '' : 's'} per notch)</div>
+                <input
+                  type="range"
+                  min={1}
+                  max={10}
+                  value={settings.wheelStepFrames}
+                  onChange={(e) => void updateSettings({ wheelStepFrames: Number(e.target.value) })}
+                  style={{ width: '100%' }}
+                />
+              </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <input type="checkbox" checked={settings.rememberPosition} onChange={(e) => void updateSettings({ rememberPosition: e.target.checked })} />
+                <span>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Remember playback position</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Offers to resume where you left off next time you open the app.</div>
+                </span>
+              </label>
+            </div>
+          ) : null}
+
+          {section === 'importExport' ? (
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Default export folder</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {settings.recentExportFolders[0] ?? 'Not set'}
+                  </div>
+                  <button className="btn" onClick={() => void pickExportFolder()}>
+                    Browse&hellip;
+                  </button>
+                </div>
+                {settings.recentExportFolders.length > 1 ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                    {settings.recentExportFolders.slice(1).map((f) => (
+                      <button
+                        key={f}
+                        className="btn"
+                        style={{ height: 30, fontSize: 12 }}
+                        onClick={() => void updateSettings({ recentExportFolders: [f, ...settings.recentExportFolders.filter((x) => x !== f)] })}
+                        title={f}
+                      >
+                        {f.split(/[\\/]/).pop()}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Default import folder</div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {settings.recentImportFolders[0] ?? 'Not set'}
+                  </div>
+                  <button className="btn" onClick={() => void pickImportFolder()}>
+                    Browse&hellip;
+                  </button>
+                </div>
+                {settings.recentImportFolders.length > 1 ? (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
+                    {settings.recentImportFolders.slice(1).map((f) => (
+                      <button
+                        key={f}
+                        className="btn"
+                        style={{ height: 30, fontSize: 12 }}
+                        onClick={() => void updateSettings({ recentImportFolders: [f, ...settings.recentImportFolders.filter((x) => x !== f)] })}
+                        title={f}
+                      >
+                        {f.split(/[\\/]/).pop()}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Imported folders</div>
+                {settings.importedPackages.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No packages imported yet.</div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {settings.importedPackages.map((p) => (
+                      <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)' }}>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 13.5, fontWeight: 600 }}>{p.name}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.folderPath}</div>
+                        </div>
+                        {p.missing ? (
+                          <>
+                            <span className="badge" style={{ background: 'var(--danger)' }}>
+                              missing
+                            </span>
+                            <button className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => openRelink({ kind: 'imported_package', packageId: p.id, deadPath: p.folderPath })}>
+                              Locate&hellip;
+                            </button>
+                          </>
+                        ) : (
+                          <span className="badge" style={{ background: 'var(--success)' }}>
+                            ok
+                          </span>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
             </div>
           ) : null}
 
           {section === 'shortcuts' ? (
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
+            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 13.5 }}>
               <tbody>
                 {SHORTCUTS.map(([key, desc]) => (
                   <tr key={key}>
-                    <td style={{ padding: '8px 0', width: 160 }}>
-                      <span style={{ fontFamily: 'Consolas, monospace', padding: '2px 8px', borderRadius: 4, border: '1px solid var(--border)' }}>{key}</span>
+                    <td style={{ padding: '7px 0', width: 190, verticalAlign: 'top' }}>
+                      <span style={{ fontFamily: 'Consolas, monospace', padding: '2px 8px', borderRadius: 4, border: '1px solid var(--border)', whiteSpace: 'nowrap' }}>{key}</span>
                     </td>
-                    <td style={{ padding: '8px 0', color: 'var(--text-muted)' }}>{desc}</td>
+                    <td style={{ padding: '7px 0', color: 'var(--text-muted)' }}>{desc}</td>
                   </tr>
                 ))}
               </tbody>
@@ -99,21 +379,64 @@ export default function SettingsModal(): JSX.Element | null {
           ) : null}
 
           {section === 'about' ? (
-            <div style={{ display: 'flex', flexDirection: 'column', gap: 10, fontSize: 14 }}>
-              <div style={{ fontSize: 18, fontWeight: 700 }}>ECM Player</div>
-              <div style={{ color: 'var(--text-muted)' }}>Every loop, every frame, every detail.</div>
-              <div style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
-                Not for primary diagnosis — a review and teaching tool, not a clinical diagnostic device.
-              </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 14, fontSize: 14 }}>
               <div>
-                Developed by{' '}
-                <a href="mailto:rasikakulasinghe@gmail.com" target="_blank" rel="noreferrer">
-                  rasikakulasinghe@gmail.com
-                </a>
-                {' · '}
-                <a href="https://www.rasikakulasinghe.com" target="_blank" rel="noreferrer">
-                  www.rasikakulasinghe.com
-                </a>
+                <div style={{ fontSize: 18, fontWeight: 700 }}>ECM Player</div>
+                <div style={{ color: 'var(--text-muted)' }}>Every loop, every frame, every detail.</div>
+              </div>
+
+              <div style={{ padding: 14, borderRadius: 10, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <div style={{ fontSize: 15, fontWeight: 700 }}>Rasika Kulasinghe</div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Developer</div>
+                <div style={{ display: 'flex', gap: 14, flexWrap: 'wrap', fontSize: 13 }}>
+                  <a href="mailto:rasikakulasinghe@gmail.com" target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>
+                    rasikakulasinghe@gmail.com
+                  </a>
+                  <button
+                    onClick={() => flash('website')}
+                    style={{ background: 'none', border: 'none', padding: 0, color: 'var(--accent-light)', cursor: 'pointer', fontSize: 13 }}
+                  >
+                    {flashId === 'website' ? 'Link not set yet' : 'www.rasikakulasinghe.com'}
+                  </button>
+                </div>
+                <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
+                  {DEV_SOCIAL.map((s) => (
+                    <button
+                      key={s.label}
+                      className="icon-btn"
+                      title={s.label}
+                      onClick={() => flash(s.label)}
+                      style={{ position: 'relative', width: 36, height: 36 }}
+                    >
+                      <svg width="17" height="17" viewBox="0 0 24 24" fill="currentColor">
+                        <path d={s.d} />
+                      </svg>
+                      {flashId === s.label ? (
+                        <span
+                          style={{
+                            position: 'absolute',
+                            bottom: '110%',
+                            left: '50%',
+                            transform: 'translateX(-50%)',
+                            whiteSpace: 'nowrap',
+                            background: 'var(--bg-button-hover)',
+                            border: '1px solid var(--border)',
+                            borderRadius: 6,
+                            padding: '3px 8px',
+                            fontSize: 11
+                          }}
+                        >
+                          Link not set yet
+                        </span>
+                      ) : null}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div style={{ color: 'var(--text-muted)', fontStyle: 'italic' }}>
+                Not for primary diagnosis — a review and teaching tool, not a clinical diagnostic device. All patient and
+                assessment data stays on this device; nothing here ever makes a network call.
               </div>
             </div>
           ) : null}

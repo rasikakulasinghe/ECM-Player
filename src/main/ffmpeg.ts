@@ -18,13 +18,13 @@ const execFileAsync = promisify(execFile)
 const ffmpegPath = (ffmpegPathRaw as unknown as string).replace('app.asar', 'app.asar.unpacked')
 const ffprobePath = ffprobePathPkg.path.replace('app.asar', 'app.asar.unpacked')
 
-function cacheDir(): string {
+export function cacheDir(): string {
   const dir = join(app.getPath('userData'), 'cache')
   mkdirSync(dir, { recursive: true })
   return dir
 }
 
-function hashFor(filePath: string): string {
+export function hashFor(filePath: string): string {
   return createHash('sha1').update(filePath).digest('hex')
 }
 
@@ -118,6 +118,186 @@ export async function ensurePlayable(filePath: string): Promise<{ path: string; 
   ])
 
   return { path: outPath, transcoded: true }
+}
+
+// Encoder probing ------------------------------------------------------------
+//
+// The bundled ffmpeg-static binary is a single fixed build -- it may or may
+// not have been compiled with libx265 or a JPEG-LS encoder. Rather than
+// assuming either is present (and silently falling back to a different codec
+// if it isn't, which the Converter spec explicitly forbids), probe the real
+// `ffmpeg -encoders` output once and cache it for the life of the process.
+
+let encoderProbe: Promise<Set<string>> | null = null
+
+async function probeEncoders(): Promise<Set<string>> {
+  if (!encoderProbe) {
+    encoderProbe = execFileAsync(ffmpegPath, ['-hide_banner', '-encoders'])
+      .then(({ stdout }) => {
+        const names = new Set<string>()
+        for (const line of stdout.split('\n')) {
+          // Lines look like: " V..... libx265              libx265 H.265 / HEVC"
+          const match = /^\s*[VAS.][F.][S.][X.][B.][D.]\s+(\S+)/.exec(line)
+          if (match) names.add(match[1])
+        }
+        return names
+      })
+      .catch(() => new Set<string>())
+  }
+  return encoderProbe
+}
+
+export interface EncoderSupport {
+  h265: boolean
+  jpegls: boolean
+}
+
+export async function listEncoders(): Promise<EncoderSupport> {
+  const names = await probeEncoders()
+  return {
+    h265: names.has('libx265'),
+    jpegls: names.has('jpegls') || names.has('libopenjpeg')
+  }
+}
+
+// General-purpose convert -----------------------------------------------------
+
+export type ConvertFormat = 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
+
+export interface ConvertOptions {
+  format: ConvertFormat
+  /** CRF-style quality, 0-51 (lower = better), used by h264/h265. */
+  quality?: number
+  /** 25-200, 100 = source size. */
+  scalePercent?: number
+  stripAudio?: boolean
+  /** Frame rate to assume for a PNG/JPEG frame-sequence source (dicom.ts intermediates). */
+  frameRate?: number
+  /** De-identify: strips container/stream metadata only -- never touches on-screen pixel content. */
+  stripMetadata?: boolean
+}
+
+export interface ConvertResult {
+  outputPath: string
+}
+
+/**
+ * General-purpose transcode used by the Converter engine. `outputPath` is a
+ * file path for h264/h265/dicom-jpegls/png-still, or a directory (already
+ * created by the caller) for png-sequence, into which `frame_%05d.png` files
+ * are written.
+ */
+export async function convert(inputPath: string, outputPath: string, options: ConvertOptions): Promise<ConvertResult> {
+  const args: string[] = ['-y']
+  if (options.frameRate) args.push('-r', String(options.frameRate))
+  args.push('-i', inputPath)
+
+  const scale = options.scalePercent && options.scalePercent !== 100 ? options.scalePercent / 100 : null
+  const vf: string[] = []
+  if (scale) vf.push(`scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`)
+
+  let finalOutput = outputPath
+
+  switch (options.format) {
+    case 'h264':
+      args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', String(options.quality ?? 20), '-pix_fmt', 'yuv420p')
+      break
+    case 'h265': {
+      const support = await listEncoders()
+      if (!support.h265) throw new Error('This ffmpeg build does not include an H.265/HEVC encoder.')
+      args.push('-c:v', 'libx265', '-preset', 'medium', '-crf', String(options.quality ?? 24), '-pix_fmt', 'yuv420p')
+      break
+    }
+    case 'dicom-jpegls': {
+      const support = await listEncoders()
+      if (!support.jpegls) throw new Error('This ffmpeg build does not include a JPEG-LS encoder.')
+      args.push('-c:v', 'jpegls')
+      break
+    }
+    case 'png-sequence':
+      mkdirSync(outputPath, { recursive: true })
+      finalOutput = join(outputPath, 'frame_%05d.png')
+      break
+    case 'png-still':
+      args.push('-frames:v', '1')
+      break
+    default:
+      break
+  }
+
+  if (options.stripAudio || options.format === 'png-sequence' || options.format === 'png-still') {
+    args.push('-an')
+  }
+  if (vf.length > 0) args.push('-vf', vf.join(','))
+  if (options.stripMetadata) args.push('-map_metadata', '-1')
+
+  args.push(finalOutput)
+  await execFileAsync(ffmpegPath, args)
+  return { outputPath: options.format === 'png-sequence' ? outputPath : finalOutput }
+}
+
+// DICOM intermediate helpers ---------------------------------------------
+//
+// dicom.ts hands these raw/encapsulated pixel data it has already extracted
+// (via dicom-parser) -- the actual pixel *decode* for both cases happens here
+// in ffmpeg, which natively understands rawvideo and baseline JPEG, so no
+// JS-side image codec is needed.
+
+/** Encodes a flat rawvideo buffer (already written to `rawFilePath`) into a playable H.264 MP4. */
+export async function encodeRawVideoToMp4(
+  rawFilePath: string,
+  width: number,
+  height: number,
+  pixelFormat: 'gray8' | 'rgb24' | 'gray16le',
+  fps: number,
+  outPath: string
+): Promise<void> {
+  await execFileAsync(ffmpegPath, [
+    '-y',
+    '-f',
+    'rawvideo',
+    '-pix_fmt',
+    pixelFormat,
+    '-s',
+    `${width}x${height}`,
+    '-r',
+    String(fps),
+    '-i',
+    rawFilePath,
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '18',
+    '-pix_fmt',
+    'yuv420p',
+    '-an',
+    outPath
+  ])
+}
+
+/** Encodes a numbered sequence of baseline JPEG frame files (`frame_%05d.jpg` in `frameDir`) into a playable H.264 MP4. */
+export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, outPath: string): Promise<void> {
+  await execFileAsync(ffmpegPath, [
+    '-y',
+    '-f',
+    'image2',
+    '-framerate',
+    String(fps),
+    '-i',
+    join(frameDir, 'frame_%05d.jpg'),
+    '-c:v',
+    'libx264',
+    '-preset',
+    'veryfast',
+    '-crf',
+    '18',
+    '-pix_fmt',
+    'yuv420p',
+    '-an',
+    outPath
+  ])
 }
 
 export async function thumbnail(filePath: string, isImage: boolean): Promise<string> {

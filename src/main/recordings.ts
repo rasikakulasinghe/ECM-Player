@@ -82,3 +82,42 @@ export async function ensureRecordingForFile(filePath: string, fileName: string,
 
   return getRecordingById(Number(info.lastInsertRowid))!
 }
+
+/**
+ * Inserts a Converter output file into the library under the same assessment
+ * as its source recording, so a finished conversion shows up next to the
+ * original rather than only existing as a file on disk.
+ */
+export async function insertRecordingForAssessment(
+  assessmentId: number,
+  filePath: string,
+  fileName: string,
+  kind: 'video' | 'image'
+): Promise<Recording> {
+  let fps: number | null = null
+  let frameCount: number | null = null
+  let duration: number | null = null
+  let codec: string | null = null
+  let thumbPath: string | null = null
+
+  if (kind === 'video') {
+    const info = await probe(filePath)
+    fps = info.fps
+    frameCount = info.frameCount
+    duration = info.duration
+    codec = info.codec
+    thumbPath = await thumbnail(filePath, false).catch(() => null)
+  } else {
+    thumbPath = await thumbnail(filePath, true).catch(() => null)
+  }
+
+  getDb()
+    .prepare(
+      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
+    )
+    .run(assessmentId, filePath, fileName, kind, fps, frameCount, duration, codec, thumbPath)
+
+  return getRecordingByPath(filePath)!
+}

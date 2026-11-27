@@ -1,6 +1,7 @@
 import { create } from 'zustand'
 import type {
   AppSettings,
+  AppSettingsUpdate,
   Mark,
   PatientTreeNode,
   PlaylistDetail,
@@ -12,6 +13,50 @@ import type {
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
+export type SettingsSection = 'general' | 'playback' | 'importExport' | 'shortcuts' | 'about'
+
+export type RelinkTarget =
+  | { kind: 'linked_folder'; itemId: number; deadPath: string }
+  | { kind: 'imported_package'; packageId: string; deadPath: string }
+
+const RECENT_RECORDINGS_KEY = 'ecm.recentRecordingIds'
+
+function loadRecentRecordingIds(): number[] {
+  try {
+    const raw = localStorage.getItem(RECENT_RECORDINGS_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : []
+    return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+function saveRecentRecordingIds(ids: number[]): void {
+  try {
+    localStorage.setItem(RECENT_RECORDINGS_KEY, JSON.stringify(ids))
+  } catch {
+    // per-viewer convenience only -- ignore storage failures
+  }
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  rootFolder: null,
+  lastRecordingId: null,
+  lastPositionSeconds: null,
+  textSize: 'medium',
+  fileListPosition: 'right',
+  hidePatientNames: false,
+  alwaysSaveCaptures: true,
+  firstRunTips: true,
+  playAllPictureDurationSeconds: 4,
+  afterVideoEndsMode: 'stop',
+  playbackSpeed: 1,
+  wheelStepFrames: 1,
+  rememberPosition: true,
+  recentExportFolders: [],
+  recentImportFolders: [],
+  importedPackages: []
+}
 
 export function flattenRecordings(items: PlaylistItemNode[]): Recording[] {
   const out: Recording[] = []
@@ -53,10 +98,31 @@ interface AppState {
 
   settings: AppSettings
   settingsOpen: boolean
-  openSettings: () => void
+  settingsSection: SettingsSection
+  openSettings: (section?: SettingsSection) => void
   closeSettings: () => void
+  setSettingsSection: (section: SettingsSection) => void
   loadSettings: () => Promise<void>
+  updateSettings: (partial: AppSettingsUpdate) => Promise<void>
   chooseRootFolder: () => Promise<void>
+
+  searchOpen: boolean
+  openSearch: () => void
+  closeSearch: () => void
+
+  importOpen: boolean
+  importInitialFolder: string | null
+  openImport: (initialFolder?: string | null) => void
+  closeImport: () => void
+
+  exportOpen: boolean
+  exportInitialPlaylistId: number | null
+  openExport: (initialPlaylistId?: number | null) => void
+  closeExport: () => void
+
+  relinkTarget: RelinkTarget | null
+  openRelink: (target: RelinkTarget) => void
+  closeRelink: () => void
 
   patients: PatientTreeNode[]
   scanning: boolean
@@ -74,6 +140,8 @@ interface AppState {
   selectedPatientId: string | null
   selectedRecording: Recording | null
   selectRecording: (recording: Recording, patientId: string | null) => void
+  /** Most-recently-opened recording ids, newest first -- backs the Search-everything modal's empty state. */
+  recentRecordingIds: number[]
 
   playbackPath: string | null
   playbackLoading: boolean
@@ -147,12 +215,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
   setTab: (tab) => set({ tab }),
 
-  settings: { rootFolder: null, lastRecordingId: null, lastPositionSeconds: null },
+  settings: DEFAULT_SETTINGS,
   settingsOpen: false,
-  openSettings: () => set({ settingsOpen: true }),
+  settingsSection: 'general',
+  openSettings: (section) => set((state) => ({ settingsOpen: true, settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ settingsOpen: false }),
+  setSettingsSection: (section) => set({ settingsSection: section }),
   loadSettings: async () => {
     const settings = await window.api.settings.get()
+    set({ settings })
+  },
+  updateSettings: async (partial) => {
+    const settings = await window.api.settings.update(partial)
     set({ settings })
   },
   chooseRootFolder: async () => {
@@ -162,6 +236,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().rescan()
     }
   },
+
+  searchOpen: false,
+  openSearch: () => set({ searchOpen: true }),
+  closeSearch: () => set({ searchOpen: false }),
+
+  importOpen: false,
+  importInitialFolder: null,
+  openImport: (initialFolder) => set({ importOpen: true, importInitialFolder: initialFolder ?? null }),
+  closeImport: () => set({ importOpen: false, importInitialFolder: null }),
+
+  exportOpen: false,
+  exportInitialPlaylistId: null,
+  openExport: (initialPlaylistId) => set({ exportOpen: true, exportInitialPlaylistId: initialPlaylistId ?? null }),
+  closeExport: () => set({ exportOpen: false, exportInitialPlaylistId: null }),
+
+  relinkTarget: null,
+  openRelink: (target) => set({ relinkTarget: target }),
+  closeRelink: () => set({ relinkTarget: null }),
 
   patients: [],
   scanning: false,
@@ -196,7 +288,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0 })
     void get().loadPlayback(recording.id)
     void get().loadVideoNotes(recording.id)
+    const nextRecent = [recording.id, ...get().recentRecordingIds.filter((id) => id !== recording.id)].slice(0, 8)
+    set({ recentRecordingIds: nextRecent })
+    saveRecentRecordingIds(nextRecent)
   },
+  recentRecordingIds: loadRecentRecordingIds(),
 
   playbackPath: null,
   playbackLoading: false,
@@ -400,6 +496,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   resumePrompt: null,
   checkResumePrompt: () => {
     const { settings, patients } = get()
+    if (!settings.rememberPosition) return
     if (!settings.lastRecordingId || !settings.lastPositionSeconds || settings.lastPositionSeconds < 3) return
     const recording = findRecordingById(patients, settings.lastRecordingId)
     if (!recording) return
@@ -423,6 +520,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     return value
   },
   saveResumePoint: (recordingId, positionSeconds) => {
+    if (!get().settings.rememberPosition) return
     void window.api.settings.setResume(recordingId, positionSeconds)
   }
 }))

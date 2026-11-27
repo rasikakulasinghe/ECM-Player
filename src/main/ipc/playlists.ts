@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import * as playlists from '../playlists'
-import type { LinkedFolderScanResult, PlaylistDetail, PlaylistItemNode, PlaylistSummary } from '@shared/types'
+import { findRelinkCandidates } from '../import'
+import type { LinkedFolderScanResult, PlaylistDetail, PlaylistItemNode, PlaylistSummary, RelinkResult } from '@shared/types'
 
 export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('playlists:list', (): PlaylistSummary[] => playlists.listPlaylists())
@@ -61,4 +62,16 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     if (result.canceled || result.filePaths.length === 0) return null
     return result.filePaths[0]
   })
+
+  // Relink (shared by Playlists' linked folders and imported packages) ---
+
+  ipcMain.handle(
+    'playlists:relinkFolder',
+    async (_event, itemId: number, newFolderPath: string): Promise<LinkedFolderScanResult> =>
+      playlists.relinkFolder(itemId, newFolderPath)
+  )
+
+  ipcMain.handle('playlists:findRelinkCandidates', (_event, deadPath: string): RelinkResult =>
+    findRelinkCandidates(deadPath)
+  )
 }

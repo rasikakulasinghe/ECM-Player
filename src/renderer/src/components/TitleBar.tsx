@@ -4,6 +4,10 @@ import TabBar from './TabBar'
 
 export default function TitleBar(): JSX.Element {
   const openSettings = useAppStore((s) => s.openSettings)
+  const openSearch = useAppStore((s) => s.openSearch)
+  const openImport = useAppStore((s) => s.openImport)
+  const openExport = useAppStore((s) => s.openExport)
+  const activePlaylistId = useAppStore((s) => s.activePlaylistId)
 
   return (
     <div
@@ -50,8 +54,54 @@ export default function TitleBar(): JSX.Element {
         <TabBar />
       </div>
       <div style={{ flex: 1 }} />
-      <div style={{ display: 'flex', alignItems: 'center', gap: 4, WebkitAppRegion: 'no-drag' } as CSSProperties}>
-        <button className="icon-btn" onClick={openSettings} title="Settings" aria-label="Settings" style={{ background: 'transparent' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, WebkitAppRegion: 'no-drag' } as CSSProperties}>
+        <button
+          onClick={openSearch}
+          title="Search patients, files, notes, bookmarks and playlists (Ctrl+K)"
+          aria-label="Search everything (Ctrl+K)"
+          style={{
+            height: 34,
+            width: 260,
+            padding: '0 10px 0 12px',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 10,
+            borderRadius: 8,
+            border: '1px solid var(--border)',
+            background: 'var(--bg-input)',
+            color: 'var(--text-faint)',
+            fontSize: 13.5
+          }}
+        >
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" style={{ flex: 'none' }}>
+            <path d="M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l5 5" />
+          </svg>
+          <span style={{ flex: 1, textAlign: 'left', whiteSpace: 'nowrap' }}>Search everything&hellip;</span>
+          <span style={{ font: '11px Consolas, monospace', padding: '2px 6px', borderRadius: 4, border: '1px solid var(--border)', color: 'var(--text-muted)' }}>
+            Ctrl K
+          </span>
+        </button>
+      </div>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 8, WebkitAppRegion: 'no-drag' } as CSSProperties}>
+        <button className="btn" onClick={() => openImport()} title="Import an export folder" style={{ height: 34, padding: '0 12px', fontSize: 13.5 }}>
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
+          </svg>
+          Import&hellip;
+        </button>
+        <button
+          className="btn"
+          onClick={() => openExport(activePlaylistId)}
+          title="Export playlists to a folder"
+          style={{ height: 34, padding: '0 12px', fontSize: 13.5 }}
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+            <path d="M12 15V3M7 8l5-5 5 5M5 21h14" />
+          </svg>
+          Export&hellip;
+        </button>
+        <div style={{ width: 1, height: 22, background: 'var(--border)' }} />
+        <button className="icon-btn" onClick={() => openSettings()} title="Settings" aria-label="Settings" style={{ background: 'transparent' }}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinejoin="round">
             <path d="M19.27 10.60 L21.54 10.89 L21.54 13.11 L19.27 13.40 L18.13 16.15 L19.53 17.96 L17.96 19.53 L16.15 18.13 L13.40 19.27 L13.11 21.54 L10.89 21.54 L10.60 19.27 L7.85 18.13 L6.04 19.53 L4.47 17.96 L5.87 16.15 L4.73 13.40 L2.46 13.11 L2.46 10.89 L4.73 10.60 L5.87 7.85 L4.47 6.04 L6.04 4.47 L7.85 5.87 L10.60 4.73 L10.89 2.46 L13.11 2.46 L13.40 4.73 L16.15 5.87 L17.96 4.47 L19.53 6.04 L18.13 7.85Z" />
             <circle cx="12" cy="12" r="3.2" />

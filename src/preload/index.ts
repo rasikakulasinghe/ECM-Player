@@ -1,9 +1,22 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
   AppSettings,
+  AppSettingsUpdate,
+  ConverterEncoderSupport,
+  ConverterJobOptions,
+  ConverterJobState,
+  ConverterQueueState,
+  ConverterSourceItem,
+  DicomDirResult,
   ExportPlaylistOption,
+  ExportProgress,
   ExportRequest,
   ExportResult,
+  ImportConflicts,
+  ImportProgress,
+  ImportResolutions,
+  ImportRunResult,
+  ImportVerifyResult,
   LinkedFolderScanResult,
   Mark,
   PatientTreeNode,
@@ -14,6 +27,7 @@ import type {
   PreloadApi,
   ProjectorSyncPayload,
   Recording,
+  RelinkResult,
   ScanResult,
   StudyType,
   VideoNote
@@ -27,9 +41,11 @@ const api: PreloadApi = {
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get') as Promise<AppSettings>,
+    update: (partial: AppSettingsUpdate) => ipcRenderer.invoke('settings:update', partial) as Promise<AppSettings>,
     selectRootFolder: () => ipcRenderer.invoke('settings:selectRootFolder') as Promise<string | null>,
     setResume: (recordingId, positionSeconds) =>
-      ipcRenderer.invoke('settings:setResume', recordingId, positionSeconds) as Promise<void>
+      ipcRenderer.invoke('settings:setResume', recordingId, positionSeconds) as Promise<void>,
+    pickFolder: (title: string) => ipcRenderer.invoke('settings:pickFolder', title) as Promise<string | null>
   },
   library: {
     scan: () => ipcRenderer.invoke('library:scan') as Promise<ScanResult>,
@@ -85,12 +101,54 @@ const api: PreloadApi = {
       ) as Promise<LinkedFolderScanResult>,
     rescanLinkedFolder: (itemId) =>
       ipcRenderer.invoke('playlists:rescanLinkedFolder', itemId) as Promise<LinkedFolderScanResult>,
-    selectFolder: () => ipcRenderer.invoke('playlists:selectFolder') as Promise<string | null>
+    selectFolder: () => ipcRenderer.invoke('playlists:selectFolder') as Promise<string | null>,
+    relinkFolder: (itemId, newFolderPath) =>
+      ipcRenderer.invoke('playlists:relinkFolder', itemId, newFolderPath) as Promise<LinkedFolderScanResult>,
+    findRelinkCandidates: (deadPath) =>
+      ipcRenderer.invoke('playlists:findRelinkCandidates', deadPath) as Promise<RelinkResult>
   },
   export: {
     estimate: () => ipcRenderer.invoke('export:estimate') as Promise<ExportPlaylistOption[]>,
     selectDestination: () => ipcRenderer.invoke('export:selectDestination') as Promise<string | null>,
-    run: (request: ExportRequest) => ipcRenderer.invoke('export:run', request) as Promise<ExportResult>
+    run: (request: ExportRequest) => ipcRenderer.invoke('export:run', request) as Promise<ExportResult>,
+    onProgress: (cb: (progress: ExportProgress) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, progress: ExportProgress): void => cb(progress)
+      ipcRenderer.on('export:progress', listener)
+      return () => ipcRenderer.removeListener('export:progress', listener)
+    }
+  },
+  import: {
+    selectPackageFolder: () => ipcRenderer.invoke('import:selectPackageFolder') as Promise<string | null>,
+    verify: (folderPath: string) => ipcRenderer.invoke('import:verify', folderPath) as Promise<ImportVerifyResult>,
+    resolveConflicts: (folderPath: string) =>
+      ipcRenderer.invoke('import:resolveConflicts', folderPath) as Promise<ImportConflicts>,
+    run: (folderPath: string, resolutions: ImportResolutions) =>
+      ipcRenderer.invoke('import:run', folderPath, resolutions) as Promise<ImportRunResult>,
+    relink: (packageId: string, newFolderPath: string) =>
+      ipcRenderer.invoke('import:relink', packageId, newFolderPath) as Promise<void>,
+    onProgress: (cb: (progress: ImportProgress) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, progress: ImportProgress): void => cb(progress)
+      ipcRenderer.on('import:progress', listener)
+      return () => ipcRenderer.removeListener('import:progress', listener)
+    }
+  },
+  converter: {
+    listEncoders: () => ipcRenderer.invoke('converter:listEncoders') as Promise<ConverterEncoderSupport>,
+    readDicomDir: (rootPath: string) => ipcRenderer.invoke('converter:readDicomDir', rootPath) as Promise<DicomDirResult>,
+    selectSourceFiles: () => ipcRenderer.invoke('converter:selectSourceFiles') as Promise<string[]>,
+    selectSourceFolder: () => ipcRenderer.invoke('converter:selectSourceFolder') as Promise<ConverterSourceItem[]>,
+    selectDicomRoot: () => ipcRenderer.invoke('converter:selectDicomRoot') as Promise<string | null>,
+    selectDestination: () => ipcRenderer.invoke('converter:selectDestination') as Promise<string | null>,
+    enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) =>
+      ipcRenderer.invoke('converter:enqueue', sources, destinationFolder, options) as Promise<ConverterJobState[]>,
+    cancelJob: (jobId: string) => ipcRenderer.invoke('converter:cancelJob', jobId) as Promise<void>,
+    getQueueState: () => ipcRenderer.invoke('converter:getQueueState') as Promise<ConverterQueueState | null>,
+    clearQueueState: () => ipcRenderer.invoke('converter:clearQueueState') as Promise<void>,
+    onProgress: (cb: (jobs: ConverterJobState[]) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, jobs: ConverterJobState[]): void => cb(jobs)
+      ipcRenderer.on('converter:progress', listener)
+      return () => ipcRenderer.removeListener('converter:progress', listener)
+    }
   },
   projector: {
     toggle: (recordingId: number) => ipcRenderer.send('projector:toggle', recordingId),

@@ -1,6 +1,15 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { getExportOptions, runExport } from '../export'
-import type { ExportPlaylistOption, ExportRequest, ExportResult } from '@shared/types'
+import { detectConflicts, relinkImportedPackage, runImport, verifyImportPackage } from '../import'
+import type {
+  ExportPlaylistOption,
+  ExportRequest,
+  ExportResult,
+  ImportConflicts,
+  ImportResolutions,
+  ImportRunResult,
+  ImportVerifyResult
+} from '@shared/types'
 
 export function registerExportHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('export:estimate', (): ExportPlaylistOption[] => getExportOptions())
@@ -13,5 +22,35 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     return result.filePaths[0]
   })
 
-  ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> => runExport(request))
+  ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> =>
+    runExport(request, (progress) => getWindow()?.webContents.send('export:progress', progress))
+  )
+
+  // Import --------------------------------------------------------------
+
+  ipcMain.handle('import:selectPackageFolder', async (): Promise<string | null> => {
+    const win = getWindow()
+    const options = { properties: ['openDirectory' as const], title: 'Choose an exported package folder (contains export.json)' }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (result.canceled || result.filePaths.length === 0) return null
+    return result.filePaths[0]
+  })
+
+  ipcMain.handle('import:verify', async (_event, folderPath: string): Promise<ImportVerifyResult> =>
+    verifyImportPackage(folderPath, (progress) => getWindow()?.webContents.send('import:progress', progress))
+  )
+
+  ipcMain.handle('import:resolveConflicts', async (_event, folderPath: string): Promise<ImportConflicts> =>
+    detectConflicts(folderPath)
+  )
+
+  ipcMain.handle(
+    'import:run',
+    async (_event, folderPath: string, resolutions: ImportResolutions): Promise<ImportRunResult> =>
+      runImport(folderPath, resolutions, (progress) => getWindow()?.webContents.send('import:progress', progress))
+  )
+
+  ipcMain.handle('import:relink', async (_event, packageId: string, newFolderPath: string): Promise<void> =>
+    relinkImportedPackage(packageId, newFolderPath)
+  )
 }

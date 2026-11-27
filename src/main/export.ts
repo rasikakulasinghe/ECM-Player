@@ -1,9 +1,17 @@
-import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { randomUUID, createHash } from 'node:crypto'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { getPlaylistTree } from './playlists'
-import type { ExportPlaylistOption, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+import type { ExportPlaylistOption, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+
+function sha1File(filePath: string): string {
+  try {
+    return createHash('sha1').update(readFileSync(filePath)).digest('hex')
+  } catch {
+    return ''
+  }
+}
 
 interface PatientRow {
   id: string
@@ -66,10 +74,14 @@ function slug(name: string): string {
  * local filesystem work — nothing here ever leaves the device, per the
  * project's no-network policy for patient data.
  */
-export async function runExport(request: ExportRequest): Promise<ExportResult> {
+export async function runExport(
+  request: ExportRequest,
+  onProgress?: (progress: ExportProgress) => void
+): Promise<ExportResult> {
   const { playlistIds, hidePatientNames, destinationFolder } = request
   if (playlistIds.length === 0) throw new Error('Choose at least one playlist to export.')
   if (!existsSync(destinationFolder)) throw new Error('Destination folder no longer exists.')
+  const emit = onProgress ?? (() => {})
 
   const playlists = playlistIds.map((id) => {
     const row = getDb().prepare('SELECT id, name FROM playlists WHERE id = ?').get(id) as
@@ -106,6 +118,12 @@ export async function runExport(request: ExportRequest): Promise<ExportResult> {
   let totalBytes = 0
   const copiedByRecordingId = new Map<number, string>()
   const exportedRecordingIds = new Set<number>()
+  const checksums: Record<string, string> = {}
+
+  const allRecordingIds = new Set<number>()
+  for (const p of playlists) for (const r of flattenRecordings(p.items)) allRecordingIds.add(r.id)
+  const totalToCopy = allRecordingIds.size
+  let copiedSoFar = 0
 
   function copyRecording(recording: Recording): string {
     const existing = copiedByRecordingId.get(recording.id)
@@ -123,8 +141,11 @@ export async function runExport(request: ExportRequest): Promise<ExportResult> {
     }
 
     const relative = destPath.slice(root.length + 1).replace(/\\/g, '/')
+    checksums[relative] = sha1File(destPath)
     copiedByRecordingId.set(recording.id, relative)
     exportedRecordingIds.add(recording.id)
+    copiedSoFar++
+    emit({ phase: 'copying', current: copiedSoFar, total: totalToCopy, label: recording.fileName })
     return relative
   }
 
@@ -154,34 +175,43 @@ export async function runExport(request: ExportRequest): Promise<ExportResult> {
   writeFileSync(join(root, 'patients.json'), JSON.stringify(patientsOut, null, 2))
 
   const recordingIds = Array.from(exportedRecordingIds)
-  let notesOut: { recordingId: number; frame: number; note: string }[] = []
-  let bookmarksOut: { note: string }[] = []
+  // `mediaPath` (not the exporter-local numeric id, which is meaningless to
+  // an importer) is what lets `import.ts` re-attach a note/bookmark to the
+  // right recording once it's been re-inserted under new local ids.
+  let notesOut: { mediaPath: string | null; frame: number; note: string }[] = []
+  let bookmarksOut: { mediaPath: string | null; note: string }[] = []
   if (recordingIds.length > 0) {
     const placeholders = recordingIds.map(() => '?').join(',')
     const noteRows = getDb()
       .prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${placeholders}) AND note != ''`)
       .all(...recordingIds) as { recording_id: number; frame: number; note: string }[]
-    notesOut = noteRows.map((r) => ({ recordingId: r.recording_id, frame: r.frame, note: r.note }))
+    notesOut = noteRows.map((r) => ({ mediaPath: copiedByRecordingId.get(r.recording_id) ?? null, frame: r.frame, note: r.note }))
 
     const markRows = getDb()
-      .prepare(`SELECT note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders}) AND note != ''`)
-      .all(...recordingIds) as { note: string }[]
-    bookmarksOut = markRows.map((m) => ({ note: m.note }))
+      .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders}) AND note != ''`)
+      .all(...recordingIds) as { ref_id: string; note: string }[]
+    bookmarksOut = markRows.map((m) => ({ mediaPath: copiedByRecordingId.get(Number(m.ref_id)) ?? null, note: m.note }))
   }
   writeFileSync(join(root, 'notes.json'), JSON.stringify(notesOut, null, 2))
   writeFileSync(join(root, 'bookmarks.json'), JSON.stringify(bookmarksOut, null, 2))
 
+  emit({ phase: 'writing-manifest', current: totalToCopy, total: totalToCopy, label: 'export.json' })
+
   const manifest = {
     packageId: 'ECM Player Export',
-    manifestVersion: 1,
+    manifestVersion: 2,
     exportId: randomUUID(),
     exportedAt: new Date().toISOString(),
     hidePatientNames,
     playlists: playlistManifests,
     fileCount,
-    totalBytes
+    totalBytes,
+    checksums
   }
-  writeFileSync(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2))
+  // Named `export.json` (not `manifest.json`) to match the Import flow's
+  // expectation of "importing its export.json".
+  writeFileSync(join(root, 'export.json'), JSON.stringify(manifest, null, 2))
 
+  emit({ phase: 'done', current: totalToCopy, total: totalToCopy, label: 'Done' })
   return { destinationPath: root, fileCount, totalBytes }
 }
