@@ -46,16 +46,24 @@ export function getRecordingByPath(filePath: string): Recording | null {
   return row ? toRecording(row) : null
 }
 
-/**
- * Finds or creates a library-independent recording for a file discovered
- * through a playlist's linked folder (not part of any scanned patient
- * assessment — `assessment_id` is left null). Probes/thumbnails only once
- * per file, same as the main library scan.
- */
-export async function ensureRecordingForFile(filePath: string, fileName: string, kind: 'video' | 'image'): Promise<Recording> {
-  const existing = getRecordingByPath(filePath)
-  if (existing) return existing
+export interface ProbeAndThumbnailResult {
+  fps: number | null
+  frameCount: number | null
+  duration: number | null
+  codec: string | null
+  thumbPath: string | null
+}
 
+/**
+ * Probes (video only) and thumbnails a media file -- the one piece of logic
+ * shared byte-for-byte across every "insert a recording row" call site
+ * (`ensureRecordingForFile`/`insertRecordingForAssessment` below, and
+ * `import.ts`'s `importRecordingFile`). Each call site keeps its own
+ * INSERT/conflict/assessment-linking logic; this only extracts the
+ * probe+thumbnail block itself. Thumbnailing failures are swallowed here
+ * (as before); a probe failure is left to the caller to handle.
+ */
+export async function probeAndThumbnail(filePath: string, kind: 'video' | 'image'): Promise<ProbeAndThumbnailResult> {
   let fps: number | null = null
   let frameCount: number | null = null
   let duration: number | null = null
@@ -72,6 +80,21 @@ export async function ensureRecordingForFile(filePath: string, fileName: string,
   } else {
     thumbPath = await thumbnail(filePath, true).catch(() => null)
   }
+
+  return { fps, frameCount, duration, codec, thumbPath }
+}
+
+/**
+ * Finds or creates a library-independent recording for a file discovered
+ * through a playlist's linked folder (not part of any scanned patient
+ * assessment — `assessment_id` is left null). Probes/thumbnails only once
+ * per file, same as the main library scan.
+ */
+export async function ensureRecordingForFile(filePath: string, fileName: string, kind: 'video' | 'image'): Promise<Recording> {
+  const existing = getRecordingByPath(filePath)
+  if (existing) return existing
+
+  const { fps, frameCount, duration, codec, thumbPath } = await probeAndThumbnail(filePath, kind)
 
   const info = getDb()
     .prepare(
@@ -94,22 +117,7 @@ export async function insertRecordingForAssessment(
   fileName: string,
   kind: 'video' | 'image'
 ): Promise<Recording> {
-  let fps: number | null = null
-  let frameCount: number | null = null
-  let duration: number | null = null
-  let codec: string | null = null
-  let thumbPath: string | null = null
-
-  if (kind === 'video') {
-    const info = await probe(filePath)
-    fps = info.fps
-    frameCount = info.frameCount
-    duration = info.duration
-    codec = info.codec
-    thumbPath = await thumbnail(filePath, false).catch(() => null)
-  } else {
-    thumbPath = await thumbnail(filePath, true).catch(() => null)
-  }
+  const { fps, frameCount, duration, codec, thumbPath } = await probeAndThumbnail(filePath, kind)
 
   getDb()
     .prepare(

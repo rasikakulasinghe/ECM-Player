@@ -11,8 +11,8 @@ import {
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
-import { probe, thumbnail } from './ffmpeg'
 import { classify } from './mediaTypes'
+import { probeAndThumbnail } from './recordings'
 import * as playlists from './playlists'
 import type {
   ImportConflicts,
@@ -207,19 +207,15 @@ async function importRecordingFile(destAssessmentId: number, sourcePath: string,
   let duration: number | null = null
   let codec: string | null = null
   let thumbPath: string | null = null
-  if (kind === 'video') {
-    try {
-      const info = await probe(sourcePath)
-      fps = info.fps
-      frameCount = info.frameCount
-      duration = info.duration
-      codec = info.codec
-      thumbPath = await thumbnail(sourcePath, false).catch(() => null)
-    } catch {
-      // keep the file even if probing fails
-    }
-  } else {
-    thumbPath = await thumbnail(sourcePath, true).catch(() => null)
+  try {
+    const result = await probeAndThumbnail(sourcePath, kind)
+    fps = result.fps
+    frameCount = result.frameCount
+    duration = result.duration
+    codec = result.codec
+    thumbPath = result.thumbPath
+  } catch {
+    // keep the file even if probing fails
   }
 
   const info = getDb()

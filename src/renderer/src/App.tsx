@@ -26,6 +26,8 @@ export default function App(): JSX.Element {
   const settings = useAppStore((s) => s.settings)
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const toast = useAppStore((s) => s.toast)
+  const undoToast = useAppStore((s) => s.undoToast)
+  const dismissUndoToast = useAppStore((s) => s.dismissUndoToast)
   const checkResumePrompt = useAppStore((s) => s.checkResumePrompt)
   const openSearch = useAppStore((s) => s.openSearch)
   const openImport = useAppStore((s) => s.openImport)
@@ -171,23 +173,62 @@ export default function App(): JSX.Element {
       {exportOpen ? <ExportModal initialPlaylistId={exportInitialPlaylistId} onClose={closeExport} /> : null}
       <RelinkDialog />
       <ResumeDialog />
-      {toast ? (
+      {toast || undoToast ? (
         <div
           style={{
             position: 'fixed',
             bottom: 40,
             left: '50%',
             transform: 'translateX(-50%)',
-            background: 'var(--bg-button)',
-            border: '1px solid var(--border)',
-            borderRadius: 8,
-            padding: '10px 16px',
-            fontSize: 14,
-            boxShadow: '0 8px 24px rgba(0,0,0,.4)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 10,
             zIndex: 50
           }}
         >
-          {toast}
+          {toast ? (
+            <div
+              style={{
+                background: 'var(--bg-button)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '10px 16px',
+                fontSize: 14,
+                boxShadow: '0 8px 24px rgba(0,0,0,.4)'
+              }}
+            >
+              {toast}
+            </div>
+          ) : null}
+          {undoToast ? (
+            <div
+              style={{
+                background: 'var(--bg-button)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '10px 10px 10px 16px',
+                fontSize: 14,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 14,
+                boxShadow: '0 8px 24px rgba(0,0,0,.4)'
+              }}
+            >
+              <span>{undoToast.message}</span>
+              <button
+                className="btn btn-accent"
+                style={{ height: 30, padding: '0 12px', fontSize: 13 }}
+                onClick={() => {
+                  const onUndo = undoToast.onUndo
+                  dismissUndoToast()
+                  onUndo()
+                }}
+              >
+                Undo
+              </button>
+            </div>
+          ) : null}
         </div>
       ) : null}
     </div>

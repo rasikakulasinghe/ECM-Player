@@ -7,7 +7,7 @@ import { decodeSeriesToMp4 } from './dicom'
 import { classify } from './mediaTypes'
 import { getSetting, setSetting } from './db'
 import { insertRecordingForAssessment } from './recordings'
-import type { ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
+import type { ConverterJobOptions, ConverterJobState, ConverterJobStatus, ConverterQueueState, ConverterSourceItem } from '@shared/types'
 
 /** Recursively lists the video/image files under `folderPath` as Converter source items. */
 export function listFolderMedia(folderPath: string): ConverterSourceItem[] {
@@ -49,6 +49,31 @@ let allSources: ConverterSourceItem[] = []
 let running = false
 const canceledJobIds = new Set<string>()
 let getWindowRef: (() => BrowserWindow | null) | null = null
+
+// Caps the number of finished/skipped/canceled jobs kept around for the
+// lifetime of the app process -- otherwise `queue` (and the
+// `converter_queue_state` settings blob it's persisted into) grows without
+// bound over a long session. `error`-status jobs are never pruned, so a
+// failure stays visible until the user acts on it.
+const RETAINED_FINISHED_JOBS = 50
+const FINISHED_STATUSES = new Set<ConverterJobStatus>(['done', 'skipped', 'canceled'])
+
+/** Drops the oldest finished/skipped/canceled jobs beyond the most recent `RETAINED_FINISHED_JOBS`. Never touches `error` jobs. */
+function trimFinishedJobs(): void {
+  const finished = queue.filter((j) => FINISHED_STATUSES.has(j.status))
+  if (finished.length <= RETAINED_FINISHED_JOBS) return
+  const toDrop = new Set(finished.slice(0, finished.length - RETAINED_FINISHED_JOBS).map((j) => j.id))
+  queue = queue.filter((j) => !toDrop.has(j.id))
+}
+
+/** Rebuilds `sourcesByKey`/`allSources` to match whatever's actually still in `queue` after trimming. */
+function pruneSourcesNotInQueue(): void {
+  const activeKeys = new Set(queue.map((j) => j.sourceKey))
+  for (const key of Array.from(sourcesByKey.keys())) {
+    if (!activeKeys.has(key)) sourcesByKey.delete(key)
+  }
+  allSources = Array.from(sourcesByKey.values())
+}
 
 function persistQueueState(): void {
   if (!destinationFolder || !activeOptions) {
@@ -229,11 +254,13 @@ export function enqueue(
     message: null
   }))
   for (const s of sources) sourcesByKey.set(s.key, s)
-  allSources = Array.from(sourcesByKey.values())
   // A source being re-enqueued (e.g. resuming an interrupted batch) replaces
   // its stale queue row instead of appending a second one alongside it.
   const newKeys = new Set(newJobs.map((j) => j.sourceKey))
   queue = [...queue.filter((j) => !newKeys.has(j.sourceKey)), ...newJobs]
+
+  trimFinishedJobs()
+  pruneSourcesNotInQueue()
   persistQueueState()
 
   void processQueue()

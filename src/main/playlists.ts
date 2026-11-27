@@ -2,8 +2,9 @@ import { existsSync, readdirSync, type Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
-import { ensureRecordingForFile, getRecordingById, toRecording, type RecordingRow } from './recordings'
+import { ensureRecordingForFile, getRecordingById, getRecordingByPath, toRecording, type RecordingRow } from './recordings'
 import type {
+  FolderPreviewResult,
   LinkedFolderScanResult,
   PlaylistDetail,
   PlaylistItemKind,
@@ -21,6 +22,7 @@ interface PlaylistItemRow {
   name: string | null
   folder_path: string | null
   linked_at: string | null
+  added_at: string | null
 }
 
 function nextPosition(playlistId: number, parentGroupId: number | null): number {
@@ -80,7 +82,8 @@ function itemNode(row: PlaylistItemRow, recordingsById: Map<number, RecordingRow
       folderPath: null,
       linkedAt: null,
       missing: false,
-      children: []
+      children: [],
+      addedAt: row.added_at
     }
   }
   return {
@@ -92,7 +95,8 @@ function itemNode(row: PlaylistItemRow, recordingsById: Map<number, RecordingRow
     folderPath: row.folder_path,
     linkedAt: row.linked_at,
     missing: row.kind === 'linked_folder' && row.folder_path !== null ? !existsSync(row.folder_path) : false,
-    children
+    children,
+    addedAt: row.added_at
   }
 }
 
@@ -161,7 +165,8 @@ export function addGroup(playlistId: number, parentGroupId: number | null, name:
     folderPath: null,
     linkedAt: null,
     missing: false,
-    children: []
+    children: [],
+    addedAt: null
   }
 }
 
@@ -227,10 +232,22 @@ export function moveItemToGroup(itemId: number, newParentGroupId: number): void 
  * playlist item: existing children (matched by recording file path, or by
  * subfolder path for nested linked folders) are reused, so re-running this
  * on a rescan only adds what's new.
+ *
+ * `isRescan` marks newly-inserted rows with `added_at` (backing the "NEW"
+ * badge) when this walk was triggered by rescanning an already-linked
+ * folder -- never during the initial `addLinkedFolder` call, even though
+ * that walk also recurses into subfolders. The flag is passed through
+ * unchanged to every recursive call so the whole walk agrees.
  */
-async function syncFolderChildren(playlistId: number, parentItemId: number, folderPath: string): Promise<LinkedFolderScanResult> {
+async function syncFolderChildren(
+  playlistId: number,
+  parentItemId: number,
+  folderPath: string,
+  isRescan: boolean
+): Promise<LinkedFolderScanResult> {
   let added = 0
   const skipped: string[] = []
+  const addedAt = isRescan ? new Date().toISOString() : null
 
   let entries: Dirent[]
   try {
@@ -260,13 +277,13 @@ async function syncFolderChildren(playlistId: number, parentItemId: number, fold
         const position = nextPosition(playlistId, parentItemId)
         const info = getDb()
           .prepare(
-            'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, name, folder_path, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
+            'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, name, folder_path, linked_at, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
           )
-          .run(playlistId, parentItemId, position, 'linked_folder', entry.name, fullPath, new Date().toISOString())
+          .run(playlistId, parentItemId, position, 'linked_folder', entry.name, fullPath, new Date().toISOString(), addedAt)
         childItemId = Number(info.lastInsertRowid)
         added++
       }
-      const sub = await syncFolderChildren(playlistId, childItemId, fullPath)
+      const sub = await syncFolderChildren(playlistId, childItemId, fullPath, isRescan)
       added += sub.added
       skipped.push(...sub.skipped)
       continue
@@ -282,9 +299,9 @@ async function syncFolderChildren(playlistId: number, parentItemId: number, fold
         const position = nextPosition(playlistId, parentItemId)
         getDb()
           .prepare(
-            'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id) VALUES (?, ?, ?, ?, ?)'
+            'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, added_at) VALUES (?, ?, ?, ?, ?, ?)'
           )
-          .run(playlistId, parentItemId, position, 'recording', recording.id)
+          .run(playlistId, parentItemId, position, 'recording', recording.id, addedAt)
         added++
       }
     } catch (err) {
@@ -308,7 +325,9 @@ export async function addLinkedFolder(
     .run(playlistId, parentGroupId, position, 'linked_folder', basename(folderPath), folderPath, new Date().toISOString())
   const itemId = Number(info.lastInsertRowid)
 
-  const result = await syncFolderChildren(playlistId, itemId, folderPath)
+  // Never a rescan -- the initial link never marks its (possibly nested)
+  // discoveries as "NEW".
+  const result = await syncFolderChildren(playlistId, itemId, folderPath, false)
   getDb().prepare('UPDATE playlist_items SET linked_at = ? WHERE id = ?').run(new Date().toISOString(), itemId)
   return result
 }
@@ -337,7 +356,47 @@ export async function rescanLinkedFolder(itemId: number): Promise<LinkedFolderSc
   if (!item || item.kind !== 'linked_folder' || !item.folder_path) {
     throw new Error(`Playlist item ${itemId} is not a linked folder`)
   }
-  const result = await syncFolderChildren(item.playlist_id, itemId, item.folder_path)
+  const result = await syncFolderChildren(item.playlist_id, itemId, item.folder_path, true)
   getDb().prepare('UPDATE playlist_items SET linked_at = ? WHERE id = ?').run(new Date().toISOString(), itemId)
   return result
+}
+
+/**
+ * Read-only recursive media/dedup count for the "New playlist from
+ * folder…" preview dialog -- never probes, thumbnails, or writes to the DB,
+ * just counts what `syncFolderChildren` would eventually see.
+ */
+export function previewFolder(folderPath: string): FolderPreviewResult {
+  let mediaCount = 0
+  let alreadyInLibraryCount = 0
+
+  function walk(dir: string): void {
+    let entries: Dirent[]
+    try {
+      entries = readdirSync(dir, { withFileTypes: true })
+    } catch {
+      return
+    }
+    for (const entry of entries) {
+      const fullPath = join(dir, entry.name)
+      if (entry.isDirectory()) {
+        walk(fullPath)
+        continue
+      }
+      if (!entry.isFile()) continue
+      if (classify(extname(entry.name)) === 'other') continue
+      mediaCount++
+      if (getRecordingByPath(fullPath)) alreadyInLibraryCount++
+    }
+  }
+  walk(folderPath)
+
+  return { mediaCount, alreadyInLibraryCount }
+}
+
+/** Clears the one-time "NEW" badge on every item in this playlist, after the user has viewed it once (called from `selectPlaylist`, never from a rescan). */
+export function clearNewBadges(playlistId: number): void {
+  getDb()
+    .prepare('UPDATE playlist_items SET added_at = NULL WHERE playlist_id = ? AND added_at IS NOT NULL')
+    .run(playlistId)
 }

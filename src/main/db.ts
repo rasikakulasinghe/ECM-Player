@@ -58,7 +58,8 @@ const PLAYLIST_ITEMS_COLUMNS = `(
     recording_id    INTEGER REFERENCES recordings(id) ON DELETE CASCADE,
     name            TEXT,
     folder_path     TEXT,
-    linked_at       TEXT
+    linked_at       TEXT,
+    added_at        TEXT
   )`
 
 function rowsFromExec(result: ReturnType<SqlJsDatabase['exec']>): Record<string, unknown>[] {
@@ -196,6 +197,19 @@ function rebuildTable(table: string, columnsSql: string): void {
 
 function migrate(): void {
   rawDb!.run('PRAGMA foreign_keys = OFF;')
+
+  // Additive migration: nullable `added_at` on playlist_items, backing the
+  // "NEW" badge for items inserted by a rescan of an already-linked folder.
+  // A plain ADD COLUMN (nullable, no default) is enough -- no rebuild -- but
+  // it must run before any rebuildTable() below touches playlist_items,
+  // since that uses `INSERT INTO ... SELECT * FROM tmp`, which requires the
+  // old and new column counts to already match.
+  if (tableExists('playlist_items')) {
+    const playlistItemsColumns = rowsFromExec(rawDb!.exec('PRAGMA table_info(playlist_items)')) as { name: string }[]
+    if (!playlistItemsColumns.some((c) => c.name === 'added_at')) {
+      rawDb!.run('ALTER TABLE playlist_items ADD COLUMN added_at TEXT;')
+    }
+  }
 
   // Phase 1 created `recordings.assessment_id` as NOT NULL; Phase 2 needs it
   // nullable (for recordings added only via a playlist's linked folder, not

@@ -92,6 +92,53 @@ interface PlayQueue {
   index: number
 }
 
+// Identifies a given `undoToast` independent of its text, so two toasts
+// with identical wording (e.g. deleting two same-named playlists within the
+// 6s window) can't dismiss each other's timer early via string equality.
+let undoToastSeq = 0
+
+interface RestoreActions {
+  addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
+  addLinkedFolder: (playlistId: number, parentGroupId: number | null, folderPath?: string) => Promise<void>
+  addRecordingToPlaylist: (playlistId: number, recordingId: number, parentGroupId: number | null) => Promise<void>
+}
+
+/**
+ * Recreates a `PlaylistDetail` snapshot's item tree under `playlistId`,
+ * depth-first in original position order, using only the existing
+ * create/add store actions (no bulk-restore IPC path). A `linked_folder`
+ * item is restored by re-linking its `folderPath` -- that rescans disk and
+ * recreates any nested auto-discovered subfolders itself, so its `children`
+ * are never walked directly. Best-effort: a failure on one item is recorded
+ * in `failures` and the rest still get a chance.
+ */
+async function restorePlaylistItems(
+  items: PlaylistItemNode[],
+  playlistId: number,
+  parentGroupId: number | null,
+  actions: RestoreActions,
+  failures: string[]
+): Promise<void> {
+  const sorted = [...items].sort((a, b) => a.position - b.position)
+  for (const item of sorted) {
+    try {
+      if (item.kind === 'recording') {
+        if (item.recording) await actions.addRecordingToPlaylist(playlistId, item.recording.id, parentGroupId)
+        else failures.push(`Skipped a recording item (id ${item.id}) -- its recording no longer exists.`)
+      } else if (item.kind === 'group') {
+        const group = await actions.addGroup(playlistId, parentGroupId, item.name ?? 'Group')
+        await restorePlaylistItems(item.children, playlistId, group.id, actions, failures)
+      } else if (item.kind === 'linked_folder' && item.folderPath) {
+        await actions.addLinkedFolder(playlistId, parentGroupId, item.folderPath)
+      } else {
+        failures.push(`Skipped a linked folder item (id ${item.id}) -- it has no folder path.`)
+      }
+    } catch (err) {
+      failures.push((err as Error).message)
+    }
+  }
+}
+
 interface AppState {
   tab: Tab
   setTab: (tab: Tab) => void
@@ -165,11 +212,20 @@ interface AppState {
   toast: string | null
   showToast: (message: string) => void
 
+  /** A toast with an "Undo" action, auto-dismissed after `durationMs` unless clicked first. `id` (not `message`) is what identifies a given toast, so two toasts with identical text (e.g. deleting two same-named playlists within the window) can't dismiss each other early. */
+  undoToast: { id: number; message: string; onUndo: () => void } | null
+  showUndoToast: (message: string, onUndo: () => void, durationMs?: number) => void
+  dismissUndoToast: () => void
+
   playlists: PlaylistSummary[]
   loadPlaylists: () => Promise<void>
   createPlaylist: (name: string) => Promise<PlaylistSummary>
   renamePlaylist: (playlistId: number, name: string) => Promise<void>
   removePlaylist: (playlistId: number) => Promise<void>
+  /** Deletes a playlist immediately, then offers a 6s "Undo" toast that recreates it (best-effort) from a pre-delete snapshot. */
+  deletePlaylistWithUndo: (playlistId: number) => Promise<void>
+  /** Recreates a deleted playlist from a pre-delete `PlaylistDetail` snapshot, using the normal create/add actions in original depth-first order. Best-effort -- partial failures are reported, not retried. */
+  restorePlaylistFromSnapshot: (snapshot: PlaylistDetail) => Promise<void>
 
   activePlaylistId: number | null
   playlistDetail: PlaylistDetail | null
@@ -177,12 +233,13 @@ interface AppState {
   refreshActivePlaylist: () => Promise<void>
 
   addRecordingToPlaylist: (playlistId: number, recordingId: number, parentGroupId: number | null) => Promise<void>
-  addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<void>
+  addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
   renameItem: (itemId: number, name: string) => Promise<void>
   removeItem: (itemId: number) => Promise<void>
   moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
   moveItemToGroup: (itemId: number, newParentGroupId: number) => Promise<void>
-  addLinkedFolder: (playlistId: number, parentGroupId: number | null) => Promise<void>
+  /** With an explicit `folderPath` (e.g. Undo restoration), skips the native folder picker. */
+  addLinkedFolder: (playlistId: number, parentGroupId: number | null, folderPath?: string) => Promise<void>
   rescanLinkedFolder: (itemId: number) => Promise<void>
   addCurrentRecordingToActivePlaylist: () => Promise<void>
 
@@ -361,6 +418,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     }, 2500)
   },
 
+  undoToast: null,
+  showUndoToast: (message, onUndo, durationMs = 6000) => {
+    const id = ++undoToastSeq
+    set({ undoToast: { id, message, onUndo } })
+    setTimeout(() => {
+      if (get().undoToast?.id === id) set({ undoToast: null })
+    }, durationMs)
+  },
+  dismissUndoToast: () => set({ undoToast: null }),
+
   playlists: [],
   loadPlaylists: async () => {
     const playlists = await window.api.playlists.list()
@@ -382,12 +449,63 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().activePlaylistId === playlistId) set({ activePlaylistId: null, playlistDetail: null })
     if (get().playQueue?.playlistId === playlistId) get().stopPlayAll()
   },
+  deletePlaylistWithUndo: async (playlistId) => {
+    // Best-effort snapshot for Undo -- if this fails, fall back to a plain
+    // (non-undoable) delete rather than blocking the deletion on it.
+    let snapshot: PlaylistDetail | null = null
+    try {
+      snapshot = await window.api.playlists.getTree(playlistId)
+    } catch {
+      snapshot = null
+    }
+    try {
+      await get().removePlaylist(playlistId)
+    } catch (err) {
+      get().showToast(`Could not delete playlist: ${(err as Error).message}`)
+      return
+    }
+    if (!snapshot) {
+      get().showToast('Playlist deleted.')
+      return
+    }
+    get().showUndoToast(`Deleted "${snapshot.name}".`, () => {
+      void get().restorePlaylistFromSnapshot(snapshot!)
+    })
+  },
+  restorePlaylistFromSnapshot: async (snapshot) => {
+    const failures: string[] = []
+    let playlist: PlaylistSummary | null = null
+    try {
+      playlist = await get().createPlaylist(snapshot.name)
+    } catch (err) {
+      get().showToast(`Could not restore "${snapshot.name}": ${(err as Error).message}`)
+      return
+    }
+    try {
+      await restorePlaylistItems(snapshot.items, playlist.id, null, get(), failures)
+      await get().loadPlaylists()
+      void get().selectPlaylist(playlist.id)
+    } catch (err) {
+      failures.push((err as Error).message)
+    }
+    get().showToast(
+      failures.length > 0
+        ? `Restored "${snapshot.name}" with ${failures.length} issue${failures.length === 1 ? '' : 's'}.`
+        : `Restored "${snapshot.name}".`
+    )
+  },
 
   activePlaylistId: null,
   playlistDetail: null,
   selectPlaylist: async (playlistId) => {
     set({ activePlaylistId: playlistId, playlistDetail: null })
-    if (playlistId !== null) await get().refreshActivePlaylist()
+    if (playlistId !== null) {
+      await get().refreshActivePlaylist()
+      // One-time "seen" clear: this view still shows any NEW badges just
+      // fetched above, but persist the clear now so the *next* time this
+      // playlist is selected, they're gone -- never on a rescan.
+      void window.api.playlists.clearNewBadges(playlistId)
+    }
   },
   refreshActivePlaylist: async () => {
     const id = get().activePlaylistId
@@ -403,8 +521,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     else await get().loadPlaylists()
   },
   addGroup: async (playlistId, parentGroupId, name) => {
-    await window.api.playlists.addGroup(playlistId, parentGroupId, name)
+    const node = await window.api.playlists.addGroup(playlistId, parentGroupId, name)
     await get().refreshActivePlaylist()
+    return node
   },
   renameItem: async (itemId, name) => {
     await window.api.playlists.renameItem(itemId, name)
@@ -422,8 +541,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     await window.api.playlists.moveItemToGroup(itemId, newParentGroupId)
     await get().refreshActivePlaylist()
   },
-  addLinkedFolder: async (playlistId, parentGroupId) => {
-    const folder = await window.api.playlists.selectFolder()
+  addLinkedFolder: async (playlistId, parentGroupId, folderPath) => {
+    const folder = folderPath ?? (await window.api.playlists.selectFolder())
     if (!folder) return
     const result = await window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folder)
     await get().refreshActivePlaylist()

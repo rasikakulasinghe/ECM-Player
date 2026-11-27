@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
 import { DrawingLayer } from './lib/drawingShapes'
+import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { PatientTreeNode, ProjectorSyncPayload, Recording } from '@shared/types'
 
 function findPatientName(patients: PatientTreeNode[], recordingId: number): string | null {
@@ -67,6 +68,10 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
   }
 
   const isImage = recording?.kind === 'image'
+  // No current ingestion path inserts a `kind: 'other'` recording row, but
+  // the type system allows it -- mirror Stage.tsx's placeholder instead of
+  // assuming the file is video-playable.
+  const isOther = recording?.kind === 'other'
   const filterCss = payload ? `brightness(${payload.brightness}%) contrast(${payload.contrast}%)` : 'none'
   const shapes = payload ? (payload.inProgress ? [...payload.shapes, payload.inProgress] : payload.shapes) : []
   const badge = recording ? badgeFor(recording) : null
@@ -105,6 +110,8 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
               onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
               style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
             />
+          ) : isOther ? (
+            <UnpreviewablePlaceholder />
           ) : (
             <video
               ref={videoRef}

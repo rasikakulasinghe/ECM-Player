@@ -1,7 +1,14 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import * as playlists from '../playlists'
 import { findRelinkCandidates } from '../import'
-import type { LinkedFolderScanResult, PlaylistDetail, PlaylistItemNode, PlaylistSummary, RelinkResult } from '@shared/types'
+import type {
+  FolderPreviewResult,
+  LinkedFolderScanResult,
+  PlaylistDetail,
+  PlaylistItemNode,
+  PlaylistSummary,
+  RelinkResult
+} from '@shared/types'
 
 export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('playlists:list', (): PlaylistSummary[] => playlists.listPlaylists())
@@ -53,6 +60,14 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
   ipcMain.handle(
     'playlists:rescanLinkedFolder',
     async (_event, itemId: number): Promise<LinkedFolderScanResult> => playlists.rescanLinkedFolder(itemId)
+  )
+
+  ipcMain.handle('playlists:previewFolder', (_event, folderPath: string): FolderPreviewResult =>
+    playlists.previewFolder(folderPath)
+  )
+
+  ipcMain.handle('playlists:clearNewBadges', (_event, playlistId: number): void =>
+    playlists.clearNewBadges(playlistId)
   )
 
   ipcMain.handle('playlists:selectFolder', async (): Promise<string | null> => {

@@ -1,0 +1,170 @@
+import { useEffect, useState } from 'react'
+import { useAppStore } from '../../state/store'
+import type { FolderPreviewResult } from '@shared/types'
+
+function basenameOf(path: string): string {
+  return path.split(/[\\/]/).filter(Boolean).pop() ?? 'New playlist'
+}
+
+interface Props {
+  initialFolderPath: string
+  onClose: () => void
+}
+
+/**
+ * "New playlist from folder…" preview dialog: shows the resolved path (with
+ * a Change… re-pick), a read-only media/dedup count, an editable name, and
+ * either "New playlist" or (when a playlist is already open) "Add to
+ * current playlist" alongside it.
+ */
+export default function NewFromFolderDialog({ initialFolderPath, onClose }: Props): JSX.Element {
+  const [folderPath, setFolderPath] = useState(initialFolderPath)
+  const [name, setName] = useState(basenameOf(initialFolderPath))
+  const [preview, setPreview] = useState<FolderPreviewResult | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [previewError, setPreviewError] = useState<string | null>(null)
+  const [busy, setBusy] = useState(false)
+
+  const activePlaylistId = useAppStore((s) => s.activePlaylistId)
+  const playlistDetail = useAppStore((s) => s.playlistDetail)
+  const createPlaylist = useAppStore((s) => s.createPlaylist)
+  const addLinkedFolder = useAppStore((s) => s.addLinkedFolder)
+  const selectPlaylist = useAppStore((s) => s.selectPlaylist)
+  const showToast = useAppStore((s) => s.showToast)
+
+  useEffect(() => {
+    let cancelled = false
+    setLoading(true)
+    setPreviewError(null)
+    window.api.playlists
+      .previewFolder(folderPath)
+      .then((result) => {
+        if (cancelled) return
+        setPreview(result)
+        setLoading(false)
+      })
+      .catch((err: Error) => {
+        if (cancelled) return
+        setPreview(null)
+        setPreviewError(err.message || 'Could not scan this folder.')
+        setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [folderPath])
+
+  async function handleChangeFolder(): Promise<void> {
+    const folder = await window.api.playlists.selectFolder()
+    if (!folder) return
+    setFolderPath(folder)
+    setName(basenameOf(folder))
+  }
+
+  async function handleCreateNew(): Promise<void> {
+    setBusy(true)
+    try {
+      const playlist = await createPlaylist(name.trim() || 'New playlist')
+      await addLinkedFolder(playlist.id, null, folderPath)
+      await selectPlaylist(playlist.id)
+      onClose()
+    } catch (err) {
+      showToast(`Could not create the playlist: ${(err as Error).message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  async function handleAddToCurrent(): Promise<void> {
+    if (activePlaylistId === null) return
+    setBusy(true)
+    try {
+      await addLinkedFolder(activePlaylistId, null, folderPath)
+      onClose()
+    } catch (err) {
+      showToast(`Could not link the folder: ${(err as Error).message}`)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <div
+      onClick={() => !busy && onClose()}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
+    >
+      <div
+        onClick={(e) => e.stopPropagation()}
+        style={{ width: 460, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}
+      >
+        <div style={{ fontSize: 16, fontWeight: 600 }}>New playlist from folder</div>
+
+        <div>
+          <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Folder</div>
+          <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+            <div
+              title={folderPath}
+              style={{
+                flex: 1,
+                minWidth: 0,
+                fontSize: 13,
+                whiteSpace: 'nowrap',
+                overflow: 'hidden',
+                textOverflow: 'ellipsis',
+                padding: '8px 10px',
+                background: 'var(--bg-input)',
+                border: '1px solid var(--border)',
+                borderRadius: 6
+              }}
+            >
+              {folderPath}
+            </div>
+            <button className="btn" onClick={() => void handleChangeFolder()} disabled={busy}>
+              Change&hellip;
+            </button>
+          </div>
+        </div>
+
+        <div style={{ fontSize: 13, color: previewError ? 'var(--danger-text)' : 'var(--text-muted)' }}>
+          {loading ? (
+            'Scanning folder…'
+          ) : previewError ? (
+            `Could not scan this folder: ${previewError}`
+          ) : preview ? (
+            <>
+              {preview.mediaCount} media file{preview.mediaCount === 1 ? '' : 's'} found
+              {preview.alreadyInLibraryCount > 0
+                ? `, ${preview.alreadyInLibraryCount} already in library`
+                : ''}
+              .
+            </>
+          ) : null}
+        </div>
+
+        <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+          <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Playlist name</span>
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            disabled={busy}
+            style={{ height: 36, padding: '0 10px', borderRadius: 6, border: '1px solid var(--accent)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 14 }}
+          />
+        </label>
+
+        <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+          <button className="btn" onClick={onClose} disabled={busy}>
+            Cancel
+          </button>
+          {activePlaylistId !== null && playlistDetail ? (
+            <button className="btn" onClick={() => void handleAddToCurrent()} disabled={busy}>
+              Add to current playlist
+            </button>
+          ) : null}
+          <button className="btn btn-accent" onClick={() => void handleCreateNew()} disabled={busy}>
+            New playlist
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}

@@ -8,6 +8,42 @@ import { classify } from '../mediaTypes'
 import { getRecordingById, toRecording, type RecordingRow } from '../recordings'
 import type { OtherFile, PatientTreeNode, ScanResult, StudyType } from '@shared/types'
 
+const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
+
+// Paths handed out by `uniqueOutputPath` but not yet written+released --
+// shared by all three capture handlers below so two near-simultaneous
+// captures (e.g. main stage + compare pane) can't both pick the same "free"
+// path before either has written it: the existsSync scan and the eventual
+// writeFile aren't atomic on their own, this in-process reservation is.
+const reservedOutputPaths = new Set<string>()
+
+/**
+ * Reserves `<dir>/<stem><suffix><ext>` if free, otherwise the next free
+ * `<dir>/<stem><suffix> (N)<ext>` -- shared by the three capture handlers
+ * below so a second capture of the same (recordingId, frame) never
+ * overwrites the first. The caller must release the returned path (via
+ * `releaseOutputPath`) once the write finishes, succeeds or fails.
+ */
+function uniqueOutputPath(dir: string, stem: string, suffix: string, ext: string): string {
+  const base = join(dir, `${stem}${suffix}${ext}`)
+  if (!existsSync(base) && !reservedOutputPaths.has(base)) {
+    reservedOutputPaths.add(base)
+    return base
+  }
+  for (let n = 2; n <= MAX_UNIQUE_SUFFIX_ATTEMPTS; n++) {
+    const candidate = join(dir, `${stem}${suffix} (${n})${ext}`)
+    if (!existsSync(candidate) && !reservedOutputPaths.has(candidate)) {
+      reservedOutputPaths.add(candidate)
+      return candidate
+    }
+  }
+  throw new Error(`Could not find a free filename for "${stem}${suffix}${ext}" after ${MAX_UNIQUE_SUFFIX_ATTEMPTS} attempts.`)
+}
+
+function releaseOutputPath(path: string): void {
+  reservedOutputPaths.delete(path)
+}
+
 function otherFilesIn(folderPath: string): OtherFile[] {
   if (!existsSync(folderPath)) return []
   const out: OtherFile[] = []
@@ -92,9 +128,13 @@ export function registerLibraryHandlers(): void {
       const dir = dirname(recording.filePath)
       const ext = extname(recording.filePath)
       const stem = basename(recording.filePath, ext)
-      const outPath = join(dir, `${stem}_f${frame}.png`)
-      await writeFile(outPath, Buffer.from(pngData))
-      return { path: outPath }
+      const outPath = uniqueOutputPath(dir, stem, `_f${frame}`, '.png')
+      try {
+        await writeFile(outPath, Buffer.from(pngData))
+        return { path: outPath }
+      } finally {
+        releaseOutputPath(outPath)
+      }
     }
   )
 
@@ -108,9 +148,13 @@ export function registerLibraryHandlers(): void {
       const dir = dirname(recording.filePath)
       const ext = extname(recording.filePath)
       const stem = basename(recording.filePath, ext)
-      const outPath = join(dir, `${stem}_f${frame}_annotated.png`)
-      await writeFile(outPath, Buffer.from(pngData))
-      return { path: outPath }
+      const outPath = uniqueOutputPath(dir, stem, `_f${frame}_annotated`, '.png')
+      try {
+        await writeFile(outPath, Buffer.from(pngData))
+        return { path: outPath }
+      } finally {
+        releaseOutputPath(outPath)
+      }
     }
   )
 
@@ -124,9 +168,13 @@ export function registerLibraryHandlers(): void {
       const dir = dirname(recording.filePath)
       const ext = extname(recording.filePath)
       const stem = basename(recording.filePath, ext)
-      const outPath = join(dir, `${stem}_f${frame}_compare.png`)
-      await writeFile(outPath, Buffer.from(pngData))
-      return { path: outPath }
+      const outPath = uniqueOutputPath(dir, stem, `_f${frame}_compare`, '.png')
+      try {
+        await writeFile(outPath, Buffer.from(pngData))
+        return { path: outPath }
+      } finally {
+        releaseOutputPath(outPath)
+      }
     }
   )
 }

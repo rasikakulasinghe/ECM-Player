@@ -205,6 +205,8 @@ export interface PlaylistItemNode {
   missing: boolean
   // kind === 'group' | 'linked_folder'
   children: PlaylistItemNode[]
+  /** Set when this row was inserted by a *rescan* of an already-linked folder (never on the initial link) — backs the "NEW" badge until the playlist is next selected. */
+  addedAt: string | null
 }
 
 export interface PlaylistDetail extends PlaylistSummary {
@@ -214,6 +216,12 @@ export interface PlaylistDetail extends PlaylistSummary {
 export interface LinkedFolderScanResult {
   added: number
   skipped: string[]
+}
+
+/** Read-only recursive scan of a candidate folder, for the "New playlist from folder…" preview dialog. */
+export interface FolderPreviewResult {
+  mediaCount: number
+  alreadyInLibraryCount: number
 }
 
 export interface ExportPlaylistOption {
@@ -411,6 +419,10 @@ export interface PreloadApi {
       folderPath: string
     ) => Promise<LinkedFolderScanResult>
     rescanLinkedFolder: (itemId: number) => Promise<LinkedFolderScanResult>
+    /** Read-only recursive media/dedup count for the "New playlist from folder…" preview dialog. */
+    previewFolder: (folderPath: string) => Promise<FolderPreviewResult>
+    /** Clears the one-time "NEW" badge (added_at) on every item in this playlist, after the user has viewed it once. */
+    clearNewBadges: (playlistId: number) => Promise<void>
     selectFolder: () => Promise<string | null>
     /** Points a linked folder item (or an imported package, via `import.relink`) at a new path and rescans it. */
     relinkFolder: (itemId: number, newFolderPath: string) => Promise<LinkedFolderScanResult>

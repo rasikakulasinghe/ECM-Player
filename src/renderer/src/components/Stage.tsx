@@ -8,6 +8,7 @@ import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle } from './ComparePanel'
 import MoreToolsMenu from './MoreToolsMenu'
+import UnpreviewablePlaceholder from './UnpreviewablePlaceholder'
 import type { DrawTool, Point, ProjectorSyncPayload, Shape } from '@shared/types'
 
 const ZOOM_MIN = 1
@@ -185,6 +186,10 @@ export default function Stage(): JSX.Element {
 
   const patient = patients.find((p) => p.id === selectedPatientId)
   const isImage = selectedRecording?.kind === 'image'
+  // No current ingestion path inserts a `kind: 'other'` recording row, but
+  // the type system allows it -- render a placeholder instead of assuming
+  // the file is video-playable (it may not even be media at all).
+  const isOther = selectedRecording?.kind === 'other'
 
   const videoRef = useRef<HTMLVideoElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
@@ -202,6 +207,14 @@ export default function Stage(): JSX.Element {
   const [brightness, setBrightness] = useState(BRIGHTNESS_DEFAULT)
   const [contrast, setContrast] = useState(CONTRAST_DEFAULT)
   const [bcOpen, setBcOpen] = useState(false)
+  // Positioned via getBoundingClientRect + `position: fixed` (rather than
+  // `position: absolute; top: 100%` off a `position: relative` ancestor)
+  // because the toolbar row now scrolls horizontally (`overflowX: 'auto'`)
+  // at narrow widths -- an overflow:auto ancestor also computes its
+  // overflow-y as 'auto' (per the CSS overflow spec) and would clip an
+  // absolutely-positioned popover taller than the row itself. `fixed`
+  // positioning escapes that clipping.
+  const [bcPos, setBcPos] = useState<{ top: number; left: number } | null>(null)
   const bcPopoverRef = useRef<HTMLDivElement>(null)
 
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -1162,7 +1175,7 @@ export default function Stage(): JSX.Element {
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-      <div style={{ height: 52, display: 'flex', alignItems: 'center', gap: 10, padding: '0 16px', borderBottom: '1px solid var(--border)', flex: 'none' }}>
+      <div style={{ height: 52, display: 'flex', alignItems: 'center', gap: 10, padding: '0 16px', borderBottom: '1px solid var(--border)', flex: 'none', overflowX: 'auto' }}>
         {selectedRecording && badge ? (
           <>
             <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badge.color, color: '#fff', flex: 'none' }}>
@@ -1183,7 +1196,13 @@ export default function Stage(): JSX.Element {
           <button
             className="btn"
             disabled={!selectedRecording}
-            onClick={() => setBcOpen((v) => !v)}
+            onClick={() => {
+              if (!bcOpen) {
+                const rect = bcPopoverRef.current?.getBoundingClientRect()
+                if (rect) setBcPos({ top: rect.bottom + 6, left: Math.max(8, rect.right - 240) })
+              }
+              setBcOpen((v) => !v)
+            }}
             title="Brightness & contrast"
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -1192,13 +1211,12 @@ export default function Stage(): JSX.Element {
             </svg>
             Brightness
           </button>
-          {bcOpen ? (
+          {bcOpen && bcPos ? (
             <div
               style={{
-                position: 'absolute',
-                top: '100%',
-                right: 0,
-                marginTop: 6,
+                position: 'fixed',
+                top: bcPos.top,
+                left: bcPos.left,
                 width: 240,
                 background: 'var(--bg-panel)',
                 border: '1px solid var(--border)',
@@ -1421,6 +1439,8 @@ export default function Stage(): JSX.Element {
                   onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
                   style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
                 />
+              ) : playbackPath && isOther ? (
+                <UnpreviewablePlaceholder />
               ) : playbackPath ? (
                 <video
                   ref={videoRef}

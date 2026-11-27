@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState, type CSSProperties } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { isTypingTarget } from '../../lib/isTypingTarget'
 import PlaylistTree from './PlaylistTree'
 import AddVideosModal from './AddVideosModal'
 import ExportModal from './ExportModal'
+import NewFromFolderDialog from './NewFromFolderDialog'
 
 function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -13,14 +14,8 @@ function formatDuration(seconds: number): string {
 
 const CTX_MENU_WIDTH = 180
 
-const ctxMenuItemStyle: CSSProperties = {
-  textAlign: 'left',
-  padding: '8px 10px',
-  borderRadius: 6,
-  border: 'none',
-  background: 'transparent',
-  color: 'var(--text)',
-  fontSize: 13.5
+function menuItems(container: HTMLElement | null): HTMLButtonElement[] {
+  return Array.from(container?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)') ?? [])
 }
 
 type CtxMenuState = { playlistId: number; name: string; x: number; y: number }
@@ -31,7 +26,7 @@ export default function Playlists(): JSX.Element {
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const createPlaylist = useAppStore((s) => s.createPlaylist)
   const renamePlaylist = useAppStore((s) => s.renamePlaylist)
-  const removePlaylist = useAppStore((s) => s.removePlaylist)
+  const deletePlaylistWithUndo = useAppStore((s) => s.deletePlaylistWithUndo)
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
   const playlistDetail = useAppStore((s) => s.playlistDetail)
@@ -44,31 +39,55 @@ export default function Playlists(): JSX.Element {
   const [renamingTitle, setRenamingTitle] = useState(false)
   const [titleValue, setTitleValue] = useState('')
   const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
-  const [confirmDelete, setConfirmDelete] = useState<number | null>(null)
   const [exportOpen, setExportOpen] = useState(false)
   const [ctxExportTarget, setCtxExportTarget] = useState<number | null>(null)
   const [ctxMenu, setCtxMenu] = useState<CtxMenuState | null>(null)
+  const [newFromFolderPath, setNewFromFolderPath] = useState<string | null>(null)
   const ctxMenuRef = useRef<HTMLDivElement>(null)
+  const rowRefs = useRef(new Map<number, HTMLDivElement>())
 
   useEffect(() => {
     void loadPlaylists()
   }, [loadPlaylists])
 
+  // `restoreFocus` is true for a plain dismissal (Escape, outside click),
+  // where focus should return to the triggering row; false when an action
+  // (Export/Rename/Delete) is about to move focus somewhere else on purpose.
+  function closeCtxMenu(restoreFocus: boolean): void {
+    const id = ctxMenu?.playlistId
+    setCtxMenu(null)
+    if (restoreFocus && id !== undefined) rowRefs.current.get(id)?.focus()
+  }
+
   useEffect(() => {
     if (!ctxMenu) return
     function onClickOutside(e: MouseEvent): void {
-      if (ctxMenuRef.current && !ctxMenuRef.current.contains(e.target as Node)) setCtxMenu(null)
-    }
-    function onKeyDown(e: KeyboardEvent): void {
-      if (e.key === 'Escape') setCtxMenu(null)
+      if (ctxMenuRef.current && !ctxMenuRef.current.contains(e.target as Node)) closeCtxMenu(true)
     }
     window.addEventListener('mousedown', onClickOutside)
-    window.addEventListener('keydown', onKeyDown)
-    return () => {
-      window.removeEventListener('mousedown', onClickOutside)
-      window.removeEventListener('keydown', onKeyDown)
-    }
+    return () => window.removeEventListener('mousedown', onClickOutside)
   }, [ctxMenu])
+
+  // Focus management: move focus into the context menu on open (close/
+  // restore is handled explicitly by `closeCtxMenu`).
+  useEffect(() => {
+    if (ctxMenu) menuItems(ctxMenuRef.current)[0]?.focus()
+  }, [ctxMenu])
+
+  function onCtxMenuKeyDown(e: React.KeyboardEvent): void {
+    const items = menuItems(ctxMenuRef.current)
+    const currentIndex = items.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      closeCtxMenu(true)
+    } else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
+      e.preventDefault()
+      items[currentIndex === -1 ? 0 : (currentIndex + 1) % items.length]?.focus()
+    } else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
+      e.preventDefault()
+      items[currentIndex === -1 ? items.length - 1 : (currentIndex - 1 + items.length) % items.length]?.focus()
+    }
+  }
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
@@ -79,12 +98,12 @@ export default function Playlists(): JSX.Element {
         setRenamingTitle(true)
       } else if (e.key === 'Delete') {
         e.preventDefault()
-        setConfirmDelete(playlistDetail.id)
+        void deletePlaylistWithUndo(playlistDetail.id)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [tab, playlistDetail, addVideosTarget, exportOpen, ctxMenu])
+  }, [tab, playlistDetail, addVideosTarget, exportOpen, ctxMenu, deletePlaylistWithUndo])
 
   async function handleCreate(): Promise<void> {
     const name = newName.trim() || 'New playlist'
@@ -97,11 +116,7 @@ export default function Playlists(): JSX.Element {
   async function handleNewFromFolder(): Promise<void> {
     const folder = await window.api.playlists.selectFolder()
     if (!folder) return
-    const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? 'New playlist'
-    const playlist = await createPlaylist(name)
-    await window.api.playlists.addLinkedFolder(playlist.id, null, folder)
-    await loadPlaylists()
-    void selectPlaylist(playlist.id)
+    setNewFromFolderPath(folder)
   }
 
   return (
@@ -140,6 +155,10 @@ export default function Playlists(): JSX.Element {
           {playlists.map((p) => (
             <div
               key={p.id}
+              ref={(el) => {
+                if (el) rowRefs.current.set(p.id, el)
+                else rowRefs.current.delete(p.id)
+              }}
               role="button"
               tabIndex={0}
               onClick={() => void selectPlaylist(p.id)}
@@ -215,7 +234,7 @@ export default function Playlists(): JSX.Element {
               >
                 Rename
               </button>
-              <button className="btn btn-danger" onClick={() => setConfirmDelete(playlistDetail.id)}>
+              <button className="btn btn-danger" onClick={() => void deletePlaylistWithUndo(playlistDetail.id)}>
                 Delete
               </button>
               <button className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
@@ -273,6 +292,9 @@ export default function Playlists(): JSX.Element {
       {ctxMenu ? (
         <div
           ref={ctxMenuRef}
+          role="menu"
+          aria-label={ctxMenu.name}
+          onKeyDown={onCtxMenuKeyDown}
           style={{
             position: 'fixed',
             top: ctxMenu.y,
@@ -303,31 +325,35 @@ export default function Playlists(): JSX.Element {
             {ctxMenu.name}
           </div>
           <button
-            style={ctxMenuItemStyle}
+            role="menuitem"
+            className="menu-item"
             onClick={() => {
               setCtxExportTarget(ctxMenu.playlistId)
               setExportOpen(true)
-              setCtxMenu(null)
+              closeCtxMenu(false)
             }}
           >
             Export…
           </button>
           <button
-            style={ctxMenuItemStyle}
+            role="menuitem"
+            className="menu-item"
             onClick={() => {
               if (activePlaylistId !== ctxMenu.playlistId) void selectPlaylist(ctxMenu.playlistId)
               setTitleValue(ctxMenu.name)
               setRenamingTitle(true)
-              setCtxMenu(null)
+              closeCtxMenu(false)
             }}
           >
             Rename
           </button>
           <button
-            style={{ ...ctxMenuItemStyle, color: 'var(--danger-text)' }}
+            role="menuitem"
+            className="menu-item"
+            style={{ color: 'var(--danger-text)' }}
             onClick={() => {
-              setConfirmDelete(ctxMenu.playlistId)
-              setCtxMenu(null)
+              void deletePlaylistWithUndo(ctxMenu.playlistId)
+              closeCtxMenu(false)
             }}
           >
             Delete
@@ -335,27 +361,8 @@ export default function Playlists(): JSX.Element {
         </div>
       ) : null}
 
-      {confirmDelete !== null ? (
-        <div onClick={() => setConfirmDelete(null)} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
-          <div onClick={(e) => e.stopPropagation()} style={{ width: 380, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-            <div style={{ fontSize: 16, fontWeight: 600 }}>Delete this playlist?</div>
-            <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>This removes the playlist and its groups and linked folders. The video files themselves aren&apos;t deleted.</div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button className="btn" onClick={() => setConfirmDelete(null)}>
-                Cancel
-              </button>
-              <button
-                className="btn btn-danger"
-                onClick={() => {
-                  void removePlaylist(confirmDelete)
-                  setConfirmDelete(null)
-                }}
-              >
-                Delete
-              </button>
-            </div>
-          </div>
-        </div>
+      {newFromFolderPath ? (
+        <NewFromFolderDialog initialFolderPath={newFromFolderPath} onClose={() => setNewFromFolderPath(null)} />
       ) : null}
     </div>
   )

@@ -10,6 +10,16 @@ function formatDuration(seconds: number | null): string {
   return `${m}:${String(s).padStart(2, '0')}`
 }
 
+function NewBadge(): JSX.Element {
+  return (
+    <span
+      style={{ fontSize: 9, fontWeight: 700, padding: '1px 5px', borderRadius: 4, background: 'var(--mark-green)', color: '#06220f', flex: 'none' }}
+    >
+      NEW
+    </span>
+  )
+}
+
 interface RowButtonsProps {
   canMoveUp: boolean
   canMoveDown: boolean
@@ -119,12 +129,18 @@ function TreeNode({
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{formatDuration(rec.duration)}</div>
           </div>
         </div>
-        <ReorderButtons {...reorderProps} />
+        {node.addedAt ? <NewBadge /> : null}
+        {!insideLinkedFolder ? <ReorderButtons {...reorderProps} /> : null}
       </div>
     )
   }
 
   const isLinked = node.kind === 'linked_folder'
+  // A linked_folder row is "auto-discovered" (and thus read-only -- no
+  // rename/rescan/remove, only the top-level linked folder's own actions
+  // apply) exactly when its own parent is itself a linked folder: that's
+  // what `insideLinkedFolder` (the prop this node received) already means.
+  const readOnly = isLinked && insideLinkedFolder
   const meta = isLinked ? node.folderPath ?? '' : `Group · ${node.children.length} item${node.children.length === 1 ? '' : 's'}`
 
   return (
@@ -206,7 +222,11 @@ function TreeNode({
             style={{ flex: 1, height: 26, fontSize: 14, background: 'var(--bg-input)', border: '1px solid var(--accent)', borderRadius: 4, color: 'var(--text)', padding: '0 6px' }}
           />
         ) : (
-          <div onDoubleClick={() => setRenaming(true)} style={{ flex: 1, minWidth: 0 }} title="Double-click to rename">
+          <div
+            onDoubleClick={readOnly ? undefined : () => setRenaming(true)}
+            style={{ flex: 1, minWidth: 0 }}
+            title={readOnly ? undefined : 'Double-click to rename'}
+          >
             <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{node.name}</div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</div>
           </div>
@@ -216,7 +236,13 @@ function TreeNode({
             LINKED
           </span>
         ) : null}
-        {isLinked && node.missing ? (
+        {node.addedAt ? <NewBadge /> : null}
+        {readOnly ? (
+          <span style={{ fontSize: 10, color: 'var(--text-faint)', flex: 'none' }} title="Auto-discovered inside a linked folder -- managed by the top-level linked folder's rescan/remove.">
+            read-only
+          </span>
+        ) : null}
+        {isLinked && node.missing && !readOnly ? (
           <>
             <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={node.folderPath ?? ''}>
               not found
@@ -230,7 +256,12 @@ function TreeNode({
             </button>
           </>
         ) : null}
-        {isLinked && !node.missing ? (
+        {isLinked && node.missing && readOnly ? (
+          <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={node.folderPath ?? ''}>
+            not found
+          </span>
+        ) : null}
+        {isLinked && !node.missing && !readOnly ? (
           <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => void rescanLinkedFolder(node.id)} title="Rescan this folder">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6" />
@@ -242,7 +273,7 @@ function TreeNode({
             +
           </button>
         ) : null}
-        <ReorderButtons {...reorderProps} />
+        {!readOnly ? <ReorderButtons {...reorderProps} /> : null}
       </div>
       {open ? (
         <div style={{ marginLeft: 20, borderLeft: '2px solid var(--border)', paddingLeft: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>

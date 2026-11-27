@@ -7,6 +7,7 @@ import { registerSettingsHandlers } from './settings'
 import { registerPlaylistHandlers } from './playlists'
 import { registerExportHandlers } from './export'
 import { registerConverterHandlers } from './converter'
+import { registerProjectorHandlers } from './projector'
 
 export function registerAllIpcHandlers(getWindow: () => BrowserWindow | null): void {
   registerLibraryHandlers()
@@ -17,4 +18,5 @@ export function registerAllIpcHandlers(getWindow: () => BrowserWindow | null): v
   registerPlaylistHandlers(getWindow)
   registerExportHandlers(getWindow)
   registerConverterHandlers(getWindow)
+  registerProjectorHandlers(getWindow)
 }

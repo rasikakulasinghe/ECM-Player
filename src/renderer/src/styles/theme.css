@@ -166,6 +166,34 @@ input[type='range'] {
   background: var(--bg-button-hover);
 }
 
+/* Shared dropdown/context-menu item (MoreToolsMenu.tsx, the Playlists
+   sidebar context menu): consistent hover + keyboard-focus feedback instead
+   of relying on each menu's own duplicated inline style. */
+.menu-item {
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+}
+
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
+  background: var(--bg-button-hover);
+}
+
+.menu-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .badge {
   font-size: 11px;
   font-weight: 700;

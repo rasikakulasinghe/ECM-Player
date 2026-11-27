@@ -112,10 +112,12 @@ export default function SettingsModal(): JSX.Element | null {
             &#10005;
           </button>
         </div>
-        <div style={{ display: 'flex', borderBottom: '1px solid var(--border)', overflowX: 'auto' }}>
+        <div role="tablist" aria-label="Settings sections" style={{ display: 'flex', borderBottom: '1px solid var(--border)', overflowX: 'auto' }}>
           {SECTIONS.map((s) => (
             <button
               key={s.id}
+              role="tab"
+              aria-selected={section === s.id}
               onClick={() => setSection(s.id)}
               style={{
                 padding: '10px 14px',

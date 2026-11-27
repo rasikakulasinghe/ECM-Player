@@ -84,6 +84,7 @@ function PillButton({
     <button
       onClick={onClick}
       title={title}
+      aria-pressed={active}
       style={{
         width: 26,
         height: 26,
@@ -91,7 +92,7 @@ function PillButton({
         alignItems: 'center',
         justifyContent: 'center',
         borderRadius: 6,
-        border: 'none',
+        border: active ? '2px solid var(--accent-light)' : '2px solid transparent',
         background: active ? 'var(--accent)' : 'var(--bg-button)',
         color: active ? '#06222b' : 'var(--text-muted)',
         fontSize: 11,
@@ -117,21 +118,23 @@ function FilterButton({
   return (
     <button
       onClick={onClick}
+      aria-pressed={active}
       style={{
         height: 28,
         padding: '0 10px',
         borderRadius: 6,
-        border: '1px solid var(--border)',
+        border: active ? '1px solid var(--accent-light)' : '1px solid var(--border)',
         background: active ? 'var(--accent-bg)' : 'transparent',
         color: active ? 'var(--accent-light)' : 'var(--text-muted)',
         fontSize: 12,
-        fontWeight: 600,
+        fontWeight: active ? 700 : 600,
         display: 'flex',
         alignItems: 'center',
         gap: 6
       }}
     >
       {dot ? <span style={{ width: 7, height: 7, borderRadius: '50%', background: dot, flex: 'none' }} /> : null}
+      {active ? '✓ ' : null}
       {label}
     </button>
   )

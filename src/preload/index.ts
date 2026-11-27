@@ -12,6 +12,7 @@ import type {
   ExportProgress,
   ExportRequest,
   ExportResult,
+  FolderPreviewResult,
   ImportConflicts,
   ImportProgress,
   ImportResolutions,
@@ -101,6 +102,8 @@ const api: PreloadApi = {
       ) as Promise<LinkedFolderScanResult>,
     rescanLinkedFolder: (itemId) =>
       ipcRenderer.invoke('playlists:rescanLinkedFolder', itemId) as Promise<LinkedFolderScanResult>,
+    previewFolder: (folderPath) => ipcRenderer.invoke('playlists:previewFolder', folderPath) as Promise<FolderPreviewResult>,
+    clearNewBadges: (playlistId) => ipcRenderer.invoke('playlists:clearNewBadges', playlistId) as Promise<void>,
     selectFolder: () => ipcRenderer.invoke('playlists:selectFolder') as Promise<string | null>,
     relinkFolder: (itemId, newFolderPath) =>
       ipcRenderer.invoke('playlists:relinkFolder', itemId, newFolderPath) as Promise<LinkedFolderScanResult>,
