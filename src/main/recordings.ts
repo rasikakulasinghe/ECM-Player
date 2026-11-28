@@ -15,6 +15,7 @@ export interface RecordingRow {
   duration: number | null
   codec: string | null
   thumb_path: string | null
+  source: 'capture' | null
 }
 
 export function toRecording(row: RecordingRow): Recording {
@@ -30,7 +31,8 @@ export function toRecording(row: RecordingRow): Recording {
     frameCount: row.frame_count,
     duration: row.duration,
     codec: row.codec,
-    thumbPath: row.thumb_path
+    thumbPath: row.thumb_path,
+    source: row.source
   }
 }
 
@@ -126,6 +128,38 @@ export async function insertRecordingForAssessment(
        ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
     )
     .run(assessmentId, filePath, fileName, kind, fps, frameCount, duration, codec, thumbPath)
+
+  return getRecordingByPath(filePath)!
+}
+
+/**
+ * Inserts a frame captured by the stage's capture/annotate/compare tools as
+ * a library-tracked `recordings` row at save time -- AD-8's "a capture is a
+ * recordings row at save time, not after the next scan." Fixed to
+ * `kind='image'`, `source='capture'`; inherits the source recording's own
+ * assessmentId/studyType (either may be null, for a capture taken from a
+ * linked-folder file with no assessment) so the capture still matches that
+ * study type's filter in the file list. The `ON CONFLICT(file_path)` clause
+ * only refreshes `assessment_id` if this exact path is ever saved to twice
+ * (it won't be, since `uniqueOutputPath` guarantees a fresh path each time);
+ * a later *rescan* of this same file goes through `scan.ts`'s separate
+ * `upsertRecording`, not this function.
+ */
+export async function insertCaptureRecording(
+  assessmentId: number | null,
+  studyType: StudyType | null,
+  filePath: string,
+  fileName: string
+): Promise<Recording> {
+  const { thumbPath } = await probeAndThumbnail(filePath, 'image')
+
+  getDb()
+    .prepare(
+      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, study_type, source, captured_at, fps, frame_count, duration, codec, thumb_path)
+       VALUES (?, ?, ?, 'image', ?, 'capture', ?, NULL, NULL, NULL, NULL, ?)
+       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
+    )
+    .run(assessmentId, filePath, fileName, studyType, new Date().toISOString(), thumbPath)
 
   return getRecordingByPath(filePath)!
 }

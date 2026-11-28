@@ -38,7 +38,8 @@ const RECORDINGS_COLUMNS = `(
     frame_count   INTEGER,
     duration      REAL,
     codec         TEXT,
-    thumb_path    TEXT
+    thumb_path    TEXT,
+    source        TEXT CHECK (source IN ('capture') OR source IS NULL)
   )`
 
 const VIDEO_NOTES_COLUMNS = `(
@@ -208,6 +209,19 @@ function migrate(): void {
     const playlistItemsColumns = rowsFromExec(rawDb!.exec('PRAGMA table_info(playlist_items)')) as { name: string }[]
     if (!playlistItemsColumns.some((c) => c.name === 'added_at')) {
       rawDb!.run('ALTER TABLE playlist_items ADD COLUMN added_at TEXT;')
+    }
+  }
+
+  // Additive migration: nullable `source` on recordings, distinguishing a
+  // saved frame capture ('capture') from an imported/scanned recording
+  // (NULL) -- backs the gold CAPTURE badge and lets a capture be library-
+  // tracked at save time instead of only after the next scan (AD-8). A
+  // plain ADD COLUMN is enough -- no rebuild -- but it must run before any
+  // rebuildTable('recordings', ...) below, for the same reason as above.
+  if (tableExists('recordings')) {
+    const recordingsColumns = rowsFromExec(rawDb!.exec('PRAGMA table_info(recordings)')) as { name: string }[]
+    if (!recordingsColumns.some((c) => c.name === 'source')) {
+      rawDb!.run("ALTER TABLE recordings ADD COLUMN source TEXT CHECK (source IN ('capture') OR source IS NULL);")
     }
   }
 

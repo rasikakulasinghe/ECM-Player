@@ -5,7 +5,7 @@ import { basename, dirname, extname, join } from 'node:path'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
 import { classify } from '../mediaTypes'
-import { getRecordingById, toRecording, type RecordingRow } from '../recordings'
+import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
 import type { OtherFile, PatientTreeNode, ScanResult, StudyType } from '@shared/types'
 
 const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
@@ -131,6 +131,11 @@ export function registerLibraryHandlers(): void {
       const outPath = uniqueOutputPath(dir, stem, `_f${frame}`, '.png')
       try {
         await writeFile(outPath, Buffer.from(pngData))
+        try {
+          await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+        } catch {
+          // The capture itself saved fine -- a library-link failure shouldn't fail the save.
+        }
         return { path: outPath }
       } finally {
         releaseOutputPath(outPath)
@@ -151,6 +156,11 @@ export function registerLibraryHandlers(): void {
       const outPath = uniqueOutputPath(dir, stem, `_f${frame}_annotated`, '.png')
       try {
         await writeFile(outPath, Buffer.from(pngData))
+        try {
+          await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+        } catch {
+          // The capture itself saved fine -- a library-link failure shouldn't fail the save.
+        }
         return { path: outPath }
       } finally {
         releaseOutputPath(outPath)
@@ -171,6 +181,11 @@ export function registerLibraryHandlers(): void {
       const outPath = uniqueOutputPath(dir, stem, `_f${frame}_compare`, '.png')
       try {
         await writeFile(outPath, Buffer.from(pngData))
+        try {
+          await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+        } catch {
+          // The capture itself saved fine -- a library-link failure shouldn't fail the save.
+        }
         return { path: outPath }
       } finally {
         releaseOutputPath(outPath)

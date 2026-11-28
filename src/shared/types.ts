@@ -29,6 +29,8 @@ export interface Recording {
   duration: number | null
   codec: string | null
   thumbPath: string | null
+  /** NULL for an imported/scanned recording; `'capture'` for a frame saved by the stage's capture/annotate/compare tools. */
+  source: 'capture' | null
 }
 
 export interface OtherFile {
