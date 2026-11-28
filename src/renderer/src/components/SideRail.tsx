@@ -1,5 +1,6 @@
 import { useAppStore, type SideTab } from '../state/store'
 import { SIDE_PANEL_CONTENT_ID, sideRailItemId } from './SidePanel'
+import { SETTINGS_MODAL_ID } from './SettingsModal'
 
 const ITEMS: { id: SideTab; label: string; d: string }[] = [
   { id: 'search', label: 'Search', d: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l5 5' },
@@ -16,6 +17,7 @@ export default function SideRail(): JSX.Element {
   const notesCount = useAppStore((s) => s.videoNotes.length)
   const playlistsCount = useAppStore((s) => s.playlists.length)
   const openSettings = useAppStore((s) => s.openSettings)
+  const settingsOpen = useAppStore((s) => s.settingsOpen)
 
   const badgeFor = (id: SideTab): number | null => {
     if (id === 'bookmarks') return marksCount || null
@@ -99,6 +101,9 @@ export default function SideRail(): JSX.Element {
       <div style={{ flex: 1 }} />
       <div
         role="button"
+        aria-haspopup="dialog"
+        aria-expanded={settingsOpen}
+        aria-controls={settingsOpen ? SETTINGS_MODAL_ID : undefined}
         tabIndex={0}
         onClick={() => openSettings()}
         onKeyDown={(e) => {

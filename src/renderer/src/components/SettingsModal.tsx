@@ -63,6 +63,8 @@ const DEV_SOCIAL: { label: string; d: string }[] = [
   { label: 'Facebook', d: 'M14 21v-7h2.5l.5-3H14V9c0-1 .3-1.5 1.5-1.5H17V4.5C16.5 4.4 15.5 4 14 4c-3 0-4.5 1.8-4.5 4.8V11H7v3h2.5v7z' }
 ]
 
+export const SETTINGS_MODAL_ID = 'settings-modal-panel'
+
 export default function SettingsModal(): JSX.Element | null {
   const settingsOpen = useAppStore((s) => s.settingsOpen)
   const closeSettings = useAppStore((s) => s.closeSettings)
@@ -103,6 +105,7 @@ export default function SettingsModal(): JSX.Element | null {
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
     >
       <div
+        id={SETTINGS_MODAL_ID}
         onClick={(e) => e.stopPropagation()}
         style={{ width: 680, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       >
