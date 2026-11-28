@@ -1,3 +1,4 @@
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore, type SideTab } from '../state/store'
 import { SIDE_PANEL_CONTENT_ID, sideRailItemId } from './SidePanel'
 import { SETTINGS_MODAL_ID } from './SettingsModal'
@@ -26,6 +27,35 @@ export default function SideRail(): JSX.Element {
     return null
   }
 
+  // Announces the side panel opening/closing to screen readers. Deliberately
+  // does not move focus -- SideRail's toggle buttons are a disclosure
+  // pattern (aria-expanded/aria-controls), and per the WAI-ARIA disclosure
+  // pattern, activating one should not steal focus from the button away to
+  // the revealed region; the live region covers the discoverability gap
+  // that previously left opening/closing silent to assistive tech.
+  const [announcement, setAnnouncement] = useState('')
+  const isFirstRun = useRef(true)
+  const prevPanelOpenRef = useRef(panelOpen)
+  useEffect(() => {
+    if (isFirstRun.current) {
+      isFirstRun.current = false
+      prevPanelOpenRef.current = panelOpen
+      return
+    }
+    const label = ITEMS.find((i) => i.id === sideTab)?.label ?? ''
+    if (!panelOpen) {
+      setAnnouncement(`${label} panel closed`)
+    } else if (prevPanelOpenRef.current) {
+      // Was already open, just switched tabs -- distinct wording from a
+      // true closed-to-open transition so screen reader users aren't told
+      // a panel "opened" when it was open the whole time.
+      setAnnouncement(`Showing ${label} panel`)
+    } else {
+      setAnnouncement(`${label} panel opened`)
+    }
+    prevPanelOpenRef.current = panelOpen
+  }, [panelOpen, sideTab])
+
   return (
     <div
       style={{
@@ -39,6 +69,12 @@ export default function SideRail(): JSX.Element {
         gap: 2
       }}
     >
+      <span
+        role="status"
+        style={{ position: 'absolute', width: 1, height: 1, overflow: 'hidden', clipPath: 'inset(50%)', whiteSpace: 'nowrap' }}
+      >
+        {announcement}
+      </span>
       <nav aria-label="Side panel" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {ITEMS.map((item) => {
           const active = panelOpen && sideTab === item.id
