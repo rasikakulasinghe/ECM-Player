@@ -41,3 +41,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-sidepanel-aria-controls-landmark.md`
   summary: The "Setup" button in `SideRail.tsx` follows the same interactive-toggle pattern as the 4 rail items (toggles an overlay via `openSettings()`) but has none of their ARIA wiring — no `aria-expanded`, `aria-controls`, or `aria-haspopup` linking it to the Settings modal it opens.
   evidence: Review finding (Blind Hunter) on spec-sidepanel-aria-controls-landmark.md — real, same bug class as the rail items, but the Settings button and modal were untouched by both this spec and the prior spec-siderail-nav-aria-current.md, so out of each one's named scope.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-gitignore-tsbuildinfo.md`
+  summary: Whether BMAD tooling output under `_bmad-output/` (planning-artifacts, implementation-artifacts specs) belongs in this repo's git history at all is undecided — it currently sits untracked and unaddressed, so it keeps showing as clutter in `git status` for whoever picks this up next.
+  evidence: Review finding (Blind Hunter) on spec-gitignore-tsbuildinfo.md — real question surfaced while fixing the adjacent `.gitignore`/`tsbuildinfo` tracking issue, but deciding whether to track, ignore, or relocate an entire output tree is a bigger call than that chore's named scope, and only the human can say whether these artifacts should be versioned.
