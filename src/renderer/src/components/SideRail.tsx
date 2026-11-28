@@ -44,26 +44,22 @@ export default function SideRail(): JSX.Element {
           const active = panelOpen && sideTab === item.id
           const badge = badgeFor(item.id)
           return (
-            <div
+            <button
               key={item.id}
+              type="button"
               id={sideRailItemId(item.id)}
-              role="button"
               aria-current={active ? 'page' : undefined}
               aria-expanded={active}
               aria-controls={active ? SIDE_PANEL_CONTENT_ID : undefined}
-              tabIndex={0}
               onClick={() => togglePanel(item.id)}
-              onKeyDown={(e) => {
-                if (e.key === 'Enter' || e.key === ' ') togglePanel(item.id)
-              }}
               title={item.label}
               style={{
+                border: 'none',
                 padding: '10px 4px',
                 display: 'flex',
                 flexDirection: 'column',
                 alignItems: 'center',
                 gap: 6,
-                cursor: 'pointer',
                 color: active ? 'var(--accent-light)' : 'var(--text-muted)',
                 background: active ? 'rgba(47,163,191,.12)' : 'transparent'
               }}
@@ -91,41 +87,38 @@ export default function SideRail(): JSX.Element {
                   </span>
                 ) : null}
               </span>
-              <div style={{ fontSize: 12, fontWeight: active ? 700 : 500, textAlign: 'center', lineHeight: 1.15 }}>
+              <span style={{ display: 'block', fontSize: 12, fontWeight: active ? 700 : 500, textAlign: 'center', lineHeight: 1.15 }}>
                 {item.label}
-              </div>
-            </div>
+              </span>
+            </button>
           )
         })}
       </nav>
       <div style={{ flex: 1 }} />
-      <div
-        role="button"
+      <button
+        type="button"
         aria-haspopup="dialog"
         aria-expanded={settingsOpen}
         aria-controls={settingsOpen ? SETTINGS_MODAL_ID : undefined}
-        tabIndex={0}
         onClick={() => openSettings()}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') openSettings()
-        }}
         title="Setup"
         style={{
+          border: 'none',
           padding: '10px 4px',
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
           gap: 6,
-          cursor: 'pointer',
-          color: 'var(--text-muted)'
+          color: 'var(--text-muted)',
+          background: 'transparent'
         }}
       >
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
           <path d="M19.27 10.60 L21.54 10.89 L21.54 13.11 L19.27 13.40 L18.13 16.15 L19.53 17.96 L17.96 19.53 L16.15 18.13 L13.40 19.27 L13.11 21.54 L10.89 21.54 L10.60 19.27 L7.85 18.13 L6.04 19.53 L4.47 17.96 L5.87 16.15 L4.73 13.40 L2.46 13.11 L2.46 10.89 L4.73 10.60 L5.87 7.85 L4.47 6.04 L6.04 4.47 L7.85 5.87 L10.60 4.73 L10.89 2.46 L13.11 2.46 L13.40 4.73 L16.15 5.87 L17.96 4.47 L19.53 6.04 L18.13 7.85Z" />
           <circle cx="12" cy="12" r="3.2" />
         </svg>
-        <div style={{ fontSize: 12, fontWeight: 500, textAlign: 'center', lineHeight: 1.15 }}>Setup</div>
-      </div>
+        <span style={{ display: 'block', fontSize: 12, fontWeight: 500, textAlign: 'center', lineHeight: 1.15 }}>Setup</span>
+      </button>
     </div>
   )
 }
