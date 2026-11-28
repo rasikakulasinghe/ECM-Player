@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import type { FolderPreviewResult } from '@shared/types'
 
@@ -24,6 +24,14 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const [loading, setLoading] = useState(true)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+
+  // Restore focus to whatever had it before this dialog opened (a keyboard
+  // or screen-reader user otherwise loses focus to a removed node on close).
+  const previouslyFocusedRef = useRef<HTMLElement | null>(null)
+  useEffect(() => {
+    previouslyFocusedRef.current = document.activeElement as HTMLElement | null
+    return () => previouslyFocusedRef.current?.focus()
+  }, [])
 
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)
   const playlistDetail = useAppStore((s) => s.playlistDetail)
@@ -94,10 +102,20 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
     >
       <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="new-from-folder-title"
         onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return
+          // Stop this from also reaching App.tsx's window-level Escape handler,
+          // which would otherwise fall through to clearing an unrelated search query.
+          e.stopPropagation()
+          if (!busy) onClose()
+        }}
         style={{ width: 460, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}
       >
-        <div style={{ fontSize: 16, fontWeight: 600 }}>New playlist from folder</div>
+        <h2 id="new-from-folder-title" style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>New playlist from folder</h2>
 
         <div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Folder</div>
@@ -144,6 +162,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
         <label style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
           <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Playlist name</span>
           <input
+            autoFocus
             value={name}
             onChange={(e) => setName(e.target.value)}
             disabled={busy}
