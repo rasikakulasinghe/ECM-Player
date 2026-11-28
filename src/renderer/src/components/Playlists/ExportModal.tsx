@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { normalizeFolderPath } from '../../lib/folderPath'
 import type { ExportPlaylistOption, ExportProgress, ExportResult } from '@shared/types'
 
 function formatBytes(bytes: number): string {
@@ -9,10 +10,15 @@ function formatBytes(bytes: number): string {
 
 export default function ExportModal({ initialPlaylistId, onClose }: { initialPlaylistId: number | null; onClose: () => void }): JSX.Element {
   const defaultHidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
+  const rememberLastExportFolder = useAppStore((s) => s.settings.rememberLastExportFolder)
+  const recentExportFolders = useAppStore((s) => s.settings.recentExportFolders)
+  const updateSettings = useAppStore((s) => s.updateSettings)
   const [options, setOptions] = useState<ExportPlaylistOption[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set(initialPlaylistId !== null ? [initialPlaylistId] : []))
   const [hidePatientNames, setHidePatientNames] = useState(defaultHidePatientNames)
-  const [destination, setDestination] = useState<string | null>(null)
+  const [destination, setDestination] = useState<string | null>(
+    rememberLastExportFolder ? recentExportFolders[0] ?? null : null
+  )
   const [exporting, setExporting] = useState(false)
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
@@ -53,6 +59,11 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         destinationFolder: destination
       })
       setResult(outcome)
+      if (rememberLastExportFolder) {
+        const norm = normalizeFolderPath(destination)
+        const next = [destination, ...recentExportFolders.filter((f) => normalizeFolderPath(f) !== norm)].slice(0, 5)
+        void updateSettings({ recentExportFolders: next })
+      }
     } catch (err) {
       setError((err as Error).message)
     } finally {

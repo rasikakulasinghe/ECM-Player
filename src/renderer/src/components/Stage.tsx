@@ -172,6 +172,7 @@ export default function Stage(): JSX.Element {
   const playQueue = useAppStore((s) => s.playQueue)
   const playQueueNext = useAppStore((s) => s.playQueueNext)
   const playQueuePrev = useAppStore((s) => s.playQueuePrev)
+  const playQueueRandom = useAppStore((s) => s.playQueueRandom)
   const stopPlayAll = useAppStore((s) => s.stopPlayAll)
   const compareOpen = useAppStore((s) => s.compareOpen)
   const compareRecording = useAppStore((s) => s.compareRecording)
@@ -1076,16 +1077,17 @@ export default function Stage(): JSX.Element {
     if (!el) return
     const container = el
     function onPlainWheel(e: WheelEvent): void {
+      if (!settings.wheelStepFramesEnabled) return
       if (e.ctrlKey) return
       if (tab !== 'player' || !selectedRecording || isImage || e.deltaY === 0) return
       e.preventDefault()
-      const step = e.shiftKey ? 10 : settings.wheelStepFrames
+      const step = e.shiftKey ? 10 : 1
       stepFrame(e.deltaY < 0 ? step : -step)
     }
     container.addEventListener('wheel', onPlainWheel, { passive: false })
     return () => container.removeEventListener('wheel', onPlainWheel)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab, selectedRecording, isImage, settings.wheelStepFrames, currentFrame, fps])
+  }, [tab, selectedRecording, isImage, settings.wheelStepFramesEnabled, currentFrame, fps])
 
   // Playback speed preference.
   useEffect(() => {
@@ -1465,14 +1467,19 @@ export default function Stage(): JSX.Element {
                     // when the manual R-key loop toggle is on, but guard here
                     // too. Beyond that, the Playback setting decides: 'stop'
                     // never auto-advances (even inside a play-queue); 'loop'
-                    // replays the current item instead of advancing; 'next'
-                    // (and the pre-existing default) advances the queue when
-                    // there is one, and is a no-op otherwise.
+                    // replays the current item instead of advancing; 'random'
+                    // jumps the queue to a different item; 'next' (and the
+                    // pre-existing default) advances the queue sequentially
+                    // when there is one, and is a no-op otherwise.
                     if (loop) return
                     if (settings.afterVideoEndsMode === 'stop') return
                     if (settings.afterVideoEndsMode === 'loop') {
                       seekTo(0)
                       void videoRef.current?.play()
+                      return
+                    }
+                    if (settings.afterVideoEndsMode === 'random') {
+                      if (playQueue) playQueueRandom()
                       return
                     }
                     if (playQueue) playQueueNext()

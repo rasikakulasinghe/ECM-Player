@@ -48,14 +48,15 @@ const DEFAULT_SETTINGS: AppSettings = {
   hidePatientNames: false,
   alwaysSaveCaptures: true,
   firstRunTips: true,
-  playAllPictureDurationSeconds: 4,
+  playAllPictureDurationSeconds: 5,
   afterVideoEndsMode: 'stop',
   playbackSpeed: 1,
-  wheelStepFrames: 1,
+  wheelStepFramesEnabled: true,
   rememberPosition: true,
   recentExportFolders: [],
   recentImportFolders: [],
-  importedPackages: []
+  importedPackages: [],
+  rememberLastExportFolder: true
 }
 
 export function flattenRecordings(items: PlaylistItemNode[]): Recording[] {
@@ -248,6 +249,7 @@ interface AppState {
   stopPlayAll: () => void
   playQueueNext: () => void
   playQueuePrev: () => void
+  playQueueRandom: () => void
 
   compareOpen: boolean
   compareRecording: Recording | null
@@ -591,6 +593,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     const q = get().playQueue
     if (!q || q.index === 0) return
     const index = q.index - 1
+    set({ playQueue: { ...q, index } })
+    get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
+  },
+  playQueueRandom: () => {
+    const q = get().playQueue
+    if (!q) return
+    if (q.items.length <= 1) {
+      set({ playQueue: null })
+      return
+    }
+    let index = q.index
+    do {
+      index = Math.floor(Math.random() * q.items.length)
+    } while (index === q.index)
     set({ playQueue: { ...q, index } })
     get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
   },

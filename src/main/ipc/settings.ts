@@ -25,15 +25,16 @@ function readSettings(): AppSettings {
     alwaysSaveCaptures: getSetting('always_save_captures') !== '0',
     firstRunTips: getSetting('first_run_tips') !== '0',
 
-    playAllPictureDurationSeconds: Number(getSetting('play_all_picture_duration_seconds') ?? '4'),
+    playAllPictureDurationSeconds: Number(getSetting('play_all_picture_duration_seconds') ?? '5'),
     afterVideoEndsMode: (getSetting('after_video_ends_mode') as AppSettings['afterVideoEndsMode']) ?? 'stop',
     playbackSpeed: Number(getSetting('playback_speed') ?? '1'),
-    wheelStepFrames: Number(getSetting('wheel_step_frames') ?? '1'),
+    wheelStepFramesEnabled: getSetting('wheel_step_frames') !== '0',
     rememberPosition: getSetting('remember_position') !== '0',
 
     recentExportFolders: parseJson<string[]>(getSetting('recent_export_folders'), []),
     recentImportFolders: parseJson<string[]>(getSetting('recent_import_folders'), []),
-    importedPackages: parseJson<ImportedPackageStatus[]>(getSetting('imported_packages'), [])
+    importedPackages: parseJson<ImportedPackageStatus[]>(getSetting('imported_packages'), []),
+    rememberLastExportFolder: getSetting('remember_last_export_folder') !== '0'
   }
 }
 
@@ -46,11 +47,12 @@ const SETTABLE_KEYS: Record<keyof AppSettingsUpdate, string> = {
   playAllPictureDurationSeconds: 'play_all_picture_duration_seconds',
   afterVideoEndsMode: 'after_video_ends_mode',
   playbackSpeed: 'playback_speed',
-  wheelStepFrames: 'wheel_step_frames',
+  wheelStepFramesEnabled: 'wheel_step_frames',
   rememberPosition: 'remember_position',
   recentExportFolders: 'recent_export_folders',
   recentImportFolders: 'recent_import_folders',
-  importedPackages: 'imported_packages'
+  importedPackages: 'imported_packages',
+  rememberLastExportFolder: 'remember_last_export_folder'
 }
 
 function writeSettings(partial: AppSettingsUpdate): void {

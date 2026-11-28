@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAppStore, type SettingsSection } from '../state/store'
+import { normalizeFolderPath } from '../lib/folderPath'
 import type { AfterVideoEndsMode, FileListPosition, TextSize } from '@shared/types'
 
 const SHORTCUTS: [string, string][] = [
@@ -47,8 +48,25 @@ const FILE_LIST_POSITIONS: { id: FileListPosition; label: string }[] = [
 const AFTER_VIDEO_MODES: { id: AfterVideoEndsMode; label: string }[] = [
   { id: 'stop', label: 'Stop' },
   { id: 'loop', label: 'Loop' },
-  { id: 'next', label: 'Play next in playlist' }
+  { id: 'next', label: 'Next' },
+  { id: 'random', label: 'Random' }
 ]
+
+const PICTURE_DURATIONS = [3, 5, 8, 10]
+const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2]
+
+/** Shared selected/active style for the Playback tab's discrete button groups. */
+const SELECTED_BUTTON_STYLE = { border: '1px solid var(--accent)', color: 'var(--accent-light)' }
+
+/**
+ * Picks whichever candidate is numerically closest to `value`, so a value left over from a removed
+ * slider (e.g. a stored `4` or `0.75`) still shows a selection instead of none. Ties favor whichever
+ * candidate comes first in `candidates` -- since callers pass ascending arrays, that's the lower one
+ * (e.g. a legacy `playAllPictureDurationSeconds: 4`, exactly between `3` and `5`, highlights `3`).
+ */
+function nearest(value: number, candidates: number[]): number {
+  return candidates.reduce((best, cur) => (Math.abs(cur - value) < Math.abs(best - value) ? cur : best), candidates[0])
+}
 
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: 'general', label: 'General' },
@@ -90,7 +108,8 @@ export default function SettingsModal(): JSX.Element | null {
   async function pickExportFolder(): Promise<void> {
     const folder = await window.api.settings.pickFolder('Choose a default export folder')
     if (!folder) return
-    const next = [folder, ...settings.recentExportFolders.filter((f) => f !== folder)].slice(0, 5)
+    const norm = normalizeFolderPath(folder)
+    const next = [folder, ...settings.recentExportFolders.filter((f) => normalizeFolderPath(f) !== norm)].slice(0, 5)
     await updateSettings({ recentExportFolders: next })
   }
 
@@ -149,12 +168,19 @@ export default function SettingsModal(): JSX.Element | null {
                     {settings.rootFolder ?? 'No folder selected'}
                   </div>
                   <button className="btn" onClick={() => void chooseRootFolder()}>
-                    Browse&hellip;
+                    Change&hellip;
                   </button>
                 </div>
-                <button className="btn" style={{ marginTop: 8 }} disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
-                  {scanning ? 'Scanning…' : 'Rescan library'}
-                </button>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Database</div>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <div style={{ flex: 1, fontSize: 13.5 }}>Database connected.</div>
+                  <button className="btn" disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
+                    {scanning ? 'Scanning…' : 'Rescan folders'}
+                  </button>
+                </div>
               </div>
 
               <div>
@@ -205,70 +231,96 @@ export default function SettingsModal(): JSX.Element | null {
                 </span>
               </label>
 
-              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <input type="checkbox" checked={settings.firstRunTips} onChange={(e) => void updateSettings({ firstRunTips: e.target.checked })} />
-                <span>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Show first-run tips</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Shows the dismissible tip banner under the title bar.</div>
-                </span>
-              </label>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <label style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
+                  <input type="checkbox" checked={settings.firstRunTips} onChange={(e) => void updateSettings({ firstRunTips: e.target.checked })} />
+                  <span>
+                    <div style={{ fontSize: 13.5, fontWeight: 600 }}>Show first-run tips</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Shows the dismissible tip banner under the title bar.</div>
+                  </span>
+                </label>
+                <button className="btn" disabled={!settings.rootFolder} onClick={() => void updateSettings({ firstRunTips: true })}>
+                  Show tips again
+                </button>
+              </div>
             </div>
           ) : null}
 
           {section === 'playback' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div>
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Play-all picture duration ({settings.playAllPictureDurationSeconds}s per still image)</div>
-                <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  value={settings.playAllPictureDurationSeconds}
-                  onChange={(e) => void updateSettings({ playAllPictureDurationSeconds: Number(e.target.value) })}
-                  style={{ width: '100%' }}
-                />
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Play-all picture duration</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {PICTURE_DURATIONS.map((d) => {
+                    const isSelected = d === nearest(settings.playAllPictureDurationSeconds, PICTURE_DURATIONS)
+                    return (
+                      <button
+                        key={d}
+                        className="btn"
+                        aria-pressed={isSelected}
+                        style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
+                        onClick={() => void updateSettings({ playAllPictureDurationSeconds: d })}
+                      >
+                        {d}s
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
               <div>
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>After a video ends</div>
                 <div style={{ display: 'flex', gap: 6 }}>
-                  {AFTER_VIDEO_MODES.map((m) => (
-                    <button
-                      key={m.id}
-                      className="btn"
-                      style={settings.afterVideoEndsMode === m.id ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
-                      onClick={() => void updateSettings({ afterVideoEndsMode: m.id })}
-                    >
-                      {m.label}
-                    </button>
-                  ))}
+                  {AFTER_VIDEO_MODES.map((m) => {
+                    const isSelected = settings.afterVideoEndsMode === m.id
+                    return (
+                      <button
+                        key={m.id}
+                        className="btn"
+                        aria-pressed={isSelected}
+                        style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
+                        onClick={() => void updateSettings({ afterVideoEndsMode: m.id })}
+                      >
+                        {m.label}
+                      </button>
+                    )
+                  })}
                 </div>
               </div>
 
               <div>
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Playback speed ({settings.playbackSpeed.toFixed(2)}x)</div>
-                <input
-                  type="range"
-                  min={0.25}
-                  max={2}
-                  step={0.25}
-                  value={settings.playbackSpeed}
-                  onChange={(e) => void updateSettings({ playbackSpeed: Number(e.target.value) })}
-                  style={{ width: '100%' }}
-                />
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Playback speed</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {PLAYBACK_SPEEDS.map((sp) => {
+                    const isSelected = sp === nearest(settings.playbackSpeed, PLAYBACK_SPEEDS)
+                    return (
+                      <button
+                        key={sp}
+                        className="btn"
+                        aria-pressed={isSelected}
+                        style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
+                        onClick={() => void updateSettings({ playbackSpeed: sp })}
+                      >
+                        {sp}x
+                      </button>
+                    )
+                  })}
+                </div>
               </div>
 
-              <div>
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Mouse wheel steps ({settings.wheelStepFrames} frame{settings.wheelStepFrames === 1 ? '' : 's'} per notch)</div>
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <input
-                  type="range"
-                  min={1}
-                  max={10}
-                  value={settings.wheelStepFrames}
-                  onChange={(e) => void updateSettings({ wheelStepFrames: Number(e.target.value) })}
-                  style={{ width: '100%' }}
+                  type="checkbox"
+                  checked={settings.wheelStepFramesEnabled}
+                  onChange={(e) => void updateSettings({ wheelStepFramesEnabled: e.target.checked })}
                 />
-              </div>
+                <span>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Step frames with mouse wheel</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Scroll over the video to step one frame per notch (Shift + wheel always steps 10 frames).
+                  </div>
+                </span>
+              </label>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <input type="checkbox" checked={settings.rememberPosition} onChange={(e) => void updateSettings({ rememberPosition: e.target.checked })} />
@@ -308,6 +360,21 @@ export default function SettingsModal(): JSX.Element | null {
                   </div>
                 ) : null}
               </div>
+
+              <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                <input
+                  type="checkbox"
+                  checked={settings.rememberLastExportFolder}
+                  onChange={(e) => void updateSettings({ rememberLastExportFolder: e.target.checked })}
+                />
+                <span>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Remember last export folder</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Pre-fills the Export dialog's destination with the folder you used last time -- which also becomes the
+                    "Default export folder" shown above.
+                  </div>
+                </span>
+              </label>
 
               <div>
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Default import folder</div>

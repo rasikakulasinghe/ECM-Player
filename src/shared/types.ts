@@ -74,7 +74,7 @@ export interface ScanResult {
 
 export type TextSize = 'small' | 'medium' | 'large'
 export type FileListPosition = 'left' | 'right'
-export type AfterVideoEndsMode = 'stop' | 'loop' | 'next'
+export type AfterVideoEndsMode = 'stop' | 'loop' | 'next' | 'random'
 
 export interface ImportedPackageStatus {
   id: string
@@ -100,13 +100,14 @@ export interface AppSettings {
   playAllPictureDurationSeconds: number
   afterVideoEndsMode: AfterVideoEndsMode
   playbackSpeed: number
-  wheelStepFrames: number
+  wheelStepFramesEnabled: boolean
   rememberPosition: boolean
 
   // Import & export
   recentExportFolders: string[]
   recentImportFolders: string[]
   importedPackages: ImportedPackageStatus[]
+  rememberLastExportFolder: boolean
 }
 
 export type AppSettingsUpdate = Partial<
