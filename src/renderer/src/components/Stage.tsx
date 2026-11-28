@@ -167,6 +167,7 @@ export default function Stage(): JSX.Element {
   const videoNotes = useAppStore((s) => s.videoNotes)
   const setCurrentFrame = useAppStore((s) => s.setCurrentFrame)
   const currentFrame = useAppStore((s) => s.currentFrame)
+  const addVideoNote = useAppStore((s) => s.addVideoNote)
   const tab = useAppStore((s) => s.tab)
   const playQueue = useAppStore((s) => s.playQueue)
   const playQueueNext = useAppStore((s) => s.playQueueNext)
@@ -977,7 +978,13 @@ export default function Stage(): JSX.Element {
           break
         case 'b':
         case 'B':
-          if (!e.ctrlKey && !e.metaKey) setBcOpen((v) => !v)
+          if (!e.ctrlKey && !e.metaKey) {
+            void addVideoNote(selectedRecording.id, currentFrame, '').then(() => showToast('Note added.'))
+          }
+          break
+        case 's':
+        case 'S':
+          if (!e.ctrlKey && !e.metaKey) seekTo(0)
           break
         case 'u':
         case 'U':
@@ -1072,7 +1079,8 @@ export default function Stage(): JSX.Element {
       if (e.ctrlKey) return
       if (tab !== 'player' || !selectedRecording || isImage || e.deltaY === 0) return
       e.preventDefault()
-      stepFrame(e.deltaY < 0 ? settings.wheelStepFrames : -settings.wheelStepFrames)
+      const step = e.shiftKey ? 10 : settings.wheelStepFrames
+      stepFrame(e.deltaY < 0 ? step : -step)
     }
     container.addEventListener('wheel', onPlainWheel, { passive: false })
     return () => container.removeEventListener('wheel', onPlainWheel)
