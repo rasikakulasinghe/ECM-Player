@@ -25,9 +25,6 @@ export default function SideRail(): JSX.Element {
 
   return (
     <div
-      role="tablist"
-      aria-orientation="vertical"
-      aria-label="Side panel"
       style={{
         width: 84,
         flex: 'none',
@@ -39,60 +36,63 @@ export default function SideRail(): JSX.Element {
         gap: 2
       }}
     >
-      {ITEMS.map((item) => {
-        const active = panelOpen && sideTab === item.id
-        const badge = badgeFor(item.id)
-        return (
-          <div
-            key={item.id}
-            role="tab"
-            aria-selected={active}
-            tabIndex={0}
-            onClick={() => togglePanel(item.id)}
-            onKeyDown={(e) => {
-              if (e.key === 'Enter' || e.key === ' ') togglePanel(item.id)
-            }}
-            title={item.label}
-            style={{
-              padding: '10px 4px',
-              display: 'flex',
-              flexDirection: 'column',
-              alignItems: 'center',
-              gap: 6,
-              cursor: 'pointer',
-              color: active ? 'var(--accent-light)' : 'var(--text-muted)',
-              background: active ? 'rgba(47,163,191,.12)' : 'transparent'
-            }}
-          >
-            <span style={{ position: 'relative' }}>
-              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                <path d={item.d} />
-              </svg>
-              {badge ? (
-                <span
-                  style={{
-                    position: 'absolute',
-                    top: -6,
-                    right: -10,
-                    background: 'var(--accent)',
-                    color: '#fff',
-                    fontSize: 10,
-                    fontWeight: 700,
-                    borderRadius: 999,
-                    padding: '0 4px',
-                    lineHeight: '14px'
-                  }}
-                >
-                  {badge}
-                </span>
-              ) : null}
-            </span>
-            <div style={{ fontSize: 12, fontWeight: active ? 700 : 500, textAlign: 'center', lineHeight: 1.15 }}>
-              {item.label}
+      <nav aria-label="Side panel" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+        {ITEMS.map((item) => {
+          const active = panelOpen && sideTab === item.id
+          const badge = badgeFor(item.id)
+          return (
+            <div
+              key={item.id}
+              role="button"
+              aria-current={active ? 'page' : undefined}
+              aria-expanded={active}
+              tabIndex={0}
+              onClick={() => togglePanel(item.id)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') togglePanel(item.id)
+              }}
+              title={item.label}
+              style={{
+                padding: '10px 4px',
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 6,
+                cursor: 'pointer',
+                color: active ? 'var(--accent-light)' : 'var(--text-muted)',
+                background: active ? 'rgba(47,163,191,.12)' : 'transparent'
+              }}
+            >
+              <span style={{ position: 'relative' }}>
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+                  <path d={item.d} />
+                </svg>
+                {badge ? (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: -6,
+                      right: -10,
+                      background: 'var(--accent)',
+                      color: '#fff',
+                      fontSize: 10,
+                      fontWeight: 700,
+                      borderRadius: 999,
+                      padding: '0 4px',
+                      lineHeight: '14px'
+                    }}
+                  >
+                    {badge}
+                  </span>
+                ) : null}
+              </span>
+              <div style={{ fontSize: 12, fontWeight: active ? 700 : 500, textAlign: 'center', lineHeight: 1.15 }}>
+                {item.label}
+              </div>
             </div>
-          </div>
-        )
-      })}
+          )
+        })}
+      </nav>
       <div style={{ flex: 1 }} />
       <div
         role="button"

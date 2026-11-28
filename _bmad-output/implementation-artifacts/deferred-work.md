@@ -17,3 +17,19 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-remaining-mockup-polish.md`
   summary: `NewFromFolderDialog.tsx` (new in this spec) has no `role="dialog"`/`aria-modal`, no initial focus placement on open, and no Escape-to-close handling — the same category of accessibility gap this spec's menu-focus work fixed for `MoreToolsMenu.tsx`/the Playlists context menu, but modals weren't named in this spec's accessibility problem statement.
   evidence: Review finding (Blind Hunter) on spec-remaining-mockup-polish.md — real gap, but this spec's frozen Intent scoped the accessibility goal specifically to "menus ... and toggle-style buttons," never mentioning dialogs/modals, so it's routed here rather than patched into this spec.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-siderail-nav-aria-current.md`
+  summary: No `aria-controls`/`aria-owns` links each `SideRail.tsx` rail item to the `SidePanel` region it opens, and `SidePanel/index.tsx` itself has no role, landmark, heading, or live region when its content mounts/unmounts — opening or closing the side panel stays silent to assistive tech.
+  evidence: Review finding (Blind Hunter) on spec-siderail-nav-aria-current.md — real and pre-existing (SidePanel/index.tsx untouched by that spec); that spec's frozen Intent committed only to fixing SideRail's mismatched tablist/tab roles, not to wiring the trigger-content association, so a full fix spans a second file and a broader panel-semantics decision.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-siderail-nav-aria-current.md`
+  summary: `SideRail.tsx` rail items (and the unrelated "Setup" item) are `div[role="button"]` with hand-rolled `onKeyDown` Enter/Space activation instead of native `<button>` elements, duplicating keyboard-activation logic that a real button gets for free.
+  evidence: Review finding (Blind Hunter) on spec-siderail-nav-aria-current.md — pre-existing pattern predating that spec, left alone to keep its footprint to the ARIA-role/attribute fix it was scoped for.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-siderail-nav-aria-current.md`
+  summary: `*.tsbuildinfo` files (`tsconfig.node.tsbuildinfo`, `tsconfig.web.tsbuildinfo`) are tracked in git and keep showing up as modified/diffed on every local build, but `.gitignore` has no `*.tsbuildinfo` entry.
+  evidence: Review finding (Blind Hunter) on spec-siderail-nav-aria-current.md — both files were already modified in the working tree before that spec's work began; unrelated repo-hygiene chore, not that spec's concern.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-siderail-nav-aria-current.md`
+  summary: `TabBar.tsx` and `SideRail.tsx` now intentionally use two different ARIA vocabularies for visually similar active-state controls — `role="tablist"`/`role="tab"`/`aria-selected` for `TabBar` vs. `nav`/`role="button"`/`aria-current`+`aria-expanded` for `SideRail`. Correct per each component's actual behavior (`TabBar.setTab` always leaves exactly one selected; `SideRail.togglePanel` can deselect all), but worth flagging so a future pass doesn't "fix" one to match the other incorrectly.
+  evidence: Review finding (Blind Hunter) on spec-siderail-nav-aria-current.md — not a defect, a documentation note to prevent a future regression.
