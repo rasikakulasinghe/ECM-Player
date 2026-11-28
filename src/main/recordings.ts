@@ -57,8 +57,8 @@ export interface ProbeAndThumbnailResult {
 /**
  * Probes (video only) and thumbnails a media file -- the one piece of logic
  * shared byte-for-byte across every "insert a recording row" call site
- * (`ensureRecordingForFile`/`insertRecordingForAssessment` below, and
- * `import.ts`'s `importRecordingFile`). Each call site keeps its own
+ * (`ensureRecordingForFile`/`insertRecordingForAssessment` below, `import.ts`'s
+ * `importRecordingFile`, and `scan.ts`'s `scanLibrary`). Each call site keeps its own
  * INSERT/conflict/assessment-linking logic; this only extracts the
  * probe+thumbnail block itself. Thumbnailing failures are swallowed here
  * (as before); a probe failure is left to the caller to handle.

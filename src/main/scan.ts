@@ -1,8 +1,8 @@
 import { readdirSync, statSync, type Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { getDb } from './db'
-import { probe, thumbnail } from './ffmpeg'
 import { classify } from './mediaTypes'
+import { probeAndThumbnail } from './recordings'
 import type { ScanResult } from '@shared/types'
 
 // Real naming convention confirmed by the user:
@@ -146,23 +146,19 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
       let codec: string | null = null
       let thumbPath: string | null = null
 
-      if (kind === 'video') {
-        try {
-          const info = await probe(filePath)
-          fps = info.fps
-          frameCount = info.frameCount
-          duration = info.duration
-          codec = info.codec
-          thumbPath = await thumbnail(filePath, false)
-        } catch (err) {
-          skipped.push(`${filePath} (probe failed: ${(err as Error).message})`)
-        }
-      } else {
-        try {
-          thumbPath = await thumbnail(filePath, true)
-        } catch {
-          // thumbnail is best-effort
-        }
+      // probeAndThumbnail swallows thumbnail failures internally and only ever
+      // throws from a failed probe, so this catch (and its "probe failed"
+      // message) is accurate for both kinds -- a thumbnail-only failure on a
+      // video file no longer gets mislabeled as a probe failure here.
+      try {
+        const result = await probeAndThumbnail(filePath, kind)
+        fps = result.fps
+        frameCount = result.frameCount
+        duration = result.duration
+        codec = result.codec
+        thumbPath = result.thumbPath
+      } catch (err) {
+        skipped.push(`${filePath} (probe failed: ${(err as Error).message})`)
       }
 
       upsertRecording.run(
