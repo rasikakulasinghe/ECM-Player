@@ -33,3 +33,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-siderail-nav-aria-current.md`
   summary: `TabBar.tsx` and `SideRail.tsx` now intentionally use two different ARIA vocabularies for visually similar active-state controls — `role="tablist"`/`role="tab"`/`aria-selected` for `TabBar` vs. `nav`/`role="button"`/`aria-current`+`aria-expanded` for `SideRail`. Correct per each component's actual behavior (`TabBar.setTab` always leaves exactly one selected; `SideRail.togglePanel` can deselect all), but worth flagging so a future pass doesn't "fix" one to match the other incorrectly.
   evidence: Review finding (Blind Hunter) on spec-siderail-nav-aria-current.md — not a defect, a documentation note to prevent a future regression.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-sidepanel-aria-controls-landmark.md`
+  summary: Opening/closing `SidePanel` via a `SideRail.tsx` rail item moves no focus and announces nothing live — a keyboard/screen-reader user only discovers the new `role="region"` landmark by separately invoking landmark/rotor navigation after activating the toggle.
+  evidence: Review finding (Blind Hunter) on spec-sidepanel-aria-controls-landmark.md — real, but that spec's frozen Intent explicitly scoped the fix to the landmark + `aria-controls` link and named live-announcement/focus-management as a further enhancement not pursued there.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-sidepanel-aria-controls-landmark.md`
+  summary: The "Setup" button in `SideRail.tsx` follows the same interactive-toggle pattern as the 4 rail items (toggles an overlay via `openSettings()`) but has none of their ARIA wiring — no `aria-expanded`, `aria-controls`, or `aria-haspopup` linking it to the Settings modal it opens.
+  evidence: Review finding (Blind Hunter) on spec-sidepanel-aria-controls-landmark.md — real, same bug class as the rail items, but the Settings button and modal were untouched by both this spec and the prior spec-siderail-nav-aria-current.md, so out of each one's named scope.

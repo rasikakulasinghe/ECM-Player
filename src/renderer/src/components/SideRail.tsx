@@ -1,4 +1,5 @@
 import { useAppStore, type SideTab } from '../state/store'
+import { SIDE_PANEL_CONTENT_ID, sideRailItemId } from './SidePanel'
 
 const ITEMS: { id: SideTab; label: string; d: string }[] = [
   { id: 'search', label: 'Search', d: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l5 5' },
@@ -43,9 +44,11 @@ export default function SideRail(): JSX.Element {
           return (
             <div
               key={item.id}
+              id={sideRailItemId(item.id)}
               role="button"
               aria-current={active ? 'page' : undefined}
               aria-expanded={active}
+              aria-controls={active ? SIDE_PANEL_CONTENT_ID : undefined}
               tabIndex={0}
               onClick={() => togglePanel(item.id)}
               onKeyDown={(e) => {
