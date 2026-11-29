@@ -259,9 +259,10 @@ export default function Stage(): JSX.Element {
   const postCloseBoxRef = useRef<HTMLDivElement>(null)
   // Id of the text editor last cancelled (Esc), so its unmount blur can't commit it.
   const cancelledTextIdRef = useRef<string | null>(null)
-  // Set when a non-primary button is pressed/released mid-gesture: on Windows
-  // the resulting contextmenu fires on release, possibly after the gesture
-  // already ended, and must still not zoom out.
+  // Set when the right button is pressed mid-gesture (stroke, label drag or
+  // pan). Its contextmenu fires on press (macOS/Linux) or on release
+  // (Windows, possibly after the gesture ended) and must not zoom out either
+  // way; onStageContextMenu consumes the flag.
   const suppressContextMenuRef = useRef(false)
   const strokeWidthPx = WIDTH_PRESETS.find((w) => w.key === widthPreset)?.px ?? 4
   const textSizePx = TEXT_SIZE_PRESETS.find((t) => t.key === textSizePreset)?.px ?? 20
@@ -427,6 +428,7 @@ export default function Stage(): JSX.Element {
   }
 
   function resetZoom(): void {
+    dragState.current = null // a pan in progress would otherwise shift the un-zoomed image
     setZoom(1)
     setPan({ x: 0, y: 0 })
   }
@@ -952,7 +954,7 @@ export default function Stage(): JSX.Element {
       e.preventDefault()
       // Only the primary button draws, places, or drags labels.
       if (e.button !== 0) {
-        if (drawingRef.current || textDragRef.current) suppressContextMenuRef.current = true
+        if (e.button === 2 && (drawingRef.current || textDragRef.current)) suppressContextMenuRef.current = true
         return
       }
       beginDraw(e)
@@ -995,10 +997,7 @@ export default function Stage(): JSX.Element {
   function onStageMouseUp(e?: ReactMouseEvent): void {
     // Strokes and label drags are primary-button only; releasing another
     // button mid-gesture must not end them.
-    if (e && e.button !== 0 && (textDragRef.current || drawingRef.current)) {
-      suppressContextMenuRef.current = true
-      return
-    }
+    if (e && e.button !== 0 && (textDragRef.current || drawingRef.current)) return
     if (textDragRef.current) {
       endTextDrag()
       return
@@ -1007,6 +1006,7 @@ export default function Stage(): JSX.Element {
       endDraw()
       return
     }
+    if (e && e.button !== 0 && dragState.current) return // another button released mid-pan: keep panning
     onCanvasMouseUp()
   }
 
@@ -1218,12 +1218,19 @@ export default function Stage(): JSX.Element {
   }, [laserStrokes.length])
 
   function onCanvasMouseDown(e: ReactMouseEvent): void {
-    if (zoom <= 1) return
+    // Pan with the primary button only; right-click is zoom-out (onStageContextMenu).
+    if (e.button === 2 && dragState.current) suppressContextMenuRef.current = true
+    if (zoom <= ZOOM_MIN || e.button !== 0) return
     dragState.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
   }
 
   function onCanvasMouseMove(e: ReactMouseEvent): void {
     if (!dragState.current) return
+    if ((e.buttons & 1) === 0) {
+      // Primary release never reached the stage (e.g. focus lost mid-pan): stop panning.
+      dragState.current = null
+      return
+    }
     const dx = e.clientX - dragState.current.x
     const dy = e.clientY - dragState.current.y
     setPan({ x: dragState.current.panX + dx, y: dragState.current.panY + dy })
@@ -1738,7 +1745,7 @@ export default function Stage(): JSX.Element {
                 transformOrigin: 'center center',
                 filter: filterCss,
                 position: 'relative',
-                cursor: drawMode ? (tool === 'eraser' ? 'cell' : 'crosshair') : zoom > 1 ? 'grab' : 'default'
+                cursor: drawMode ? (tool === 'eraser' ? 'cell' : 'crosshair') : zoom > ZOOM_MIN ? 'grab' : 'default'
               }}
             >
               {playbackPath && isImage ? (

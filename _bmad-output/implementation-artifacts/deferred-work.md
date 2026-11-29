@@ -85,7 +85,3 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-forced-colors-active-cue.md`
   summary: `TabBar.tsx` uses `role="tablist"`/`role="tab"` but doesn't implement the rest of the tablist pattern: no arrow-key/Home/End navigation, no roving `tabIndex` (every tab is its own Tab stop), and no `role="tabpanel"` linked via `aria-controls`/`aria-labelledby`. `SettingsModal.tsx`'s section tabs have the same gap.
   evidence: Review finding (Blind Hunter) on spec-forced-colors-active-cue.md -- real and pre-existing; the fix is a shared roving-tabindex keyboard helper applied to both tablists.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-draw-nonprimary-buttons.md`
-  summary: Outside draw mode, `Stage.tsx`'s pan gesture reacts to any button: `onStageMouseDown` → `onCanvasMouseDown` starts a pan on right/middle press, `onStageMouseUp` → `onCanvasMouseUp` ends a primary pan on any release, and a right-press pan ends in `contextmenu` → `resetZoom()`, discarding it.
-  evidence: Review finding (Blind Hunter) on spec-draw-nonprimary-buttons.md -- real and pre-existing; needs a decision on whether right/middle-drag panning is intended before filtering to the primary button.
