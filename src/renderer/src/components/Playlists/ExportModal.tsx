@@ -3,8 +3,9 @@ import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import { normalizeFolderPath } from '../../lib/folderPath'
-import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult } from '@shared/types'
+import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult, PlaylistItemNode } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
+import Masked from '../Masked'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
@@ -28,6 +29,11 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const [folderNameEdited, setFolderNameEdited] = useState(false)
   const [preflight, setPreflight] = useState<ExportPreflight | null>(null)
   const [safetyConfirmed, setSafetyConfirmed] = useState(false)
+  // Guide §14 "2 · Contents" / "3 · Your data".
+  const [trees, setTrees] = useState<Record<number, PlaylistItemNode[]>>({})
+  const [excluded, setExcluded] = useState<Set<number>>(new Set())
+  const [includeNotes, setIncludeNotes] = useState(true)
+  const [includeBookmarks, setIncludeBookmarks] = useState(true)
 
   // Restore focus to whatever had it before this dialog opened (a keyboard
   // or screen-reader user otherwise loses focus to a removed node on close).
@@ -61,6 +67,64 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   }
 
   const chosen = useMemo(() => (options ?? []).filter((o) => selected.has(o.id)), [options, selected])
+
+  // Load the contents tree of each ticked playlist (once; failures shown per playlist).
+  const loadingTrees = useRef<Set<number>>(new Set())
+  const [treeErrors, setTreeErrors] = useState<Set<number>>(new Set())
+  useEffect(() => {
+    for (const id of selected) {
+      if (trees[id] || loadingTrees.current.has(id)) continue
+      loadingTrees.current.add(id)
+      window.api.playlists
+        .getTree(id)
+        .then((d) => setTrees((prev) => ({ ...prev, [id]: d.items })))
+        .catch(() => setTreeErrors((prev) => new Set(prev).add(id)))
+        .finally(() => loadingTrees.current.delete(id))
+    }
+  }, [selected, trees])
+
+  function toggleItem(id: number): void {
+    setExcluded((prev) => {
+      const next = new Set(prev)
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+  }
+
+  /** Files still ticked across the ticked playlists (an unticked group/folder takes its insides with it). */
+  // Distinct, existing files still ticked -- counted the way the export copies them (once each).
+  const tickedFileCount = useMemo(() => {
+    const ids = new Set<number>()
+    const walk = (items: PlaylistItemNode[]): void => {
+      for (const i of items) {
+        if (excluded.has(i.id)) continue
+        if (i.kind === 'recording' && i.recording) ids.add(i.recording.id)
+        walk(i.children)
+      }
+    }
+    for (const id of selected) if (trees[id]) walk(trees[id])
+    return ids.size
+  }, [selected, trees, excluded])
+
+  function renderItems(items: PlaylistItemNode[], depth: number, parentOff: boolean): JSX.Element[] {
+    return items.map((item) => {
+      const off = parentOff || excluded.has(item.id)
+      const label = item.kind === 'recording' ? (item.recording?.fileName ?? 'Missing file') : (item.name ?? (item.kind === 'group' ? 'Group' : 'Folder'))
+      return (
+        <div key={item.id}>
+          <label style={{ display: 'flex', alignItems: 'center', gap: 6, paddingLeft: depth * 16, fontSize: 12.5, opacity: parentOff ? 0.5 : 1 }}>
+            <input type="checkbox" checked={!off} disabled={exporting || parentOff} onChange={() => toggleItem(item.id)} />
+            <span style={{ whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+              {item.kind === 'group' ? '▸ ' : item.kind === 'linked_folder' ? '📁 ' : ''}
+              <Masked text={label} />
+            </span>
+          </label>
+          {item.children.length > 0 ? renderItems(item.children, depth + 1, off) : null}
+        </div>
+      )
+    })
+  }
   const totalBytes = chosen.reduce((sum, o) => sum + o.estimatedBytes, 0)
   const totalFiles = chosen.reduce((sum, o) => sum + o.itemCount, 0)
 
@@ -76,7 +140,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
     setPreflight(null)
     setSafetyConfirmed(false)
     window.api.export
-      .preflight(destination, Array.from(selected))
+      .preflight(destination, Array.from(selected), Array.from(excluded))
       .then((r) => {
         if (!cancelled) setPreflight(r)
       })
@@ -87,15 +151,17 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
     return () => {
       cancelled = true
     }
-  }, [destination, selected])
+  }, [destination, selected, excluded])
 
   // Guide §14: for three or more named patients, confirm the drive is kept safe (or hide names).
   const needsSafety = !hidePatientNames && (preflight?.patientCount ?? 0) >= 3
-  // Media size plus ~5% headroom for the JSON files, summary and filesystem overhead.
-  const neededBytes = Math.ceil(totalBytes * 1.05)
+  // Media size plus ~5% headroom for the JSON files, summary and filesystem overhead. With items
+  // unticked, scaled by the share of files left (no per-file sizes are known here).
+  const shareLeft = excluded.size > 0 && totalFiles > 0 ? Math.min(1, tickedFileCount / totalFiles) : 1
+  const neededBytes = Math.ceil(totalBytes * shareLeft * 1.05)
   const nameProblem = folderNameProblem(folderName)
   const blockedReason =
-    selected.size === 0
+    selected.size === 0 || (selected.size > 0 && [...selected].every((id) => trees[id]) && tickedFileCount === 0)
       ? 'Nothing ticked to export'
       : !destination
         ? 'Choose where to save it'
@@ -124,7 +190,10 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         hidePatientNames,
         destinationFolder: destination,
         folderName: folderName.trim(),
-        confirmedSafe: safetyConfirmed
+        confirmedSafe: safetyConfirmed,
+        excludedItemIds: Array.from(excluded),
+        includeNotes,
+        includeBookmarks
       })
       setResult(outcome)
       if (rememberLastExportFolder) {
@@ -220,15 +289,45 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                   </div>
                 </div>
 
+                {chosen.length > 0 ? (
+                  <div>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
+                      2 · Contents
+                    </div>
+                    <div style={{ maxHeight: 180, overflow: 'auto', display: 'flex', flexDirection: 'column', gap: 4, padding: '6px 8px', borderRadius: 8, border: '1px solid var(--border)' }}>
+                      {chosen.map((o) => (
+                        <div key={o.id} style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                          <div style={{ fontSize: 12.5, fontWeight: 700 }}>
+                            <Masked text={o.name} />
+                          </div>
+                          {trees[o.id] ? (
+                            renderItems(trees[o.id], 0, false)
+                          ) : treeErrors.has(o.id) ? (
+                            <div style={{ fontSize: 12, color: 'var(--danger-text)' }}>Couldn&rsquo;t read this playlist&rsquo;s contents; all of it will be exported.</div>
+                          ) : (
+                            <div style={{ fontSize: 12, color: 'var(--text-faint)' }}>Loading…</div>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ) : null}
+
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
-                    Included in the package
+                    3 · Your data
                   </div>
-                  <div style={{ fontSize: 13, color: 'var(--text-muted)', display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 4 }}>
-                    <div>&#10003; Video &amp; picture files</div>
-                    <div>&#10003; Video notes</div>
-                    <div>&#10003; Bookmarks</div>
-                    <div>&#10003; Patient records</div>
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 13 }}>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input type="checkbox" checked={includeNotes} disabled={exporting} onChange={(e) => setIncludeNotes(e.target.checked)} />
+                      Video notes
+                    </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input type="checkbox" checked={includeBookmarks} disabled={exporting} onChange={(e) => setIncludeBookmarks(e.target.checked)} />
+                      Bookmarks
+                    </label>
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>&#10003; Video &amp; picture files and patient records are always included.</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>Annotations, tags and view settings aren&rsquo;t included in exports yet.</div>
                   </div>
                 </div>
 
@@ -323,7 +422,8 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 14, borderTop: '1px solid var(--border)' }}>
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                {selected.size} playlist{selected.size === 1 ? '' : 's'} &middot; {totalFiles} file{totalFiles === 1 ? '' : 's'} &middot; {formatBytes(totalBytes)}
+                {selected.size} playlist{selected.size === 1 ? '' : 's'} &middot; {excluded.size > 0 ? tickedFileCount : totalFiles} file{(excluded.size > 0 ? tickedFileCount : totalFiles) === 1 ? '' : 's'} &middot; {excluded.size > 0 ? 'up to ' : ''}
+                {formatBytes(totalBytes)}
                 {preflight?.freeBytes != null ? <> &middot; {formatBytes(preflight.freeBytes)} free</> : null}
               </div>
               {blockedReason && !exporting ? (

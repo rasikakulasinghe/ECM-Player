@@ -5,6 +5,7 @@ import { getDb } from './db'
 import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { folderNameProblem, suggestedFolderName, uniqueFolderName } from '@shared/exportName'
+import { pruneExcluded } from '@shared/exportContents'
 
 function sha1File(filePath: string): string {
   try {
@@ -70,8 +71,9 @@ function slug(name: string): string {
 }
 
 /** Guide §14 checks before Export: free space at the destination, and how many patients are involved. */
-export function exportPreflight(destinationFolder: string | null, playlistIds: number[]): ExportPreflight {
+export function exportPreflight(destinationFolder: string | null, playlistIds: number[], excludedItemIds: number[] = []): ExportPreflight {
   if (!Array.isArray(playlistIds)) playlistIds = []
+  const excluded = new Set(Array.isArray(excludedItemIds) ? excludedItemIds : [])
   if (typeof destinationFolder !== 'string') destinationFolder = null
   let freeBytes: number | null = null
   if (destinationFolder && existsSync(destinationFolder)) {
@@ -85,7 +87,7 @@ export function exportPreflight(destinationFolder: string | null, playlistIds: n
   const patientIds = new Set<string>()
   for (const id of playlistIds) {
     try {
-      for (const r of flattenRecordings(getPlaylistTree(id).items)) {
+      for (const r of flattenRecordings(pruneExcluded(getPlaylistTree(id).items, excluded))) {
         const p = patientForRecording(r)
         if (p) patientIds.add(p.id)
       }
@@ -109,7 +111,7 @@ export async function runExport(
   const { playlistIds, hidePatientNames, destinationFolder } = request
   if (playlistIds.length === 0) throw new Error('Choose at least one playlist to export.')
   // Guide §14: three or more named patients need the "drive is kept safe" confirmation.
-  if (!hidePatientNames && !request.confirmedSafe && exportPreflight(null, playlistIds).patientCount >= 3) {
+  if (!hidePatientNames && !request.confirmedSafe && exportPreflight(null, playlistIds, request.excludedItemIds).patientCount >= 3) {
     throw new Error('Confirm the drive is kept safe, or turn on Hide patient names.')
   }
   if (!existsSync(destinationFolder)) throw new Error('Destination folder no longer exists.')
@@ -120,8 +122,10 @@ export async function runExport(
       | { id: number; name: string }
       | undefined
     if (!row) throw new Error(`Playlist ${id} not found`)
-    return { ...row, items: getPlaylistTree(id).items }
+    return { ...row, items: pruneExcluded(getPlaylistTree(id).items, new Set(request.excludedItemIds ?? [])) }
   })
+  // Same rule as the dialog: at least one real file left after unticking.
+  if (playlists.every((p) => flattenRecordings(p.items).length === 0)) throw new Error('Nothing ticked to export.')
 
   const wanted = request.folderName?.trim() || suggestedFolderName(playlists.map((p) => p.name))
   const problem = folderNameProblem(wanted)
@@ -225,17 +229,24 @@ export async function runExport(
   // right recording once it's been re-inserted under new local ids.
   let notesOut: { mediaPath: string | null; frame: number; note: string }[] = []
   let bookmarksOut: { mediaPath: string | null; note: string }[] = []
+  // Guide §14 "3 · Your data": notes and bookmarks can each be left out.
+  const includeNotes = request.includeNotes !== false
+  const includeBookmarks = request.includeBookmarks !== false
   if (recordingIds.length > 0) {
     const placeholders = recordingIds.map(() => '?').join(',')
-    const noteRows = getDb()
-      .prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${placeholders}) AND note != ''`)
-      .all(...recordingIds) as { recording_id: number; frame: number; note: string }[]
-    notesOut = noteRows.map((r) => ({ mediaPath: copiedByRecordingId.get(r.recording_id) ?? null, frame: r.frame, note: r.note }))
+    if (includeNotes) {
+      const noteRows = getDb()
+        .prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${placeholders}) AND note != ''`)
+        .all(...recordingIds) as { recording_id: number; frame: number; note: string }[]
+      notesOut = noteRows.map((r) => ({ mediaPath: copiedByRecordingId.get(r.recording_id) ?? null, frame: r.frame, note: r.note }))
+    }
 
-    const markRows = getDb()
-      .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders}) AND note != ''`)
-      .all(...recordingIds) as { ref_id: string; note: string }[]
-    bookmarksOut = markRows.map((m) => ({ mediaPath: copiedByRecordingId.get(Number(m.ref_id)) ?? null, note: m.note }))
+    if (includeBookmarks) {
+      const markRows = getDb()
+        .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders}) AND note != ''`)
+        .all(...recordingIds) as { ref_id: string; note: string }[]
+      bookmarksOut = markRows.map((m) => ({ mediaPath: copiedByRecordingId.get(Number(m.ref_id)) ?? null, note: m.note }))
+    }
   }
   writeFileSync(join(root, 'notes.json'), JSON.stringify(notesOut, null, 2))
   writeFileSync(join(root, 'bookmarks.json'), JSON.stringify(bookmarksOut, null, 2))
@@ -249,6 +260,9 @@ export async function runExport(
     exportedAt: new Date().toISOString(),
     hidePatientNames,
     playlists: playlistManifests,
+    // Lets the receiver tell "none" from "left out" (guide §14 Your data).
+    includesNotes: includeNotes,
+    includesBookmarks: includeBookmarks,
     fileCount,
     totalBytes,
     checksums
@@ -263,7 +277,7 @@ export async function runExport(
     `Exported: ${new Date(manifest.exportedAt).toLocaleString()}`,
     `Files: ${fileCount} (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`,
     `Patients: ${patientsOut.length}${hidePatientNames ? ' (names hidden)' : ''}`,
-    `Notes: ${notesOut.length} · Bookmarks: ${bookmarksOut.length}`,
+    `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'}`,
     ''
   ]
   // With names hidden, file/folder/group names (often patient names) are left out of this readable file.

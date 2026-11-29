@@ -23,8 +23,8 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     return result.filePaths[0]
   })
 
-  ipcMain.handle('export:preflight', (_event, destinationFolder: string | null, playlistIds: number[]): ExportPreflight =>
-    exportPreflight(destinationFolder, playlistIds)
+  ipcMain.handle('export:preflight', (_event, destinationFolder: string | null, playlistIds: number[], excludedItemIds?: number[]): ExportPreflight =>
+    exportPreflight(destinationFolder, playlistIds, excludedItemIds)
   )
   ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> =>
     runExport(request, (progress) => getWindow()?.webContents.send('export:progress', progress))

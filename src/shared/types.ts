@@ -285,6 +285,11 @@ export interface ExportRequest {
   folderName?: string
   /** The user confirmed the drive is kept safe (required for 3+ named patients; checked in main too). */
   confirmedSafe?: boolean
+  /** Guide §14 "2 · Contents": playlist item ids left out (an unticked group/folder leaves out everything inside it). */
+  excludedItemIds?: number[]
+  /** Guide §14 "3 · Your data" (both default on). */
+  includeNotes?: boolean
+  includeBookmarks?: boolean
 }
 
 /** Checked before Export (guide §14): free space at the destination and how many patients the chosen playlists include. */
@@ -545,7 +550,7 @@ export interface PreloadApi {
     estimate: () => Promise<ExportPlaylistOption[]>
     selectDestination: () => Promise<string | null>
     run: (request: ExportRequest) => Promise<ExportResult>
-    preflight: (destinationFolder: string | null, playlistIds: number[]) => Promise<ExportPreflight>
+    preflight: (destinationFolder: string | null, playlistIds: number[], excludedItemIds?: number[]) => Promise<ExportPreflight>
     onProgress: (cb: (progress: ExportProgress) => void) => () => void
   }
   import: {
