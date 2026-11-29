@@ -935,6 +935,10 @@ export default function Stage(): JSX.Element {
       return
     }
     if (drawMode && selectedRecording) {
+      // Keep the browser from moving focus to <body> on this press -- that
+      // would immediately blur (and drop) a just-opened text-label editor,
+      // sending the typed letters to the global shortcuts instead.
+      e.preventDefault()
       beginDraw(e)
       return
     }
@@ -1921,7 +1925,7 @@ export default function Stage(): JSX.Element {
           ) : null}
 
           {selectedRecording ? (
-            <div style={{ position: 'absolute', top: 10, left: 12, display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>
+            <div style={{ position: 'absolute', top: 10, left: drawMode || unsavedShapes.length > 0 ? 64 : 12, display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>
               <div style={{ fontSize: 12, color: '#9fe0c0', fontFamily: 'Consolas, monospace' }}>
                 {frameCount ? `Frame ${currentFrame} / ${frameCount}` : null}
               </div>
