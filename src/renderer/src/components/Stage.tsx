@@ -259,6 +259,10 @@ export default function Stage(): JSX.Element {
   const postCloseBoxRef = useRef<HTMLDivElement>(null)
   // Id of the text editor last cancelled (Esc), so its unmount blur can't commit it.
   const cancelledTextIdRef = useRef<string | null>(null)
+  // Set when a non-primary button is pressed/released mid-gesture: on Windows
+  // the resulting contextmenu fires on release, possibly after the gesture
+  // already ended, and must still not zoom out.
+  const suppressContextMenuRef = useRef(false)
   const strokeWidthPx = WIDTH_PRESETS.find((w) => w.key === widthPreset)?.px ?? 4
   const textSizePx = TEXT_SIZE_PRESETS.find((t) => t.key === textSizePreset)?.px ?? 20
 
@@ -934,9 +938,10 @@ export default function Stage(): JSX.Element {
       return
     }
     if (e.altKey && zoom > ZOOM_MIN && !drawMode) {
-      // Alt+click (or right-click) zooms back out, matching the mockup's
-      // "Alt- or right-click to zoom out" convention -- skipped in draw mode
-      // so Alt+click there places a stroke instead of resetting zoom.
+      // Alt+click zooms back out (right-click does too, via onStageContextMenu),
+      // matching the mockup's "Alt- or right-click to zoom out" convention.
+      // Alt+click is skipped in draw mode so it places a stroke instead;
+      // right-click zoom-out still works there, except mid-gesture.
       resetZoom()
       return
     }
@@ -946,7 +951,10 @@ export default function Stage(): JSX.Element {
       // sending the typed letters to the global shortcuts instead.
       e.preventDefault()
       // Only the primary button draws, places, or drags labels.
-      if (e.button !== 0) return
+      if (e.button !== 0) {
+        if (drawingRef.current || textDragRef.current) suppressContextMenuRef.current = true
+        return
+      }
       beginDraw(e)
       return
     }
@@ -954,6 +962,13 @@ export default function Stage(): JSX.Element {
   }
 
   function onStageContextMenu(e: ReactMouseEvent): void {
+    if (drawingRef.current || textDragRef.current || suppressContextMenuRef.current) {
+      // Right-click during (or begun during) a primary-button stroke/label
+      // drag: don't zoom out (that would move the canvas under the shape).
+      suppressContextMenuRef.current = false
+      e.preventDefault()
+      return
+    }
     if (zoom > ZOOM_MIN) {
       e.preventDefault()
       resetZoom()
@@ -961,6 +976,11 @@ export default function Stage(): JSX.Element {
   }
 
   function onStageMouseMove(e: ReactMouseEvent): void {
+    if ((textDragRef.current || drawingRef.current) && (e.buttons & 1) === 0) {
+      // The primary release never reached the stage (e.g. window lost focus mid-drag): end the gesture now.
+      onStageMouseUp()
+      return
+    }
     if (textDragRef.current) {
       continueTextDrag(e)
       return
@@ -972,7 +992,13 @@ export default function Stage(): JSX.Element {
     onCanvasMouseMove(e)
   }
 
-  function onStageMouseUp(): void {
+  function onStageMouseUp(e?: ReactMouseEvent): void {
+    // Strokes and label drags are primary-button only; releasing another
+    // button mid-gesture must not end them.
+    if (e && e.button !== 0 && (textDragRef.current || drawingRef.current)) {
+      suppressContextMenuRef.current = true
+      return
+    }
     if (textDragRef.current) {
       endTextDrag()
       return
