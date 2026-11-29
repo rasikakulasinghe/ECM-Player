@@ -4,6 +4,7 @@ import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
+import { countPendingSavedEdits } from '../lib/annotationDiff'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle } from './ComparePanel'
@@ -368,16 +369,7 @@ export default function Stage(): JSX.Element {
   // Saved (burned-in) shapes that were since erased, cleared, moved or edited.
   // Those changes only reach the annotated file -- and so the stage outside
   // draw mode and the projector -- on the next Ctrl+S.
-  const pendingSavedEdits = useMemo(() => {
-    if (savedShapesById.size === 0) return 0
-    const current = new Map(shapes.map((s) => [s.id, s]))
-    let n = 0
-    for (const [id, saved] of savedShapesById) {
-      const cur = current.get(id)
-      if (!cur || JSON.stringify(cur) !== JSON.stringify(saved)) n++
-    }
-    return n
-  }, [shapes, savedShapesById])
+  const pendingSavedEdits = useMemo(() => countPendingSavedEdits(savedShapesById, shapes), [shapes, savedShapesById])
   const unsavedChangeCount = unsavedShapes.length + pendingSavedEdits
   const unsavedSummary =
     unsavedChangeCount === 0

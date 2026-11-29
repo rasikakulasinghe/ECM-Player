@@ -1,0 +1,38 @@
+import { describe, expect, it } from 'vitest'
+import type { Shape } from '@shared/types'
+import { countPendingSavedEdits } from './annotationDiff'
+
+const line = (id: string, x = 0): Shape => ({ id, kind: 'line', color: '#f00', width: 2, from: { x, y: 0 }, to: { x: 10, y: 10 } })
+const text = (id: string, value: string): Shape => ({ id, kind: 'text', color: '#fff', width: 20, at: { x: 1, y: 1 }, text: value, fontSize: 20, bg: null })
+const saved = (...shapes: Shape[]): Map<string, Shape> => new Map(shapes.map((s) => [s.id, JSON.parse(JSON.stringify(s)) as Shape]))
+
+describe('countPendingSavedEdits', () => {
+  it('is 0 with nothing saved, whatever is on screen', () => {
+    expect(countPendingSavedEdits(new Map(), [line('a')])).toBe(0)
+  })
+
+  it('is 0 when the saved shapes are unchanged (separately parsed copies), ignoring new shapes', () => {
+    expect(countPendingSavedEdits(saved(line('a'), text('t', 'hi')), [line('a'), text('t', 'hi'), line('new')])).toBe(0)
+  })
+
+  it('counts erased/cleared saved shapes', () => {
+    expect(countPendingSavedEdits(saved(line('a'), line('b')), [line('b')])).toBe(1)
+    expect(countPendingSavedEdits(saved(line('a'), line('b')), [])).toBe(2)
+  })
+
+  it('counts moved and edited saved shapes', () => {
+    expect(countPendingSavedEdits(saved(line('a'), text('t', 'hi')), [line('a', 5), text('t', 'hello')])).toBe(2)
+  })
+
+  it('treats the same content in a different key order as edited (documented assumption)', () => {
+    const s = saved(line('a'))
+    const reordered = { to: { x: 10, y: 10 }, from: { x: 0, y: 0 }, width: 2, color: '#f00', kind: 'line', id: 'a' } as Shape
+    expect(countPendingSavedEdits(s, [reordered])).toBe(1)
+  })
+
+  it('returns to 0 once an edit is undone back to the saved content', () => {
+    const s = saved(text('t', 'hi'))
+    expect(countPendingSavedEdits(s, [text('t', 'changed')])).toBe(1)
+    expect(countPendingSavedEdits(s, [text('t', 'hi')])).toBe(0)
+  })
+})
