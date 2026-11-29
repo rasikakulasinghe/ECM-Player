@@ -9,6 +9,8 @@ import { getSetting, setSetting } from './db'
 import { insertRecordingForAssessment } from './recordings'
 import type { ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
 import { retainRecentFinishedJobs } from './converterRetention'
+import { maxConcurrentJobs } from './converterSchedule'
+import { availableParallelism } from 'node:os'
 
 /** Recursively lists the video/image files under `folderPath` as Converter source items. */
 export function listFolderMedia(folderPath: string): ConverterSourceItem[] {
@@ -36,8 +38,8 @@ export function listFolderMedia(folderPath: string): ConverterSourceItem[] {
   return out
 }
 
-// In-memory batch queue -- processed sequentially in the main process so a
-// long transcode never blocks the UI thread (the renderer polls/subscribes
+// In-memory batch queue -- processed in the main process (up to the AD-11
+// concurrency limit, see processQueue) so a long transcode never blocks the UI thread (the renderer polls/subscribes
 // via `converter:progress` rather than awaiting one long IPC call). State is
 // also mirrored to the settings table after every change so a Converter tab
 // reopened after an app restart can offer to resume an interrupted batch.
@@ -47,7 +49,23 @@ let destinationFolder = ''
 let activeOptions: ConverterJobOptions | null = null
 let sourcesByKey = new Map<string, ConverterSourceItem>()
 let allSources: ConverterSourceItem[] = []
-let running = false
+// Jobs currently being processed by runJob (AD-11 allows more than one).
+let inFlight = 0
+// Output paths (lower-cased: Windows paths are case-insensitive) being written by in-flight jobs.
+const outputsInUse = new Set<string>()
+// AD-11: injected by the IPC layer (keeps this module free of Electron window
+// state); read only when the scheduler is about to start a job.
+let isProjectorOpen: () => boolean = () => false
+
+/** Wires the projector query; call `kickQueue` when the projector closes so a freed slot fills. */
+export function configureScheduler(deps: { isProjectorOpen: () => boolean }): void {
+  isProjectorOpen = deps.isProjectorOpen
+}
+
+/** Re-checks the scheduler (e.g. after the projector closed) -- may start a waiting job. */
+export function kickQueue(): void {
+  processQueue()
+}
 const canceledJobIds = new Set<string>()
 let getWindowRef: (() => BrowserWindow | null) | null = null
 
@@ -106,12 +124,12 @@ function slug(name: string): string {
   return name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_') || 'file'
 }
 
-async function materializeSource(item: ConverterSourceItem, job: ConverterJobState): Promise<string> {
+async function materializeSource(item: ConverterSourceItem, job: ConverterJobState, destination: string): Promise<string> {
   if (!item.isDicom) {
     if (!item.filePath) throw new Error('No source file.')
     return item.filePath
   }
-  const tmpPath = join(destinationFolder, `.dicom-intermediate-${job.id}.mp4`)
+  const tmpPath = join(destination, `.dicom-intermediate-${job.id}.mp4`)
   const result = await decodeSeriesToMp4(item.key, tmpPath)
   if ('error' in result) throw new Error(result.error)
   return result.path
@@ -127,12 +145,14 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
 
   job.status = 'running'
   job.progressPct = 5
+  // Captured now: a later batch may change the module-level destination while this job runs.
+  const destination = destinationFolder
   emitProgress()
 
   // Only set for a DICOM source -- `materializeSource` writes this
   // intermediate into the destination folder for `convert()` to read, and it
   // must not linger there afterwards, whatever happens next.
-  const dicomIntermediatePath = item.isDicom ? join(destinationFolder, `.dicom-intermediate-${job.id}.mp4`) : null
+  const dicomIntermediatePath = item.isDicom ? join(destination, `.dicom-intermediate-${job.id}.mp4`) : null
   function cleanupIntermediate(): void {
     if (!dicomIntermediatePath) return
     try {
@@ -144,7 +164,7 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
 
   let sourcePath: string
   try {
-    sourcePath = await materializeSource(item, job)
+    sourcePath = await materializeSource(item, job, destination)
   } catch (err) {
     job.status = 'error'
     job.message = (err as Error).message
@@ -162,7 +182,18 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
 
   const baseName = slug(item.label.replace(extname(item.label), ''))
   const ext = outputExtensionFor(opts.format)
-  const outputPath = opts.format === 'png-sequence' ? join(destinationFolder, baseName) : join(destinationFolder, `${baseName}${ext}`)
+  // Same-named sources in the queue must not share an output (AD-11 runs them
+  // concurrently): suffix _2, _3, ... against paths in use by running jobs or
+  // already produced by other jobs in this queue, so names don't depend on timing.
+  const taken = new Set([...outputsInUse, ...queue.filter((j) => j !== job && j.outputPath).map((j) => j.outputPath!.toLowerCase())])
+  let n = 1
+  let outputPath = ''
+  do {
+    const stem = n === 1 ? baseName : `${baseName}_${n}`
+    outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
+    n++
+  } while (taken.has(outputPath.toLowerCase()))
+  outputsInUse.add(outputPath.toLowerCase())
 
   try {
     job.progressPct = 40
@@ -196,29 +227,55 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
     job.status = 'error'
     job.message = (err as Error).message
   } finally {
+    outputsInUse.delete(outputPath.toLowerCase())
     cleanupIntermediate()
   }
   emitProgress()
 }
 
-async function processQueue(): Promise<void> {
-  if (running) return
-  running = true
-  try {
-    for (;;) {
-      const next = queue.find((j) => j.status === 'queued')
-      if (!next) break
-      const source = sourcesByKey.get(next.sourceKey)
-      if (!source || !activeOptions) {
-        next.status = 'error'
-        next.message = 'Source no longer available.'
-        emitProgress()
-        continue
-      }
-      await runJob(source, next, activeOptions)
+/**
+ * AD-11 scheduler: starts queued jobs while fewer than `maxConcurrentJobs`
+ * are in flight, re-reading `isProjectorOpen()` each time it is about to
+ * start one. It is re-entered whenever a job finishes (and on enqueue), so
+ * the projector opening never preempts a running job -- it only stops the
+ * next one from starting -- and a closed projector lets the second slot
+ * fill again at the next start opportunity.
+ */
+function processQueue(): void {
+  while (inFlight < maxConcurrentJobs(availableParallelism(), isProjectorOpen())) {
+    const next = queue.find((j) => j.status === 'queued')
+    if (!next) return
+    const source = sourcesByKey.get(next.sourceKey)
+    if (!source || !activeOptions) {
+      next.status = 'error'
+      next.message = 'Source no longer available.'
+      emitProgress()
+      continue
     }
-  } finally {
-    running = false
+    // Claim the job before runJob's first await so this loop can't pick it twice.
+    next.status = 'running'
+    inFlight++
+    void runJob(source, next, activeOptions)
+      .catch((err: unknown) => {
+        // runJob handles its own errors; this is e.g. a progress emit failing.
+        if (next.status === 'running') {
+          next.status = 'error'
+          next.message = (err as Error)?.message ?? 'Conversion failed.'
+        }
+        try {
+          emitProgress()
+        } catch {
+          // Window gone / persist failed -- nothing more to report to.
+        }
+      })
+      .finally(() => {
+        inFlight--
+        try {
+          processQueue()
+        } catch {
+          // Next job couldn't start (e.g. emit failed) -- retried on the next enqueue/finish.
+        }
+      })
   }
 }
 
@@ -246,14 +303,18 @@ export function enqueue(
   for (const s of sources) sourcesByKey.set(s.key, s)
   // A source being re-enqueued (e.g. resuming an interrupted batch) replaces
   // its stale queue row instead of appending a second one alongside it.
-  const newKeys = new Set(newJobs.map((j) => j.sourceKey))
-  queue = [...queue.filter((j) => !newKeys.has(j.sourceKey)), ...newJobs]
+  // A source whose job is still running is left alone (not re-queued) --
+  // replacing it would start a second concurrent copy and orphan the first.
+  const runningKeys = new Set(queue.filter((j) => j.status === 'running').map((j) => j.sourceKey))
+  const freshJobs = newJobs.filter((j) => !runningKeys.has(j.sourceKey))
+  const newKeys = new Set(freshJobs.map((j) => j.sourceKey))
+  queue = [...queue.filter((j) => !newKeys.has(j.sourceKey)), ...freshJobs]
 
   trimFinishedJobs()
   pruneSourcesNotInQueue()
   persistQueueState()
 
-  void processQueue()
+  processQueue()
   return queue
 }
 

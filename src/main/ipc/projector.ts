@@ -8,8 +8,23 @@ import type { ProjectorSyncPayload } from '@shared/types'
  * Stage) and its `projector:*` IPC handlers -- moved here from
  * `src/main/index.ts` per the "one file per IPC domain" convention.
  */
+let projectorWindow: BrowserWindow | null = null
+
+/**
+ * AD-11: synchronous open/closed query for the converter scheduler, which
+ * calls it only when about to start a job (never pushed to it).
+ */
+export function isProjectorOpen(): boolean {
+  return projectorWindow !== null && !projectorWindow.isDestroyed()
+}
+
+const closedListeners: (() => void)[] = []
+/** Called after the projector window closes (e.g. so the converter can fill a freed slot). */
+export function onProjectorClosed(listener: () => void): void {
+  closedListeners.push(listener)
+}
+
 export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | null): void {
-  let projectorWindow: BrowserWindow | null = null
   // Last payload pushed by the main renderer via `projector:sync`, and the
   // current blank-screen flag set via `projector:setBlank` -- merged together
   // whenever either changes and forwarded to the projector window, so toggling
@@ -41,6 +56,13 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
     })
     projectorWindow.on('closed', () => {
       projectorWindow = null
+      for (const l of closedListeners) {
+        try {
+          l()
+        } catch {
+          // A listener failing must not break closing the projector.
+        }
+      }
       projectorSync = null
       projectorBlank = false
       getMainWindow()?.webContents.send('projector:closed')

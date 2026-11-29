@@ -1,5 +1,6 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import * as converter from '../converter'
+import { isProjectorOpen, onProjectorClosed } from './projector'
 import { listEncoders } from '../ffmpeg'
 import { readDicomDir } from '../dicom'
 import type {
@@ -12,6 +13,10 @@ import type {
 } from '@shared/types'
 
 export function registerConverterHandlers(getWindow: () => BrowserWindow | null): void {
+  // AD-11: the scheduler asks whether the projector is open before starting
+  // each job; a closed projector may free a second slot right away.
+  converter.configureScheduler({ isProjectorOpen })
+  onProjectorClosed(() => converter.kickQueue())
   ipcMain.handle('converter:listEncoders', async (): Promise<ConverterEncoderSupport> => listEncoders())
 
   ipcMain.handle('converter:readDicomDir', (_event, rootPath: string): DicomDirResult => readDicomDir(rootPath))
