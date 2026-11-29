@@ -257,7 +257,7 @@ export default function Stage(): JSX.Element {
   const drawToolbarRef = useRef<HTMLDivElement>(null)
   const textDragRef = useRef<TextDragState | null>(null)
   const postCloseBoxRef = useRef<HTMLDivElement>(null)
-  // Id of the text editor last cancelled (Esc), so its unmount blur can't commit it.
+  // Id of the text editor last cancelled (Esc, leaving draw mode, or a recording change), so its unmount blur can't commit it.
   const cancelledTextIdRef = useRef<string | null>(null)
   // Set when the right button is pressed mid-gesture (stroke, label drag or
   // pan). Its contextmenu fires on press (macOS/Linux) or on release
@@ -309,6 +309,13 @@ export default function Stage(): JSX.Element {
     setRedoStack([])
     setLaserStrokes([])
     setInProgress(null)
+    // The selection can change while focus stays in an open label editor
+    // (Play All auto-advance, resume prompt, search panels -- unlike a click
+    // elsewhere, which blurs and commits first). Mark the editor cancelled
+    // before unmounting it, so a blur fired on removal can't commit the old
+    // recording's label/shapes/history into the new one (same guard as
+    // exitDrawMode). This effect runs after the commit, so `textEditor` is current.
+    if (textEditor) cancelledTextIdRef.current = textEditor.id
     setTextEditor(null)
     setMediaSize(null)
     drawingRef.current = null

@@ -71,10 +71,6 @@
   evidence: Review findings BH1/BH2 on spec-drawing-toolbar-redesign.md; same pending-until-save model the pre-existing eraser already had for saved shapes (AD-10 `savedShapeIds` overlay logic), so it needs a design decision (e.g. a "changes not saved" marker), not a patch.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
-  summary: If the selected recording changes while the text-label editor is focused (e.g. Play All auto-advance), the textarea's unmount blur may run a stale `commitText` that writes the previous recording's shapes/history into the new one; the reset effect in `Stage.tsx` doesn't mark the editor cancelled the way `exitDrawMode` now does.
-  evidence: Review finding ECH1 on spec-drawing-toolbar-redesign.md, unverified (maybe-false, would be medium): pre-existing `onBlur={commitText}` + reset-effect pairing; settle by checking whether Chromium/Electron dispatches blur when a focused element is removed.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
   summary: No automated tests cover the drawing history logic (the new `replace` undo/redo action, saved-label id handling, text click-vs-drag threshold, cancelled-editor blur guard, Shift square constraint, `groupOfTool`/last-used tool memory).
   evidence: Review findings VG1-3/BH15 on spec-drawing-toolbar-redesign.md, consistent with this project's accepted no-test-framework convention; `groupOfTool` is already a pure export and the cheapest first target once a runner exists.
 
