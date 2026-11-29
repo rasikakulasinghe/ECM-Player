@@ -34,6 +34,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const [excluded, setExcluded] = useState<Set<number>>(new Set())
   const [includeNotes, setIncludeNotes] = useState(true)
   const [includeBookmarks, setIncludeBookmarks] = useState(true)
+  const [includeAnnotations, setIncludeAnnotations] = useState(true)
 
   // Restore focus to whatever had it before this dialog opened (a keyboard
   // or screen-reader user otherwise loses focus to a removed node on close).
@@ -193,7 +194,8 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         confirmedSafe: safetyConfirmed,
         excludedItemIds: Array.from(excluded),
         includeNotes,
-        includeBookmarks
+        includeBookmarks,
+        includeAnnotations
       })
       setResult(outcome)
       if (rememberLastExportFolder) {
@@ -326,8 +328,12 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                       <input type="checkbox" checked={includeBookmarks} disabled={exporting} onChange={(e) => setIncludeBookmarks(e.target.checked)} />
                       Bookmarks
                     </label>
+                    <label style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                      <input type="checkbox" checked={includeAnnotations} disabled={exporting} onChange={(e) => setIncludeAnnotations(e.target.checked)} />
+                      Annotations (pictures stay re-editable)
+                    </label>
                     <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>&#10003; Video &amp; picture files and patient records are always included.</div>
-                    <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>Annotations, tags and view settings aren&rsquo;t included in exports yet.</div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-faint)' }}>Tags and player view settings aren&rsquo;t included in exports yet.</div>
                   </div>
                 </div>
 
@@ -396,8 +402,10 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                       {o.name}.json
                     </div>
                   ))}
+                  <div>annotations.json{includeAnnotations ? '' : ' (empty)'}</div>
+                  {includeAnnotations ? <div>annotations/ (original pictures)</div> : null}
                   <div style={{ marginTop: 4 }}>media/</div>
-                  <div style={{ paddingLeft: 14, color: 'var(--text-faint)' }}>&lt;patient&gt;/video, image&hellip;</div>
+                  <div style={{ paddingLeft: 14, color: 'var(--text-faint)' }}>&lt;playlist&gt;/&lt;patient&gt;/video, image&hellip;</div>
                 </div>
               </div>
             </div>

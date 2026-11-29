@@ -65,9 +65,12 @@ export function getExportOptions(): ExportPlaylistOption[] {
 function slug(name: string): string {
   const cleaned = name
     .trim()
-    .replace(/[\\/:*?"<>|]/g, '')
+    .replace(/[\u0000-\u001f\\/:*?"<>|]/g, '')
     .replace(/\s+/g, ' ')
-  return cleaned.length > 0 ? cleaned : 'untitled'
+    // Windows: no trailing dots/spaces, no dot-only names (".." would escape the folder).
+    .replace(/[. ]+$/, '')
+  if (!cleaned) return 'untitled'
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned
 }
 
 /** Guide §14 checks before Export: free space at the destination, and how many patients are involved. */
@@ -165,21 +168,34 @@ export async function runExport(
 
   let fileCount = 0
   let totalBytes = 0
-  const copiedByRecordingId = new Map<number, string>()
+  // Guide §14: "A file in two playlists is copied into each playlist's folder, so every folder is
+  // complete on its own" -- media/<playlist>/<patient>/<kind>/<id>_<file>. `mediaPatients` tells
+  // Import each file's patient folder (manifest v3), instead of it parsing the path.
+  const copiesByKey = new Map<string, string>()
+  const copiesByRecordingId = new Map<number, string[]>()
   const exportedRecordingIds = new Set<number>()
   const checksums: Record<string, string> = {}
+  const mediaPatients: Record<string, string> = {}
 
-  const allRecordingIds = new Set<number>()
-  for (const p of playlists) for (const r of flattenRecordings(p.items)) allRecordingIds.add(r.id)
-  const totalToCopy = allRecordingIds.size
+  const playlistFolders: string[] = []
+  for (const p of playlists) {
+    const base = slug(p.name)
+    let folderName = base
+    // Case-insensitive: "Cases" and "cases" are the same folder on Windows.
+    for (let n = 2; playlistFolders.some((x) => x.toLowerCase() === folderName.toLowerCase()); n++) folderName = `${base} (${n})`
+    playlistFolders.push(folderName)
+  }
+  const totalToCopy = playlists.reduce((n, p) => n + new Set(flattenRecordings(p.items).map((r) => r.id)).size, 0)
   let copiedSoFar = 0
 
-  function copyRecording(recording: Recording): string {
-    const existing = copiedByRecordingId.get(recording.id)
+  function copyRecording(recording: Recording, playlistFolder: string): string {
+    const key = `${playlistFolder}\u0000${recording.id}`
+    const existing = copiesByKey.get(key)
     if (existing) return existing
 
     const identity = labelFor(patientForRecording(recording))
-    const folder = join(root, 'media', slug(identity.folderName), recording.kind)
+    const patientFolder = slug(identity.folderName)
+    const folder = join(root, 'media', playlistFolder, patientFolder, recording.kind)
     mkdirSync(folder, { recursive: true })
 
     const destPath = join(folder, `${recording.id}_${slug(recording.fileName)}`)
@@ -191,28 +207,31 @@ export async function runExport(
 
     const relative = destPath.slice(root.length + 1).replace(/\\/g, '/')
     checksums[relative] = sha1File(destPath)
-    copiedByRecordingId.set(recording.id, relative)
+    // The exported patient id (the anonymised label when names are hidden), so Import matches by id.
+    mediaPatients[relative] = identity.id
+    copiesByKey.set(key, relative)
+    copiesByRecordingId.set(recording.id, [...(copiesByRecordingId.get(recording.id) ?? []), relative])
     exportedRecordingIds.add(recording.id)
     copiedSoFar++
     emit({ phase: 'copying', current: copiedSoFar, total: totalToCopy, label: recording.fileName })
     return relative
   }
 
-  function serializeItems(items: PlaylistItemNode[]): unknown[] {
+  function serializeItems(items: PlaylistItemNode[], playlistFolder: string): unknown[] {
     return items.map((item) => {
       if (item.kind === 'recording' && item.recording) {
-        return { kind: 'recording', name: item.recording.fileName, mediaPath: copyRecording(item.recording) }
+        return { kind: 'recording', name: item.recording.fileName, mediaPath: copyRecording(item.recording, playlistFolder) }
       }
-      return { kind: item.kind, name: item.name, children: serializeItems(item.children) }
+      return { kind: item.kind, name: item.name, children: serializeItems(item.children, playlistFolder) }
     })
   }
 
   const playlistManifests: { name: string; fileName: string }[] = []
-  for (const playlist of playlists) {
-    const fileName = `${slug(playlist.name)}.json`
+  for (const [index, playlist] of playlists.entries()) {
+    const fileName = `${playlistFolders[index]}.json`
     writeFileSync(
       join(root, 'playlists', fileName),
-      JSON.stringify({ name: playlist.name, items: serializeItems(playlist.items) }, null, 2)
+      JSON.stringify({ name: playlist.name, items: serializeItems(playlist.items, playlistFolders[index]) }, null, 2)
     )
     playlistManifests.push({ name: playlist.name, fileName: `playlists/${fileName}` })
   }
@@ -238,24 +257,52 @@ export async function runExport(
       const noteRows = getDb()
         .prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${placeholders}) AND note != ''`)
         .all(...recordingIds) as { recording_id: number; frame: number; note: string }[]
-      notesOut = noteRows.map((r) => ({ mediaPath: copiedByRecordingId.get(r.recording_id) ?? null, frame: r.frame, note: r.note }))
+      // Every copy is its own recording on the other computer, so each gets the note.
+      notesOut = noteRows.flatMap((r) => (copiesByRecordingId.get(r.recording_id) ?? []).map((mediaPath) => ({ mediaPath, frame: r.frame, note: r.note })))
     }
 
     if (includeBookmarks) {
       const markRows = getDb()
         .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders}) AND note != ''`)
         .all(...recordingIds) as { ref_id: string; note: string }[]
-      bookmarksOut = markRows.map((m) => ({ mediaPath: copiedByRecordingId.get(Number(m.ref_id)) ?? null, note: m.note }))
+      bookmarksOut = markRows.flatMap((m) => (copiesByRecordingId.get(Number(m.ref_id)) ?? []).map((mediaPath) => ({ mediaPath, note: m.note })))
     }
   }
   writeFileSync(join(root, 'notes.json'), JSON.stringify(notesOut, null, 2))
+
+  // Guide §14 "Your data: annotations (pictures saved with your drawings)": each annotated
+  // picture's shapes plus its pristine base, so it stays re-editable on the other computer.
+  const includeAnnotations = request.includeAnnotations !== false
+  const annotationsOut: { mediaPath: string; shapesJson: string; basePath: string }[] = []
+  let annotationsSkipped = 0
+  if (includeAnnotations && recordingIds.length > 0) {
+    const placeholders = recordingIds.map(() => '?').join(',')
+    const rows = getDb()
+      .prepare(`SELECT recording_id, base_path, shapes_json FROM annotations WHERE recording_id IN (${placeholders})`)
+      .all(...recordingIds) as { recording_id: number; base_path: string; shapes_json: string }[]
+    for (const row of rows) {
+      if (!existsSync(row.base_path)) {
+        annotationsSkipped++
+        continue
+      }
+      mkdirSync(join(root, 'annotations'), { recursive: true })
+      const baseRel = `annotations/${row.recording_id}.png`
+      copyFileSync(row.base_path, join(root, baseRel))
+      fileCount++
+      totalBytes += fileSize(join(root, baseRel))
+      checksums[baseRel] = sha1File(join(root, baseRel))
+      for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? []) annotationsOut.push({ mediaPath, shapesJson: row.shapes_json, basePath: baseRel })
+    }
+  }
+  writeFileSync(join(root, 'annotations.json'), JSON.stringify(annotationsOut, null, 2))
   writeFileSync(join(root, 'bookmarks.json'), JSON.stringify(bookmarksOut, null, 2))
 
   emit({ phase: 'writing-manifest', current: totalToCopy, total: totalToCopy, label: 'export.json' })
 
   const manifest = {
     packageId: 'ECM Player Export',
-    manifestVersion: 2,
+    // v3: per-playlist media folders + `mediaPatients`; annotations.json.
+    manifestVersion: 3,
     exportId: randomUUID(),
     exportedAt: new Date().toISOString(),
     hidePatientNames,
@@ -263,6 +310,8 @@ export async function runExport(
     // Lets the receiver tell "none" from "left out" (guide §14 Your data).
     includesNotes: includeNotes,
     includesBookmarks: includeBookmarks,
+    includesAnnotations: includeAnnotations,
+    mediaPatients,
     fileCount,
     totalBytes,
     checksums
@@ -277,7 +326,7 @@ export async function runExport(
     `Exported: ${new Date(manifest.exportedAt).toLocaleString()}`,
     `Files: ${fileCount} (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`,
     `Patients: ${patientsOut.length}${hidePatientNames ? ' (names hidden)' : ''}`,
-    `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'}`,
+    `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'} · Annotations: ${includeAnnotations ? `${annotationsOut.length}${annotationsSkipped ? ` (${annotationsSkipped} left out: original picture missing)` : ''}` : 'not included'}`,
     ''
   ]
   // With names hidden, file/folder/group names (often patient names) are left out of this readable file.

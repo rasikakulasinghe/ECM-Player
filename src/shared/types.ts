@@ -290,6 +290,8 @@ export interface ExportRequest {
   /** Guide §14 "3 · Your data" (both default on). */
   includeNotes?: boolean
   includeBookmarks?: boolean
+  /** Pictures saved with drawings stay re-editable after import (default on). */
+  includeAnnotations?: boolean
 }
 
 /** Checked before Export (guide §14): free space at the destination and how many patients the chosen playlists include. */
@@ -363,6 +365,8 @@ export interface ImportResolutions {
 }
 
 export interface ImportRunResult {
+  /** Pictures that came with re-editable drawings (v3 packages). */
+  annotations: number
   /** The playlists created or merged into, in export order (guide §15 "Open playlist"). */
   playlistIds: number[]
   patients: number

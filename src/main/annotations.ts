@@ -35,7 +35,8 @@ export function getAnnotation(recordingId: number): Annotation | null {
 }
 
 /**
- * Creates the annotation row for a just-minted annotated picture. Only ever
+ * Creates the annotation row for a just-minted annotated picture (or one just
+ * imported from a v3 package, which brings its own base). Otherwise only ever
  * called by `saveAnnotatedFrame` for a recording id it has just inserted, so
  * no conflict handling is needed (AD-10: creation happens only there).
  */

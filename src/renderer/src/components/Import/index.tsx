@@ -320,6 +320,7 @@ export default function ImportModal(): JSX.Element | null {
                 {runResult.patients} patient{runResult.patients === 1 ? '' : 's'} &middot; {runResult.playlists} playlist{runResult.playlists === 1 ? '' : 's'} &middot;{' '}
                 {runResult.recordings} file{runResult.recordings === 1 ? '' : 's'} &middot; {runResult.notes} note{runResult.notes === 1 ? '' : 's'} &middot; {runResult.bookmarks} bookmark
                 {runResult.bookmarks === 1 ? '' : 's'}
+                {runResult.annotations > 0 ? ` · ${runResult.annotations} re-editable drawing${runResult.annotations === 1 ? '' : 's'}` : ''}
               </div>
             </div>
           ) : null}

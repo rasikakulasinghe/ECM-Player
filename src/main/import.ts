@@ -27,9 +27,16 @@ import type {
   PlaylistConflict,
   RelinkResult
 } from '@shared/types'
+import { createAnnotation, newAnnotationBasePath } from './annotations'
 
 interface ExportManifest {
   packageId?: string
+  manifestVersion?: number
+  /** v3: each media file's exported patient id, matching patients.json (files sit under media/<playlist>/<patient>/…). */
+  mediaPatients?: Record<string, string>
+  includesNotes?: boolean
+  includesBookmarks?: boolean
+  includesAnnotations?: boolean
   exportId: string
   exportedAt: string
   hidePatientNames: boolean
@@ -84,8 +91,15 @@ function readManifest(folderPath: string): ExportManifest {
   const legacyPath = join(folderPath, 'manifest.json')
   const path = existsSync(exportJsonPath) ? exportJsonPath : legacyPath
   if (!existsSync(path)) throw new Error('This folder does not contain an export.json package.')
-  return JSON.parse(readFileSync(path, 'utf8')) as ExportManifest
+  const manifest = JSON.parse(readFileSync(path, 'utf8')) as ExportManifest
+  if ((manifest.manifestVersion ?? 1) > SUPPORTED_MANIFEST_VERSION) {
+    throw new Error('This export was made by a newer ECM Player. Update the app to import it.')
+  }
+  return manifest
 }
+
+/** Newest package format this build understands (v3: per-playlist media folders, mediaPatients, annotations). */
+const SUPPORTED_MANIFEST_VERSION = 3
 
 function readPatients(folderPath: string): ExportedPatient[] {
   const path = join(folderPath, 'patients.json')
@@ -103,6 +117,20 @@ function readNotes(folderPath: string): ExportedNote[] {
   const path = join(folderPath, 'notes.json')
   if (!existsSync(path)) return []
   return JSON.parse(readFileSync(path, 'utf8')) as ExportedNote[]
+}
+
+function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: string; basePath: string }[] {
+  try {
+    const parsed: unknown = JSON.parse(readFileSync(join(folderPath, 'annotations.json'), 'utf-8'))
+    return Array.isArray(parsed)
+      ? (parsed as { mediaPath: unknown; shapesJson: unknown; basePath: unknown }[]).filter(
+          (a): a is { mediaPath: string; shapesJson: string; basePath: string } =>
+            typeof a?.mediaPath === 'string' && typeof a?.shapesJson === 'string' && typeof a?.basePath === 'string' && /^annotations\/[^\\/]+\.png$/.test(a.basePath)
+        )
+      : []
+  } catch {
+    return [] // Older packages have no annotations.json.
+  }
 }
 
 function readBookmarks(folderPath: string): ExportedBookmark[] {
@@ -321,7 +349,8 @@ export async function runImport(
 
   const mediaRoot = join(folderPath, 'media')
   const recordingIdByMediaPath = new Map<string, number>()
-  const allMediaPaths = Object.keys(manifest.checksums ?? {})
+  // Annotation base images (v3) are checksummed but are not recordings -- they're used further down.
+  const allMediaPaths = Object.keys(manifest.checksums ?? {}).filter((p) => !/^annotations[\\/]/.test(p))
   let recordingCount = 0
 
   for (let i = 0; i < allMediaPaths.length; i++) {
@@ -334,11 +363,15 @@ export async function runImport(
     // <patient-folder> is slug(patient.id) when the export hid patient names
     // (patients.json's `id` field is then the anonymized label, not the real
     // id) or slug(patient.name) otherwise -- see export.ts's `labelFor`.
+    // v3 packages name each file's patient folder in `mediaPatients` (files sit under
+    // media/<playlist>/<patient>/…); older ones use media/<patient>/… directly.
     const underMedia = relativePath.startsWith('media/') || relativePath.startsWith('media\\')
+    const exportedPatientId = manifest.mediaPatients?.[relativePath]
     const patientFolderSeg = underMedia ? relativePath.split(/[\\/]/)[1] : null
-    const matchedPatient = importedPatients.find(
-      (p) => slug(manifest.hidePatientNames ? p.id : p.name) === patientFolderSeg
-    )
+    const matchedPatient =
+      exportedPatientId !== undefined
+        ? importedPatients.find((p) => p.id === exportedPatientId)
+        : importedPatients.find((p) => slug(manifest.hidePatientNames ? p.id : p.name) === patientFolderSeg)
     const assessmentId = (matchedPatient && assessmentIdByImportedPatientId.get(matchedPatient.id)) ?? unlinkedAssessmentId
     if (!assessmentId) continue
 
@@ -408,6 +441,32 @@ export async function runImport(
     noteCount++
   }
 
+  // Annotations (v3): recreate each picture's re-editable drawings from its exported base.
+  let annotationCount = 0
+  for (const a of readAnnotations(folderPath)) {
+    const recordingId = recordingIdByMediaPath.get(a.mediaPath)
+    const source = join(folderPath, a.basePath)
+    // Only bases the package itself lists (and checksums), and only well-formed shape lists.
+    if (!recordingId || !manifest.checksums?.[a.basePath] || !existsSync(source)) continue
+    if (manifest.checksums[a.basePath] !== sha1File(source)) continue
+    let shapesOk = false
+    try {
+      const parsed: unknown = JSON.parse(a.shapesJson)
+      shapesOk = Array.isArray(parsed) && parsed.every((s) => s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string' && typeof (s as { kind?: unknown }).kind === 'string')
+    } catch {
+      shapesOk = false
+    }
+    if (!shapesOk) continue
+    try {
+      const base = newAnnotationBasePath()
+      copyFileSync(source, base)
+      createAnnotation(recordingId, a.shapesJson, base)
+      annotationCount++
+    } catch {
+      // The picture itself imported fine; it just won't be re-editable.
+    }
+  }
+
   let bookmarkCount = 0
   for (const bookmark of readBookmarks(folderPath)) {
     if (!bookmark.mediaPath) continue
@@ -434,7 +493,7 @@ export async function runImport(
 
   emit({ phase: 'done', current: allMediaPaths.length, total: allMediaPaths.length, label: 'Done' })
 
-  return { playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount }
+  return { annotations: annotationCount, playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount }
 }
 
 export function relinkImportedPackage(packageId: string, newFolderPath: string): void {
