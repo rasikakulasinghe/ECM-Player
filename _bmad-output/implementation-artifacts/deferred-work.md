@@ -66,10 +66,6 @@
   summary: No automated tests cover the drawing history logic (the new `replace` undo/redo action, saved-label id handling, text click-vs-drag threshold, cancelled-editor blur guard, Shift square constraint, `groupOfTool`/last-used tool memory).
   evidence: Review findings VG1-3/BH15 on spec-drawing-toolbar-redesign.md, consistent with this project's accepted no-test-framework convention; `groupOfTool` is already a pure export and the cheapest first target once a runner exists.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-forced-colors-active-cue.md`
-  summary: `TabBar.tsx` uses `role="tablist"`/`role="tab"` but doesn't implement the rest of the tablist pattern: no arrow-key/Home/End navigation, no roving `tabIndex` (every tab is its own Tab stop), and no `role="tabpanel"` linked via `aria-controls`/`aria-labelledby`. `SettingsModal.tsx`'s section tabs have the same gap.
-  evidence: Review finding (Blind Hunter) on spec-forced-colors-active-cue.md -- real and pre-existing; the fix is a shared roving-tabindex keyboard helper applied to both tablists.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
   summary: Switching recordings (click, Play All auto-advance, search panels) silently discards all unsaved drawing work in `Stage.tsx` -- both brand-new shapes and pending edits to a saved annotation (the `selectedRecording?.id` reset effect clears shapes/history); returning re-seeds from the old `shapesJson`, so erased saved drawings silently reappear.
   evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real and pre-existing (drawing layers were always per-recording/in-memory); now more visible since pending edits are counted. Needs a decision: warn/confirm, auto-save, or keep per-recording drafts in memory.

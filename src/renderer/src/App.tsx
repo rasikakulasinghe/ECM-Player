@@ -1,6 +1,7 @@
 import { useEffect, useMemo } from 'react'
 import { useAppStore } from './state/store'
 import TitleBar from './components/TitleBar'
+import { MAIN_TABPANEL_ID, mainTabId } from './components/TabBar'
 import SideRail from './components/SideRail'
 import SidePanel, { SIDE_PANEL_CONTENT_ID, sideRailItemId } from './components/SidePanel'
 import Stage from './components/Stage'
@@ -140,7 +141,7 @@ export default function App(): JSX.Element {
           </button>
         </div>
       ) : null}
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <div role="tabpanel" id={MAIN_TABPANEL_ID} aria-labelledby={mainTabId(tab)} style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {tab === 'player' ? (
           settings.fileListPosition === 'left' ? (
             <>
