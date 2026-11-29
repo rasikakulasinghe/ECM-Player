@@ -191,8 +191,9 @@ interface AppState {
   showToast: (message: string, durationMs?: number) => void
 
   /** A toast with an "Undo" action, auto-dismissed after `durationMs` unless clicked first. `id` (not `message`) is what identifies a given toast, so two toasts with identical text (e.g. deleting two same-named playlists within the window) can't dismiss each other early. */
-  undoToast: { id: number; message: string; onUndo: () => void } | null
-  showUndoToast: (message: string, onUndo: () => void, durationMs?: number) => void
+  undoToast: { id: number; message: string; onUndo: () => void; tone?: 'success'; key?: string } | null
+  /** `key` lets a caller dismiss this specific toast later (e.g. a capture's Undo once that picture is edited). */
+  showUndoToast: (message: string, onUndo: () => void, durationMs?: number, tone?: 'success', key?: string) => void
   dismissUndoToast: () => void
 
   playlists: PlaylistSummary[]
@@ -224,6 +225,13 @@ interface AppState {
   playQueue: PlayQueue | null
   startPlayAll: (playlistId: number) => Promise<void>
   stopPlayAll: () => void
+  /**
+   * Re-reads the playing playlist after it changed (e.g. a capture inserted
+   * during Play all, guide §5), keeping the current position: the same
+   * recording, at the same occurrence count if it appears more than once.
+   */
+  reloadPlayQueue: () => Promise<void>
+  removeFromPlayQueue: (recordingId: number) => void
   playQueueNext: () => void
   playQueuePrev: () => void
   playQueueRandom: () => void
@@ -303,7 +311,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     // acceptable (the save itself succeeded), but leave a local trace.
     const results = await Promise.allSettled([
       get().loadPatients(),
-      get().activePlaylistId !== null ? get().refreshActivePlaylist() : Promise.resolve()
+      get().activePlaylistId !== null ? get().refreshActivePlaylist() : Promise.resolve(),
+      // Item counts in the playlist list can change too (captures added during Play all, or undone).
+      get().loadPlaylists()
     ])
     for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after save failed:', r.reason)
   },
@@ -430,9 +440,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   undoToast: null,
-  showUndoToast: (message, onUndo, durationMs = 6000) => {
+  showUndoToast: (message, onUndo, durationMs = 6000, tone, key) => {
     const id = ++undoToastSeq
-    set({ undoToast: { id, message, onUndo } })
+    set({ undoToast: { id, message, onUndo, tone, key } })
     setTimeout(() => {
       if (get().undoToast?.id === id) set({ undoToast: null })
     }, durationMs)
@@ -587,6 +597,36 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().selectRecording(items[0], patientIdForRecording(get().patients, items[0]))
   },
   stopPlayAll: () => set({ playQueue: null }),
+  reloadPlayQueue: async () => {
+    const q = get().playQueue
+    if (!q) return
+    const detail = await window.api.playlists.getTree(q.playlistId)
+    const latest = get().playQueue
+    if (!latest || latest.playlistId !== q.playlistId) return
+    const current = latest.items[latest.index]
+    const items = flattenRecordings(detail.items)
+    if (!current || items.length === 0) {
+      set({ playQueue: items.length ? { ...latest, items, index: 0 } : null })
+      return
+    }
+    const occurrence = latest.items.slice(0, latest.index + 1).filter((r) => r.id === current.id).length
+    let seen = 0
+    let index = items.findIndex((r) => r.id === current.id && ++seen === occurrence)
+    if (index === -1) index = Math.max(0, items.findIndex((r) => r.id === current.id))
+    set({ playQueue: { ...latest, items, index } })
+  },
+  removeFromPlayQueue: (recordingId) => {
+    const q = get().playQueue
+    if (!q) return
+    const at = q.items.findIndex((r) => r.id === recordingId)
+    if (at === -1) return
+    const items = q.items.filter((_, i) => i !== at)
+    if (items.length === 0) {
+      set({ playQueue: null })
+      return
+    }
+    set({ playQueue: { ...q, items, index: at < q.index ? q.index - 1 : Math.min(q.index, items.length - 1) } })
+  },
   playQueueNext: () => {
     const q = get().playQueue
     if (!q) return

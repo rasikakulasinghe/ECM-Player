@@ -217,9 +217,10 @@ export default function App(): JSX.Element {
           ) : null}
           {undoToast ? (
             <div
+              role="status"
               style={{
-                background: 'var(--bg-button)',
-                border: '1px solid var(--border)',
+                background: undoToast.tone === 'success' ? 'var(--toast-success-bg)' : 'var(--bg-button)',
+                border: undoToast.tone === 'success' ? '1px solid var(--toast-success-border)' : '1px solid var(--border)',
                 borderRadius: 8,
                 padding: '10px 10px 10px 16px',
                 fontSize: 14,

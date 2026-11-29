@@ -56,6 +56,7 @@ const api: PreloadApi = {
     setStudyType: (recordingId: number, studyType: StudyType) =>
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
+    deleteCapture: (recordingId: number) => ipcRenderer.invoke('library:deleteCapture', recordingId) as Promise<void>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<SaveResult>,
     saveAnnotatedFrame: (
@@ -108,6 +109,8 @@ const api: PreloadApi = {
     remove: (playlistId) => ipcRenderer.invoke('playlists:remove', playlistId) as Promise<void>,
     addRecording: (playlistId, recordingId, parentGroupId) =>
       ipcRenderer.invoke('playlists:addRecording', playlistId, recordingId, parentGroupId) as Promise<void>,
+    insertRecordingAfter: (playlistId, afterRecordingId, recordingId) =>
+      ipcRenderer.invoke('playlists:insertRecordingAfter', playlistId, afterRecordingId, recordingId) as Promise<void>,
     addGroup: (playlistId, parentGroupId, name) =>
       ipcRenderer.invoke('playlists:addGroup', playlistId, parentGroupId, name) as Promise<PlaylistItemNode>,
     renameItem: (itemId, name) => ipcRenderer.invoke('playlists:renameItem', itemId, name) as Promise<void>,

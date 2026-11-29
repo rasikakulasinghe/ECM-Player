@@ -145,19 +145,39 @@ export function registerLibraryHandlers(): void {
       const outPath = uniqueOutputPath(dir, stem, `_f${frame}`, '.png')
       try {
         await writeFile(outPath, Buffer.from(pngData))
+        let inserted
         try {
-          await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+          inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
         } catch (err) {
           // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
           logBookkeeping('adding capture to library', err)
           return result(outPath, ['not-in-library'])
         }
-        return { path: outPath }
+        return { path: outPath, recordingId: inserted.id }
       } finally {
         releaseOutputPath(outPath)
       }
     }
   )
+
+  // Undo of a just-saved capture (guide §5). Restricted to app-made captures,
+  // so it can never delete a patient's original recording.
+  ipcMain.handle('library:deleteCapture', async (_event, recordingId: number): Promise<void> => {
+    const recording = getRecordingById(recordingId)
+    if (!recording) return
+    if (recording.source !== 'capture') throw new Error('Only saved captures can be undone.')
+    const annotation = getAnnotation(recordingId)
+    // File first: if it can't be removed, keep the row (a rescan would re-import the file anyway) and say so.
+    try {
+      await unlink(recording.filePath)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('The picture file could not be deleted.')
+    }
+    // Cascades to playlist_items and annotations.
+    getDb().prepare('DELETE FROM recordings WHERE id = ?').run(recordingId)
+    if (recording.thumbPath) await unlink(recording.thumbPath).catch(() => undefined)
+    if (annotation?.basePath) await unlink(annotation.basePath).catch(() => undefined)
+  })
 
   ipcMain.handle(
     'library:saveAnnotatedFrame',
@@ -327,14 +347,15 @@ export function registerLibraryHandlers(): void {
       const outPath = uniqueOutputPath(dir, stem, `_f${frame}_compare`, '.png')
       try {
         await writeFile(outPath, Buffer.from(pngData))
+        let inserted
         try {
-          await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+          inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
         } catch (err) {
           // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
           logBookkeeping('adding capture to library', err)
           return result(outPath, ['not-in-library'])
         }
-        return { path: outPath }
+        return { path: outPath, recordingId: inserted.id }
       } finally {
         releaseOutputPath(outPath)
       }

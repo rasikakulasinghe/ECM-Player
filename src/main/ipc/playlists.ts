@@ -32,6 +32,12 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
   )
 
   ipcMain.handle(
+    'playlists:insertRecordingAfter',
+    (_event, playlistId: number, afterRecordingId: number, recordingId: number): void =>
+      playlists.insertRecordingAfter(playlistId, afterRecordingId, recordingId)
+  )
+
+  ipcMain.handle(
     'playlists:addGroup',
     (_event, playlistId: number, parentGroupId: number | null, name: string): PlaylistItemNode =>
       playlists.addGroup(playlistId, parentGroupId, name)

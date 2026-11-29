@@ -371,6 +371,8 @@ export type SaveWarning = 'not-in-library' | 'not-re-editable' | 'shapes-not-rec
 export interface SaveResult {
   path: string
   warnings?: SaveWarning[]
+  /** The library row created for the saved picture, when it was added to the library. */
+  recordingId?: number
 }
 
 /** Pushed from the main renderer (Stage) to the main process and forwarded to the projector window. */
@@ -418,6 +420,8 @@ export interface PreloadApi {
     getPatientTree: () => Promise<PatientTreeNode[]>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>
+    /** Undo of a capture: removes a `source = 'capture'` recording, its file, thumbnail, annotation base and playlist rows. */
+    deleteCapture: (recordingId: number) => Promise<void>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
     saveAnnotatedFrame: (
       recordingId: number,
@@ -456,6 +460,8 @@ export interface PreloadApi {
     rename: (playlistId: number, name: string) => Promise<void>
     remove: (playlistId: number) => Promise<void>
     addRecording: (playlistId: number, recordingId: number, parentGroupId: number | null) => Promise<void>
+    /** Inserts `recordingId` right after `afterRecordingId`'s row (captures made during Play all, guide §5). */
+    insertRecordingAfter: (playlistId: number, afterRecordingId: number, recordingId: number) => Promise<void>
     addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
     renameItem: (itemId: number, name: string) => Promise<void>
     removeItem: (itemId: number) => Promise<void>

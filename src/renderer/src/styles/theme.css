@@ -1,4 +1,7 @@
 :root {
+  /* Green "Saved" toast (capture, guide §5). Light text on it passes WCAG AA. */
+  --toast-success-bg: #16402b;
+  --toast-success-border: #2f9e62;
   --bg-app: #0e1621;
   --bg-titlebar: #0a1118;
   --bg-header: #121c27;
@@ -282,5 +285,28 @@ input[type='range'] {
   button[aria-pressed='true']:focus-visible {
     outline: 3px solid CanvasText;
     outline-offset: 2px;
+  }
+}
+
+/* Capture feedback (guide §5): a brief white flash over the stage. */
+@keyframes capture-flash {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.capture-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  pointer-events: none;
+  z-index: 30;
+  animation: capture-flash 280ms ease-out forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .capture-flash {
+    animation-duration: 1ms;
   }
 }

@@ -151,6 +151,50 @@ export function addRecordingToPlaylist(playlistId: number, recordingId: number, 
     .run(playlistId, parentGroupId, position, 'recording', recordingId)
 }
 
+/**
+ * Inserts `recordingId` right after the first playlist row for `afterRecordingId`
+ * (user guide §5: a capture made while playing a playlist goes right after its
+ * video). Later siblings shift down by one. A row inside a linked folder is
+ * owned by that folder's rescans, so the capture goes after the linked folder
+ * itself instead. Falls back to appending at the top level.
+ */
+export function insertRecordingAfter(playlistId: number, afterRecordingId: number, recordingId: number): void {
+  if (!getRecordingById(recordingId)) throw new Error(`Recording ${recordingId} not found`)
+  type Row = { id: number; parent_group_id: number | null; position: number; kind: string }
+  const db = getDb()
+  let anchor = db
+    .prepare(
+      "SELECT id, parent_group_id, position, kind FROM playlist_items WHERE playlist_id = ? AND kind = 'recording' AND recording_id = ? ORDER BY position LIMIT 1"
+    )
+    .get(playlistId, afterRecordingId) as Row | undefined
+  if (anchor && anchor.parent_group_id !== null) {
+    const parent = db.prepare('SELECT id, parent_group_id, position, kind FROM playlist_items WHERE id = ?').get(anchor.parent_group_id) as Row | undefined
+    if (parent?.kind === 'linked_folder') anchor = parent
+  }
+  if (!anchor) {
+    addRecordingToPlaylist(playlistId, recordingId, null)
+    return
+  }
+  if (anchor.parent_group_id === null) {
+    db.prepare('UPDATE playlist_items SET position = position + 1 WHERE playlist_id = ? AND parent_group_id IS NULL AND position > ?').run(playlistId, anchor.position)
+  } else {
+    db.prepare('UPDATE playlist_items SET position = position + 1 WHERE playlist_id = ? AND parent_group_id = ? AND position > ?').run(
+      playlistId,
+      anchor.parent_group_id,
+      anchor.position
+    )
+  }
+  // `added_at` marks it NEW in the tree -- it was added for the user, not by them.
+  db.prepare('INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, added_at) VALUES (?, ?, ?, ?, ?, ?)').run(
+    playlistId,
+    anchor.parent_group_id,
+    anchor.position + 1,
+    'recording',
+    recordingId,
+    new Date().toISOString()
+  )
+}
+
 export function addGroup(playlistId: number, parentGroupId: number | null, name: string): PlaylistItemNode {
   const position = nextPosition(playlistId, parentGroupId)
   const info = getDb()

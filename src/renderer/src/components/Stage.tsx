@@ -23,7 +23,7 @@ import DrawToolbar, {
   type TextSizePresetKey,
   type WidthPresetKey
 } from './DrawToolbar'
-import type { DrawTool, Point, ProjectorSyncPayload, SaveWarning, Shape } from '@shared/types'
+import type { DrawTool, Point, ProjectorSyncPayload, SaveResult, SaveWarning, Shape } from '@shared/types'
 import { maskForDisplay } from '../lib/usePatientMask'
 import Masked from './Masked'
 
@@ -287,6 +287,8 @@ export default function Stage(): JSX.Element {
   // Bumped (store-wide) after an in-place re-save of an annotated picture:
   // without a version suffix the identical `src` would never reload.
   const thumbVersion = useAppStore((s) => s.thumbVersion)
+  // Bumped on each successful frame capture to replay the white flash.
+  const [flashKey, setFlashKey] = useState(0)
   const hidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
   // Recording id whose saved annotation has already been merged into `shapes`.
   const seededForRecordingRef = useRef<number | null>(null)
@@ -528,7 +530,7 @@ export default function Stage(): JSX.Element {
       void blob
         .arrayBuffer()
         .then((buf) => window.api.library.saveCapture(compareRecording.id, frame, buf))
-        .then(({ path, warnings }) => onLibrarySaved(`Saved frame to ${path}`, false, warnings))
+        .then((res) => onCaptureSaved(res, compareRecording.id))
         .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
     }, 'image/png')
     return true
@@ -583,7 +585,7 @@ export default function Stage(): JSX.Element {
         void blob
           .arrayBuffer()
           .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
-          .then(({ path, warnings }) => onLibrarySaved(`Saved combined frame to ${path}`, false, warnings))
+          .then((res) => onCaptureSaved(res, -1, 'Saved combined frame'))
           .catch((err) => showToast(`Could not save combined frame: ${(err as Error).message}`))
       }, 'image/png')
     } catch (err) {
@@ -655,7 +657,7 @@ export default function Stage(): JSX.Element {
         void blob
           .arrayBuffer()
           .then((buf) => window.api.library.saveCapture(selectedRecording.id, frame, buf))
-          .then(({ path, warnings }) => onLibrarySaved(`Saved frame to ${path}`, false, warnings))
+          .then((res) => onCaptureSaved(res, selectedRecording.id))
           .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
       }, 'image/png')
     } catch (err) {
@@ -663,9 +665,57 @@ export default function Stage(): JSX.Element {
     }
   }
 
-  // Ctrl+S: same source-frame capture as above, plus every non-laser drawn
-  // shape composited on top (shapes are already stored in native media pixel
-  // space, matching this canvas 1:1 -- no extra scaling needed).
+  /**
+   * A frame capture (C) succeeded -- guide §5: white flash, a green "Saved"
+   * message with Undo for 6 seconds, and (while playing a playlist) the new
+   * picture is added to that playlist right after its video.
+   */
+  async function onCaptureSaved(res: SaveResult, sourceRecordingId: number, label = 'Saved frame'): Promise<void> {
+    setFlashKey((k) => k + 1)
+    const { path, warnings = [], recordingId } = res
+    const q = useAppStore.getState().playQueue
+    let playlistNote = ''
+    if (recordingId !== undefined && q && q.items.some((r) => r.id === sourceRecordingId)) {
+      try {
+        await window.api.playlists.insertRecordingAfter(q.playlistId, sourceRecordingId, recordingId)
+        // Re-read from the saved playlist so the queue and the next Play all agree on the order.
+        await useAppStore.getState().reloadPlayQueue()
+      } catch (err) {
+        console.warn('[capture] could not add the capture to the playing playlist:', err)
+        playlistNote = ' — not added to the playlist'
+      }
+    }
+    if (warnings.length > 0 || recordingId === undefined) {
+      onLibrarySaved(`${label} to ${path}${playlistNote}`, false, warnings)
+      return
+    }
+    void useAppStore.getState().refreshAfterLibrarySave()
+    useAppStore.getState().showUndoToast(
+      maskForDisplay(`${label} to ${path}${playlistNote}`),
+      () => {
+        void window.api.library
+          .deleteCapture(recordingId)
+          .then(() => {
+            const s = useAppStore.getState()
+            s.removeFromPlayQueue(recordingId)
+            // If the removed picture is on screen, move on (Play all) or clear the stage.
+            if (s.selectedRecording?.id === recordingId) {
+              const nq = useAppStore.getState().playQueue
+              const next = nq?.items[nq.index]
+              if (next) useAppStore.getState().selectRecording(next, null)
+              else useAppStore.setState({ selectedRecording: null, playbackPath: null })
+            }
+            void useAppStore.getState().refreshAfterLibrarySave()
+            showToast('Capture removed.')
+          })
+          .catch((err) => showToast(`Could not undo the capture: ${(err as Error).message}`))
+      },
+      6000,
+      'success',
+      `capture:${recordingId}`
+    )
+  }
+
   /** After any capture/annotation save succeeds: confirm it and refresh the library views. */
   function onLibrarySaved(rawMessage: string, overwroteInPlace = false, warnings: SaveWarning[] = []): void {
     // The message carries the saved path, which can include a patient-named folder.
@@ -675,8 +725,14 @@ export default function Stage(): JSX.Element {
     void useAppStore.getState().refreshAfterLibrarySave({ bustThumbs: overwroteInPlace })
   }
 
+  // Ctrl+S: same source-frame capture as above, plus every non-laser drawn
+  // shape composited on top (shapes are already stored in native media pixel
+  // space, matching this canvas 1:1 -- no extra scaling needed).
   function saveAnnotatedFrame(): void {
     if (!selectedRecording) return
+    // Annotating a just-saved capture ends its Undo window (Undo would discard the drawings too).
+    const undo = useAppStore.getState().undoToast
+    if (undo?.key === `capture:${selectedRecording.id}`) useAppStore.getState().dismissUndoToast()
 
     let source: HTMLVideoElement | HTMLImageElement | null
     let width: number
@@ -1926,6 +1982,8 @@ export default function Stage(): JSX.Element {
               />
             </div>
           ) : null}
+
+          {flashKey ? <div key={flashKey} className="capture-flash" aria-hidden="true" /> : null}
 
           {!drawMode && selectedRecording && unsavedChangeCount > 0 ? (
             <div
