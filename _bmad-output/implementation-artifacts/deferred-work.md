@@ -85,7 +85,3 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
   summary: While changes to a saved annotation are pending (`pendingSavedEdits > 0`), the projector keeps showing the burned-in file with erased/moved drawings at their old positions -- it overlays only brand-new shapes -- and nothing tells the presenter the projected picture is behind their screen.
   evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real, pre-existing projector sync model (AD-10 overlay logic); fix needs a choice between projecting the base + all shapes while edits are pending, or flagging it in the toolbar's live indicator.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-new-from-folder-status-live.md`
-  summary: `NewFromFolderDialog.tsx` `handleCreateNew`: if `createPlaylist` succeeds but `addLinkedFolder`/`selectPlaylist` then throws, the new empty playlist is left behind, the toast says "Could not create the playlist", and a retry creates a second playlist with the same name.
-  evidence: Review finding (Blind Hunter) on spec-new-from-folder-status-live.md -- real and pre-existing; fix is deleting the just-created playlist on failure (or reporting 'created, but the folder could not be linked').

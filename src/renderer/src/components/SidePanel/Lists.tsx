@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import PlaylistTree from '../Playlists/PlaylistTree'
 import AddVideosModal from '../Playlists/AddVideosModal'
+import NewFromFolderDialog from '../Playlists/NewFromFolderDialog'
 
 export default function Lists(): JSX.Element {
   const playlists = useAppStore((s) => s.playlists)
@@ -18,6 +19,7 @@ export default function Lists(): JSX.Element {
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
   const [addVideosOpen, setAddVideosOpen] = useState(false)
+  const [newFromFolderPath, setNewFromFolderPath] = useState<string | null>(null)
 
   useEffect(() => {
     void loadPlaylists()
@@ -98,13 +100,9 @@ export default function Lists(): JSX.Element {
             className="icon-btn"
             title="New playlist from folder"
             onClick={async () => {
+              // Same preview + create/link flow as the Playlists tab (with its rollback on failure).
               const folder = await window.api.playlists.selectFolder()
-              if (!folder) return
-              const name = folder.split(/[\\/]/).filter(Boolean).pop() ?? 'New playlist'
-              const playlist = await createPlaylist(name)
-              await window.api.playlists.addLinkedFolder(playlist.id, null, folder)
-              await loadPlaylists()
-              void selectPlaylist(playlist.id)
+              if (folder) setNewFromFolderPath(folder)
             }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -134,6 +132,8 @@ export default function Lists(): JSX.Element {
       {addVideosOpen && playlistDetail ? (
         <AddVideosModal playlistId={playlistDetail.id} parentGroupId={null} onClose={() => setAddVideosOpen(false)} />
       ) : null}
+
+      {newFromFolderPath ? <NewFromFolderDialog initialFolderPath={newFromFolderPath} onClose={() => setNewFromFolderPath(null)} /> : null}
     </div>
   )
 }

@@ -43,7 +43,8 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)
   const playlistDetail = useAppStore((s) => s.playlistDetail)
   const createPlaylist = useAppStore((s) => s.createPlaylist)
-  const addLinkedFolder = useAppStore((s) => s.addLinkedFolder)
+  const loadPlaylists = useAppStore((s) => s.loadPlaylists)
+  const refreshActivePlaylist = useAppStore((s) => s.refreshActivePlaylist)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
   const showToast = useAppStore((s) => s.showToast)
   // Only link a folder whose scan finished and found something.
@@ -78,15 +79,53 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     setName(basenameOf(folder))
   }
 
+  /** Summary of a link result; an unreadable folder comes back as "0 added" with skips rather than an error. */
+  function describeLink(result: { added: number; skipped: string[] }): string {
+    const skipped = result.skipped.length
+    return `Linked folder added ${result.added} item${result.added === 1 ? '' : 's'}${skipped ? `, ${skipped} skipped` : ''}.`
+  }
+  const linkFailed = (result: { added: number; skipped: string[] }): boolean => result.added === 0 && result.skipped.length > 0
+
   async function handleCreateNew(): Promise<void> {
     setBusyAction('create')
+    // Set while the new playlist exists but its folder isn't linked yet -- rolled back on failure.
+    let rollbackId: number | null = null
     try {
       const playlist = await createPlaylist(name.trim() || 'New playlist')
-      await addLinkedFolder(playlist.id, null, folderPath)
-      await selectPlaylist(playlist.id)
+      rollbackId = playlist.id
+      // Link via IPC directly (not the store action, which also refreshes): a
+      // refresh failure after a successful link must not delete a good playlist.
+      const result = await window.api.playlists.addLinkedFolder(playlist.id, null, folderPath)
+      if (linkFailed(result)) throw new Error(`the folder could not be read (${result.skipped.length} item${result.skipped.length === 1 ? '' : 's'} skipped)`)
+      rollbackId = null // linked -- from here on the playlist is complete
+      try {
+        await selectPlaylist(playlist.id)
+        showToast(describeLink(result))
+      } catch (err) {
+        void loadPlaylists().catch(() => undefined)
+        showToast(`${describeLink(result)} The playlist could not be opened: ${cleanIpcError(err) || 'unknown error'}`)
+      }
       onClose()
     } catch (err) {
-      showToast(`Could not create the playlist: ${(err as Error).message}`)
+      const reason = cleanIpcError(err) || 'unknown error'
+      if (rollbackId === null) {
+        showToast(`Could not create the playlist: ${reason}`)
+      } else {
+        // Remove the empty playlist so a retry doesn't leave a same-named duplicate behind.
+        let removed = false
+        try {
+          await window.api.playlists.remove(rollbackId)
+          removed = true
+        } catch {
+          removed = false
+        }
+        void loadPlaylists().catch(() => undefined)
+        showToast(
+          removed
+            ? `Could not link the folder, so the new playlist was not kept: ${reason}`
+            : `The playlist "${name.trim() || 'New playlist'}" was created, but the folder could not be linked: ${reason}`
+        )
+      }
     } finally {
       setBusyAction(null)
     }
@@ -96,10 +135,14 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     if (activePlaylistId === null) return
     setBusyAction('add')
     try {
-      await addLinkedFolder(activePlaylistId, null, folderPath)
+      const result = await window.api.playlists.addLinkedFolder(activePlaylistId, null, folderPath)
+      if (linkFailed(result)) throw new Error(`the folder could not be read (${result.skipped.length} item${result.skipped.length === 1 ? '' : 's'} skipped)`)
+      // Linked: a refresh failure from here on must not read as a failed link (a retry would link it twice).
+      await refreshActivePlaylist().catch(() => undefined)
+      showToast(describeLink(result))
       onClose()
     } catch (err) {
-      showToast(`Could not link the folder: ${(err as Error).message}`)
+      showToast(`Could not link the folder: ${cleanIpcError(err) || 'unknown error'}`)
     } finally {
       setBusyAction(null)
     }
