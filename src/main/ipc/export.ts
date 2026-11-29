@@ -1,8 +1,9 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
-import { getExportOptions, runExport } from '../export'
+import { exportPreflight, getExportOptions, runExport } from '../export'
 import { detectConflicts, relinkImportedPackage, runImport, verifyImportPackage } from '../import'
 import type {
   ExportPlaylistOption,
+  ExportPreflight,
   ExportRequest,
   ExportResult,
   ImportConflicts,
@@ -22,6 +23,9 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     return result.filePaths[0]
   })
 
+  ipcMain.handle('export:preflight', (_event, destinationFolder: string | null, playlistIds: number[]): ExportPreflight =>
+    exportPreflight(destinationFolder, playlistIds)
+  )
   ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> =>
     runExport(request, (progress) => getWindow()?.webContents.send('export:progress', progress))
   )

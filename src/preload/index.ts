@@ -10,6 +10,7 @@ import type {
   ConverterSourceItem,
   DicomDirResult,
   ExportPlaylistOption,
+  ExportPreflight,
   ExportProgress,
   ExportRequest,
   ExportResult,
@@ -153,6 +154,8 @@ const api: PreloadApi = {
     estimate: () => ipcRenderer.invoke('export:estimate') as Promise<ExportPlaylistOption[]>,
     selectDestination: () => ipcRenderer.invoke('export:selectDestination') as Promise<string | null>,
     run: (request: ExportRequest) => ipcRenderer.invoke('export:run', request) as Promise<ExportResult>,
+    preflight: (destinationFolder: string | null, playlistIds: number[]) =>
+      ipcRenderer.invoke('export:preflight', destinationFolder, playlistIds) as Promise<ExportPreflight>,
     onProgress: (cb: (progress: ExportProgress) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, progress: ExportProgress): void => cb(progress)
       ipcRenderer.on('export:progress', listener)

@@ -1,0 +1,37 @@
+import { describe, expect, it } from 'vitest'
+import { folderNameProblem, suggestedFolderName, uniqueFolderName } from './exportName'
+
+describe('folderNameProblem', () => {
+  it('accepts ordinary names', () => {
+    expect(folderNameProblem('Teaching cases 2026-11-29')).toBeNull()
+  })
+  it('rejects empty, illegal characters, reserved names and trailing dots/spaces', () => {
+    expect(folderNameProblem('  ')).toBe('Type a folder name')
+    expect(folderNameProblem('a/b')).toBe('Windows does not allow that folder name')
+    expect(folderNameProblem('what?')).toBe('Windows does not allow that folder name')
+    expect(folderNameProblem('CON')).toBe('Windows does not allow that folder name')
+    expect(folderNameProblem('lpt1.txt')).toBe('Windows does not allow that folder name')
+    expect(folderNameProblem('name.')).toBe('Windows does not allow that folder name')
+  })
+})
+
+describe('suggestedFolderName', () => {
+  it('joins playlist names with the date and strips illegal characters', () => {
+    expect(suggestedFolderName(['LAD: before', 'After?'], new Date(2026, 10, 29, 10))).toBe('LAD before + After 2026-11-29')
+    expect(suggestedFolderName([], new Date(2026, 10, 29, 10))).toBe('ECM export 2026-11-29')
+  })
+  it('uses the local date, even just after midnight', () => {
+    expect(suggestedFolderName(['A'], new Date(2026, 10, 30, 0, 5))).toBe('A 2026-11-30')
+  })
+  it('drops control characters so the suggestion passes its own check', () => {
+    expect(suggestedFolderName(['Tab\there'], new Date(2026, 10, 29))).toBe('Tabhere 2026-11-29')
+  })
+})
+
+describe('uniqueFolderName', () => {
+  it('adds (2), (3)… when the name is taken', () => {
+    const taken = new Set(['Set', 'Set (2)'])
+    expect(uniqueFolderName('Set', (n) => taken.has(n))).toBe('Set (3)')
+    expect(uniqueFolderName('Other', (n) => taken.has(n))).toBe('Other')
+  })
+})

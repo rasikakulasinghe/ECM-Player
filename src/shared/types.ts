@@ -270,6 +270,17 @@ export interface ExportRequest {
   playlistIds: number[]
   hidePatientNames: boolean
   destinationFolder: string
+  /** Guide §14 "Folder name" (validated with folderNameProblem); "(2)" is added if it's taken. Defaults to a suggestion. */
+  folderName?: string
+  /** The user confirmed the drive is kept safe (required for 3+ named patients; checked in main too). */
+  confirmedSafe?: boolean
+}
+
+/** Checked before Export (guide §14): free space at the destination and how many patients the chosen playlists include. */
+export interface ExportPreflight {
+  /** Null when it couldn't be measured. */
+  freeBytes: number | null
+  patientCount: number
 }
 
 export interface ExportResult {
@@ -519,6 +530,7 @@ export interface PreloadApi {
     estimate: () => Promise<ExportPlaylistOption[]>
     selectDestination: () => Promise<string | null>
     run: (request: ExportRequest) => Promise<ExportResult>
+    preflight: (destinationFolder: string | null, playlistIds: number[]) => Promise<ExportPreflight>
     onProgress: (cb: (progress: ExportProgress) => void) => () => void
   }
   import: {

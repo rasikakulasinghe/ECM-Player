@@ -3,7 +3,8 @@ import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import { normalizeFolderPath } from '../../lib/folderPath'
-import type { ExportPlaylistOption, ExportProgress, ExportResult } from '@shared/types'
+import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult } from '@shared/types'
+import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
@@ -22,6 +23,11 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
     rememberLastExportFolder ? recentExportFolders[0] ?? null : null
   )
   const [exporting, setExporting] = useState(false)
+  // Guide §14 "Folder name": a suggestion that follows the ticked playlists until the user edits it.
+  const [folderName, setFolderName] = useState('')
+  const [folderNameEdited, setFolderNameEdited] = useState(false)
+  const [preflight, setPreflight] = useState<ExportPreflight | null>(null)
+  const [safetyConfirmed, setSafetyConfirmed] = useState(false)
 
   // Restore focus to whatever had it before this dialog opened (a keyboard
   // or screen-reader user otherwise loses focus to a removed node on close).
@@ -58,20 +64,67 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const totalBytes = chosen.reduce((sum, o) => sum + o.estimatedBytes, 0)
   const totalFiles = chosen.reduce((sum, o) => sum + o.itemCount, 0)
 
+  useEffect(() => {
+    if (!folderNameEdited) setFolderName(suggestedFolderName(chosen.map((o) => o.name)))
+  }, [chosen, folderNameEdited])
+  const nameErrorId = useId()
+
+  // Free space and patient count for the checks below (re-run when the choice or folder changes).
+  useEffect(() => {
+    let cancelled = false
+    // A new choice invalidates the last check (and any earlier safety confirmation).
+    setPreflight(null)
+    setSafetyConfirmed(false)
+    window.api.export
+      .preflight(destination, Array.from(selected))
+      .then((r) => {
+        if (!cancelled) setPreflight(r)
+      })
+      .catch(() => {
+        // Couldn't measure: no free-space figure; the safety rule is still enforced when exporting.
+        if (!cancelled) setPreflight({ freeBytes: null, patientCount: 0 })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [destination, selected])
+
+  // Guide §14: for three or more named patients, confirm the drive is kept safe (or hide names).
+  const needsSafety = !hidePatientNames && (preflight?.patientCount ?? 0) >= 3
+  // Media size plus ~5% headroom for the JSON files, summary and filesystem overhead.
+  const neededBytes = Math.ceil(totalBytes * 1.05)
+  const nameProblem = folderNameProblem(folderName)
+  const blockedReason =
+    selected.size === 0
+      ? 'Nothing ticked to export'
+      : !destination
+        ? 'Choose where to save it'
+        : nameProblem
+          ? nameProblem
+          : !preflight
+            ? 'Checking the destination…'
+            : preflight.freeBytes != null && preflight.freeBytes < neededBytes
+              ? `Not enough free space (needs about ${formatBytes(neededBytes)}, ${formatBytes(preflight.freeBytes)} free)`
+            : needsSafety && !safetyConfirmed
+              ? 'Confirm the drive is kept safe, or turn on Hide patient names'
+              : null
+
   async function pickDestination(): Promise<void> {
     const folder = await window.api.export.selectDestination()
     if (folder) setDestination(folder)
   }
 
   async function handleExport(): Promise<void> {
-    if (!destination || selected.size === 0) return
+    if (!destination || selected.size === 0 || blockedReason) return
     setExporting(true)
     setError(null)
     try {
       const outcome = await window.api.export.run({
         playlistIds: Array.from(selected),
         hidePatientNames,
-        destinationFolder: destination
+        destinationFolder: destination,
+        folderName: folderName.trim(),
+        confirmedSafe: safetyConfirmed
       })
       setResult(outcome)
       if (rememberLastExportFolder) {
@@ -199,7 +252,33 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                       Browse&hellip;
                     </button>
                   </div>
+                  <label style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 10 }}>
+                    <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Folder name</span>
+                    <input
+                      value={folderName}
+                      disabled={exporting}
+                      onChange={(e) => {
+                        setFolderName(e.target.value)
+                        // Clearing the box goes back to the suggested name.
+                        setFolderNameEdited(e.target.value.trim() !== '')
+                      }}
+                      aria-invalid={!!nameProblem}
+                      aria-describedby={nameErrorId}
+                      style={{ height: 34, padding: '0 10px', borderRadius: 6, border: `1px solid ${nameProblem ? 'var(--danger)' : 'var(--border)'}`, background: 'var(--bg-input)', color: 'var(--text)', fontSize: 13.5 }}
+                    />
+                  </label>
+                  <div id={nameErrorId} style={{ fontSize: 11.5, color: nameProblem ? 'var(--danger-text)' : 'var(--text-faint)', marginTop: 4 }}>
+                    {nameProblem ?? 'If a folder with this name is already there, “(2)” is added so nothing is overwritten.'}
+                  </div>
                 </div>
+                {needsSafety ? (
+                  <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--danger)' }}>
+                    <input type="checkbox" checked={safetyConfirmed} disabled={exporting} onChange={(e) => setSafetyConfirmed(e.target.checked)} style={{ marginTop: 2 }} />
+                    <span style={{ fontSize: 13 }}>
+                      This export names {preflight?.patientCount} patients. I confirm the drive it goes on is kept safe.
+                    </span>
+                  </label>
+                ) : null}
               </div>
 
               <div style={{ width: '45%', padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -208,6 +287,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                 </div>
                 <div style={{ fontSize: 12.5, fontFamily: 'Consolas, monospace', color: 'var(--text-muted)', display: 'flex', flexDirection: 'column', gap: 3, overflow: 'auto' }}>
                   <div>export.json</div>
+                  <div>summary.txt</div>
                   <div>patients.json</div>
                   <div>notes.json</div>
                   <div>bookmarks.json</div>
@@ -244,12 +324,18 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 14, borderTop: '1px solid var(--border)' }}>
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
                 {selected.size} playlist{selected.size === 1 ? '' : 's'} &middot; {totalFiles} file{totalFiles === 1 ? '' : 's'} &middot; {formatBytes(totalBytes)}
+                {preflight?.freeBytes != null ? <> &middot; {formatBytes(preflight.freeBytes)} free</> : null}
               </div>
+              {blockedReason && !exporting ? (
+                <div role="status" style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>
+                  {blockedReason}
+                </div>
+              ) : null}
               <div style={{ flex: 1 }} />
               <button className="btn" onClick={onClose} disabled={exporting}>
                 Cancel
               </button>
-              <button className="btn btn-primary" disabled={selected.size === 0 || !destination || exporting} onClick={() => void handleExport()}>
+              <button className="btn btn-primary" disabled={!!blockedReason || exporting} onClick={() => void handleExport()}>
                 {exporting ? 'Exporting…' : 'Export'}
               </button>
             </div>

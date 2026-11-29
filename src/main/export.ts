@@ -1,9 +1,10 @@
 import { randomUUID, createHash } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs'
+import { copyFileSync, existsSync, mkdirSync, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { getPlaylistTree } from './playlists'
-import type { ExportPlaylistOption, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+import { folderNameProblem, suggestedFolderName, uniqueFolderName } from '@shared/exportName'
 
 function sha1File(filePath: string): string {
   try {
@@ -68,6 +69,33 @@ function slug(name: string): string {
   return cleaned.length > 0 ? cleaned : 'untitled'
 }
 
+/** Guide §14 checks before Export: free space at the destination, and how many patients are involved. */
+export function exportPreflight(destinationFolder: string | null, playlistIds: number[]): ExportPreflight {
+  if (!Array.isArray(playlistIds)) playlistIds = []
+  if (typeof destinationFolder !== 'string') destinationFolder = null
+  let freeBytes: number | null = null
+  if (destinationFolder && existsSync(destinationFolder)) {
+    try {
+      const s = statfsSync(destinationFolder)
+      freeBytes = Number(s.bavail) * Number(s.bsize)
+    } catch {
+      freeBytes = null
+    }
+  }
+  const patientIds = new Set<string>()
+  for (const id of playlistIds) {
+    try {
+      for (const r of flattenRecordings(getPlaylistTree(id).items)) {
+        const p = patientForRecording(r)
+        if (p) patientIds.add(p.id)
+      }
+    } catch {
+      // Deleted meanwhile -- the run itself will report it.
+    }
+  }
+  return { freeBytes, patientCount: patientIds.size }
+}
+
 /**
  * Writes the selected playlists, their media, and the notes/bookmarks that
  * reference them to a self-contained folder under `destinationFolder`. Pure
@@ -80,6 +108,10 @@ export async function runExport(
 ): Promise<ExportResult> {
   const { playlistIds, hidePatientNames, destinationFolder } = request
   if (playlistIds.length === 0) throw new Error('Choose at least one playlist to export.')
+  // Guide §14: three or more named patients need the "drive is kept safe" confirmation.
+  if (!hidePatientNames && !request.confirmedSafe && exportPreflight(null, playlistIds).patientCount >= 3) {
+    throw new Error('Confirm the drive is kept safe, or turn on Hide patient names.')
+  }
   if (!existsSync(destinationFolder)) throw new Error('Destination folder no longer exists.')
   const emit = onProgress ?? (() => {})
 
@@ -91,9 +123,22 @@ export async function runExport(
     return { ...row, items: getPlaylistTree(id).items }
   })
 
-  const exportName = `${slug(playlists.map((p) => p.name).join(' + '))}_${new Date().toISOString().slice(0, 10)}`
-  const root = join(destinationFolder, exportName)
-  mkdirSync(root, { recursive: true })
+  const wanted = request.folderName?.trim() || suggestedFolderName(playlists.map((p) => p.name))
+  const problem = folderNameProblem(wanted)
+  if (problem) throw new Error(problem)
+  // Never merge into or overwrite an earlier export: "(2)", "(3)"… if the name is taken.
+  // Created non-recursively, so a folder that appeared meanwhile (another export) moves on to the next "(n)".
+  let root = ''
+  for (let attempt = 0; attempt < 50 && !root; attempt++) {
+    const exportName = uniqueFolderName(wanted, (candidate) => existsSync(join(destinationFolder, candidate)))
+    try {
+      mkdirSync(join(destinationFolder, exportName))
+      root = join(destinationFolder, exportName)
+    } catch (err) {
+      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
+    }
+  }
+  if (!root) throw new Error('Could not create the export folder.')
   mkdirSync(join(root, 'media'), { recursive: true })
   mkdirSync(join(root, 'playlists'), { recursive: true })
 
@@ -211,6 +256,38 @@ export async function runExport(
   // Named `export.json` (not `manifest.json`) to match the Import flow's
   // expectation of "importing its export.json".
   writeFileSync(join(root, 'export.json'), JSON.stringify(manifest, null, 2))
+
+  // Guide §14: "summary.txt, a plain list you can read".
+  const lines: string[] = [
+    'ECM Player export',
+    `Exported: ${new Date(manifest.exportedAt).toLocaleString()}`,
+    `Files: ${fileCount} (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`,
+    `Patients: ${patientsOut.length}${hidePatientNames ? ' (names hidden)' : ''}`,
+    `Notes: ${notesOut.length} · Bookmarks: ${bookmarksOut.length}`,
+    ''
+  ]
+  // With names hidden, file/folder/group names (often patient names) are left out of this readable file.
+  let counter = 0
+  const describe = (items: PlaylistItemNode[], depth: number): void => {
+    for (const item of items) {
+      const pad = '  '.repeat(depth)
+      if (item.kind === 'recording' && item.recording) {
+        counter++
+        const who = labelFor(patientForRecording(item.recording)).name
+        lines.push(hidePatientNames ? `${pad}- ${item.recording.kind === 'image' ? 'Picture' : 'Video'} ${counter} (${who})` : `${pad}- ${item.recording.fileName}`)
+      } else {
+        const label = hidePatientNames ? (item.kind === 'group' ? 'Group' : 'Folder') : (item.name ?? (item.kind === 'group' ? 'Group' : 'Folder'))
+        lines.push(`${pad}+ ${label}${item.kind === 'linked_folder' ? ' (folder)' : ''}`)
+        describe(item.children, depth + 1)
+      }
+    }
+  }
+  for (const p of playlists) {
+    lines.push(`Playlist: ${p.name}`)
+    describe(p.items, 1)
+    lines.push('')
+  }
+  writeFileSync(join(root, 'summary.txt'), lines.join('\r\n'))
 
   emit({ phase: 'done', current: totalToCopy, total: totalToCopy, label: 'Done' })
   return { destinationPath: root, fileCount, totalBytes }
