@@ -67,10 +67,6 @@
   evidence: Review finding (Blind Hunter + Verification Gap) on spec-annotations-persistence.md, consistent with this project's pre-existing, previously-accepted convention of no test framework anywhere in its history.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
-  summary: Changes to shapes already saved in an annotation (erase, Clear all, text move/edit) only appear outside draw mode and on the projector after the next Ctrl+S, but nothing tells the user a re-save is pending — "Drawings cleared" and the post-close box (which counts only unsaved shapes) both read as if the change already took effect.
-  evidence: Review findings BH1/BH2 on spec-drawing-toolbar-redesign.md; same pending-until-save model the pre-existing eraser already had for saved shapes (AD-10 `savedShapeIds` overlay logic), so it needs a design decision (e.g. a "changes not saved" marker), not a patch.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
   summary: No automated tests cover the drawing history logic (the new `replace` undo/redo action, saved-label id handling, text click-vs-drag threshold, cancelled-editor blur guard, Shift square constraint, `groupOfTool`/last-used tool memory).
   evidence: Review findings VG1-3/BH15 on spec-drawing-toolbar-redesign.md, consistent with this project's accepted no-test-framework convention; `groupOfTool` is already a pure export and the cheapest first target once a runner exists.
 
@@ -81,3 +77,15 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-forced-colors-active-cue.md`
   summary: `TabBar.tsx` uses `role="tablist"`/`role="tab"` but doesn't implement the rest of the tablist pattern: no arrow-key/Home/End navigation, no roving `tabIndex` (every tab is its own Tab stop), and no `role="tabpanel"` linked via `aria-controls`/`aria-labelledby`. `SettingsModal.tsx`'s section tabs have the same gap.
   evidence: Review finding (Blind Hunter) on spec-forced-colors-active-cue.md -- real and pre-existing; the fix is a shared roving-tabindex keyboard helper applied to both tablists.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
+  summary: Switching recordings (click, Play All auto-advance, search panels) silently discards all unsaved drawing work in `Stage.tsx` -- both brand-new shapes and pending edits to a saved annotation (the `selectedRecording?.id` reset effect clears shapes/history); returning re-seeds from the old `shapesJson`, so erased saved drawings silently reappear.
+  evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real and pre-existing (drawing layers were always per-recording/in-memory); now more visible since pending edits are counted. Needs a decision: warn/confirm, auto-save, or keep per-recording drafts in memory.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
+  summary: `saveAnnotatedFrame`'s in-place save path in `src/main/ipc/library.ts` swallows an `updateAnnotationShapes` failure, so `shapes_json` can stay stale after the picture file is correctly overwritten; the renderer's new pending-edits marker (`Stage.tsx` `pendingSavedEdits`) then stays on for a picture that is actually saved.
+  evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real but rare (DB write failure after a successful file write); fix is returning a bookkeeping-failed flag to the renderer and toasting it.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
+  summary: While changes to a saved annotation are pending (`pendingSavedEdits > 0`), the projector keeps showing the burned-in file with erased/moved drawings at their old positions -- it overlays only brand-new shapes -- and nothing tells the presenter the projected picture is behind their screen.
+  evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real, pre-existing projector sync model (AD-10 overlay logic); fix needs a choice between projecting the base + all shapes while edits are pending, or flagging it in the toolbar's live indicator.

@@ -349,21 +349,45 @@ export default function Stage(): JSX.Element {
   // Ids of the shapes already burned into the annotated file on disk. Where
   // that file is what's shown (the stage outside draw mode, and the projector
   // always), overlaying those shapes again would draw them twice.
-  const savedShapeIds = useMemo(() => {
-    const ids = new Set<string>()
-    if (!annotation) return ids
+  const savedShapesById = useMemo(() => {
+    const byId = new Map<string, Shape>()
+    if (!annotation) return byId
     try {
       const parsed: unknown = JSON.parse(annotation.shapesJson)
       if (Array.isArray(parsed)) {
-        for (const s of parsed as Shape[]) if (s && typeof s.id === 'string') ids.add(s.id)
+        for (const s of parsed as Shape[]) if (s && typeof s.id === 'string') byId.set(s.id, s)
       }
     } catch {
       // Corrupt shapesJson -- treat as nothing burned in.
     }
-    return ids
+    return byId
   }, [annotation])
+  const savedShapeIds = useMemo(() => new Set(savedShapesById.keys()), [savedShapesById])
   const showingBase = drawMode && !!annotation
   const unsavedShapes = useMemo(() => shapes.filter((s) => !savedShapeIds.has(s.id)), [shapes, savedShapeIds])
+  // Saved (burned-in) shapes that were since erased, cleared, moved or edited.
+  // Those changes only reach the annotated file -- and so the stage outside
+  // draw mode and the projector -- on the next Ctrl+S.
+  const pendingSavedEdits = useMemo(() => {
+    if (savedShapesById.size === 0) return 0
+    const current = new Map(shapes.map((s) => [s.id, s]))
+    let n = 0
+    for (const [id, saved] of savedShapesById) {
+      const cur = current.get(id)
+      if (!cur || JSON.stringify(cur) !== JSON.stringify(saved)) n++
+    }
+    return n
+  }, [shapes, savedShapesById])
+  const unsavedChangeCount = unsavedShapes.length + pendingSavedEdits
+  const unsavedSummary =
+    unsavedChangeCount === 0
+      ? ''
+      : [
+          unsavedShapes.length > 0 ? `${unsavedShapes.length} unsaved drawing${unsavedShapes.length === 1 ? '' : 's'} on screen` : null,
+          pendingSavedEdits > 0 ? `${pendingSavedEdits} change${pendingSavedEdits === 1 ? '' : 's'} to saved drawings not saved yet (Ctrl+S)` : null
+        ]
+          .filter(Boolean)
+          .join('; ') + ' — click to edit'
   const stageShapes = showingBase ? shapes : unsavedShapes
 
   // While drawing on an annotated picture, show its pristine base instead of
@@ -1130,7 +1154,11 @@ export default function Stage(): JSX.Element {
     if (!shapes.length) return
     pushHistory({ type: 'erase', removed: shapes })
     setShapes([])
-    showToast('Drawings cleared — Ctrl+Z brings them back')
+    showToast(
+      shapes.some((s) => savedShapeIds.has(s.id))
+        ? 'Drawings cleared — press Ctrl+S to save this to the picture, Ctrl+Z brings them back'
+        : 'Drawings cleared — Ctrl+Z brings them back'
+    )
   }
 
   function clearUnsavedShapes(): void {
@@ -1877,20 +1905,21 @@ export default function Stage(): JSX.Element {
                 onRedo={redo}
                 canSave={!!playbackPath}
                 onSave={saveAnnotatedFrame}
+                pendingSavedEdits={pendingSavedEdits}
                 onClose={exitDrawMode}
                 live={projectorOpen}
               />
             </div>
           ) : null}
 
-          {!drawMode && selectedRecording && unsavedShapes.length > 0 ? (
+          {!drawMode && selectedRecording && unsavedChangeCount > 0 ? (
             <div
               ref={postCloseBoxRef}
               onMouseDown={stopToStage}
               onDoubleClick={stopToStage}
               onContextMenu={stopToStage}
               role="group"
-              aria-label="Drawings on screen"
+              aria-label={pendingSavedEdits > 0 ? 'Unsaved drawing changes' : 'Drawings on screen'}
               style={{
                 position: 'absolute',
                 left: 6,
@@ -1912,8 +1941,8 @@ export default function Stage(): JSX.Element {
                 type="button"
                 className="draw-tb-btn"
                 onClick={() => setDrawMode(true)}
-                title={`${unsavedShapes.length} drawing${unsavedShapes.length === 1 ? '' : 's'} on screen — click to edit`}
-                aria-label={`${unsavedShapes.length} drawing${unsavedShapes.length === 1 ? '' : 's'} on screen — click to edit`}
+                title={unsavedSummary}
+                aria-label={unsavedSummary}
                 style={{ position: 'relative', width: 34, height: 34, padding: 0, borderRadius: 7, border: 0, color: '#5cc3dc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >
                 <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
@@ -1935,7 +1964,7 @@ export default function Stage(): JSX.Element {
                     textAlign: 'center'
                   }}
                 >
-                  {unsavedShapes.length}
+                  {unsavedChangeCount}
                 </span>
               </button>
               <button
@@ -1943,8 +1972,8 @@ export default function Stage(): JSX.Element {
                 className="draw-tb-btn"
                 onClick={saveAnnotatedFrame}
                 disabled={!playbackPath}
-                title="Save frame with drawings (Ctrl+S)"
-                aria-label="Save frame with drawings"
+                title={pendingSavedEdits > 0 ? 'Save frame with drawings (Ctrl+S) — includes changes to saved drawings' : 'Save frame with drawings (Ctrl+S)'}
+                aria-label={pendingSavedEdits > 0 ? 'Save frame with drawings (unsaved changes)' : 'Save frame with drawings'}
                 style={{ width: 34, height: 30, padding: 0, borderRadius: 7, border: 0, color: '#7fe0a8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" aria-hidden="true">
@@ -1955,7 +1984,8 @@ export default function Stage(): JSX.Element {
                 type="button"
                 className="draw-tb-btn"
                 onClick={clearUnsavedShapes}
-                title="Clear drawings"
+                disabled={unsavedShapes.length === 0}
+                title={unsavedShapes.length === 0 ? 'Nothing new to clear — open draw mode to change saved drawings' : 'Clear drawings'}
                 aria-label="Clear drawings"
                 style={{ width: 34, height: 30, padding: 0, borderRadius: 7, border: 0, color: '#f08a7e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
               >
@@ -1967,7 +1997,7 @@ export default function Stage(): JSX.Element {
           ) : null}
 
           {selectedRecording ? (
-            <div style={{ position: 'absolute', top: 10, left: drawMode || unsavedShapes.length > 0 ? 64 : 12, display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>
+            <div style={{ position: 'absolute', top: 10, left: drawMode || unsavedChangeCount > 0 ? 64 : 12, display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>
               <div style={{ fontSize: 12, color: '#9fe0c0', fontFamily: 'Consolas, monospace' }}>
                 {frameCount ? `Frame ${currentFrame} / ${frameCount}` : null}
               </div>

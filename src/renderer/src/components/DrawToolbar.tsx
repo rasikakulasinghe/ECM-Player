@@ -127,6 +127,8 @@ export interface DrawToolbarProps {
   onUndo: () => void
   onRedo: () => void
   canSave: boolean
+  /** Changes to a saved picture's drawings (erased/edited/moved) not yet saved with Ctrl+S. */
+  pendingSavedEdits: number
   onSave: () => void
   onClose: () => void
   live: boolean
@@ -519,13 +521,23 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
           <button
             type="button"
             className="draw-tb-save"
-            style={{ ...BTN, border: 0 }}
-            title="Save frame with drawings as a picture (Ctrl+S)"
-            aria-label="Save frame with drawings"
+            style={{ ...BTN, border: 0, position: 'relative' }}
+            title={
+              props.pendingSavedEdits > 0
+                ? `Save frame with drawings as a picture (Ctrl+S) — ${props.pendingSavedEdits} change${props.pendingSavedEdits === 1 ? '' : 's'} to saved drawings not saved yet`
+                : 'Save frame with drawings as a picture (Ctrl+S)'
+            }
+            aria-label={props.pendingSavedEdits > 0 ? 'Save frame with drawings (unsaved changes)' : 'Save frame with drawings'}
             disabled={!props.canSave}
             onClick={props.onSave}
           >
             <Icon d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7" size={18} />
+            {props.pendingSavedEdits > 0 ? (
+              <span
+                aria-hidden="true"
+                style={{ position: 'absolute', top: 3, right: 3, width: 8, height: 8, borderRadius: 4, background: '#f0c060', border: '1px solid rgba(14,22,33,.9)' }}
+              />
+            ) : null}
           </button>
         </>
       )}
