@@ -24,7 +24,56 @@ function createWindow(): void {
   })
 
   mainWindow.on('ready-to-show', () => mainWindow?.show())
+  // Closing asks the renderer first, so unsaved drawings get the same
+  // Save / Discard / Cancel prompt as switching recordings. Falls back to
+  // closing outright when the renderer can't answer: not subscribed yet
+  // (startup/reload), crashed, unresponsive, no ack within 5 s, or the OS is
+  // ending the session.
+  let allowClose = false
+  let guardReady = false
+  let ackTimer: NodeJS.Timeout | null = null
+  const win = mainWindow
+  const forceClose = (): void => {
+    allowClose = true
+    if (ackTimer) clearTimeout(ackTimer)
+    ackTimer = null
+    if (!win.isDestroyed()) win.close()
+  }
+  win.on('close', (e) => {
+    if (allowClose || !guardReady || win.webContents.isCrashed()) return
+    e.preventDefault()
+    win.webContents.send('window:closeRequested')
+    if (ackTimer) clearTimeout(ackTimer)
+    ackTimer = setTimeout(forceClose, 5000)
+  })
+  win.on('unresponsive', () => {
+    // Only while a close request is still waiting for the renderer's ack (pressing X again re-arms this).
+    if (ackTimer) forceClose()
+  })
+  win.on('session-end', () => {
+    allowClose = true
+  })
+  win.webContents.on('did-start-navigation', (_e, _url, _inPlace, isMainFrame) => {
+    // A reload drops the renderer's subscription until it re-subscribes.
+    if (isMainFrame) guardReady = false
+  })
+  const fromThisWindow = (event: Electron.IpcMainEvent): boolean => !win.isDestroyed() && event.sender === win.webContents
+  ipcMain.removeAllListeners('window:closeGuardReady')
+  ipcMain.on('window:closeGuardReady', (event) => {
+    if (fromThisWindow(event)) guardReady = true
+  })
+  ipcMain.removeAllListeners('window:closeAck')
+  ipcMain.on('window:closeAck', (event) => {
+    if (!fromThisWindow(event)) return
+    if (ackTimer) clearTimeout(ackTimer)
+    ackTimer = null
+  })
+  ipcMain.removeAllListeners('window:confirmClose')
+  ipcMain.on('window:confirmClose', (event) => {
+    if (fromThisWindow(event)) forceClose()
+  })
   mainWindow.on('closed', () => {
+    if (ackTimer) clearTimeout(ackTimer)
     mainWindow = null
   })
 

@@ -55,6 +55,16 @@ export default function App(): JSX.Element {
     document.documentElement.style.fontSize = `${TEXT_SIZE_PX[settings.textSize] ?? TEXT_SIZE_PX.medium}px`
   }, [settings.textSize])
 
+  // Closing the window runs the same unsaved-drawings guard as switching recordings.
+  useEffect(() => {
+    return window.api.windowControls.onCloseRequested(() => {
+      const confirm = (): void => window.api.windowControls.confirmClose()
+      const guard = useAppStore.getState().navigationGuard
+      if (guard && guard(confirm, 'close')) return
+      confirm()
+    })
+  }, [])
+
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
       if ((e.key === 'k' || e.key === 'K') && (e.metaKey || e.ctrlKey)) {

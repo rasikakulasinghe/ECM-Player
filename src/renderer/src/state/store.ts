@@ -165,9 +165,9 @@ interface AppState {
    * `onSelected` runs only when the switch actually happens.
    */
   selectRecording: (recording: Recording, patientId: string | null, onSelected?: () => void) => void
-  /** Returns true if it took over the switch (and will call `proceed` itself, or never on Cancel). */
-  navigationGuard: ((proceed: () => void) => boolean) | null
-  setNavigationGuard: (guard: ((proceed: () => void) => boolean) | null) => void
+  /** Returns true if it took over (and will call `proceed` itself, or never on Cancel). `reason` 'close' = closing the app. */
+  navigationGuard: ((proceed: () => void, reason?: 'navigate' | 'close') => boolean) | null
+  setNavigationGuard: (guard: ((proceed: () => void, reason?: 'navigate' | 'close') => boolean) | null) => void
   /** Most-recently-opened recording ids, newest first -- backs the Search-everything modal's empty state. */
   recentRecordingIds: number[]
 

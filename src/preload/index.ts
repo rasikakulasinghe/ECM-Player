@@ -38,6 +38,17 @@ import type {
 
 const api: PreloadApi = {
   windowControls: {
+    onCloseRequested: (cb: () => void) => {
+      const listener = (): void => {
+        // Tell main we're alive and handling it (otherwise it closes after a timeout).
+        ipcRenderer.send('window:closeAck')
+        cb()
+      }
+      ipcRenderer.on('window:closeRequested', listener)
+      ipcRenderer.send('window:closeGuardReady')
+      return () => ipcRenderer.removeListener('window:closeRequested', listener)
+    },
+    confirmClose: () => ipcRenderer.send('window:confirmClose'),
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),
     close: () => ipcRenderer.send('window:close')

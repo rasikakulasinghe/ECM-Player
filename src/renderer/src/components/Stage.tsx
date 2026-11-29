@@ -291,7 +291,7 @@ export default function Stage(): JSX.Element {
   // Bumped on each successful frame capture to replay the white flash.
   const [flashKey, setFlashKey] = useState(0)
   // Switching recordings with unsaved drawings asks first (Save / Discard / Cancel).
-  const [leavePrompt, setLeavePrompt] = useState<{ proceed: () => void } | null>(null)
+  const [leavePrompt, setLeavePrompt] = useState<{ proceed: () => void; reason: 'navigate' | 'close' } | null>(null)
   const [leaveSaving, setLeaveSaving] = useState(false)
   const hasUnsavedDrawingsRef = useRef(false)
   const leavePromptOpenRef = useRef(false)
@@ -392,11 +392,12 @@ export default function Stage(): JSX.Element {
   hasUnsavedDrawingsRef.current = unsavedChangeCount > 0 || !!textEditor?.value.trim()
   leavePromptOpenRef.current = leavePrompt !== null
   useEffect(() => {
-    useAppStore.getState().setNavigationGuard((proceed) => {
+    useAppStore.getState().setNavigationGuard((proceed, reason = 'navigate') => {
       if (!hasUnsavedDrawingsRef.current) return false
-      // Keep the first pending request: a later automatic one (Play all
+      // Keep the first pending switch: a later automatic one (Play all
       // advancing behind the prompt) must not replace the user's own choice.
-      setLeavePrompt((pending) => pending ?? { proceed })
+      // Closing the app takes priority over any pending switch.
+      setLeavePrompt((pending) => (reason === 'close' ? { proceed, reason } : pending ?? { proceed, reason }))
       videoRef.current?.pause()
       return true
     })
@@ -2030,11 +2031,13 @@ export default function Stage(): JSX.Element {
           {leavePrompt ? (
             <LeaveDrawingsDialog
               saving={leaveSaving}
+              closing={leavePrompt.reason === 'close'}
               summary={unsavedSummary.replace(/ — click to edit$/, '.')}
               onCancel={() => {
+                const wasClosing = leavePrompt.reason === 'close'
                 setLeavePrompt(null)
                 // Play all can't continue past unsaved drawings without a choice: stop it, and say so.
-                if (useAppStore.getState().playQueue) {
+                if (!wasClosing && useAppStore.getState().playQueue) {
                   useAppStore.getState().stopPlayAll()
                   showToast('Play all stopped — your drawings are still here.')
                 }

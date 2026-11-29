@@ -403,6 +403,16 @@ export interface ProjectorSyncPayload {
 // The API surface exposed on `window.api` by the preload script.
 export interface PreloadApi {
   windowControls: {
+    /**
+     * The user asked to close the main window. Subscribing tells main the
+     * renderer will answer (before that, closes go straight through); each
+     * request is acked automatically, which stops main's 5 s fallback, so the
+     * callback must eventually call `confirmClose()` or leave the window open
+     * on purpose (Cancel). Subscribe once (App.tsx) -- several subscribers
+     * could confirm while another is still asking.
+     */
+    onCloseRequested: (cb: () => void) => () => void
+    confirmClose: () => void
     minimize: () => void
     maximize: () => void
     close: () => void
