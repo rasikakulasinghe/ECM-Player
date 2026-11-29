@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { trapTabKey } from '../../lib/trapTabKey'
 import type { FolderPreviewResult } from '@shared/types'
 
 function basenameOf(path: string): string {
@@ -106,15 +107,17 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-from-folder-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          trapTabKey(e)
           if (e.key !== 'Escape') return
           // Stop this from also reaching App.tsx's window-level Escape handler,
           // which would otherwise fall through to clearing an unrelated search query.
           e.stopPropagation()
           if (!busy) onClose()
         }}
-        style={{ width: 460, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}
+        style={{ outline: 'none', width: 460, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}
       >
         <h2 id="new-from-folder-title" style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>New playlist from folder</h2>
 

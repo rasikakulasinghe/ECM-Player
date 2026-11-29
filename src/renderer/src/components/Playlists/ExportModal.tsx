@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { trapTabKey } from '../../lib/trapTabKey'
 import { normalizeFolderPath } from '../../lib/folderPath'
 import type { ExportPlaylistOption, ExportProgress, ExportResult } from '@shared/types'
 
@@ -93,6 +94,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          trapTabKey(e)
           if (e.key !== 'Escape') return
           // Keep App.tsx's window-level Escape handler from also acting on this press.
           e.stopPropagation()

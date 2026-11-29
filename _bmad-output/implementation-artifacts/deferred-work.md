@@ -11,8 +11,8 @@
   evidence: Review finding (Blind Hunter) on spec-siderail-nav-aria-current.md — not a defect, a documentation note to prevent a future regression.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-new-from-folder-dialog-a11y.md`
-  summary: `NewFromFolderDialog.tsx` has no focus trap/containment (Tab/Shift+Tab can still move focus to controls behind the overlay — nothing marks the rest of the app `inert`/`aria-hidden`, and there's no focus-cycling), no `aria-live`/`role="status"`/`role="alert"` on its async "Scanning folder…"/media-count/error text, and no `aria-busy` or button-text feedback while `busy` is true.
-  evidence: Review finding (Blind Hunter) on spec-new-from-folder-dialog-a11y.md — all real, but none were caused or exposed by this spec's named fix (role="dialog"/aria-modal/aria-labelledby, initial focus, Escape-to-close); a full focus trap in particular is a bigger feature (likely needs a shared helper if applied to every modal in the app) rather than a simple correction.
+  summary: `NewFromFolderDialog.tsx` has no `aria-live`/`role="status"`/`role="alert"` on its async "Scanning folder…"/media-count/error text, and no `aria-busy` or button-text feedback while `busy` is true. (Its focus-trap gap from this same entry was fixed by spec-dialog-focus-trap.md.)
+  evidence: Review finding (Blind Hunter) on spec-new-from-folder-dialog-a11y.md -- real, but not caused or exposed by that spec's named fix (role="dialog"/aria-modal/aria-labelledby, initial focus, Escape-to-close).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-siderail-native-buttons.md`
   summary: `SideRail.tsx`'s 5 rail/Setup items are now native `<button>` elements, which (unlike the `div[role="button"]` they replaced) are form controls subject to the CSS Forced Colors spec — in Windows High Contrast mode, Chromium overrides their author `background`/`color` with system colors, which would wipe out the active-item tint (`rgba(47,163,191,.12)`/`--accent-light`) and the Setup button's `background: 'transparent'`.
@@ -95,9 +95,13 @@
   evidence: Review finding (Blind Hunter) on spec-deferred-small-fixes.md -- real and pre-existing (that spec only added the mouse-down `e.button !== 0` guard); a full fix needs button tracking across down/up plus a decision on whether right-click zoom-out should work in draw mode.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-modal-dialog-semantics.md`
-  summary: `AddVideosModal.tsx`, `ExportModal.tsx`, `SettingsModal.tsx` and `NewFromFolderDialog.tsx` now declare `aria-modal="true"` but none traps focus or marks the background `inert` -- Tab/Shift+Tab still leave the dialog, so AT is told the background is unavailable while keyboard users can reach it. Extends the earlier NewFromFolderDialog-only focus-trap entry to all four; likely wants one shared helper.
-  evidence: Review finding (Blind Hunter) on spec-modal-dialog-semantics.md -- real; that spec explicitly scoped trapping out.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-modal-dialog-semantics.md`
   summary: `AddVideosModal.tsx` and `ExportModal.tsx` only block Escape while `adding`/`exporting`; the backdrop click, header ✕ and footer Cancel still close mid-operation (an accidental backdrop click dismisses a running export, and `handleAdd` keeps looping and calls `onClose`/`setAdding` after unmount).
   evidence: Review finding (Blind Hunter) on spec-modal-dialog-semantics.md -- real and pre-existing (those close paths predate that spec); fixing needs a decision on whether a running export should be cancellable/backgroundable rather than just un-closable.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-dialog-focus-trap.md`
+  summary: When a dialog disables its controls during an in-flight operation (`NewFromFolderDialog.tsx` `busy`, `ExportModal.tsx` `exporting`, `AddVideosModal.tsx` `adding`), the focused button becomes `disabled` under the cursor and focus drops to `<body>` -- outside the panel, so the Tab trap and Escape handler stop applying until the user clicks back in.
+  evidence: Review finding (Blind Hunter) on spec-dialog-focus-trap.md -- real and pre-existing focus loss (the trap just doesn't cover it); fix needs a choice between moving focus to the panel when busy starts or using `aria-disabled` instead of `disabled`.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-dialog-focus-trap.md`
+  summary: The app's other full-screen overlays -- `RelinkDialog.tsx`, `Import/index.tsx`, `Converter/DicomPickerModal.tsx`, `ResumeDialog.tsx`, `SearchEverything.tsx` -- have no `role="dialog"`/`aria-modal`/`aria-labelledby`, focus restore, or Tab trap, unlike the four dialogs now aligned (AddVideos/Export/Settings/NewFromFolder). The shared `lib/trapTabKey.ts` helper is ready to reuse.
+  evidence: Review finding (Blind Hunter) on spec-dialog-focus-trap.md -- real, but that spec's Intent scoped only the four dialogs that already declared aria-modal; each overlay needs its own look at Escape/close conventions.

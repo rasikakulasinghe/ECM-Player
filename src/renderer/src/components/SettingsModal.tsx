@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore, type SettingsSection } from '../state/store'
+import { trapTabKey } from '../lib/trapTabKey'
 import { normalizeFolderPath } from '../lib/folderPath'
 import type { AfterVideoEndsMode, FileListPosition, TextSize } from '@shared/types'
 
@@ -142,6 +143,7 @@ export default function SettingsModal(): JSX.Element | null {
         aria-modal="true"
         aria-labelledby="settings-modal-title"
         tabIndex={-1}
+        onKeyDown={trapTabKey}
         onClick={(e) => e.stopPropagation()}
         style={{ outline: 'none', width: 680, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       >

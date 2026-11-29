@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { trapTabKey } from '../../lib/trapTabKey'
 import type { Recording } from '@shared/types'
 
 interface Props {
@@ -68,14 +69,16 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
+          trapTabKey(e)
           if (e.key !== 'Escape') return
           // Keep App.tsx's window-level Escape handler from also acting on this press.
           e.stopPropagation()
           if (!adding) onClose()
         }}
-        style={{ width: 520, maxHeight: '80%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+        style={{ outline: 'none', width: 520, maxHeight: '80%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Add videos</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
