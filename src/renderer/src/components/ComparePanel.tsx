@@ -40,6 +40,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
 ) {
   const patients = useAppStore((s) => s.patients)
   const compareRecording = useAppStore((s) => s.compareRecording)
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
   const setCompareRecording = useAppStore((s) => s.setCompareRecording)
   const toggleCompare = useAppStore((s) => s.toggleCompare)
 
@@ -161,7 +162,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         ) : !playbackPath ? (
           <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Preparing…</div>
         ) : compareRecording.kind === 'image' ? (
-          <img ref={imgRef} src={toFileUrl(playbackPath)} alt={compareRecording.fileName} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+          <img ref={imgRef} src={toFileUrl(playbackPath, thumbVersion)} alt={compareRecording.fileName} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
         ) : (
           <video
             ref={videoRef}

@@ -62,6 +62,7 @@ function TreeNode({
   const [renameValue, setRenameValue] = useState(node.name ?? '')
   const [dragOver, setDragOver] = useState(false)
   const selectRecording = useAppStore((s) => s.selectRecording)
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const setTab = useAppStore((s) => s.setTab)
   const moveItem = useAppStore((s) => s.moveItem)
@@ -122,7 +123,7 @@ function TreeNode({
           style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}
         >
           <div style={{ width: 40, height: 28, borderRadius: 4, overflow: 'hidden', background: '#000', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            {rec.thumbPath ? <img src={toFileUrl(rec.thumbPath)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+            {rec.thumbPath ? <img src={toFileUrl(rec.thumbPath, thumbVersion)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{rec.fileName}</div>

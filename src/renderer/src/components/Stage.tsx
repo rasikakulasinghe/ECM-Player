@@ -276,10 +276,9 @@ export default function Stage(): JSX.Element {
   const [textEditor, setTextEditor] = useState<TextEditorState | null>(null)
   const drawingRef = useRef<InProgressDraw | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
-  // Bumped after an in-place re-save of an annotated picture: `toFileUrl` is
-  // a pure function of the path, so without a query suffix the identical
-  // `src` would never reload and the pre-edit picture would keep showing.
-  const [imageCacheBust, setImageCacheBust] = useState(0)
+  // Bumped (store-wide) after an in-place re-save of an annotated picture:
+  // without a version suffix the identical `src` would never reload.
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
   // Recording id whose saved annotation has already been merged into `shapes`.
   const seededForRecordingRef = useRef<number | null>(null)
 
@@ -388,7 +387,7 @@ export default function Stage(): JSX.Element {
   const imageSrc = playbackPath
     ? drawMode && annotation
       ? toFileUrl(annotation.basePath)
-      : `${toFileUrl(playbackPath)}${imageCacheBust ? `?v=${imageCacheBust}` : ''}`
+      : toFileUrl(playbackPath, thumbVersion)
     : null
 
   function syncFrame(time: number): void {
@@ -520,7 +519,7 @@ export default function Stage(): JSX.Element {
       void blob
         .arrayBuffer()
         .then((buf) => window.api.library.saveCapture(compareRecording.id, frame, buf))
-        .then(({ path }) => showToast(`Saved frame to ${path}`))
+        .then(({ path }) => onLibrarySaved(`Saved frame to ${path}`))
         .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
     }, 'image/png')
     return true
@@ -575,7 +574,7 @@ export default function Stage(): JSX.Element {
         void blob
           .arrayBuffer()
           .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
-          .then(({ path }) => showToast(`Saved combined frame to ${path}`))
+          .then(({ path }) => onLibrarySaved(`Saved combined frame to ${path}`))
           .catch((err) => showToast(`Could not save combined frame: ${(err as Error).message}`))
       }, 'image/png')
     } catch (err) {
@@ -647,7 +646,7 @@ export default function Stage(): JSX.Element {
         void blob
           .arrayBuffer()
           .then((buf) => window.api.library.saveCapture(selectedRecording.id, frame, buf))
-          .then(({ path }) => showToast(`Saved frame to ${path}`))
+          .then(({ path }) => onLibrarySaved(`Saved frame to ${path}`))
           .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
       }, 'image/png')
     } catch (err) {
@@ -658,6 +657,12 @@ export default function Stage(): JSX.Element {
   // Ctrl+S: same source-frame capture as above, plus every non-laser drawn
   // shape composited on top (shapes are already stored in native media pixel
   // space, matching this canvas 1:1 -- no extra scaling needed).
+  /** After any capture/annotation save succeeds: confirm it and refresh the library views. */
+  function onLibrarySaved(message: string, overwroteInPlace = false): void {
+    showToast(message)
+    void useAppStore.getState().refreshAfterLibrarySave({ bustThumbs: overwroteInPlace })
+  }
+
   function saveAnnotatedFrame(): void {
     if (!selectedRecording) return
 
@@ -751,12 +756,12 @@ export default function Stage(): JSX.Element {
           )
           .then(({ path }) => {
             if (overwritesInPlace) {
-              setImageCacheBust((n) => n + 1)
               // Refresh the saved-shape set to what's now burned into the file
               // (the seed-once guard keeps this from re-merging shapes).
               void useAppStore.getState().loadAnnotation(recordingId)
             }
-            showToast(`Saved annotated frame to ${path}`)
+            // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
+            onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace)
           })
           .catch((err) => showToast(`Could not save annotated frame: ${(err as Error).message}`))
       } catch (err) {

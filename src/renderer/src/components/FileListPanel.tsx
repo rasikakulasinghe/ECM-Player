@@ -142,6 +142,7 @@ function FilterButton({
 
 export default function FileListPanel(): JSX.Element | null {
   const patients = useAppStore((s) => s.patients)
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
   const selectedPatientId = useAppStore((s) => s.selectedPatientId)
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const selectRecording = useAppStore((s) => s.selectRecording)
@@ -417,7 +418,7 @@ export default function FileListPanel(): JSX.Element | null {
               }}
             >
               {r.thumbPath ? (
-                <img src={toFileUrl(r.thumbPath)} alt={r.fileName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <img src={toFileUrl(r.thumbPath, thumbVersion)} alt={r.fileName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               ) : (
                 <span style={{ color: 'var(--text-faint)', fontSize: 11 }}>No preview</span>
               )}

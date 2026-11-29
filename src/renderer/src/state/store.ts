@@ -136,6 +136,14 @@ interface AppState {
   scanning: boolean
   scanError: string | null
   loadPatients: () => Promise<void>
+  /** Bumped after a capture/annotation save so thumbnails re-load even when the file path is unchanged. */
+  thumbVersion: number
+  /**
+   * Re-fetch the patient tree (and the open playlist) after a save added or
+   * overwrote a picture. `bustThumbs` (an in-place overwrite: same path, new
+   * pixels) also bumps `thumbVersion` so images at unchanged paths re-load.
+   */
+  refreshAfterLibrarySave: (opts?: { bustThumbs?: boolean }) => Promise<void>
   rescan: () => Promise<void>
 
   query: string
@@ -281,6 +289,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   patients: [],
   scanning: false,
   scanError: null,
+  thumbVersion: 0,
+  refreshAfterLibrarySave: async (opts) => {
+    if (opts?.bustThumbs) set((s) => ({ thumbVersion: s.thumbVersion + 1 }))
+    // Independent: one failing must not skip the other. A stale view is
+    // acceptable (the save itself succeeded), but leave a local trace.
+    const results = await Promise.allSettled([
+      get().loadPatients(),
+      get().activePlaylistId !== null ? get().refreshActivePlaylist() : Promise.resolve()
+    ])
+    for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after save failed:', r.reason)
+  },
   loadPatients: async () => {
     const patients = await window.api.library.getPatientTree()
     set({ patients })
