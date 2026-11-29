@@ -190,7 +190,8 @@ export default function SettingsModal(): JSX.Element | null {
                     <button
                       key={t.id}
                       className="btn"
-                      style={settings.textSize === t.id ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      aria-pressed={settings.textSize === t.id}
+                      style={settings.textSize === t.id ? SELECTED_BUTTON_STYLE : undefined}
                       onClick={() => void updateSettings({ textSize: t.id })}
                     >
                       {t.label}
@@ -206,7 +207,8 @@ export default function SettingsModal(): JSX.Element | null {
                     <button
                       key={t.id}
                       className="btn"
-                      style={settings.fileListPosition === t.id ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      aria-pressed={settings.fileListPosition === t.id}
+                      style={settings.fileListPosition === t.id ? SELECTED_BUTTON_STYLE : undefined}
                       onClick={() => void updateSettings({ fileListPosition: t.id })}
                     >
                       {t.label}

@@ -70,6 +70,8 @@ interface TextEditorState {
   editing: Extract<Shape, { kind: 'text' }> | null
   /** On-screen look of the editor itself. */
   fontPx: number
+  /** Font size the committed label gets, in native media pixels -- fixed when the editor opens so a zoom change mid-edit can't skew it. */
+  fontSizeNative: number
   color: string
   bg: string | null
 }
@@ -776,7 +778,10 @@ export default function Stage(): JSX.Element {
         mediaPoint: point,
         value: '',
         editing: null,
-        fontPx: textSizePx,
+        // Editor shows the label at its final on-screen size (zoom included);
+        // the stored native size matches an unzoomed label.
+        fontPx: textSizePx * zoom,
+        fontSizeNative: textSizePx / scale,
         color,
         bg: textBgOn ? 'rgba(0,0,0,0.6)' : null
       })
@@ -868,6 +873,7 @@ export default function Stage(): JSX.Element {
       value: shape.text,
       editing: shape,
       fontPx: shape.fontSize * scale * zoom,
+      fontSizeNative: shape.fontSize,
       color: shape.color,
       bg: shape.bg
     })
@@ -939,6 +945,8 @@ export default function Stage(): JSX.Element {
       // would immediately blur (and drop) a just-opened text-label editor,
       // sending the typed letters to the global shortcuts instead.
       e.preventDefault()
+      // Only the primary button draws, places, or drags labels.
+      if (e.button !== 0) return
       beginDraw(e)
       return
     }
@@ -1038,13 +1046,7 @@ export default function Stage(): JSX.Element {
 
     if (!value) return
 
-    let fontSizeNative = editor.fontPx
-    const container = stageContainerRef.current
-    if (container && mediaSize) {
-      const rect = container.getBoundingClientRect()
-      const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
-      fontSizeNative = editor.fontPx / scale
-    }
+    const fontSizeNative = editor.fontSizeNative
 
     const shape: Shape = {
       id: editor.id,

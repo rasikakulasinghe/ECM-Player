@@ -2,7 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { useAppStore } from './state/store'
 import TitleBar from './components/TitleBar'
 import SideRail from './components/SideRail'
-import SidePanel from './components/SidePanel'
+import SidePanel, { SIDE_PANEL_CONTENT_ID, sideRailItemId } from './components/SidePanel'
 import Stage from './components/Stage'
 import FileListPanel from './components/FileListPanel'
 import SettingsModal from './components/SettingsModal'
@@ -74,6 +74,17 @@ export default function App(): JSX.Element {
         else if (state.exportOpen) state.closeExport()
         else if (state.settingsOpen) state.closeSettings()
         else if (state.query) state.setQuery('')
+        else if (
+          state.panelOpen &&
+          !isTypingTarget(document.activeElement) &&
+          document.getElementById(SIDE_PANEL_CONTENT_ID)?.contains(document.activeElement)
+        ) {
+          // Keyboard users who tabbed into the side panel close it here and land back on its rail button
+          // (not while typing in one of its inputs -- Escape there shouldn't discard the panel).
+          const tab = state.sideTab
+          state.togglePanel(tab)
+          document.getElementById(sideRailItemId(tab))?.focus()
+        }
         return
       }
       if (isTypingTarget(e.target)) return
