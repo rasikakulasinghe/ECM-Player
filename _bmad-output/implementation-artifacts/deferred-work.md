@@ -9,7 +9,3 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-stage-keyboard-shortcut-fixes.md`
   summary: Guide §17 "One file" view still missing (queue controls, Open copy / Show in folder and the grouped DICOM picker shipped in spec-converter-queue-controls.md): when a single file is added, the Converter shows no details or preview of it and no size estimate before Convert.
   evidence: Narrowed on 2026-11-29; a size estimate needs a per-format bitrate model over the probed source (resolution, fps, duration), and the preview needs the Stage player embedded in the Converter tab.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-converter-presets-destination.md`
-  summary: The Converter's "Lossless archive (DICOM JPEG-LS)" output isn't a real DICOM file: `outputExtensionFor('dicom-jpegls')` yields `.mp4`, so the JPEG-LS stream lands in an MP4 container (often unplayable) and is linked into the library as a `video`.
-  evidence: Review finding (Blind Hunter) on spec-converter-presets-destination.md -- real and pre-existing; "Same as input" now avoids it (DICOM → MP4), but the explicit Lossless preset/format still produces it. Fix needs a real DICOM writer (dcmtk-style encapsulation) or a different archive container.
