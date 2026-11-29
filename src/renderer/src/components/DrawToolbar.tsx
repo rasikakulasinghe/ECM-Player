@@ -1,4 +1,41 @@
-import type { CSSProperties, MouseEvent as ReactMouseEvent } from 'react'
+import { useLayoutEffect, useRef, useState, type RefObject, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
+
+/** Smallest the toolbar may shrink to fit a short stage (keeps buttons ~23px, still clickable). */
+const MIN_FIT_SCALE = 0.6
+/** Space kept free above and below the toolbar inside the stage. */
+const FIT_MARGIN_PX = 12
+
+/**
+ * Scales the toolbar down (never up) so every button stays inside a short
+ * stage -- e.g. a small window or the Play All banner showing -- instead of
+ * being clipped by the stage's `overflow: hidden`.
+ */
+function useFitScale(): { ref: RefObject<HTMLDivElement>; scale: number } {
+  const ref = useRef<HTMLDivElement>(null)
+  const [scale, setScale] = useState(1)
+  useLayoutEffect(() => {
+    const el = ref.current
+    const parent = el?.parentElement
+    if (!el || !parent) return
+    // The toolbar may sit in a `display: contents` wrapper; measure the first real box.
+    let box: HTMLElement = parent
+    while (box.parentElement && getComputedStyle(box).display === 'contents') box = box.parentElement
+    const container = box
+    function update(): void {
+      if (!el) return
+      const natural = el.offsetHeight // layout height, unaffected by the transform
+      const avail = container.clientHeight - FIT_MARGIN_PX * 2
+      const next = natural > 0 && avail > 0 ? Math.max(MIN_FIT_SCALE, Math.min(1, avail / natural)) : 1
+      setScale((prev) => (Math.abs(prev - next) > 0.01 ? next : prev))
+    }
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(container)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
+  return { ref, scale }
+}
 import type { DrawTool } from '@shared/types'
 
 // Presets (screen px; Stage converts them to native media px via its fit scale).
@@ -171,6 +208,7 @@ function chipStyle(active: boolean): CSSProperties {
 export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
   const { tool, groupLastUsed, openMenu, onSetMenu, onSelectTool, color } = props
   const activeGroup = groupOfTool(tool)
+  const { ref: fitRef, scale: fitScale } = useFitScale()
 
   function toggleMenu(menu: DrawMenuKey, e?: ReactMouseEvent): void {
     e?.stopPropagation()
@@ -212,15 +250,15 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
         onClick={(e) => toggleMenu(menu, e)}
         style={{
           position: 'absolute',
-          right: 0,
-          bottom: 0,
-          width: 13,
-          height: 13,
+          right: -2,
+          bottom: -2,
+          width: 16,
+          height: 16,
           padding: 0,
           border: 0,
-          borderRadius: 3,
-          fontSize: 8,
-          lineHeight: '13px'
+          borderRadius: 4,
+          fontSize: 10,
+          lineHeight: '16px'
         }}
       >
         ▸
@@ -324,6 +362,7 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
 
   return (
     <div
+      ref={fitRef}
       role="toolbar"
       aria-orientation="vertical"
       aria-label="Drawing tools"
@@ -331,7 +370,8 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
         position: 'absolute',
         left: 6,
         top: '50%',
-        transform: 'translateY(-50%)',
+        transform: fitScale < 1 ? `translateY(-50%) scale(${fitScale})` : 'translateY(-50%)',
+        transformOrigin: 'left center',
         zIndex: 15,
         display: 'flex',
         flexDirection: 'column',
@@ -497,7 +537,7 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
         aria-label={props.mini ? 'Expand toolbar' : 'Shrink toolbar'}
         aria-expanded={!props.mini}
         onClick={props.onToggleMini}
-        style={{ width: 38, height: 18, padding: 0, borderRadius: 6, border: 0, color: '#7d8fa0', fontSize: 10 }}
+        style={{ width: 38, height: 24, padding: 0, borderRadius: 6, border: 0, color: '#9fb0c0', fontSize: 13 }}
       >
         {props.mini ? '▾' : '▴'}
       </button>
