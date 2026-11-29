@@ -380,9 +380,18 @@ export interface ProjectorSyncPayload {
   pan: Point
   brightness: number
   contrast: number
+  /** Drawn over the projected image: every shape when `baseImagePath` is set, otherwise only shapes not yet burned into the file. */
   shapes: Shape[]
   /** The shape currently being drawn, if any -- so the projector mirrors mid-stroke too. */
   inProgress?: Shape | null
+  /**
+   * Set while the Stage shows an annotated picture's pristine base (draw mode):
+   * the projector shows this image with `shapes` (all of them) instead of the
+   * burned-in file, so erased/moved saved drawings match the presenter's screen.
+   */
+  baseImagePath?: string | null
+  /** Library-wide counter bumped after any in-place overwrite (so the projector re-reads the image; occasionally needlessly). */
+  imageVersion?: number
   /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */
   blank?: boolean
 }

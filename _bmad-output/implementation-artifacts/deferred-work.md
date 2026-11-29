@@ -37,11 +37,3 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
   summary: Switching recordings (click, Play All auto-advance, search panels) silently discards all unsaved drawing work in `Stage.tsx` -- both brand-new shapes and pending edits to a saved annotation (the `selectedRecording?.id` reset effect clears shapes/history); returning re-seeds from the old `shapesJson`, so erased saved drawings silently reappear.
   evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real and pre-existing (drawing layers were always per-recording/in-memory); now more visible since pending edits are counted. Needs a decision: warn/confirm, auto-save, or keep per-recording drafts in memory.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
-  summary: While changes to a saved annotation are pending (`pendingSavedEdits > 0`), the projector keeps showing the burned-in file with erased/moved drawings at their old positions -- it overlays only brand-new shapes -- and nothing tells the presenter the projected picture is behind their screen.
-  evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real, pre-existing projector sync model (AD-10 overlay logic); fix needs a choice between projecting the base + all shapes while edits are pending, or flagging it in the toolbar's live indicator.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-refresh-views-after-save.md`
-  summary: After an in-place re-save of an annotated picture (same path, new pixels), the Projector window keeps showing the old image: `ProjectorWindow.tsx` builds `toFileUrl(path)` with no version, and it runs in its own renderer with its own store, so the main window's `thumbVersion` bump never reaches it.
-  evidence: Review finding (Blind Hunter) on spec-refresh-views-after-save.md -- real; needs a version (or mtime) carried in the projector sync payload.

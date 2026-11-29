@@ -1230,10 +1230,14 @@ export default function Stage(): JSX.Element {
       pan,
       brightness,
       contrast,
-      // The projector always shows the recording's own (annotated) file, so
-      // only shapes not already burned into it are overlaid.
-      shapes: [...unsavedShapes, ...laserStrokes],
-      inProgress: inProgress ?? null
+      // Mirror exactly what the Stage shows: while drawing on an annotated
+      // picture that's its pristine base with every shape (so pending edits to
+      // saved drawings match); otherwise the annotated file at its current
+      // version, overlaid only with shapes not yet burned into it.
+      shapes: [...stageShapes, ...laserStrokes],
+      inProgress: inProgress ?? null,
+      baseImagePath: showingBase && annotation ? annotation.basePath : null,
+      imageVersion: thumbVersion
     }
     if (syncScheduledRef.current) return
     syncScheduledRef.current = true
@@ -1241,7 +1245,7 @@ export default function Stage(): JSX.Element {
       syncScheduledRef.current = false
       if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
     })
-  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, unsavedShapes, laserStrokes, inProgress])
+  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion])
 
   // Laser strokes fade over ~1s, then disappear entirely -- they never enter
   // the undo stack or a Ctrl+S save.

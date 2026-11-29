@@ -3,7 +3,7 @@ import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
-import type { PatientTreeNode, ProjectorSyncPayload, Recording } from '@shared/types'
+import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
 
 function findPatientName(patients: PatientTreeNode[], recordingId: number): string | null {
   for (const p of patients) {
@@ -24,7 +24,10 @@ function findPatientName(patients: PatientTreeNode[], recordingId: number): stri
  *
  * The video/image file is loaded locally (same recordingId, same
  * `ensurePlayable`/local path as the main window) rather than streaming
- * frames over IPC; sync just tells this window which frame to show.
+ * frames over IPC; sync just tells this window which frame to show. For an
+ * annotated picture in draw mode, sync instead names the pristine base image
+ * (`baseImagePath`) the Stage is showing, and `imageVersion` cache-busts the
+ * file after an in-place re-save.
  */
 export default function ProjectorWindow({ recordingId }: { recordingId: number }): JSX.Element {
   const [recording, setRecording] = useState<Recording | null>(null)
@@ -32,6 +35,9 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
   const [path, setPath] = useState<string | null>(null)
   const [payload, setPayload] = useState<ProjectorSyncPayload | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
+  const [loadedImageSrc, setLoadedImageSrc] = useState<string | null>(null)
+  const [failedBaseSrc, setFailedBaseSrc] = useState<string | null>(null)
+  const shownShapesRef = useRef<Shape[]>([])
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
@@ -73,7 +79,19 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
   // assuming the file is video-playable.
   const isOther = recording?.kind === 'other'
   const filterCss = payload ? `brightness(${payload.brightness}%) contrast(${payload.contrast}%)` : 'none'
-  const shapes = payload ? (payload.inProgress ? [...payload.shapes, payload.inProgress] : payload.shapes) : []
+  const syncedShapes = payload ? (payload.inProgress ? [...payload.shapes, payload.inProgress] : payload.shapes) : []
+  // Base image (draw mode on an annotated picture) or the file itself; falls back to the file if the base fails to load.
+  const wantedImageSrc = path
+    ? payload?.baseImagePath && failedBaseSrc !== payload.baseImagePath
+      ? toFileUrl(payload.baseImagePath)
+      : toFileUrl(path, payload?.imageVersion)
+    : null
+  // The shape set belongs to the image the Stage chose: until that image has
+  // actually loaded here, keep drawing the previous set over the previous
+  // image, so toggling draw mode never briefly doubles or drops saved drawings.
+  const imageReady = !isImage || wantedImageSrc === loadedImageSrc
+  if (imageReady) shownShapesRef.current = syncedShapes
+  const shapes = imageReady ? syncedShapes : shownShapesRef.current
   const badge = recording ? badgeFor(recording) : null
 
   return (
@@ -104,10 +122,16 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
         >
           {isImage ? (
             <img
-              src={toFileUrl(path)}
+              src={wantedImageSrc ?? undefined}
+              onError={() => {
+                if (payload?.baseImagePath) setFailedBaseSrc(payload.baseImagePath)
+              }}
               alt=""
               draggable={false}
-              onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+              onLoad={(e) => {
+                setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
+                setLoadedImageSrc(wantedImageSrc)
+              }}
               style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
             />
           ) : isOther ? (
