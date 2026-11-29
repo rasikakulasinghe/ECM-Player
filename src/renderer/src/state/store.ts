@@ -263,8 +263,17 @@ interface AppState {
   compareRecording: Recording | null
   compareLinked: boolean
   compareActivePane: 0 | 1
+  /** Ctrl+D / the compare button: closes compare when open, otherwise opens the chooser. */
   toggleCompare: () => void
   setCompareRecording: (recording: Recording | null) => void
+  /** Guide §7 chooser window: 'open' starts compare; 'right' replaces only the right side. */
+  compareChooser: { target: 'open' | 'right' } | null
+  openCompareChooser: (target: 'open' | 'right') => void
+  closeCompareChooser: () => void
+  /** Puts `recording` on the right side and shows compare. */
+  chooseCompareRecording: (recording: Recording) => void
+  /** Swap: the right recording moves to the left and vice versa (unsaved drawings may hold it). */
+  swapCompare: () => void
   toggleCompareLink: () => void
   setCompareActivePane: (pane: 0 | 1) => void
 
@@ -749,13 +758,31 @@ export const useAppStore = create<AppState>((set, get) => ({
   compareRecording: null,
   compareLinked: true,
   compareActivePane: 0,
-  toggleCompare: () =>
-    set((state) =>
-      state.compareOpen
-        ? { compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0 }
-        : { compareOpen: true }
-    ),
+  toggleCompare: () => {
+    const state = get()
+    if (state.compareOpen) {
+      set({ compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0, compareChooser: null })
+      return
+    }
+    if (!state.selectedRecording) {
+      state.showToast('Open a recording first; it goes on the left.')
+      return
+    }
+    set({ compareChooser: { target: 'open' } })
+  },
   setCompareRecording: (recording) => set({ compareRecording: recording }),
+  compareChooser: null,
+  openCompareChooser: (target) => set({ compareChooser: { target } }),
+  closeCompareChooser: () => set({ compareChooser: null }),
+  chooseCompareRecording: (recording) => set({ compareRecording: recording, compareOpen: true, compareChooser: null }),
+  swapCompare: () => {
+    const left = get().selectedRecording
+    const right = get().compareRecording
+    if (!left || !right) return
+    get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
+      set({ compareRecording: left })
+    })
+  },
   toggleCompareLink: () => {
     set((state) => ({ compareLinked: !state.compareLinked }))
     get().showToast(get().compareLinked ? 'Panes linked.' : 'Panes unlinked.')

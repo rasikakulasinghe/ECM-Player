@@ -149,8 +149,6 @@ export default function FileListPanel(): JSX.Element | null {
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const compareOpen = useAppStore((s) => s.compareOpen)
-  const toggleCompare = useAppStore((s) => s.toggleCompare)
-  const setCompareRecording = useAppStore((s) => s.setCompareRecording)
   const showToast = useAppStore((s) => s.showToast)
 
   const [kind, setKind] = useState<Kind>('all')
@@ -211,8 +209,7 @@ export default function FileListPanel(): JSX.Element | null {
       setMultiSelect([])
       // Only once the main recording actually opens (unsaved drawings may hold the switch).
       selectRecording(next[0], patient!.id, () => {
-        setCompareRecording(next[1])
-        if (!useAppStore.getState().compareOpen) toggleCompare()
+        useAppStore.getState().chooseCompareRecording(next[1])
         showToast('Opened both in Compare.')
       })
     } else {

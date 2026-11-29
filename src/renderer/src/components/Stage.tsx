@@ -7,7 +7,7 @@ import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits } from '../lib/annotationDiff'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
-import ComparePanel, { type ComparePanelHandle } from './ComparePanel'
+import ComparePanel, { ActiveTag, type ComparePanelHandle } from './ComparePanel'
 import MoreToolsMenu from './MoreToolsMenu'
 import UnpreviewablePlaceholder from './UnpreviewablePlaceholder'
 import DrawToolbar, {
@@ -1090,6 +1090,8 @@ export default function Stage(): JSX.Element {
   }
 
   function onStageMouseDown(e: ReactMouseEvent): void {
+    // Guide §7: "Click a side" makes it active.
+    if (compareOpen && compareActivePane !== 0) setCompareActivePane(0)
     if (drawMenu) {
       // An open toolbar flyout swallows the first click elsewhere.
       setDrawMenu(null)
@@ -1410,6 +1412,8 @@ export default function Stage(): JSX.Element {
       if (tab !== 'player' || !selectedRecording || isTypingTarget(e.target)) return
       // The leave prompt is modal: no stage shortcuts (Ctrl+S, Ctrl+Z, Space…) behind it.
       if (leavePromptOpenRef.current) return
+      // Nor behind any other modal dialog (e.g. the Compare chooser).
+      if (useAppStore.getState().compareChooser || document.querySelector('[aria-modal="true"]')) return
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
@@ -1902,6 +1906,7 @@ export default function Stage(): JSX.Element {
             if (!drawMode) void toggleFullscreen()
           }}
         >
+          {compareOpen && compareActivePane === 0 ? <ActiveTag /> : null}
           {selectedRecording ? (
             <div
               style={{
@@ -2200,7 +2205,6 @@ export default function Stage(): JSX.Element {
         {compareOpen ? (
           <ComparePanel
             ref={comparePanelRef}
-            patientId={selectedPatientId}
             linked={compareLinked}
             activePane={compareActivePane}
             mainCurrentTime={currentTime}

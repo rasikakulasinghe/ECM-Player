@@ -10,6 +10,7 @@ import FileListPanel from './components/FileListPanel'
 import SettingsModal from './components/SettingsModal'
 import SearchEverything from './components/SearchEverything'
 import ImportModal from './components/Import'
+import CompareChooser from './components/CompareChooser'
 import ExportModal from './components/Playlists/ExportModal'
 import RelinkDialog from './components/RelinkDialog'
 import Playlists from './components/Playlists'
@@ -98,6 +99,9 @@ export default function App(): JSX.Element {
           const tab = state.sideTab
           state.togglePanel(tab)
           document.getElementById(sideRailItemId(tab))?.focus()
+        } else if (state.compareOpen && !state.compareChooser && state.tab === 'player' && !document.querySelector('[aria-modal="true"]')) {
+          // Guide §7: Esc closes compare -- the last Escape layer.
+          state.toggleCompare()
         }
         return
       }
@@ -178,6 +182,7 @@ export default function App(): JSX.Element {
       {exportOpen ? <ExportModal initialPlaylistId={exportInitialPlaylistId} onClose={closeExport} /> : null}
       <RelinkDialog />
       <ConfirmDeletePlaylistDialog />
+      <CompareChooser />
       <ResumeDialog />
       {toast || undoToast ? (
         <div
