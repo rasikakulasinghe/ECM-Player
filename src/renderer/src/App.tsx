@@ -67,6 +67,8 @@ export default function App(): JSX.Element {
         return
       }
       if (e.key === 'Escape') {
+        // A dialog mid-operation (relink, import run, export…) can't be closed from here either.
+        if (document.querySelector('[role="dialog"][data-busy="true"]')) return
         const state = useAppStore.getState()
         if (state.searchOpen) state.closeSearch()
         else if (state.relinkTarget) state.closeRelink()

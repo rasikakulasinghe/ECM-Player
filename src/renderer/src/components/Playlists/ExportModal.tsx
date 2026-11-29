@@ -100,6 +100,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         aria-modal="true"
         aria-labelledby={titleId}
         aria-busy={exporting}
+        data-busy={exporting ? 'true' : undefined}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {

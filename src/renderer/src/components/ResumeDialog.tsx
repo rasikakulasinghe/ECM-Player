@@ -1,3 +1,4 @@
+import { useId } from 'react'
 import { useAppStore } from '../state/store'
 
 function formatTime(t: number): string {
@@ -11,12 +12,20 @@ export default function ResumeDialog(): JSX.Element | null {
   const dismissResumePrompt = useAppStore((s) => s.dismissResumePrompt)
   const applyResumePrompt = useAppStore((s) => s.applyResumePrompt)
   const setTab = useAppStore((s) => s.setTab)
+  const titleId = useId()
+  const descId = useId()
 
   if (!resumePrompt) return null
   const { recording, positionSeconds } = resumePrompt
 
+  // Non-modal corner prompt: labelled as a dialog, but no trap/backdrop and it doesn't take focus.
   return (
     <div
+      role="dialog"
+      aria-labelledby={titleId}
+      aria-describedby={descId}
+      // It doesn't take focus, so announce it when it appears.
+      aria-live="polite"
       style={{
         position: 'fixed',
         right: 24,
@@ -33,8 +42,8 @@ export default function ResumeDialog(): JSX.Element | null {
         zIndex: 45
       }}
     >
-      <div style={{ fontSize: 16, fontWeight: 700 }}>Continue where you left off?</div>
-      <div style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
+      <h2 id={titleId} style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Continue where you left off?</h2>
+      <div id={descId} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
         <div style={{ fontSize: 14, fontWeight: 600 }}>{recording.fileName}</div>
         <div style={{ fontSize: 13, color: 'var(--mark-green)', marginTop: 4 }}>at {formatTime(positionSeconds)}</div>
       </div>

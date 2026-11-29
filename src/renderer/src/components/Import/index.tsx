@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { useModalDialog } from '../../lib/useModalDialog'
 import type {
   ImportConflicts,
   ImportProgress,
@@ -125,15 +126,24 @@ export default function ImportModal(): JSX.Element | null {
     closeImport()
   }
 
+  // Closing is blocked only while the import itself runs (matching the hidden ✕ and inert backdrop then).
+  const dialog = useModalDialog({
+    // On the done step, closing goes through finish() so the result toast still shows.
+    onClose: step === 'done' ? finish : closeImport,
+    busy: step === 'run',
+    keepFocus: busy || step === 'run', // verify/resolve also disable the buttons
+    open
+  })
+
   if (!open) return null
 
   const badFiles = verifyResult?.files.filter((f) => f.status !== 'ok') ?? []
 
   return (
-    <div onClick={step === 'run' ? undefined : closeImport} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 620, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div {...dialog.backdropProps} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
+      <div {...dialog.panelProps} style={{ outline: 'none', width: 620, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Import a package</div>
+          <h2 id={dialog.titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Import a package</h2>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginRight: 10 }}>
             {(['check', 'resolve', 'run', 'done'] as Step[]).map((s, i) => (
               <span key={s} style={{ color: step === s ? 'var(--accent-light)' : 'var(--text-faint)', fontWeight: step === s ? 700 : 400 }}>

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../state/store'
+import { useModalDialog } from '../lib/useModalDialog'
 import type { Mark, PatientTreeNode, PlaylistSummary, Recording, VideoNote } from '@shared/types'
 
 // The Ctrl+K "search everything" modal -- distinct from the in-player file
@@ -197,6 +198,9 @@ export default function SearchEverything(): JSX.Element | null {
     return out.slice(0, 5)
   }, [recentFiles, patients])
 
+  // Its input focuses itself on open, so don't move focus to the panel.
+  const dialog = useModalDialog({ onClose: closeSearch, open, focusPanelOnOpen: false, ariaLabel: 'Search' })
+
   if (!open) return null
 
   function onKeyDown(e: React.KeyboardEvent): void {
@@ -226,12 +230,12 @@ export default function SearchEverything(): JSX.Element | null {
 
   return (
     <div
-      onClick={closeSearch}
+      {...dialog.backdropProps}
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'flex-start', justifyContent: 'center', paddingTop: '10vh', zIndex: 60 }}
     >
       <div
-        onClick={(e) => e.stopPropagation()}
-        style={{ width: 640, maxHeight: '70vh', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,.5)' }}
+        {...dialog.panelProps}
+        style={{ outline: 'none', width: 640, maxHeight: '70vh', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden', boxShadow: '0 20px 60px rgba(0,0,0,.5)' }}
       >
         <div style={{ padding: 14, borderBottom: '1px solid var(--border)' }}>
           <div style={{ height: 44, padding: '0 12px', display: 'flex', alignItems: 'center', gap: 10, borderRadius: 8, border: '2px solid var(--accent)', background: 'var(--bg-input)' }}>
@@ -264,7 +268,7 @@ export default function SearchEverything(): JSX.Element | null {
                   <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '4px 10px' }}>Nothing opened yet.</div>
                 ) : (
                   recentFiles.map((f) => (
-                    <div key={f.recording.id} role="button" tabIndex={0} onClick={() => goToRecording(f.recording, f.patientId)} style={rowStyle(false)}>
+                    <div key={f.recording.id} role="button" tabIndex={0} onClick={() => goToRecording(f.recording, f.patientId)} onKeyDown={(e) => activateOnKey(e, () => goToRecording(f.recording, f.patientId))} style={rowStyle(false)}>
                       <div style={{ fontSize: 14, fontWeight: 600 }}>{f.recording.fileName}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{f.patientName}</div>
                     </div>
@@ -279,7 +283,7 @@ export default function SearchEverything(): JSX.Element | null {
                   <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '4px 10px' }}>No recent patients.</div>
                 ) : (
                   recentPatients.map((p) => (
-                    <div key={p.id} role="button" tabIndex={0} onClick={() => goToPatient(p.id, p.name)} style={rowStyle(false)}>
+                    <div key={p.id} role="button" tabIndex={0} onClick={() => goToPatient(p.id, p.name)} onKeyDown={(e) => activateOnKey(e, () => goToPatient(p.id, p.name))} style={rowStyle(false)}>
                       <div style={{ fontSize: 14, fontWeight: 600 }}>{p.name}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>ID {p.id}</div>
                     </div>
@@ -298,7 +302,7 @@ export default function SearchEverything(): JSX.Element | null {
                     flatIndex++
                     const active = flatIndex === activeIndex
                     return (
-                      <div key={entry.key} role="button" tabIndex={0} onClick={entry.action} onMouseEnter={() => setActiveIndex(flatIndex)} style={rowStyle(active)}>
+                      <div key={entry.key} role="button" tabIndex={0} onClick={entry.action} onKeyDown={(e) => activateOnKey(e, entry.action)} onMouseEnter={() => setActiveIndex(flatIndex)} style={rowStyle(active)}>
                         <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.title}</div>
                         <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{entry.subtitle}</div>
                       </div>
@@ -318,4 +322,11 @@ export default function SearchEverything(): JSX.Element | null {
       </div>
     </div>
   )
+}
+
+/** Enter/Space activate a div[role=button] row, like a native button. */
+function activateOnKey(e: React.KeyboardEvent, action: () => void): void {
+  if (e.key !== 'Enter' && e.key !== ' ') return
+  e.preventDefault()
+  action()
 }

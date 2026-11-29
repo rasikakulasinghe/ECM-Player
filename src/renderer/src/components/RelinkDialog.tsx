@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useModalDialog } from '../lib/useModalDialog'
 import { useAppStore } from '../state/store'
 import type { RelinkCandidate } from '@shared/types'
 
@@ -26,6 +27,8 @@ export default function RelinkDialog(): JSX.Element | null {
       .then((result) => setCandidates(result.candidates))
       .finally(() => setLoading(false))
   }, [target])
+
+  const dialog = useModalDialog({ onClose: closeRelink, busy: relinking, open: !!target })
 
   if (!target) return null
   const activeTarget = target
@@ -56,11 +59,11 @@ export default function RelinkDialog(): JSX.Element | null {
   }
 
   return (
-    <div onClick={closeRelink} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 55 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 460, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
-        <div style={{ fontSize: 16, fontWeight: 600 }}>
+    <div {...dialog.backdropProps} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 55 }}>
+      <div {...dialog.panelProps} style={{ outline: 'none', width: 460, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <h2 id={dialog.titleId} style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>
           {target.kind === 'linked_folder' ? 'Linked folder not found' : 'Imported folder not found'}
-        </div>
+        </h2>
         <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
           This path no longer resolves:
           <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 6, background: 'var(--bg-input)', fontFamily: 'Consolas, monospace', fontSize: 12.5, wordBreak: 'break-all' }}>

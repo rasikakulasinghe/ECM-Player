@@ -66,10 +66,6 @@
   summary: No automated tests cover the drawing history logic (the new `replace` undo/redo action, saved-label id handling, text click-vs-drag threshold, cancelled-editor blur guard, Shift square constraint, `groupOfTool`/last-used tool memory).
   evidence: Review findings VG1-3/BH15 on spec-drawing-toolbar-redesign.md, consistent with this project's accepted no-test-framework convention; `groupOfTool` is already a pure export and the cheapest first target once a runner exists.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-dialog-focus-trap.md`
-  summary: The app's other full-screen overlays -- `RelinkDialog.tsx`, `Import/index.tsx`, `Converter/DicomPickerModal.tsx`, `ResumeDialog.tsx`, `SearchEverything.tsx` -- have no `role="dialog"`/`aria-modal`/`aria-labelledby`, focus restore, or Tab trap, unlike the four dialogs now aligned (AddVideos/Export/Settings/NewFromFolder). The shared `lib/trapTabKey.ts` helper is ready to reuse.
-  evidence: Review finding (Blind Hunter) on spec-dialog-focus-trap.md -- real, but that spec's Intent scoped only the four dialogs that already declared aria-modal; each overlay needs its own look at Escape/close conventions.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-forced-colors-active-cue.md`
   summary: `TabBar.tsx` uses `role="tablist"`/`role="tab"` but doesn't implement the rest of the tablist pattern: no arrow-key/Home/End navigation, no roving `tabIndex` (every tab is its own Tab stop), and no `role="tabpanel"` linked via `aria-controls`/`aria-labelledby`. `SettingsModal.tsx`'s section tabs have the same gap.
   evidence: Review finding (Blind Hunter) on spec-forced-colors-active-cue.md -- real and pre-existing; the fix is a shared roving-tabindex keyboard helper applied to both tablists.

@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { useModalDialog } from '../../lib/useModalDialog'
 import type { ConverterSourceItem, DicomSeriesSummary } from '@shared/types'
 
 interface Props {
@@ -9,6 +10,7 @@ interface Props {
 
 /** Shown after the user picks a DICOM CD/DVD/USB drive or folder -- lists the series found in its DICOMDIR. */
 export default function DicomPickerModal({ rootPath, onClose, onAdd }: Props): JSX.Element {
+  const dialog = useModalDialog({ onClose })
   const [series, setSeries] = useState<DicomSeriesSummary[]>([])
   const [errors, setErrors] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
@@ -49,10 +51,10 @@ export default function DicomPickerModal({ rootPath, onClose, onAdd }: Props): J
   }
 
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 55 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 560, maxHeight: '75%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+    <div {...dialog.backdropProps} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 55 }}>
+      <div {...dialog.panelProps} style={{ outline: 'none', width: 560, maxHeight: '75%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ flex: 1, fontSize: 16, fontWeight: 600 }}>DICOM series</div>
+          <h2 id={dialog.titleId} style={{ flex: 1, margin: 0, fontSize: 16, fontWeight: 600 }}>DICOM series</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             &#10005;
           </button>
