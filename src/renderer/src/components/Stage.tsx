@@ -9,6 +9,19 @@ import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle } from './ComparePanel'
 import MoreToolsMenu from './MoreToolsMenu'
 import UnpreviewablePlaceholder from './UnpreviewablePlaceholder'
+import DrawToolbar, {
+  DEFAULT_DRAW_COLOR,
+  DEFAULT_GROUP_LAST_USED,
+  DEFAULT_TEXT_SIZE_PRESET,
+  DEFAULT_WIDTH_PRESET,
+  LASER_COLOR,
+  TEXT_SIZE_PRESETS,
+  WIDTH_PRESETS,
+  type DrawMenuKey,
+  type GroupLastUsed,
+  type TextSizePresetKey,
+  type WidthPresetKey
+} from './DrawToolbar'
 import type { DrawTool, Point, ProjectorSyncPayload, Shape } from '@shared/types'
 
 const ZOOM_MIN = 1
@@ -25,21 +38,9 @@ const CONTRAST_MAX = 150
 
 // Draw/Annotate -------------------------------------------------------------
 
-const DEFAULT_COLOR = '#ff3b30'
-const DEFAULT_STROKE_WIDTH_PX = 3
-const DEFAULT_TEXT_SIZE_PX = 18
 const ERASER_RADIUS_PX = 14
-
-const TOOLS: { tool: DrawTool; label: string; key: string }[] = [
-  { tool: 'pen', label: 'Pen', key: '1' },
-  { tool: 'line', label: 'Line', key: '2' },
-  { tool: 'arrow', label: 'Arrow', key: '3' },
-  { tool: 'circle', label: 'Circle', key: '4' },
-  { tool: 'rect', label: 'Rect', key: '5' },
-  { tool: 'text', label: 'Text', key: '6' },
-  { tool: 'laser', label: 'Laser', key: '7' },
-  { tool: 'eraser', label: 'Eraser', key: '8' }
-]
+/** Screen px a press on a text label must travel before it becomes a move instead of a click-to-edit. */
+const TEXT_DRAG_THRESHOLD_PX = 3
 
 const TOOL_BY_DIGIT: Record<string, DrawTool> = {
   '1': 'pen',
@@ -52,7 +53,10 @@ const TOOL_BY_DIGIT: Record<string, DrawTool> = {
   '8': 'eraser'
 }
 
-type HistoryAction = { type: 'add'; shape: Shape } | { type: 'erase'; removed: Shape[] }
+type HistoryAction =
+  | { type: 'add'; shape: Shape }
+  | { type: 'erase'; removed: Shape[] }
+  | { type: 'replace'; before: Shape; after: Shape }
 
 interface TextEditorState {
   id: string
@@ -62,6 +66,20 @@ interface TextEditorState {
   /** Where the finished shape will be anchored, in native media pixels. */
   mediaPoint: Point
   value: string
+  /** The existing label being edited (hidden on the stage meanwhile), or null for a new label. */
+  editing: Extract<Shape, { kind: 'text' }> | null
+  /** On-screen look of the editor itself. */
+  fontPx: number
+  color: string
+  bg: string | null
+}
+
+interface TextDragState {
+  shape: Extract<Shape, { kind: 'text' }>
+  startClientX: number
+  startClientY: number
+  startPoint: Point
+  moved: boolean
 }
 
 interface InProgressDraw {
@@ -145,7 +163,7 @@ function buildDraggableShape(d: InProgressDraw, currentPoint: Point, color: stri
     case 'pen':
       return { id: d.id, kind: 'pen', points: d.points, color, width: d.widthNative }
     case 'laser':
-      return { id: d.id, kind: 'laser', points: d.points, color, width: d.widthNative, createdAt: Date.now() }
+      return { id: d.id, kind: 'laser', points: d.points, color: LASER_COLOR, width: d.widthNative, createdAt: Date.now() }
     case 'line':
       return { id: d.id, kind: 'line', from: d.start, to: currentPoint, color, width: d.widthNative }
     case 'arrow':
@@ -226,10 +244,21 @@ export default function Stage(): JSX.Element {
   // recording changes (same session lifecycle as zoom/pan/brightness/contrast).
   const [drawMode, setDrawMode] = useState(false)
   const [tool, setTool] = useState<DrawTool>('pen')
-  const [color, setColor] = useState(DEFAULT_COLOR)
-  const [strokeWidthPx, setStrokeWidthPx] = useState(DEFAULT_STROKE_WIDTH_PX)
-  const [textSizePx, setTextSizePx] = useState(DEFAULT_TEXT_SIZE_PX)
+  const [color, setColor] = useState(DEFAULT_DRAW_COLOR)
+  const [widthPreset, setWidthPreset] = useState<WidthPresetKey>(DEFAULT_WIDTH_PRESET)
+  const [textSizePreset, setTextSizePreset] = useState<TextSizePresetKey>(DEFAULT_TEXT_SIZE_PRESET)
   const [textBgOn, setTextBgOn] = useState(true)
+  // Toolbar UI preferences -- like tool/color, these survive recording changes.
+  const [groupLastUsed, setGroupLastUsed] = useState<GroupLastUsed>(DEFAULT_GROUP_LAST_USED)
+  const [drawMenu, setDrawMenu] = useState<DrawMenuKey | null>(null)
+  const [toolbarMini, setToolbarMini] = useState(false)
+  const drawToolbarRef = useRef<HTMLDivElement>(null)
+  const textDragRef = useRef<TextDragState | null>(null)
+  const postCloseBoxRef = useRef<HTMLDivElement>(null)
+  // Id of the text editor last cancelled (Esc), so its unmount blur can't commit it.
+  const cancelledTextIdRef = useRef<string | null>(null)
+  const strokeWidthPx = WIDTH_PRESETS.find((w) => w.key === widthPreset)?.px ?? 4
+  const textSizePx = TEXT_SIZE_PRESETS.find((t) => t.key === textSizePreset)?.px ?? 20
 
   const [shapes, setShapes] = useState<Shape[]>([])
   const [laserStrokes, setLaserStrokes] = useState<Shape[]>([])
@@ -276,6 +305,7 @@ export default function Stage(): JSX.Element {
     setTextEditor(null)
     setMediaSize(null)
     drawingRef.current = null
+    textDragRef.current = null
     seededForRecordingRef.current = null
   }, [selectedRecording?.id])
 
@@ -731,12 +761,24 @@ export default function Stage(): JSX.Element {
     const point = clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, mediaSize.w, mediaSize.h)
 
     if (tool === 'text') {
+      // Press on an existing label: a click opens it for editing, a drag moves it (decided on release).
+      for (let i = shapes.length - 1; i >= 0; i--) {
+        const s = shapes[i]
+        if (s.kind === 'text' && s.id !== textEditor?.editing?.id && hitTestShape(s, point, 0)) {
+          textDragRef.current = { shape: s, startClientX: e.clientX, startClientY: e.clientY, startPoint: point, moved: false }
+          return
+        }
+      }
       setTextEditor({
         id: newShapeId(),
         screenX: e.clientX - rect.left,
         screenY: e.clientY - rect.top,
         mediaPoint: point,
-        value: ''
+        value: '',
+        editing: null,
+        fontPx: textSizePx,
+        color,
+        bg: textBgOn ? 'rgba(0,0,0,0.6)' : null
       })
       return
     }
@@ -765,8 +807,75 @@ export default function Stage(): JSX.Element {
       eraseAt(point, d.eraserRadiusNative)
       return
     }
-    d.points.push(point)
-    setInProgress(buildDraggableShape(d, point, color))
+    let p = point
+    if (e.shiftKey && (d.tool === 'circle' || d.tool === 'rect')) {
+      // Shift: force a square bounding box (perfect circle / square), keeping the drag direction on each axis.
+      const dx = point.x - d.start.x
+      const dy = point.y - d.start.y
+      const side = Math.max(Math.abs(dx), Math.abs(dy))
+      p = { x: d.start.x + (dx < 0 ? -side : side), y: d.start.y + (dy < 0 ? -side : side) }
+    }
+    d.points.push(p)
+    setInProgress(buildDraggableShape(d, p, color))
+  }
+
+  // Text tool: dragging a label moves it live; release commits one undoable move.
+  function continueTextDrag(e: ReactMouseEvent): void {
+    const drag = textDragRef.current
+    const container = stageContainerRef.current
+    if (!drag || !container || !mediaSize) return
+    if (!drag.moved) {
+      if (Math.hypot(e.clientX - drag.startClientX, e.clientY - drag.startClientY) <= TEXT_DRAG_THRESHOLD_PX) return
+      drag.moved = true
+    }
+    const rect = container.getBoundingClientRect()
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    const point = clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, mediaSize.w, mediaSize.h)
+    const at = { x: drag.shape.at.x + point.x - drag.startPoint.x, y: drag.shape.at.y + point.y - drag.startPoint.y }
+    const id = drag.shape.id
+    setShapes((prev) => prev.map((s) => (s.id === id && s.kind === 'text' ? { ...s, at } : s)))
+  }
+
+  function endTextDrag(): void {
+    const drag = textDragRef.current
+    textDragRef.current = null
+    if (!drag) return
+    if (!drag.moved) {
+      openTextEditorFor(drag.shape)
+      return
+    }
+    const before = drag.shape
+    const moved = shapes.find((s) => s.id === before.id)
+    if (!moved || moved.kind !== 'text') return
+    pushHistory({ type: 'replace', before, after: moved })
+  }
+
+  function openTextEditorFor(shape: Extract<Shape, { kind: 'text' }>): void {
+    const container = stageContainerRef.current
+    if (!container || !mediaSize) return
+    const rect = container.getBoundingClientRect()
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    // Inverse of clientToMediaPoint, relative to the container.
+    const screenX = rect.width / 2 + pan.x + (shape.at.x - mediaSize.w / 2) * scale * zoom
+    const screenY = rect.height / 2 + pan.y + (shape.at.y - mediaSize.h / 2) * scale * zoom
+    // The editor reuses the label's id, which an earlier Esc may have marked as cancelled.
+    cancelledTextIdRef.current = null
+    setTextEditor({
+      id: shape.id,
+      screenX,
+      screenY,
+      mediaPoint: shape.at,
+      value: shape.text,
+      editing: shape,
+      fontPx: shape.fontSize * scale * zoom,
+      color: shape.color,
+      bg: shape.bg
+    })
+  }
+
+  function pushHistory(action: HistoryAction): void {
+    setUndoStack([...undoStack, action])
+    setRedoStack([])
   }
 
   function endDraw(): void {
@@ -813,6 +922,11 @@ export default function Stage(): JSX.Element {
   }
 
   function onStageMouseDown(e: ReactMouseEvent): void {
+    if (drawMenu) {
+      // An open toolbar flyout swallows the first click elsewhere.
+      setDrawMenu(null)
+      return
+    }
     if (e.altKey && zoom > ZOOM_MIN && !drawMode) {
       // Alt+click (or right-click) zooms back out, matching the mockup's
       // "Alt- or right-click to zoom out" convention -- skipped in draw mode
@@ -835,6 +949,10 @@ export default function Stage(): JSX.Element {
   }
 
   function onStageMouseMove(e: ReactMouseEvent): void {
+    if (textDragRef.current) {
+      continueTextDrag(e)
+      return
+    }
     if (drawingRef.current) {
       continueDraw(e)
       return
@@ -843,6 +961,10 @@ export default function Stage(): JSX.Element {
   }
 
   function onStageMouseUp(): void {
+    if (textDragRef.current) {
+      endTextDrag()
+      return
+    }
     if (drawingRef.current) {
       endDraw()
       return
@@ -850,11 +972,22 @@ export default function Stage(): JSX.Element {
     onCanvasMouseUp()
   }
 
+  function onStageMouseLeave(): void {
+    // Leaving mid-press on a label without dragging is not a click -- don't open the editor.
+    if (textDragRef.current && !textDragRef.current.moved) {
+      textDragRef.current = null
+      return
+    }
+    onStageMouseUp()
+  }
+
   function undo(): void {
     if (!undoStack.length) return
     const action = undoStack[undoStack.length - 1]
     if (action.type === 'add') {
       setShapes(shapes.filter((s) => s.id !== action.shape.id))
+    } else if (action.type === 'replace') {
+      setShapes(shapes.map((s) => (s.id === action.after.id ? action.before : s)))
     } else {
       setShapes([...shapes, ...action.removed])
     }
@@ -867,6 +1000,8 @@ export default function Stage(): JSX.Element {
     const action = redoStack[redoStack.length - 1]
     if (action.type === 'add') {
       setShapes([...shapes, action.shape])
+    } else if (action.type === 'replace') {
+      setShapes(shapes.map((s) => (s.id === action.before.id ? action.after : s)))
     } else {
       const removedIds = new Set(action.removed.map((r) => r.id))
       setShapes(shapes.filter((s) => !removedIds.has(s.id)))
@@ -876,18 +1011,35 @@ export default function Stage(): JSX.Element {
   }
 
   function commitText(): void {
-    if (!textEditor) return
+    // A cancelled editor may still blur on its way out -- never commit it.
+    if (!textEditor || cancelledTextIdRef.current === textEditor.id) return
     const value = textEditor.value.trim()
     const editor = textEditor
     setTextEditor(null)
+
+    if (editor.editing) {
+      const before = editor.editing
+      if (value === before.text) return
+      if (!value) {
+        // Emptied label: delete it (undoable).
+        setShapes(shapes.filter((s) => s.id !== before.id))
+        pushHistory({ type: 'erase', removed: [before] })
+        return
+      }
+      const after: Shape = { ...before, text: value }
+      setShapes(shapes.map((s) => (s.id === before.id ? after : s)))
+      pushHistory({ type: 'replace', before, after })
+      return
+    }
+
     if (!value) return
 
-    let fontSizeNative = textSizePx
+    let fontSizeNative = editor.fontPx
     const container = stageContainerRef.current
     if (container && mediaSize) {
       const rect = container.getBoundingClientRect()
       const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
-      fontSizeNative = textSizePx / scale
+      fontSizeNative = editor.fontPx / scale
     }
 
     const shape: Shape = {
@@ -895,23 +1047,59 @@ export default function Stage(): JSX.Element {
       kind: 'text',
       at: editor.mediaPoint,
       text: value,
-      color,
+      color: editor.color,
       width: fontSizeNative,
       fontSize: fontSizeNative,
-      bg: textBgOn ? 'rgba(0,0,0,0.6)' : null
+      bg: editor.bg
     }
     setShapes([...shapes, shape])
-    setUndoStack([...undoStack, { type: 'add', shape }])
-    setRedoStack([])
+    pushHistory({ type: 'add', shape })
   }
 
   function cancelText(): void {
+    if (textEditor) cancelledTextIdRef.current = textEditor.id
     setTextEditor(null)
   }
 
+  /** True when a wheel/mouse event started on the drawing toolbar or the post-close box (never the stage's business). */
+  function isOverDrawUi(target: EventTarget | null): boolean {
+    if (!(target instanceof Node)) return false
+    return !!drawToolbarRef.current?.contains(target) || !!postCloseBoxRef.current?.contains(target)
+  }
+
   function exitDrawMode(): void {
+    if (textEditor) cancelledTextIdRef.current = textEditor.id
     setTextEditor(null)
+    setDrawMenu(null)
+    const drag = textDragRef.current
+    if (drag?.moved) {
+      // Abandoned mid-drag: put the label back so no move is left without a history entry.
+      setShapes((prev) => prev.map((s) => (s.id === drag.shape.id ? drag.shape : s)))
+    }
+    textDragRef.current = null
     setDrawMode(false)
+  }
+
+  /** Selects a tool and remembers it as its group's last-used tool (toolbar buttons and digit keys). */
+  function selectTool(t: DrawTool): void {
+    setTool(t)
+    if (t === 'pen' || t === 'line' || t === 'arrow') setGroupLastUsed((g) => ({ ...g, draw: t }))
+    else if (t === 'circle' || t === 'rect') setGroupLastUsed((g) => ({ ...g, shape: t }))
+  }
+
+  function clearAllShapes(): void {
+    if (!shapes.length) return
+    pushHistory({ type: 'erase', removed: shapes })
+    setShapes([])
+    showToast('Drawings cleared — Ctrl+Z brings them back')
+  }
+
+  function clearUnsavedShapes(): void {
+    if (!unsavedShapes.length) return
+    const removedIds = new Set(unsavedShapes.map((s) => s.id))
+    pushHistory({ type: 'erase', removed: unsavedShapes })
+    setShapes(shapes.filter((s) => !removedIds.has(s.id)))
+    showToast('Drawings cleared — Ctrl+Z brings them back')
   }
 
   function toggleDrawMode(): void {
@@ -1122,7 +1310,7 @@ export default function Stage(): JSX.Element {
         case '6':
         case '7':
         case '8':
-          if (drawMode && !e.ctrlKey && !e.metaKey) setTool(TOOL_BY_DIGIT[e.key])
+          if (drawMode && !e.ctrlKey && !e.metaKey) selectTool(TOOL_BY_DIGIT[e.key])
           break
         default:
           break
@@ -1165,6 +1353,7 @@ export default function Stage(): JSX.Element {
     function onWheel(e: WheelEvent): void {
       if (!e.ctrlKey) return
       e.preventDefault()
+      if (isOverDrawUi(e.target)) return
       if (tab !== 'player' || !selectedRecording) return
       if (e.deltaY === 0) return
 
@@ -1198,6 +1387,7 @@ export default function Stage(): JSX.Element {
     function onPlainWheel(e: WheelEvent): void {
       if (!settings.wheelStepFramesEnabled) return
       if (e.ctrlKey) return
+      if (isOverDrawUi(e.target)) return
       if (tab !== 'player' || !selectedRecording || isImage || e.deltaY === 0) return
       e.preventDefault()
       const step = e.shiftKey ? 10 : 1
@@ -1225,6 +1415,16 @@ export default function Stage(): JSX.Element {
     document.addEventListener('fullscreenchange', onFullscreenChange)
     return () => document.removeEventListener('fullscreenchange', onFullscreenChange)
   }, [zoom])
+
+  // Drawing toolbar flyout: a mousedown anywhere outside the toolbar closes it.
+  useEffect(() => {
+    if (!drawMenu) return
+    function onClickOutside(e: MouseEvent): void {
+      if (drawToolbarRef.current && !drawToolbarRef.current.contains(e.target as Node)) setDrawMenu(null)
+    }
+    window.addEventListener('mousedown', onClickOutside)
+    return () => window.removeEventListener('mousedown', onClickOutside)
+  }, [drawMenu])
 
   // Brightness/contrast popover: click-outside-to-close, same pattern as MoreToolsMenu.
   useEffect(() => {
@@ -1255,6 +1455,17 @@ export default function Stage(): JSX.Element {
         e.stopImmediatePropagation()
         return
       }
+      if (drawMode && textEditor) {
+        // Cancel the label being typed/edited, leaving any existing label unchanged.
+        cancelText()
+        e.stopImmediatePropagation()
+        return
+      }
+      if (drawMode && drawMenu) {
+        setDrawMenu(null)
+        e.stopImmediatePropagation()
+        return
+      }
       if (drawMode) {
         exitDrawMode()
         e.stopImmediatePropagation()
@@ -1273,7 +1484,7 @@ export default function Stage(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDownCapture, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDownCapture, { capture: true })
-  }, [bcOpen, zoom, drawMode])
+  }, [bcOpen, zoom, drawMode, drawMenu, textEditor])
 
   const marks = fps ? videoNotes.map((n) => n.frame / fps) : []
 
@@ -1300,7 +1511,10 @@ export default function Stage(): JSX.Element {
   }, [isImage, playbackPath, playQueue?.index, settings.playAllPictureDurationSeconds])
 
   const badge = selectedRecording ? badgeFor(selectedRecording) : null
-  const liveShapes = inProgress ? [...stageShapes, ...laserStrokes, inProgress] : [...stageShapes, ...laserStrokes]
+  const editingTextId = textEditor?.editing?.id ?? null
+  const visibleStageShapes = editingTextId ? stageShapes.filter((s) => s.id !== editingTextId) : stageShapes
+  const liveShapes = inProgress ? [...visibleStageShapes, ...laserStrokes, inProgress] : [...visibleStageShapes, ...laserStrokes]
+  const stopToStage = (e: { stopPropagation: () => void }): void => e.stopPropagation()
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
@@ -1443,70 +1657,6 @@ export default function Stage(): JSX.Element {
         <MoreToolsMenu />
       </div>
 
-      {drawMode && selectedRecording ? (
-        <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 16px', borderBottom: '1px solid var(--border)', flex: 'none', flexWrap: 'wrap' }}>
-          {TOOLS.map((t) => (
-            <button
-              key={t.tool}
-              className="btn"
-              onClick={() => setTool(t.tool)}
-              title={`${t.label} (${t.key})`}
-              style={{
-                padding: '4px 10px',
-                fontWeight: tool === t.tool ? 700 : 400,
-                outline: tool === t.tool ? '2px solid #4caf7d' : 'none'
-              }}
-            >
-              {t.label}
-            </button>
-          ))}
-          <span style={{ width: 1, height: 20, background: 'var(--border)' }} />
-          <input
-            type="color"
-            value={color}
-            onChange={(e) => setColor(e.target.value)}
-            title="Color"
-            style={{ width: 28, height: 28, padding: 0, border: 'none', background: 'none' }}
-          />
-          <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
-            Width
-            <input type="range" min={1} max={12} value={strokeWidthPx} onChange={(e) => setStrokeWidthPx(Number(e.target.value))} />
-          </label>
-          {tool === 'text' ? (
-            <>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}>
-                Size
-                <input type="range" min={10} max={40} value={textSizePx} onChange={(e) => setTextSizePx(Number(e.target.value))} />
-              </label>
-              <label style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, color: 'var(--text-muted)' }}>
-                <input type="checkbox" checked={textBgOn} onChange={(e) => setTextBgOn(e.target.checked)} />
-                Background
-              </label>
-            </>
-          ) : null}
-          <span style={{ width: 1, height: 20, background: 'var(--border)' }} />
-          <button className="btn" onClick={undo} disabled={!undoStack.length} title="Undo (Ctrl+Z)">
-            Undo
-          </button>
-          <button className="btn" onClick={redo} disabled={!redoStack.length} title="Redo (Ctrl+Y)">
-            Redo
-          </button>
-          <button className="btn" onClick={saveAnnotatedFrame} title="Save frame with drawings (Ctrl+S)">
-            Save annotated
-          </button>
-          <div style={{ flex: 1 }} />
-          {projectorOpen ? (
-            <span
-              title="Drawings are showing live on the projector"
-              style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12, color: 'var(--text-muted)' }}
-            >
-              <span style={{ width: 8, height: 8, borderRadius: '50%', background: '#2ecc71', display: 'inline-block' }} />
-              Live
-            </span>
-          ) : null}
-        </div>
-      ) : null}
-
       {playQueue ? (
         <PlayAllBanner
           playlistName={playQueue.playlistName}
@@ -1538,7 +1688,7 @@ export default function Stage(): JSX.Element {
           onMouseDown={onStageMouseDown}
           onMouseMove={onStageMouseMove}
           onMouseUp={onStageMouseUp}
-          onMouseLeave={onStageMouseUp}
+          onMouseLeave={onStageMouseLeave}
           onContextMenu={onStageContextMenu}
           onDoubleClick={() => {
             if (!drawMode) void toggleFullscreen()
@@ -1635,15 +1785,138 @@ export default function Stage(): JSX.Element {
                 }}
                 style={{
                   fontFamily: 'Consolas, monospace',
-                  fontSize: textSizePx,
-                  color,
-                  background: textBgOn ? 'rgba(0,0,0,0.6)' : 'transparent',
+                  fontSize: textEditor.fontPx,
+                  color: textEditor.color,
+                  background: textEditor.bg ?? 'transparent',
                   border: '1px dashed var(--border)',
                   padding: '2px 4px',
                   minWidth: 80,
                   resize: 'none'
                 }}
               />
+            </div>
+          ) : null}
+
+          {drawMode && selectedRecording ? (
+            <div
+              ref={drawToolbarRef}
+              style={{ display: 'contents' }}
+              onMouseDown={stopToStage}
+              onDoubleClick={stopToStage}
+              onContextMenu={stopToStage}
+            >
+              <DrawToolbar
+                tool={tool}
+                groupLastUsed={groupLastUsed}
+                onSelectTool={selectTool}
+                openMenu={drawMenu}
+                onSetMenu={setDrawMenu}
+                mini={toolbarMini}
+                onToggleMini={() => {
+                  setToolbarMini((v) => !v)
+                  setDrawMenu(null)
+                }}
+                color={color}
+                onSetColor={setColor}
+                widthPreset={widthPreset}
+                onSetWidthPreset={setWidthPreset}
+                textSizePreset={textSizePreset}
+                onSetTextSizePreset={setTextSizePreset}
+                textBg={textBgOn}
+                onToggleTextBg={() => setTextBgOn((v) => !v)}
+                onClearAll={clearAllShapes}
+                canUndo={undoStack.length > 0}
+                canRedo={redoStack.length > 0}
+                onUndo={undo}
+                onRedo={redo}
+                canSave={!!playbackPath}
+                onSave={saveAnnotatedFrame}
+                onClose={exitDrawMode}
+                live={projectorOpen}
+              />
+            </div>
+          ) : null}
+
+          {!drawMode && selectedRecording && unsavedShapes.length > 0 ? (
+            <div
+              ref={postCloseBoxRef}
+              onMouseDown={stopToStage}
+              onDoubleClick={stopToStage}
+              onContextMenu={stopToStage}
+              role="group"
+              aria-label="Drawings on screen"
+              style={{
+                position: 'absolute',
+                left: 6,
+                top: '50%',
+                transform: 'translateY(-50%)',
+                zIndex: 15,
+                display: 'flex',
+                flexDirection: 'column',
+                alignItems: 'center',
+                gap: 2,
+                padding: 3,
+                borderRadius: 10,
+                background: 'rgba(14,22,33,.85)',
+                border: '1px solid rgba(255,255,255,.14)',
+                cursor: 'default'
+              }}
+            >
+              <button
+                type="button"
+                className="draw-tb-btn"
+                onClick={() => setDrawMode(true)}
+                title={`${unsavedShapes.length} drawing${unsavedShapes.length === 1 ? '' : 's'} on screen — click to edit`}
+                aria-label={`${unsavedShapes.length} drawing${unsavedShapes.length === 1 ? '' : 's'} on screen — click to edit`}
+                style={{ position: 'relative', width: 34, height: 34, padding: 0, borderRadius: 7, border: 0, color: '#5cc3dc', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3" />
+                </svg>
+                <span
+                  style={{
+                    position: 'absolute',
+                    top: -4,
+                    right: -4,
+                    minWidth: 16,
+                    height: 16,
+                    padding: '0 4px',
+                    boxSizing: 'border-box',
+                    borderRadius: 8,
+                    background: '#1f7f99',
+                    color: '#fff',
+                    font: '700 10px/16px system-ui, sans-serif',
+                    textAlign: 'center'
+                  }}
+                >
+                  {unsavedShapes.length}
+                </span>
+              </button>
+              <button
+                type="button"
+                className="draw-tb-btn"
+                onClick={saveAnnotatedFrame}
+                disabled={!playbackPath}
+                title="Save frame with drawings (Ctrl+S)"
+                aria-label="Save frame with drawings"
+                style={{ width: 34, height: 30, padding: 0, borderRadius: 7, border: 0, color: '#7fe0a8', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 8h3l2-3h6l2 3h3v11H4zM12 10a3.5 3.5 0 1 0 0 7a3.5 3.5 0 1 0 0-7" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className="draw-tb-btn"
+                onClick={clearUnsavedShapes}
+                title="Clear drawings"
+                aria-label="Clear drawings"
+                style={{ width: 34, height: 30, padding: 0, borderRadius: 7, border: 0, color: '#f08a7e', display: 'flex', alignItems: 'center', justifyContent: 'center' }}
+              >
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 7h16M10 11v6M14 11v6M6 7l1 13h10l1-13M9 7V4h6v3" />
+                </svg>
+              </button>
             </div>
           ) : null}
 

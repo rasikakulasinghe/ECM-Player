@@ -149,3 +149,27 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-annotations-persistence.md`
   summary: No automated test covers the new `annotations` table/IPC domain, `saveAnnotatedFrame`'s `kind`-branching, or the re-editing round trip (annotate → erase → re-save → confirm the shape is actually gone, once that design question is resolved).
   evidence: Review finding (Blind Hunter + Verification Gap) on spec-annotations-persistence.md, consistent with this project's pre-existing, previously-accepted convention of no test framework anywhere in its history.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
+  summary: Changes to shapes already saved in an annotation (erase, Clear all, text move/edit) only appear outside draw mode and on the projector after the next Ctrl+S, but nothing tells the user a re-save is pending — "Drawings cleared" and the post-close box (which counts only unsaved shapes) both read as if the change already took effect.
+  evidence: Review findings BH1/BH2 on spec-drawing-toolbar-redesign.md; same pending-until-save model the pre-existing eraser already had for saved shapes (AD-10 `savedShapeIds` overlay logic), so it needs a design decision (e.g. a "changes not saved" marker), not a patch.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
+  summary: A new text label typed while zoomed in (zoom > 1) grows by the zoom factor on commit — the editor shows `textSizePx` screen px but `commitText` stores `fontPx / scale`, ignoring zoom — whereas re-editing an existing label correctly displays `fontSize * scale * zoom`.
+  evidence: Review findings BH3/ECH3 on spec-drawing-toolbar-redesign.md; pre-existing (the old `commitText` used `textSizePx / scale` with the same editor sizing). Likely fix: set the new editor's `fontPx` to `textSizePx * zoom` and divide by `scale * zoom` on commit.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
+  summary: The vertical drawing toolbar is ~460px tall, vertically centred with no max-height/overflow handling, and may be clipped (Undo/Redo/Save unreachable except via ▴ mini mode) when the stage is short — e.g. at the 700px window `minHeight` or with Play All banner showing.
+  evidence: Review finding BH8 on spec-drawing-toolbar-redesign.md, unverified (maybe-false): settle by measuring the stage container height at a 1040×700 window; a simple `overflowY: auto` would clip the side flyouts, so the fix needs a layout decision.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
+  summary: Draw mode reacts to any mouse button — right/middle press starts a stroke (pre-existing in `onStageMouseDown`/`beginDraw`) and now also starts a text-label drag/edit — instead of only the primary button.
+  evidence: Review finding BH14 on spec-drawing-toolbar-redesign.md; pre-existing for all tools, small `e.button === 0` guard.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
+  summary: If the selected recording changes while the text-label editor is focused (e.g. Play All auto-advance), the textarea's unmount blur may run a stale `commitText` that writes the previous recording's shapes/history into the new one; the reset effect in `Stage.tsx` doesn't mark the editor cancelled the way `exitDrawMode` now does.
+  evidence: Review finding ECH1 on spec-drawing-toolbar-redesign.md, unverified (maybe-false, would be medium): pre-existing `onBlur={commitText}` + reset-effect pairing; settle by checking whether Chromium/Electron dispatches blur when a focused element is removed.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-drawing-toolbar-redesign.md`
+  summary: No automated tests cover the drawing history logic (the new `replace` undo/redo action, saved-label id handling, text click-vs-drag threshold, cancelled-editor blur guard, Shift square constraint, `groupOfTool`/last-used tool memory).
+  evidence: Review findings VG1-3/BH15 on spec-drawing-toolbar-redesign.md, consistent with this project's accepted no-test-framework convention; `groupOfTool` is already a pure export and the cheapest first target once a runner exists.

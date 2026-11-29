@@ -201,3 +201,56 @@ input[type='range'] {
   border-radius: 999px;
   color: #fff;
 }
+
+/* Drawing toolbar (DrawToolbar.tsx) -- the background lives here, not
+   inline, so the hover and active states can override it. */
+.draw-tb-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #c9d6e2;
+  cursor: pointer;
+}
+
+.draw-tb-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.draw-tb-btn.is-active {
+  background: #1f7f99;
+  border-color: #2fa3bf;
+  color: #fff;
+}
+
+.draw-tb-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+}
+
+.draw-tb-more {
+  background: rgba(14, 22, 33, 0.9);
+  color: #7fd6ea;
+  cursor: pointer;
+}
+
+.draw-tb-more:hover {
+  background: #1f7f99;
+  color: #fff;
+}
+
+.draw-tb-save {
+  background: #2e9e63;
+  color: #fff;
+  cursor: pointer;
+}
+
+.draw-tb-save:hover {
+  filter: brightness(1.12);
+}
+
+.draw-tb-save:disabled {
+  opacity: 0.4;
+  cursor: default;
+  filter: none;
+}
