@@ -2,6 +2,7 @@ import { app, BrowserWindow, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import { is } from './is-dev'
 import { initDb } from './db'
+import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
 
@@ -50,6 +51,12 @@ ipcMain.on('window:close', () => mainWindow?.close())
 app.whenReady().then(async () => {
   await initDb()
   markImportedPackagesMissing()
+  try {
+    // Before any IPC handler runs, so no save can be mid-way through writing a new base.
+    sweepOrphanedAnnotationBases()
+  } catch {
+    // Housekeeping only -- never block startup on it.
+  }
   registerAllIpcHandlers(() => mainWindow)
   createWindow()
 

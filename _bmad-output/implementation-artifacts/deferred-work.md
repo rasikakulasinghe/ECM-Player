@@ -39,10 +39,6 @@
   evidence: Confirmed again while investigating spec-capture-library-tracking.md (no `images`/`imagesDir` convention anywhere in `src/main/`, per a fresh grep). Depends on the capture-save UX work above existing first (same `library.ts` handlers), so sequenced after it. Also previously logged from spec-settings-tab-corrections.md (merged duplicate): the flag is read nowhere today, so repurposing its semantics is safe.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-annotations-persistence.md`
-  summary: Annotation base images in `<userData>/annotation-bases/` are never deleted — removing a recording cascades away its `annotations` row (`ON DELETE CASCADE`) but leaves the base PNG on disk, so the folder only grows. Needs a cleanup step on recording/annotation deletion (or a periodic sweep of bases no row references).
-  evidence: Flagged by the implementer while patching round-3 review findings on spec-annotations-persistence.md (bases were moved out of the patient folder into userData so rescans can't import them); no deletion path for recordings' sidecar files exists anywhere today.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-annotations-persistence.md`
   summary: The file list (`FileListPanel.tsx`) and playlist tree (`PlaylistTree.tsx`) never refetch recordings after a save, and render thumbnails as `toFileUrl(r.thumbPath)` with no cache-busting — so after an annotated picture is re-saved in place (same path, same `<hash>.thumb.jpg`), and likewise after any new capture, those views keep showing stale content until the patient tree is reloaded.
   evidence: Review finding (all three reviewers, round 3) on spec-annotations-persistence.md — real, but a general "refresh views after a save" gap that predates this spec (captures from spec-capture-library-tracking already don't appear without a refresh), not specific to annotations.
 

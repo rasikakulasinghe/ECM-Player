@@ -1,11 +1,12 @@
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { cacheDir, hashFor } from './ffmpeg'
 import { probeAndThumbnail } from './recordings'
 import type { Annotation } from '@shared/types'
+import { findOrphanedBaseNames } from './annotationBases'
 
 interface AnnotationRow {
   id: number
@@ -40,6 +41,7 @@ export function getAnnotation(recordingId: number): Annotation | null {
  */
 export function createAnnotation(recordingId: number, shapesJson: string, basePath: string): Annotation {
   const now = new Date().toISOString()
+  const previousBase = getAnnotation(recordingId)?.basePath ?? null
   // Upsert: `insertCaptureRecording` can reuse an existing recordings row
   // (ON CONFLICT(file_path)), which may already carry a stale annotation.
   getDb()
@@ -48,6 +50,14 @@ export function createAnnotation(recordingId: number, shapesJson: string, basePa
        ON CONFLICT(recording_id) DO UPDATE SET base_path = excluded.base_path, shapes_json = excluded.shapes_json, updated_at = excluded.updated_at`
     )
     .run(recordingId, basePath, shapesJson, now, now)
+  if (previousBase && previousBase !== basePath) {
+    try {
+      // The replaced row's base is no longer referenced by anything.
+      if (existsSync(previousBase)) unlinkSync(previousBase)
+    } catch {
+      // Left for the startup sweep.
+    }
+  }
   return getAnnotation(recordingId)!
 }
 
@@ -95,4 +105,43 @@ export function annotationBasesDir(): string {
 /** A fresh, unique path inside `annotationBasesDir()` for one base image. */
 export function newAnnotationBasePath(): string {
   return join(annotationBasesDir(), `${randomUUID()}.png`)
+}
+
+/**
+ * Deletes stale base images in `annotationBasesDir()` that no `annotations`
+ * row references -- orphaned when `createAnnotation`'s upsert replaced a
+ * row's base before that cleanup existed, or when a save wrote a base but then
+ * failed to record its row. Run once at startup. Safety rails: matched by file
+ * name (bases are flat `<uuid>.png`, so a relocated userData path can't make a
+ * live base look orphaned); nothing is deleted while the table has no rows
+ * (a missing/reset database must not wipe every base); only files older than
+ * `minAgeMs` go, so a save that is mid-way through writing a new base is never
+ * touched. Returns how many files were removed; failures are skipped.
+ */
+export function sweepOrphanedAnnotationBases(minAgeMs = 24 * 60 * 60 * 1000): number {
+  const dir = annotationBasesDir()
+  const rows = getDb().prepare('SELECT base_path FROM annotations').all() as { base_path: string }[]
+  const files = readdirSync(dir, { withFileTypes: true })
+    .filter((d) => d.isFile())
+    .map((d) => {
+      const file = join(dir, d.name)
+      let mtimeMs = Date.now()
+      try {
+        mtimeMs = statSync(file).mtimeMs
+      } catch {
+        // Unknown age -- treat as brand new (kept).
+      }
+      return { name: d.name, mtimeMs }
+    })
+  let removed = 0
+  for (const name of findOrphanedBaseNames(files, rows.map((r) => r.base_path), Date.now(), minAgeMs)) {
+    try {
+      unlinkSync(join(dir, name))
+      removed++
+    } catch {
+      // Locked or already gone -- try again next start.
+    }
+  }
+  if (removed > 0) console.info(`[annotations] removed ${removed} orphaned annotation base image(s)`)
+  return removed
 }
