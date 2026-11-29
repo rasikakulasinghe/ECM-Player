@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
+import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { FolderPreviewResult } from '@shared/types'
 
 function basenameOf(path: string): string {
@@ -25,6 +26,8 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const [loading, setLoading] = useState(true)
   const [previewError, setPreviewError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useKeepFocusWhileBusy(dialogRef, busy)
 
   // Restore focus to whatever had it before this dialog opened (a keyboard
   // or screen-reader user otherwise loses focus to a removed node on close).
@@ -100,13 +103,19 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
 
   return (
     <div
+      onMouseDown={(e) => {
+        // A press on the backdrop itself keeps focus in the dialog (otherwise it lands on <body>).
+        if (e.target === e.currentTarget) e.preventDefault()
+      }}
       onClick={() => !busy && onClose()}
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
     >
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-from-folder-title"
+        aria-busy={busy}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {

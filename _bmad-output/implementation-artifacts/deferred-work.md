@@ -94,14 +94,10 @@
   summary: Draw mode still reacts to non-primary buttons after mouse-down -- `onStageMouseUp`/`onStageMouseLeave` in `Stage.tsx` end an in-progress stroke or label drag when any button is released, and a right-click in draw mode still reaches `onStageContextMenu`, which resets zoom.
   evidence: Review finding (Blind Hunter) on spec-deferred-small-fixes.md -- real and pre-existing (that spec only added the mouse-down `e.button !== 0` guard); a full fix needs button tracking across down/up plus a decision on whether right-click zoom-out should work in draw mode.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-modal-dialog-semantics.md`
-  summary: `AddVideosModal.tsx` and `ExportModal.tsx` only block Escape while `adding`/`exporting`; the backdrop click, header ✕ and footer Cancel still close mid-operation (an accidental backdrop click dismisses a running export, and `handleAdd` keeps looping and calls `onClose`/`setAdding` after unmount).
-  evidence: Review finding (Blind Hunter) on spec-modal-dialog-semantics.md -- real and pre-existing (those close paths predate that spec); fixing needs a decision on whether a running export should be cancellable/backgroundable rather than just un-closable.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-dialog-focus-trap.md`
-  summary: When a dialog disables its controls during an in-flight operation (`NewFromFolderDialog.tsx` `busy`, `ExportModal.tsx` `exporting`, `AddVideosModal.tsx` `adding`), the focused button becomes `disabled` under the cursor and focus drops to `<body>` -- outside the panel, so the Tab trap and Escape handler stop applying until the user clicks back in.
-  evidence: Review finding (Blind Hunter) on spec-dialog-focus-trap.md -- real and pre-existing focus loss (the trap just doesn't cover it); fix needs a choice between moving focus to the panel when busy starts or using `aria-disabled` instead of `disabled`.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-dialog-focus-trap.md`
   summary: The app's other full-screen overlays -- `RelinkDialog.tsx`, `Import/index.tsx`, `Converter/DicomPickerModal.tsx`, `ResumeDialog.tsx`, `SearchEverything.tsx` -- have no `role="dialog"`/`aria-modal`/`aria-labelledby`, focus restore, or Tab trap, unlike the four dialogs now aligned (AddVideos/Export/Settings/NewFromFolder). The shared `lib/trapTabKey.ts` helper is ready to reuse.
   evidence: Review finding (Blind Hunter) on spec-dialog-focus-trap.md -- real, but that spec's Intent scoped only the four dialogs that already declared aria-modal; each overlay needs its own look at Escape/close conventions.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-dialog-busy-close-focus.md`
+  summary: `AddVideosModal.tsx`'s `handleAdd` has `try/finally` but no `catch`: a failed `addRecordingToPlaylist` gives an unhandled rejection, a possibly partial add, and no message to the user (NewFromFolderDialog and ExportModal both surface errors).
+  evidence: Review finding (Blind Hunter) on spec-dialog-busy-close-focus.md -- real and pre-existing; fix is a toast plus deciding whether to report partial progress.

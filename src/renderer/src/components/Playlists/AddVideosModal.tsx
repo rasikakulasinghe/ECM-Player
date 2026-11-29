@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
+import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { Recording } from '@shared/types'
 
 interface Props {
@@ -16,6 +17,8 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [adding, setAdding] = useState(false)
   const titleId = useId()
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useKeepFocusWhileBusy(dialogRef, adding)
 
   // Restore focus to whatever had it before this dialog opened (a keyboard
   // or screen-reader user otherwise loses focus to a removed node on close).
@@ -64,11 +67,19 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
   }
 
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
+    <div
+      onMouseDown={(e) => {
+        // A press on the backdrop itself keeps focus in the dialog (otherwise it lands on <body>).
+        if (e.target === e.currentTarget) e.preventDefault()
+      }}
+      onClick={() => !adding && onClose()}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
       <div
+        ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-busy={adding}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -81,7 +92,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
         style={{ outline: 'none', width: 520, maxHeight: '80%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Add videos</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <button className="icon-btn" onClick={onClose} disabled={adding} aria-label="Close">
             &#10005;
           </button>
         </div>
@@ -89,6 +100,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
           <input
             autoFocus
             value={query}
+            disabled={adding}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search by file or patient name…"
             style={{ width: '100%', boxSizing: 'border-box', height: 40, padding: '0 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 14, outline: 'none' }}
@@ -103,7 +115,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
                 key={recording.id}
                 style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '8px 10px', borderRadius: 6, cursor: 'pointer', background: selected.has(recording.id) ? 'rgba(47,163,191,.14)' : 'transparent' }}
               >
-                <input type="checkbox" checked={selected.has(recording.id)} onChange={() => toggle(recording.id)} />
+                <input type="checkbox" checked={selected.has(recording.id)} disabled={adding} onChange={() => toggle(recording.id)} />
                 <div style={{ minWidth: 0, flex: 1 }}>
                   <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{recording.fileName}</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{patientName}</div>
@@ -113,7 +125,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
           )}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
-          <button className="btn" onClick={onClose}>
+          <button className="btn" onClick={onClose} disabled={adding}>
             Cancel
           </button>
           <button className="btn btn-primary" disabled={selected.size === 0 || adding} onClick={() => void handleAdd()}>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
+import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import { normalizeFolderPath } from '../../lib/folderPath'
 import type { ExportPlaylistOption, ExportProgress, ExportResult } from '@shared/types'
 
@@ -29,6 +30,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const [previouslyFocused] = useState(() => document.activeElement as HTMLElement | null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const titleId = useId()
+  useKeepFocusWhileBusy(dialogRef, exporting)
   useEffect(() => {
     dialogRef.current?.focus()
     return () => previouslyFocused?.focus()
@@ -85,12 +87,19 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   }
 
   return (
-    <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
+    <div
+      onMouseDown={(e) => {
+        // A press on the backdrop itself keeps focus in the dialog (otherwise it lands on <body>).
+        if (e.target === e.currentTarget) e.preventDefault()
+      }}
+      onClick={() => !exporting && onClose()}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
       <div
         ref={dialogRef}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
+        aria-busy={exporting}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -103,7 +112,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         style={{ outline: 'none', width: 760, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Export playlists</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <button className="icon-btn" onClick={onClose} disabled={exporting} aria-label="Close">
             &#10005;
           </button>
         </div>
@@ -144,7 +153,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                           cursor: 'pointer'
                         }}
                       >
-                        <input type="checkbox" checked={selected.has(o.id)} onChange={() => toggle(o.id)} />
+                        <input type="checkbox" checked={selected.has(o.id)} disabled={exporting} onChange={() => toggle(o.id)} />
                         <div style={{ flex: 1 }}>
                           <div style={{ fontSize: 14, fontWeight: 600 }}>{o.name}</div>
                           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
@@ -170,7 +179,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                 </div>
 
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
-                  <input type="checkbox" checked={hidePatientNames} onChange={(e) => setHidePatientNames(e.target.checked)} />
+                  <input type="checkbox" checked={hidePatientNames} disabled={exporting} onChange={(e) => setHidePatientNames(e.target.checked)} />
                   <div>
                     <div style={{ fontSize: 13.5, fontWeight: 600 }}>Hide patient names</div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Names become Patient 01, 02&hellip; and folders P01, P02&hellip;</div>
@@ -185,7 +194,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                     <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {destination ?? 'Choose a folder…'}
                     </div>
-                    <button className="btn" onClick={() => void pickDestination()}>
+                    <button className="btn" disabled={exporting} onClick={() => void pickDestination()}>
                       Browse&hellip;
                     </button>
                   </div>
@@ -236,7 +245,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                 {selected.size} playlist{selected.size === 1 ? '' : 's'} &middot; {totalFiles} file{totalFiles === 1 ? '' : 's'} &middot; {formatBytes(totalBytes)}
               </div>
               <div style={{ flex: 1 }} />
-              <button className="btn" onClick={onClose}>
+              <button className="btn" onClick={onClose} disabled={exporting}>
                 Cancel
               </button>
               <button className="btn btn-primary" disabled={selected.size === 0 || !destination || exporting} onClick={() => void handleExport()}>
