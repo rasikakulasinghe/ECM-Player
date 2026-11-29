@@ -39,17 +39,9 @@
   evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real and pre-existing (drawing layers were always per-recording/in-memory); now more visible since pending edits are counted. Needs a decision: warn/confirm, auto-save, or keep per-recording drafts in memory.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
-  summary: `saveAnnotatedFrame`'s in-place save path in `src/main/ipc/library.ts` swallows an `updateAnnotationShapes` failure, so `shapes_json` can stay stale after the picture file is correctly overwritten; the renderer's new pending-edits marker (`Stage.tsx` `pendingSavedEdits`) then stays on for a picture that is actually saved.
-  evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real but rare (DB write failure after a successful file write); fix is returning a bookkeeping-failed flag to the renderer and toasting it.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-annotation-pending-save-marker.md`
   summary: While changes to a saved annotation are pending (`pendingSavedEdits > 0`), the projector keeps showing the burned-in file with erased/moved drawings at their old positions -- it overlays only brand-new shapes -- and nothing tells the presenter the projected picture is behind their screen.
   evidence: Review finding (Blind Hunter) on spec-annotation-pending-save-marker.md -- real, pre-existing projector sync model (AD-10 overlay logic); fix needs a choice between projecting the base + all shapes while edits are pending, or flagging it in the toolbar's live indicator.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-refresh-views-after-save.md`
   summary: After an in-place re-save of an annotated picture (same path, new pixels), the Projector window keeps showing the old image: `ProjectorWindow.tsx` builds `toFileUrl(path)` with no version, and it runs in its own renderer with its own store, so the main window's `thumbVersion` bump never reaches it.
   evidence: Review finding (Blind Hunter) on spec-refresh-views-after-save.md -- real; needs a version (or mtime) carried in the projector sync payload.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-refresh-views-after-save.md`
-  summary: `library:saveCapture`/`library:saveCompareFrame` (`src/main/ipc/library.ts`) swallow `insertCaptureRecording` failures and still return `{ path }`, so the renderer reports full success and refreshes, but the capture never appears in the file list and the user isn't told why.
-  evidence: Review finding (Blind Hunter) on spec-refresh-views-after-save.md -- real and pre-existing; fix is returning `{ path, linked }` and wording the toast accordingly.

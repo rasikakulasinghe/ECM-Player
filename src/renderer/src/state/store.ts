@@ -183,7 +183,8 @@ interface AppState {
   removeVideoNote: (id: number) => Promise<void>
 
   toast: string | null
-  showToast: (message: string) => void
+  /** `durationMs` defaults to 2.5 s; use longer for messages the user must read (e.g. save warnings). */
+  showToast: (message: string, durationMs?: number) => void
 
   /** A toast with an "Undo" action, auto-dismissed after `durationMs` unless clicked first. `id` (not `message`) is what identifies a given toast, so two toasts with identical text (e.g. deleting two same-named playlists within the window) can't dismiss each other early. */
   undoToast: { id: number; message: string; onUndo: () => void } | null
@@ -415,11 +416,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   toast: null,
-  showToast: (message) => {
+  showToast: (message, durationMs = 2500) => {
     set({ toast: message })
     setTimeout(() => {
       if (get().toast === message) set({ toast: null })
-    }, 2500)
+    }, durationMs)
   },
 
   undoToast: null,

@@ -30,6 +30,7 @@ import type {
   ProjectorSyncPayload,
   Recording,
   RelinkResult,
+  SaveResult,
   ScanResult,
   StudyType,
   VideoNote
@@ -56,7 +57,7 @@ const api: PreloadApi = {
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
-      ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<{ path: string }>,
+      ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<SaveResult>,
     saveAnnotatedFrame: (
       recordingId: number,
       frame: number,
@@ -73,9 +74,9 @@ const api: PreloadApi = {
         shapesJson,
         baseData,
         compositedFromBase
-      ) as Promise<{ path: string }>,
+      ) as Promise<SaveResult>,
     saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
-      ipcRenderer.invoke('library:saveCompareFrame', recordingId, frame, pngData) as Promise<{ path: string }>
+      ipcRenderer.invoke('library:saveCompareFrame', recordingId, frame, pngData) as Promise<SaveResult>
   },
   playback: {
     ensurePlayable: (recordingId: number) =>

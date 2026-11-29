@@ -14,7 +14,7 @@ import {
   refreshThumbnail,
   updateAnnotationShapes
 } from '../annotations'
-import type { OtherFile, PatientTreeNode, ScanResult, StudyType } from '@shared/types'
+import type { OtherFile, PatientTreeNode, SaveResult, SaveWarning, ScanResult, StudyType } from '@shared/types'
 
 const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
 
@@ -126,9 +126,15 @@ export function registerLibraryHandlers(): void {
 
   ipcMain.handle('library:getRecording', (_event, recordingId: number) => getRecordingById(recordingId))
 
+  /** Local-only log of a swallowed bookkeeping failure (never sent anywhere -- AGENTS.md no-telemetry policy). */
+  function logBookkeeping(what: string, err: unknown): void {
+    console.error(`[library] ${what} failed:`, err)
+  }
+  const result = (path: string, warnings: SaveWarning[]): SaveResult => (warnings.length ? { path, warnings } : { path })
+
   ipcMain.handle(
     'library:saveCapture',
-    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<{ path: string }> => {
+    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<SaveResult> => {
       const recording = getRecordingById(recordingId)
       if (!recording) {
         throw new Error('Recording not found.')
@@ -141,8 +147,10 @@ export function registerLibraryHandlers(): void {
         await writeFile(outPath, Buffer.from(pngData))
         try {
           await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
-        } catch {
-          // The capture itself saved fine -- a library-link failure shouldn't fail the save.
+        } catch (err) {
+          // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
+          logBookkeeping('adding capture to library', err)
+          return result(outPath, ['not-in-library'])
         }
         return { path: outPath }
       } finally {
@@ -161,7 +169,7 @@ export function registerLibraryHandlers(): void {
       shapesJson: string,
       baseData: ArrayBuffer | null,
       compositedFromBase: boolean
-    ): Promise<{ path: string }> => {
+    ): Promise<SaveResult> => {
       const recording = getRecordingById(recordingId)
       if (!recording) {
         throw new Error('Recording not found.')
@@ -201,8 +209,10 @@ export function registerLibraryHandlers(): void {
           }
           try {
             updateAnnotationShapes(recording.id, shapesJson)
-          } catch {
-            // The picture itself saved fine -- a bookkeeping failure shouldn't fail the save.
+          } catch (err) {
+            // The picture itself saved fine -- but its stored drawings are now stale, so say so.
+            logBookkeeping('recording annotation shapes', err)
+            return result(target, ['shapes-not-recorded'])
           }
           return { path: target }
         } finally {
@@ -231,17 +241,23 @@ export function registerLibraryHandlers(): void {
               basename(outPath)
             )
             newRecordingId = inserted.id
-          } catch {
-            // The capture itself saved fine -- a library-link failure shouldn't fail the save.
+          } catch (err) {
+            // The picture itself saved fine -- report the failed library link instead of failing the save.
+            logBookkeeping('adding annotated picture to library', err)
           }
-          if (newRecordingId !== null) {
-            try {
-              const basePath = newAnnotationBasePath()
-              await copyFile(recording.filePath, basePath)
-              createAnnotation(newRecordingId, shapesJson, basePath)
-            } catch {
-              // Without a base/annotation row the picture just behaves like a plain capture.
-            }
+          if (newRecordingId === null) {
+            // No recordings row means no annotation row either: not listed and not re-editable.
+            return result(outPath, ['not-in-library', 'not-re-editable'])
+          }
+          const basePath = newAnnotationBasePath()
+          try {
+            await copyFile(recording.filePath, basePath)
+            createAnnotation(newRecordingId, shapesJson, basePath)
+          } catch (err) {
+            // Listed, but behaves like a plain capture (no re-edit). Drop the unreferenced base copy.
+            logBookkeeping('creating annotation', err)
+            await unlink(basePath).catch(() => undefined)
+            return result(outPath, ['not-re-editable'])
           }
           return { path: outPath }
         } finally {
@@ -262,8 +278,9 @@ export function registerLibraryHandlers(): void {
             basePath = newAnnotationBasePath()
             await writeFile(basePath, Buffer.from(baseData))
             baseWritten = true
-          } catch {
+          } catch (err) {
             // No base means no re-edit support -- the annotated picture itself is still saved.
+            logBookkeeping('writing annotation base', err)
           }
         }
 
@@ -271,18 +288,26 @@ export function registerLibraryHandlers(): void {
         try {
           const inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
           newRecordingId = inserted.id
-        } catch {
-          // The capture itself saved fine -- a library-link failure shouldn't fail the save.
+        } catch (err) {
+          // The picture itself saved fine -- report the failed library link instead of failing the save.
+          logBookkeeping('adding annotated frame to library', err)
         }
 
+        const warnings: SaveWarning[] = []
+        if (newRecordingId === null) warnings.push('not-in-library')
         if (newRecordingId !== null && baseWritten && basePath) {
           try {
             createAnnotation(newRecordingId, shapesJson, basePath)
-          } catch {
-            // Without an annotation row the picture just behaves like a plain capture.
+          } catch (err) {
+            logBookkeeping('creating annotation', err)
+            warnings.push('not-re-editable')
           }
+        } else {
+          warnings.push('not-re-editable')
         }
-        return { path: outPath }
+        // A written base that no annotation row will reference is just clutter.
+        if (warnings.includes('not-re-editable') && baseWritten && basePath) await unlink(basePath).catch(() => undefined)
+        return result(outPath, warnings)
       } finally {
         releaseOutputPath(outPath)
       }
@@ -291,7 +316,7 @@ export function registerLibraryHandlers(): void {
 
   ipcMain.handle(
     'library:saveCompareFrame',
-    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<{ path: string }> => {
+    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<SaveResult> => {
       const recording = getRecordingById(recordingId)
       if (!recording) {
         throw new Error('Recording not found.')
@@ -304,8 +329,10 @@ export function registerLibraryHandlers(): void {
         await writeFile(outPath, Buffer.from(pngData))
         try {
           await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
-        } catch {
-          // The capture itself saved fine -- a library-link failure shouldn't fail the save.
+        } catch (err) {
+          // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
+          logBookkeeping('adding capture to library', err)
+          return result(outPath, ['not-in-library'])
         }
         return { path: outPath }
       } finally {

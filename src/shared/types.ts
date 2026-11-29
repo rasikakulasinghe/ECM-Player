@@ -364,6 +364,15 @@ export type Shape =
   | (ShapeBase & { kind: 'text'; at: Point; text: string; fontSize: number; bg: string | null })
   | (ShapeBase & { kind: 'laser'; points: Point[]; createdAt: number })
 
+/** Bookkeeping that didn't happen after a capture/annotation file was written (the save itself succeeded). */
+export type SaveWarning = 'not-in-library' | 'not-re-editable' | 'shapes-not-recorded'
+
+/** Result of a capture/annotation save: the written file, plus any bookkeeping that failed. */
+export interface SaveResult {
+  path: string
+  warnings?: SaveWarning[]
+}
+
 /** Pushed from the main renderer (Stage) to the main process and forwarded to the projector window. */
 export interface ProjectorSyncPayload {
   frame: number
@@ -398,7 +407,7 @@ export interface PreloadApi {
     getPatientTree: () => Promise<PatientTreeNode[]>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>
-    saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
+    saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
     saveAnnotatedFrame: (
       recordingId: number,
       frame: number,
@@ -407,8 +416,8 @@ export interface PreloadApi {
       baseData: ArrayBuffer | null,
       /** True when the renderer composited onto the annotation's pristine base (it had the annotation loaded). */
       compositedFromBase: boolean
-    ) => Promise<{ path: string }>
-    saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
+    ) => Promise<SaveResult>
+    saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
   }
   playback: {
     ensurePlayable: (recordingId: number) => Promise<PlayableResult>

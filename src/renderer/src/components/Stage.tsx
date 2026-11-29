@@ -23,7 +23,13 @@ import DrawToolbar, {
   type TextSizePresetKey,
   type WidthPresetKey
 } from './DrawToolbar'
-import type { DrawTool, Point, ProjectorSyncPayload, Shape } from '@shared/types'
+import type { DrawTool, Point, ProjectorSyncPayload, SaveWarning, Shape } from '@shared/types'
+
+const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
+  'not-in-library': 'not added to the library (it won’t show in the file list)',
+  'not-re-editable': 'its drawings can’t be edited again later',
+  'shapes-not-recorded': 'the drawings weren’t recorded, so save again before leaving this picture'
+}
 
 const ZOOM_MIN = 1
 const ZOOM_MAX = 4
@@ -519,7 +525,7 @@ export default function Stage(): JSX.Element {
       void blob
         .arrayBuffer()
         .then((buf) => window.api.library.saveCapture(compareRecording.id, frame, buf))
-        .then(({ path }) => onLibrarySaved(`Saved frame to ${path}`))
+        .then(({ path, warnings }) => onLibrarySaved(`Saved frame to ${path}`, false, warnings))
         .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
     }, 'image/png')
     return true
@@ -574,7 +580,7 @@ export default function Stage(): JSX.Element {
         void blob
           .arrayBuffer()
           .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
-          .then(({ path }) => onLibrarySaved(`Saved combined frame to ${path}`))
+          .then(({ path, warnings }) => onLibrarySaved(`Saved combined frame to ${path}`, false, warnings))
           .catch((err) => showToast(`Could not save combined frame: ${(err as Error).message}`))
       }, 'image/png')
     } catch (err) {
@@ -646,7 +652,7 @@ export default function Stage(): JSX.Element {
         void blob
           .arrayBuffer()
           .then((buf) => window.api.library.saveCapture(selectedRecording.id, frame, buf))
-          .then(({ path }) => onLibrarySaved(`Saved frame to ${path}`))
+          .then(({ path, warnings }) => onLibrarySaved(`Saved frame to ${path}`, false, warnings))
           .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
       }, 'image/png')
     } catch (err) {
@@ -658,8 +664,9 @@ export default function Stage(): JSX.Element {
   // shape composited on top (shapes are already stored in native media pixel
   // space, matching this canvas 1:1 -- no extra scaling needed).
   /** After any capture/annotation save succeeds: confirm it and refresh the library views. */
-  function onLibrarySaved(message: string, overwroteInPlace = false): void {
-    showToast(message)
+  function onLibrarySaved(message: string, overwroteInPlace = false, warnings: SaveWarning[] = []): void {
+    if (warnings.length === 0) showToast(message)
+    else showToast(`${message} — ${warnings.map((w) => SAVE_WARNING_TEXT[w]).join('; ')}.`, 8000)
     void useAppStore.getState().refreshAfterLibrarySave({ bustThumbs: overwroteInPlace })
   }
 
@@ -754,14 +761,15 @@ export default function Stage(): JSX.Element {
               overwritesInPlace
             )
           )
-          .then(({ path }) => {
-            if (overwritesInPlace) {
+          .then(({ path, warnings = [] }) => {
+            // If the drawings weren't recorded, keep the in-memory shapes: reloading would re-seed stale ones.
+            if (overwritesInPlace && !warnings.includes('shapes-not-recorded')) {
               // Refresh the saved-shape set to what's now burned into the file
               // (the seed-once guard keeps this from re-merging shapes).
               void useAppStore.getState().loadAnnotation(recordingId)
             }
             // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
-            onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace)
+            onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace, warnings)
           })
           .catch((err) => showToast(`Could not save annotated frame: ${(err as Error).message}`))
       } catch (err) {
