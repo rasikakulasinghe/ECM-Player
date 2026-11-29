@@ -50,16 +50,17 @@ export function listPlaylists(): PlaylistSummary[] {
        GROUP BY pl.id
        ORDER BY pl.created_at`
     )
-    .all() as { id: number; name: string; item_count: number; total_duration: number }[]
+    .all() as { id: number; name: string; created_at: string; item_count: number; total_duration: number }[]
 
-  return rows.map((r) => ({ id: r.id, name: r.name, itemCount: r.item_count, totalDuration: r.total_duration }))
+  return rows.map((r) => ({ id: r.id, name: r.name, itemCount: r.item_count, totalDuration: r.total_duration, createdAt: r.created_at }))
 }
 
 export function createPlaylist(name: string): PlaylistSummary {
+  const createdAt = new Date().toISOString()
   const info = getDb()
     .prepare('INSERT INTO playlists (name, created_at) VALUES (?, ?)')
-    .run(name, new Date().toISOString())
-  return { id: Number(info.lastInsertRowid), name, itemCount: 0, totalDuration: 0 }
+    .run(name, createdAt)
+  return { id: Number(info.lastInsertRowid), name, itemCount: 0, totalDuration: 0, createdAt }
 }
 
 export function renamePlaylist(playlistId: number, name: string): void {
@@ -108,8 +109,8 @@ function buildTree(items: PlaylistItemRow[], recordingsById: Map<number, Recordi
 }
 
 export function getPlaylistTree(playlistId: number): PlaylistDetail {
-  const playlist = getDb().prepare('SELECT id, name FROM playlists WHERE id = ?').get(playlistId) as
-    | { id: number; name: string }
+  const playlist = getDb().prepare('SELECT id, name, created_at FROM playlists WHERE id = ?').get(playlistId) as
+    | { id: number; name: string; created_at: string }
     | undefined
   if (!playlist) throw new Error(`Playlist ${playlistId} not found`)
 
@@ -138,7 +139,7 @@ export function getPlaylistTree(playlistId: number): PlaylistDetail {
     }
   }
 
-  return { id: playlist.id, name: playlist.name, itemCount, totalDuration, items: tree }
+  return { id: playlist.id, name: playlist.name, itemCount, totalDuration, createdAt: playlist.created_at, items: tree }
 }
 
 export function addRecordingToPlaylist(playlistId: number, recordingId: number, parentGroupId: number | null): void {

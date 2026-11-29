@@ -15,6 +15,7 @@ import Playlists from './components/Playlists'
 import Converter from './components/Converter'
 import ResumeDialog from './components/ResumeDialog'
 import { isTypingTarget } from './lib/isTypingTarget'
+import ConfirmDeletePlaylistDialog from './components/Playlists/ConfirmDeletePlaylistDialog'
 
 const TEXT_SIZE_PX: Record<string, number> = { small: 13, medium: 14.5, large: 16.5 }
 
@@ -196,6 +197,7 @@ export default function App(): JSX.Element {
       <ImportModal />
       {exportOpen ? <ExportModal initialPlaylistId={exportInitialPlaylistId} onClose={closeExport} /> : null}
       <RelinkDialog />
+      <ConfirmDeletePlaylistDialog />
       <ResumeDialog />
       {toast || undoToast ? (
         <div

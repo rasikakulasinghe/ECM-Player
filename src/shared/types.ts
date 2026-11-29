@@ -204,6 +204,8 @@ export interface PlaylistSummary {
   name: string
   itemCount: number
   totalDuration: number
+  /** ISO timestamp -- backs the Lists panel's "Newest first" sort. */
+  createdAt: string
 }
 
 export type PlaylistItemKind = 'recording' | 'group' | 'linked_folder'

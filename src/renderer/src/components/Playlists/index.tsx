@@ -26,7 +26,7 @@ export default function Playlists(): JSX.Element {
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const createPlaylist = useAppStore((s) => s.createPlaylist)
   const renamePlaylist = useAppStore((s) => s.renamePlaylist)
-  const deletePlaylistWithUndo = useAppStore((s) => s.deletePlaylistWithUndo)
+  const requestDeletePlaylist = useAppStore((s) => s.requestDeletePlaylist)
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
   const playlistDetail = useAppStore((s) => s.playlistDetail)
@@ -91,19 +91,19 @@ export default function Playlists(): JSX.Element {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target) || addVideosTarget !== 'none' || exportOpen || ctxMenu) return
+      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target) || addVideosTarget !== 'none' || exportOpen || ctxMenu || useAppStore.getState().deleteConfirm) return
       if (e.key === 'F2') {
         e.preventDefault()
         setTitleValue(playlistDetail.name)
         setRenamingTitle(true)
       } else if (e.key === 'Delete') {
         e.preventDefault()
-        void deletePlaylistWithUndo(playlistDetail.id)
+        requestDeletePlaylist(playlistDetail.id)
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [tab, playlistDetail, addVideosTarget, exportOpen, ctxMenu, deletePlaylistWithUndo])
+  }, [tab, playlistDetail, addVideosTarget, exportOpen, ctxMenu, requestDeletePlaylist])
 
   async function handleCreate(): Promise<void> {
     const name = newName.trim() || 'New playlist'
@@ -234,7 +234,7 @@ export default function Playlists(): JSX.Element {
               >
                 Rename
               </button>
-              <button className="btn btn-danger" onClick={() => void deletePlaylistWithUndo(playlistDetail.id)}>
+              <button className="btn btn-danger" onClick={() => requestDeletePlaylist(playlistDetail.id)}>
                 Delete
               </button>
               <button className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
@@ -352,7 +352,7 @@ export default function Playlists(): JSX.Element {
             className="menu-item"
             style={{ color: 'var(--danger-text)' }}
             onClick={() => {
-              void deletePlaylistWithUndo(ctxMenu.playlistId)
+              requestDeletePlaylist(ctxMenu.playlistId)
               closeCtxMenu(false)
             }}
           >

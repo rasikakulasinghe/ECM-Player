@@ -211,6 +211,10 @@ interface AppState {
   removePlaylist: (playlistId: number) => Promise<void>
   /** Deletes a playlist immediately, then offers a 6s "Undo" toast that recreates it (best-effort) from a pre-delete snapshot. */
   deletePlaylistWithUndo: (playlistId: number) => Promise<void>
+  /** Guide §10: deleting asks first (App renders the confirm), then offers Undo. */
+  deleteConfirm: { playlistId: number; name: string } | null
+  requestDeletePlaylist: (playlistId: number) => void
+  cancelDeletePlaylist: () => void
   /** Recreates a deleted playlist from a pre-delete `PlaylistDetail` snapshot, using the normal create/add actions in original depth-first order. Best-effort -- partial failures are reported, not retried. */
   restorePlaylistFromSnapshot: (snapshot: PlaylistDetail) => Promise<void>
 
@@ -487,6 +491,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().activePlaylistId === playlistId) set({ activePlaylistId: null, playlistDetail: null })
     if (get().playQueue?.playlistId === playlistId) get().stopPlayAll()
   },
+  deleteConfirm: null,
+  requestDeletePlaylist: (playlistId) => {
+    const name = get().playlists.find((p) => p.id === playlistId)?.name ?? get().playlistDetail?.name ?? ''
+    set({ deleteConfirm: { playlistId, name } })
+  },
+  cancelDeletePlaylist: () => set({ deleteConfirm: null }),
   deletePlaylistWithUndo: async (playlistId) => {
     // Best-effort snapshot for Undo -- if this fails, fall back to a plain
     // (non-undoable) delete rather than blocking the deletion on it.

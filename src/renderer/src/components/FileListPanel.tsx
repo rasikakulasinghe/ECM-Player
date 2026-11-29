@@ -4,6 +4,7 @@ import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import type { Recording } from '@shared/types'
 import Masked from './Masked'
+import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
 
 type Kind = 'all' | 'video' | 'image'
 type StudyFilter = 'all' | 'ECHO' | 'CATH'
@@ -157,6 +158,11 @@ export default function FileListPanel(): JSX.Element | null {
   const [view, setView] = useState<PersistedView>(() => loadPersistedView())
   // Ctrl+click two thumbnails here to open them side by side in Compare mode.
   const [multiSelect, setMultiSelect] = useState<Recording[]>([])
+  // Guide §10: drag a thumbnail onto a playlist's name (Lists panel) to add it.
+  function startRecordingDrag(e: React.DragEvent, r: Recording): void {
+    e.dataTransfer.setData(RECORDING_DRAG_TYPE, String(r.id))
+    e.dataTransfer.effectAllowed = 'copy'
+  }
 
   useEffect(() => {
     try {
@@ -382,6 +388,8 @@ export default function FileListPanel(): JSX.Element | null {
                 role="button"
                 tabIndex={0}
                 onClick={(e) => onThumbnailClick(e, r)}
+                draggable
+                onDragStart={(e) => startRecordingDrag(e, r)}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -407,6 +415,8 @@ export default function FileListPanel(): JSX.Element | null {
               role="button"
               tabIndex={0}
               onClick={(e) => onThumbnailClick(e, r)}
+              draggable
+              onDragStart={(e) => startRecordingDrag(e, r)}
               style={{
                 borderRadius: 8,
                 overflow: 'hidden',
