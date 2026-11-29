@@ -12,10 +12,12 @@ interface Props {
 
 export default function AddVideosModal({ playlistId, parentGroupId, onClose }: Props): JSX.Element {
   const patients = useAppStore((s) => s.patients)
-  const addRecordingToPlaylist = useAppStore((s) => s.addRecordingToPlaylist)
+  const refreshActivePlaylist = useAppStore((s) => s.refreshActivePlaylist)
+  const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [adding, setAdding] = useState(false)
+  const [error, setError] = useState<string | null>(null)
   const titleId = useId()
   const dialogRef = useRef<HTMLDivElement>(null)
   useKeepFocusWhileBusy(dialogRef, adding)
@@ -56,15 +58,36 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
 
   async function handleAdd(): Promise<void> {
     setAdding(true)
-    try {
-      for (const id of selected) {
-        await addRecordingToPlaylist(playlistId, id, parentGroupId)
+    setError(null)
+    // Insert every ticked video (one failure doesn't stop the rest), then refresh once.
+    // Only rows that actually inserted get unticked, so a retry can't duplicate them.
+    const added = new Set<number>()
+    const failures: string[] = []
+    for (const id of selected) {
+      try {
+        await window.api.playlists.addRecording(playlistId, id, parentGroupId)
+        added.add(id)
+      } catch (err) {
+        const name = allRecordings.find((r) => r.recording.id === id)?.recording.fileName ?? `Video ${id}`
+        failures.push(`${name}: ${cleanIpcError(err)}`)
       }
-      onClose()
-    } finally {
-      setAdding(false)
     }
+    try {
+      if (useAppStore.getState().activePlaylistId === playlistId) await refreshActivePlaylist()
+      else await loadPlaylists()
+    } catch {
+      // The inserts above already succeeded; a stale view is better than reporting them as failed.
+    }
+    setAdding(false)
+    if (failures.length === 0) {
+      onClose()
+      return
+    }
+    setSelected((prev) => new Set([...prev].filter((id) => !added.has(id))))
+    const head = added.size > 0 ? `Added ${added.size} of ${added.size + failures.length}. ` : ''
+    setError(`${head}Could not add ${failures.length === 1 ? 'this video' : `these ${failures.length} videos`} — ${failures.join('; ')}`)
   }
+
 
   return (
     <div
@@ -124,6 +147,11 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
             ))
           )}
         </div>
+        {error ? (
+          <div role="alert" style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13, borderTop: '1px solid var(--border)' }}>
+            {error}
+          </div>
+        ) : null}
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
           <button className="btn" onClick={onClose} disabled={adding}>
             Cancel
@@ -135,4 +163,10 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
       </div>
     </div>
   )
+}
+
+/** Electron wraps main-process errors as "Error invoking remote method 'x': Error: msg" -- keep just "msg". */
+function cleanIpcError(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err)
+  return raw.replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '') || 'unknown error'
 }

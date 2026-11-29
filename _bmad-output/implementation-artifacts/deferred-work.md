@@ -97,7 +97,3 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-dialog-focus-trap.md`
   summary: The app's other full-screen overlays -- `RelinkDialog.tsx`, `Import/index.tsx`, `Converter/DicomPickerModal.tsx`, `ResumeDialog.tsx`, `SearchEverything.tsx` -- have no `role="dialog"`/`aria-modal`/`aria-labelledby`, focus restore, or Tab trap, unlike the four dialogs now aligned (AddVideos/Export/Settings/NewFromFolder). The shared `lib/trapTabKey.ts` helper is ready to reuse.
   evidence: Review finding (Blind Hunter) on spec-dialog-focus-trap.md -- real, but that spec's Intent scoped only the four dialogs that already declared aria-modal; each overlay needs its own look at Escape/close conventions.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-dialog-busy-close-focus.md`
-  summary: `AddVideosModal.tsx`'s `handleAdd` has `try/finally` but no `catch`: a failed `addRecordingToPlaylist` gives an unhandled rejection, a possibly partial add, and no message to the user (NewFromFolderDialog and ExportModal both surface errors).
-  evidence: Review finding (Blind Hunter) on spec-dialog-busy-close-focus.md -- real and pre-existing; fix is a toast plus deciding whether to report partial progress.
