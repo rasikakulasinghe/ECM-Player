@@ -19,6 +19,7 @@ export default function SideRail(): JSX.Element {
   const playlistsCount = useAppStore((s) => s.playlists.length)
   const openSettings = useAppStore((s) => s.openSettings)
   const settingsOpen = useAppStore((s) => s.settingsOpen)
+  const fileListLeft = useAppStore((s) => s.settings.fileListPosition === 'left')
 
   const badgeFor = (id: SideTab): number | null => {
     if (id === 'bookmarks') return marksCount || null
@@ -27,15 +28,23 @@ export default function SideRail(): JSX.Element {
     return null
   }
 
-  // Announces the side panel opening/closing to screen readers. Deliberately
+  // Announces the side panel opening/closing to screen readers. Normally
   // does not move focus -- SideRail's toggle buttons are a disclosure
-  // pattern (aria-expanded/aria-controls), and per the WAI-ARIA disclosure
-  // pattern, activating one should not steal focus from the button away to
-  // the revealed region; the live region covers the discoverability gap
-  // that previously left opening/closing silent to assistive tech.
+  // pattern (aria-expanded/aria-controls), so the revealed panel is reached by
+  // the next Tab. Exception: in the 'left' file-list layout the whole file
+  // list sits between the rail and the panel in DOM order, so there opening
+  // the closed panel moves focus to the panel region itself (labelled by its
+  // rail button; the next Tab reaches its controls). Switching tabs while
+  // it's open leaves focus on the rail (see focusPanelOnOpenRef).
   const [announcement, setAnnouncement] = useState('')
   const isFirstRun = useRef(true)
   const prevPanelOpenRef = useRef(panelOpen)
+  const focusPanelOnOpenRef = useRef(false)
+  useEffect(() => {
+    if (!focusPanelOnOpenRef.current || !panelOpen) return
+    focusPanelOnOpenRef.current = false
+    document.getElementById(SIDE_PANEL_CONTENT_ID)?.focus()
+  }, [panelOpen, sideTab])
   useEffect(() => {
     if (isFirstRun.current) {
       isFirstRun.current = false
@@ -87,7 +96,11 @@ export default function SideRail(): JSX.Element {
               aria-current={active ? 'page' : undefined}
               aria-expanded={active}
               aria-controls={active ? SIDE_PANEL_CONTENT_ID : undefined}
-              onClick={() => togglePanel(item.id)}
+              onClick={() => {
+                // Only when this click opens the closed panel (not on close or tab switch).
+                focusPanelOnOpenRef.current = fileListLeft && !panelOpen
+                togglePanel(item.id)
+              }}
               title={item.label}
               style={{
                 border: 'none',

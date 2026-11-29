@@ -19,6 +19,7 @@ export default function SidePanel(): JSX.Element | null {
       id={SIDE_PANEL_CONTENT_ID}
       role="region"
       aria-labelledby={sideRailItemId(sideTab)}
+      tabIndex={-1}
       style={{
         width: 300,
         flex: 'none',

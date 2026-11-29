@@ -74,6 +74,15 @@ select:focus-visible,
   outline-offset: 2px;
 }
 
+/* Side panel region (tabIndex=-1): visible ring only for keyboard-driven focus. */
+#side-panel-content:focus {
+  outline: none;
+}
+#side-panel-content:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
+}
+
 input::placeholder {
   color: var(--text-faint);
 }
