@@ -7,9 +7,13 @@
   evidence: Surfaced by the §14-16 audit run for the 2026-11-28 ECM Player User Introduction parity investigation, checked against the already-shipped baseline in `spec-mockup-parity-full-app.md` (item D: progress UI/import counterpart/checksum verify/relink) to isolate only the remaining gaps. Deferred as its own PR: a significant rework of an already-"done" feature, independent of the keyboard-fix cluster `spec-stage-keyboard-shortcut-fixes.md` was scoped to.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-stage-keyboard-shortcut-fixes.md`
-  summary: Guide §17 Converter queue/details half still open (presets, Same-as-input, patient-folder default and the CONVERTED badge shipped in spec-converter-presets-destination.md): no per-row pause or remove, no Pause all / Cancel all / Clear finished, and a running job can't actually be stopped mid-transcode (`cancelJob` only flags it); a single added file shows no details, preview or size estimate, and a finished copy has no Open copy / Show in folder actions; `DicomPickerModal.tsx` lists series flat (patient name per row) instead of grouped by patient, and has no "Copy the disc to this PC first" option.
-  evidence: Surfaced by the §17 audit for the 2026-11-28 User Introduction parity investigation; narrowed on 2026-11-29 after the setup half shipped.
+  summary: Guide §17 "One file" view still missing (queue controls, Open copy / Show in folder and the grouped DICOM picker shipped in spec-converter-queue-controls.md): when a single file is added, the Converter shows no details or preview of it and no size estimate before Convert.
+  evidence: Narrowed on 2026-11-29; a size estimate needs a per-format bitrate model over the probed source (resolution, fps, duration), and the preview needs the Stage player embedded in the Converter tab.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-presets-destination.md`
   summary: The Converter's "Lossless archive (DICOM JPEG-LS)" output isn't a real DICOM file: `outputExtensionFor('dicom-jpegls')` yields `.mp4`, so the JPEG-LS stream lands in an MP4 container (often unplayable) and is linked into the library as a `video`.
   evidence: Review finding (Blind Hunter) on spec-converter-presets-destination.md -- real and pre-existing; "Same as input" now avoids it (DICOM → MP4), but the explicit Lossless preset/format still produces it. Fix needs a real DICOM writer (dcmtk-style encapsulation) or a different archive container.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-converter-queue-controls.md`
+  summary: DICOM series → file mapping lives in a single-slot cache (`lastSeriesInstanceFiles` in `src/main/dicom.ts`): opening the DICOM picker for a second disc/folder while earlier DICOM jobs are queued or paused replaces it, so those older jobs can no longer find their series when they run or resume.
+  evidence: Review finding (Blind Hunter) on spec-converter-queue-controls.md -- real and pre-existing; pause/resume and copy-first widen the window. Fix: store each series' instance file list on its ConverterSourceItem (or key the cache by root path).

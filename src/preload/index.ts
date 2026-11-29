@@ -184,6 +184,15 @@ const api: PreloadApi = {
     enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) =>
       ipcRenderer.invoke('converter:enqueue', sources, destinationFolder, options) as Promise<ConverterJobState[]>,
     cancelJob: (jobId: string) => ipcRenderer.invoke('converter:cancelJob', jobId) as Promise<void>,
+    pauseJob: (jobId: string) => ipcRenderer.invoke('converter:pauseJob', jobId) as Promise<void>,
+    resumeJob: (jobId: string) => ipcRenderer.invoke('converter:resumeJob', jobId) as Promise<void>,
+    removeJob: (jobId: string) => ipcRenderer.invoke('converter:removeJob', jobId) as Promise<void>,
+    pauseAll: () => ipcRenderer.invoke('converter:pauseAll') as Promise<void>,
+    cancelAll: () => ipcRenderer.invoke('converter:cancelAll') as Promise<void>,
+    clearFinished: () => ipcRenderer.invoke('converter:clearFinished') as Promise<void>,
+    openOutput: (path: string) => ipcRenderer.invoke('converter:openOutput', path) as Promise<void>,
+    showOutputInFolder: (path: string) => ipcRenderer.invoke('converter:showOutputInFolder', path) as Promise<void>,
+    copyDiscToTemp: (rootPath: string) => ipcRenderer.invoke('converter:copyDiscToTemp', rootPath) as Promise<string>,
     getQueueState: () => ipcRenderer.invoke('converter:getQueueState') as Promise<ConverterQueueState | null>,
     clearQueueState: () => ipcRenderer.invoke('converter:clearQueueState') as Promise<void>,
     onProgress: (cb: (jobs: ConverterJobState[]) => void) => {

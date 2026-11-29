@@ -1,4 +1,7 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { cp, rm } from 'node:fs/promises'
+import { existsSync } from 'node:fs'
+import { join } from 'node:path'
 import * as converter from '../converter'
 import { isProjectorOpen, onProjectorClosed } from './projector'
 import { listEncoders } from '../ffmpeg'
@@ -67,6 +70,34 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   )
 
   ipcMain.handle('converter:cancelJob', (_event, jobId: string): void => converter.cancelJob(jobId))
+  ipcMain.handle('converter:pauseJob', (_event, jobId: string): void => converter.pauseJob(jobId))
+  ipcMain.handle('converter:resumeJob', (_event, jobId: string): void => converter.resumeJob(jobId))
+  ipcMain.handle('converter:removeJob', (_event, jobId: string): void => converter.removeJob(jobId))
+  ipcMain.handle('converter:pauseAll', (): void => converter.pauseAll())
+  ipcMain.handle('converter:cancelAll', (): void => converter.cancelAll())
+  ipcMain.handle('converter:clearFinished', (): void => converter.clearFinished())
+  // Only paths the converter itself produced may be opened or revealed.
+  const isOutput = (path: string): boolean => converter.currentJobs().some((j) => !!j.outputPath && j.outputPath.toLowerCase() === path.toLowerCase())
+  ipcMain.handle('converter:openOutput', async (_event, path: string): Promise<void> => {
+    if (!isOutput(path)) throw new Error('Not a converted copy.')
+    const error = await shell.openPath(path)
+    if (error) throw new Error(error)
+  })
+  ipcMain.handle('converter:showOutputInFolder', (_event, path: string): void => {
+    if (!isOutput(path)) throw new Error('Not a converted copy.')
+    shell.showItemInFolder(path)
+  })
+  // Guide §17 "Copy the disc to this PC first" (slow or scratched discs).
+  // Copies hold patient images: earlier ones (from a previous session) are removed at startup.
+  const discCopies = join(app.getPath('temp'), 'ecm-player-dicom-disc')
+  void rm(discCopies, { recursive: true, force: true }).catch(() => undefined)
+  ipcMain.handle('converter:copyDiscToTemp', async (_event, rootPath: string): Promise<string> => {
+    // Only a DICOM root (one with a DICOMDIR), never an arbitrary folder.
+    if (!existsSync(join(rootPath, 'DICOMDIR')) && !existsSync(join(rootPath, 'dicomdir'))) throw new Error('This folder has no DICOMDIR.')
+    const dest = join(discCopies, `${Date.now()}`)
+    await cp(rootPath, dest, { recursive: true })
+    return dest
+  })
 
   ipcMain.handle('converter:getQueueState', (): ConverterQueueState | null => converter.getQueueState())
 

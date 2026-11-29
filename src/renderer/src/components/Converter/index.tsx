@@ -12,6 +12,7 @@ import type {
 } from '@shared/types'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
+import { cleanIpcError } from '../../lib/ipcError'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -30,6 +31,8 @@ const PRESETS: { id: ConverterPreset; label: string; hint: string; quality?: num
   { id: 'lossless', label: 'Lossless archive', hint: 'Shrinking DICOM CD copies without losing any detail' },
   { id: 'custom', label: 'Custom', hint: 'Your own quality, size and options' }
 ]
+
+const ROW_BTN = { height: 26, padding: '0 8px', fontSize: 12 }
 
 function extToKind(path: string): 'video' | 'image' {
   const dotIdx = path.lastIndexOf('.')
@@ -120,6 +123,23 @@ export default function Converter(): JSX.Element {
     if (root) setDicomRoot(root)
   }
 
+  /** Guide §17 "Open copy": play it in the app when it joined the library, else open it with the system player. */
+  function openCopy(job: ConverterJobState): void {
+    if (job.outputRecordingId !== null) {
+      for (const p of patients) {
+        for (const a of p.assessments) {
+          const rec = a.recordings.find((r) => r.id === job.outputRecordingId)
+          if (rec) {
+            useAppStore.getState().setTab('player')
+            useAppStore.getState().selectRecording(rec, p.id)
+            return
+          }
+        }
+      }
+    }
+    if (job.outputPath) void window.api.converter.openOutput(job.outputPath).catch((err: unknown) => showToast(cleanIpcError(err) || 'Could not open the copy.'))
+  }
+
   async function pickDestination(): Promise<void> {
     const folder = await window.api.converter.selectDestination()
     if (folder) setDestination(folder)
@@ -173,9 +193,11 @@ export default function Converter(): JSX.Element {
     setDeIdentify(resumeBanner.options.deIdentify)
     setDestination(resumeBanner.destinationFolder === PATIENT_FOLDER_DESTINATION ? null : resumeBanner.destinationFolder)
     const pending = resumeBanner.sources.filter((s) =>
-      resumeBanner.jobs.some((j) => j.sourceKey === s.key && (j.status === 'queued' || j.status === 'error' || j.status === 'running'))
+      resumeBanner.jobs.some((j) => j.sourceKey === s.key && (j.status === 'queued' || j.status === 'error' || j.status === 'running' || j.status === 'paused'))
     )
-    await window.api.converter.enqueue(pending.length > 0 ? pending : resumeBanner.sources, resumeBanner.destinationFolder, resumeBanner.options)
+    // Only what didn't finish -- re-running everything would make duplicate copies.
+    if (pending.length > 0) await window.api.converter.enqueue(pending, resumeBanner.destinationFolder, resumeBanner.options)
+    else await window.api.converter.clearQueueState()
     setResumeBanner(null)
   }
 
@@ -188,7 +210,8 @@ export default function Converter(): JSX.Element {
   // The main-process queue is single-batch (shared `destinationFolder`/
   // `activeOptions` module state) -- never let a second batch be started
   // while any job from the current one hasn't reached a final status yet.
-  const batchRunning = jobs.some((j) => j.status === 'queued' || j.status === 'running')
+  // Paused lines are unfinished too: a new batch would replace their format and destination.
+  const batchRunning = jobs.some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused')
 
   const formatRows = useMemo(
     () =>
@@ -391,6 +414,29 @@ export default function Converter(): JSX.Element {
           </div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <div role="toolbar" aria-label="Queue" style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
+              <button type="button" className="btn" style={ROW_BTN} disabled={!jobs.some((j) => j.status === 'queued' || j.status === 'running')} onClick={() => void window.api.converter.pauseAll()}>
+                Pause all
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={ROW_BTN}
+                disabled={!jobs.some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused')}
+                onClick={() => void window.api.converter.cancelAll()}
+              >
+                Cancel all
+              </button>
+              <button
+                type="button"
+                className="btn"
+                style={ROW_BTN}
+                disabled={!jobs.some((j) => j.status === 'done' || j.status === 'skipped' || j.status === 'canceled')}
+                onClick={() => void window.api.converter.clearFinished()}
+              >
+                Clear finished
+              </button>
+            </div>
             {jobs.map((job) => (
               <div key={job.id} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -408,16 +454,31 @@ export default function Converter(): JSX.Element {
                             ? 'var(--danger-text)'
                             : job.status === 'skipped'
                               ? 'var(--badge-img)'
-                              : 'var(--text-muted)'
+                              : job.status === 'paused'
+                                ? 'var(--accent-light)'
+                                : 'var(--text-muted)'
                     }}
                   >
                     {job.status}
                   </span>
                   {job.status === 'queued' || job.status === 'running' ? (
-                    <button className="icon-btn" style={{ width: 24, height: 24 }} title="Cancel" onClick={() => void window.api.converter.cancelJob(job.id)}>
-                      &#10005;
+                    <button type="button" className="btn" style={ROW_BTN} title="Pause" onClick={() => void window.api.converter.pauseJob(job.id)}>
+                      Pause
                     </button>
                   ) : null}
+                  {job.status === 'paused' || job.status === 'error' ? (
+                    <button type="button" className="btn" style={ROW_BTN} title={job.status === 'error' ? 'Try again' : 'Resume'} onClick={() => void window.api.converter.resumeJob(job.id)}>
+                      {job.status === 'error' ? 'Retry' : 'Resume'}
+                    </button>
+                  ) : null}
+                  {job.status === 'queued' || job.status === 'running' || job.status === 'paused' ? (
+                    <button type="button" className="btn" style={ROW_BTN} title="Cancel" onClick={() => void window.api.converter.cancelJob(job.id)}>
+                      Cancel
+                    </button>
+                  ) : null}
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title="Remove from the queue" aria-label="Remove from the queue" onClick={() => void window.api.converter.removeJob(job.id)}>
+                    &#10005;
+                  </button>
                 </div>
                 {job.status === 'running' ? (
                   <div style={{ height: 6, borderRadius: 3, background: 'var(--bg-input)', overflow: 'hidden' }}>
@@ -426,6 +487,21 @@ export default function Converter(): JSX.Element {
                 ) : null}
                 {job.message ? <div style={{ fontSize: 12.5, color: job.status === 'error' ? 'var(--danger-text)' : 'var(--text-muted)' }}>{job.message}</div> : null}
                 {job.outputPath ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', wordBreak: 'break-all' }}>{mask(job.outputPath)}</div> : null}
+                {job.status === 'done' && job.outputPath ? (
+                  <div style={{ display: 'flex', gap: 6 }}>
+                    <button type="button" className="btn" style={ROW_BTN} onClick={() => openCopy(job)}>
+                      Open copy
+                    </button>
+                    <button
+                      type="button"
+                      className="btn"
+                      style={ROW_BTN}
+                      onClick={() => void window.api.converter.showOutputInFolder(job.outputPath!).catch((err: unknown) => showToast(cleanIpcError(err) || 'Could not show the folder.'))}
+                    >
+                      Show in folder
+                    </button>
+                  </div>
+                ) : null}
               </div>
             ))}
           </div>

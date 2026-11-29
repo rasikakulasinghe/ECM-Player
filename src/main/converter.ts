@@ -68,6 +68,19 @@ export function kickQueue(): void {
   processQueue()
 }
 const canceledJobIds = new Set<string>()
+// Jobs the user paused while running: their abort means "back to paused", not "canceled".
+const pausedJobIds = new Set<string>()
+// AbortControllers of running jobs, so cancel / pause can stop ffmpeg mid-transcode.
+const runningAborts = new Map<string, AbortController>()
+// Jobs whose run is still unwinding (abort sent, ffmpeg/decoder not yet exited).
+const unwinding = new Set<string>()
+// Resumed while still unwinding: requeue once the old run has actually stopped.
+const resumeWhenStopped = new Set<string>()
+
+/** The live queue (Open copy / Show in folder check paths against it). */
+export function currentJobs(): readonly ConverterJobState[] {
+  return queue
+}
 let getWindowRef: (() => BrowserWindow | null) | null = null
 
 /** Keeps `queue` (and its persisted `converter_queue_state` blob) from growing without bound -- see `retainRecentFinishedJobs`. */
@@ -231,6 +244,14 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
     emitProgress()
     return
   }
+  // Paused while the source was being prepared (e.g. a DICOM decode, which can't be aborted).
+  if (pausedJobIds.delete(job.id)) {
+    job.status = 'paused'
+    job.progressPct = 0
+    cleanupIntermediate()
+    emitProgress()
+    return
+  }
 
   const baseName = slug(item.label.replace(extname(item.label), ''))
   const ext = outputExtensionFor(opts.format)
@@ -253,7 +274,10 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
   try {
     job.progressPct = 40
     emitProgress()
+    const abort = new AbortController()
+    runningAborts.set(job.id, abort)
     const result = await convert(sourcePath, outputPath, {
+      signal: abort.signal,
       format: opts.format,
       quality: opts.quality,
       scalePercent: opts.scalePercent,
@@ -280,14 +304,39 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
       }
     }
   } catch (err) {
-    job.status = 'error'
-    job.message = (err as Error).message
+    if (pausedJobIds.delete(job.id) || canceledJobIds.has(job.id)) {
+      // Stopped by the user: drop the half-written copy.
+      try {
+        rmSync(outputPath, { force: true, recursive: true })
+      } catch {
+        // Best effort.
+      }
+      job.status = canceledJobIds.has(job.id) ? 'canceled' : 'paused'
+      job.progressPct = 0
+      job.message = null
+    } else {
+      job.status = 'error'
+      job.message = (err as Error).message
+    }
   } finally {
+    runningAborts.delete(job.id)
     outputsInUse.delete(outputPath.toLowerCase())
     cleanupIntermediate()
+    // Whatever happened (incl. finishing just before an abort landed), this run's flags are spent.
+    pausedJobIds.delete(job.id)
+    canceledJobIds.delete(job.id)
+    unwinding.delete(job.id)
+    if (job.status === 'paused' && job.message === STOPPING) job.message = PAUSED_NOTE
+    if (resumeWhenStopped.delete(job.id) && job.status === 'paused') {
+      job.status = 'queued'
+      job.message = null
+    }
   }
   emitProgress()
 }
+
+const STOPPING = 'Pausing…'
+const PAUSED_NOTE = 'Paused — resuming starts this file from the beginning.'
 
 /**
  * AD-11 scheduler: starts queued jobs while fewer than `maxConcurrentJobs`
@@ -377,8 +426,75 @@ export function enqueue(
 export function cancelJob(jobId: string): void {
   canceledJobIds.add(jobId)
   const job = queue.find((j) => j.id === jobId)
-  if (job && job.status === 'queued') {
+  if (!job) return
+  if (job.status === 'queued' || job.status === 'paused') {
     job.status = 'canceled'
     emitProgress()
+  } else if (job.status === 'running') {
+    job.status = 'canceled'
+    runningAborts.get(jobId)?.abort()
+    emitProgress()
   }
+}
+
+/** Guide §17: pause one line. A running job is stopped and starts over when resumed. */
+export function pauseJob(jobId: string): void {
+  const job = queue.find((j) => j.id === jobId)
+  if (!job) return
+  if (job.status === 'queued') {
+    job.status = 'paused'
+    job.message = PAUSED_NOTE
+    emitProgress()
+  } else if (job.status === 'running') {
+    pausedJobIds.add(jobId)
+    unwinding.add(jobId)
+    job.status = 'paused'
+    job.message = STOPPING
+    runningAborts.get(jobId)?.abort()
+    emitProgress()
+  }
+}
+
+/** Resumes a paused job, or retries a failed one. A run still stopping is requeued once it has exited. */
+export function resumeJob(jobId: string): void {
+  const job = queue.find((j) => j.id === jobId)
+  if (!job || (job.status !== 'paused' && job.status !== 'error')) return
+  if (unwinding.has(jobId)) {
+    resumeWhenStopped.add(jobId)
+    job.message = 'Resumes as soon as it has stopped…'
+    emitProgress()
+    return
+  }
+  canceledJobIds.delete(jobId)
+  pausedJobIds.delete(jobId)
+  job.status = 'queued'
+  job.progressPct = 0
+  job.message = null
+  emitProgress()
+  processQueue()
+}
+
+/** Removes a line from the queue (stopping it first if it's running). */
+export function removeJob(jobId: string): void {
+  const job = queue.find((j) => j.id === jobId)
+  if (!job) return
+  if (job.status === 'running') cancelJob(jobId)
+  queue = queue.filter((j) => j.id !== jobId)
+  pruneSourcesNotInQueue()
+  emitProgress()
+}
+
+export function pauseAll(): void {
+  for (const job of [...queue]) if (job.status === 'queued' || job.status === 'running') pauseJob(job.id)
+}
+
+export function cancelAll(): void {
+  for (const job of [...queue]) if (job.status === 'queued' || job.status === 'running' || job.status === 'paused') cancelJob(job.id)
+}
+
+/** Guide §17 "Clear finished": drops done / skipped / canceled lines (failed ones stay so they can be retried). */
+export function clearFinished(): void {
+  queue = queue.filter((j) => !(j.status === 'done' || j.status === 'skipped' || j.status === 'canceled'))
+  pruneSourcesNotInQueue()
+  emitProgress()
 }

@@ -165,6 +165,8 @@ export async function listEncoders(): Promise<EncoderSupport> {
 export type ConvertFormat = 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
 
 export interface ConvertOptions {
+  /** Aborting kills the ffmpeg process (converter cancel / pause). */
+  signal?: AbortSignal
   format: ConvertFormat
   /** CRF-style quality, 0-51 (lower = better), used by h264/h265. */
   quality?: number
@@ -232,7 +234,7 @@ export async function convert(inputPath: string, outputPath: string, options: Co
   if (options.stripMetadata) args.push('-map_metadata', '-1')
 
   args.push(finalOutput)
-  await execFileAsync(ffmpegPath, args)
+  await execFileAsync(ffmpegPath, args, { signal: options.signal })
   return { outputPath: options.format === 'png-sequence' ? outputPath : finalOutput }
 }
 

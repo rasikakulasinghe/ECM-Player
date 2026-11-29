@@ -171,7 +171,8 @@ export interface ConverterJobOptions {
   deIdentify: boolean
 }
 
-export type ConverterJobStatus = 'queued' | 'running' | 'done' | 'error' | 'skipped' | 'canceled'
+/** 'paused': held by the user (a running job is stopped and restarts from the beginning on resume). */
+export type ConverterJobStatus = 'queued' | 'running' | 'paused' | 'done' | 'error' | 'skipped' | 'canceled'
 
 export interface ConverterJobState {
   id: string
@@ -538,6 +539,17 @@ export interface PreloadApi {
     selectDestination: () => Promise<string | null>
     enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) => Promise<ConverterJobState[]>
     cancelJob: (jobId: string) => Promise<void>
+    /** Guide §17 queue controls. */
+    pauseJob: (jobId: string) => Promise<void>
+    resumeJob: (jobId: string) => Promise<void>
+    removeJob: (jobId: string) => Promise<void>
+    pauseAll: () => Promise<void>
+    cancelAll: () => Promise<void>
+    clearFinished: () => Promise<void>
+    openOutput: (path: string) => Promise<void>
+    showOutputInFolder: (path: string) => Promise<void>
+    /** Copies a DICOM disc/folder to a temporary folder on this PC and returns the copy's path (slow or scratched discs). */
+    copyDiscToTemp: (rootPath: string) => Promise<string>
     getQueueState: () => Promise<ConverterQueueState | null>
     clearQueueState: () => Promise<void>
     onProgress: (cb: (jobs: ConverterJobState[]) => void) => () => void
