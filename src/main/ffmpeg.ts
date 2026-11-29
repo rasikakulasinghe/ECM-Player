@@ -33,9 +33,13 @@ export interface ProbeResult {
   frameCount: number | null
   duration: number | null
   codec: string | null
+  width?: number | null
+  height?: number | null
 }
 
 interface FfprobeStream {
+  width?: number
+  height?: number
   codec_type?: string
   codec_name?: string
   r_frame_rate?: string
@@ -80,7 +84,9 @@ export async function probe(filePath: string): Promise<ProbeResult> {
     fps,
     frameCount,
     duration,
-    codec: videoStream?.codec_name ?? null
+    codec: videoStream?.codec_name ?? null,
+    width: videoStream?.width ?? null,
+    height: videoStream?.height ?? null
   }
 }
 

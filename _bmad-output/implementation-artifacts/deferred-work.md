@@ -5,7 +5,3 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-stage-keyboard-shortcut-fixes.md`
   summary: Guide §14 Export gaps still open (folder name / checks shipped in spec-export-folder-name-checks.md; Import's Copy files to / Open playlist in spec-import-copy-to-open-playlist.md): Export has no "2 · Contents" tick boxes per group / linked folder / file and no "3 · Your data" toggles (notes, bookmarks, annotations, tags, view settings -- annotations/tags/view settings aren't exported at all, so Import's "Apply view settings" stays disabled); a file in two playlists is copied once into a shared `media/<patient>/` tree instead of into each playlist's own folder (changing this also changes how `import.ts` reads the patient from the media path).
   evidence: Narrowed again on 2026-11-29 after the Import-side options shipped.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-stage-keyboard-shortcut-fixes.md`
-  summary: Guide §17 "One file" view still missing (queue controls, Open copy / Show in folder and the grouped DICOM picker shipped in spec-converter-queue-controls.md): when a single file is added, the Converter shows no details or preview of it and no size estimate before Convert.
-  evidence: Narrowed on 2026-11-29; a size estimate needs a per-format bitrate model over the probed source (resolution, fps, duration), and the preview needs the Stage player embedded in the Converter tab.

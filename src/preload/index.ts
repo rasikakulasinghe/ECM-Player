@@ -33,6 +33,7 @@ import type {
   RelinkResult,
   SaveResult,
   ScanResult,
+  SourceDetails,
   StudyType,
   VideoNote
 } from '@shared/types'
@@ -190,6 +191,8 @@ const api: PreloadApi = {
       ipcRenderer.invoke('converter:enqueue', sources, destinationFolder, options) as Promise<ConverterJobState[]>,
     cancelJob: (jobId: string) => ipcRenderer.invoke('converter:cancelJob', jobId) as Promise<void>,
     pauseJob: (jobId: string) => ipcRenderer.invoke('converter:pauseJob', jobId) as Promise<void>,
+    sourceDetails: (filePath: string, kind: 'video' | 'image') =>
+      ipcRenderer.invoke('converter:sourceDetails', filePath, kind) as Promise<SourceDetails>,
     resumeJob: (jobId: string) => ipcRenderer.invoke('converter:resumeJob', jobId) as Promise<void>,
     removeJob: (jobId: string) => ipcRenderer.invoke('converter:removeJob', jobId) as Promise<void>,
     pauseAll: () => ipcRenderer.invoke('converter:pauseAll') as Promise<void>,

@@ -13,6 +13,9 @@ import type {
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
 import { cleanIpcError } from '../../lib/ipcError'
+import { estimateOutputBytes } from '@shared/sizeEstimate'
+import type { SourceDetails } from '@shared/types'
+import { toFileUrl } from '../../lib/fileUrl'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -33,6 +36,12 @@ const PRESETS: { id: ConverterPreset; label: string; hint: string; quality?: num
 ]
 
 const ROW_BTN = { height: 26, padding: '0 8px', fontSize: 12 }
+
+function formatMB(bytes: number): string {
+  if (bytes >= 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
+  if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
+  return `${Math.max(1, Math.round(bytes / 1024))} KB`
+}
 
 function extToKind(path: string): 'video' | 'image' {
   const dotIdx = path.lastIndexOf('.')
@@ -55,6 +64,8 @@ export default function Converter(): JSX.Element {
   const [sources, setSources] = useState<ConverterSourceItem[]>([])
   const [format, setFormat] = useState<ConverterFormat>('same')
   const [preset, setPreset] = useState<ConverterPreset>('visually-lossless')
+  const [details, setDetails] = useState<SourceDetails | null>(null)
+  const [previewFailed, setPreviewFailed] = useState(false)
   const [quality, setQuality] = useState(18)
   const [scalePercent, setScalePercent] = useState(100)
   function choosePreset(id: ConverterPreset): void {
@@ -207,6 +218,28 @@ export default function Converter(): JSX.Element {
   }
 
   const queueActive = jobs.length > 0
+  // Guide §17 "One file": one non-DICOM source shows its details, a preview and a size estimate.
+  const single = sources.length === 1 ? sources[0] : null
+  useEffect(() => {
+    setDetails(null)
+    setPreviewFailed(false)
+    if (!single || single.isDicom || !single.filePath) return
+    let cancelled = false
+    window.api.converter
+      .sourceDetails(single.filePath, single.kind === 'image' ? 'image' : 'video')
+      .then((d) => {
+        if (!cancelled) setDetails(d)
+      })
+      .catch(() => {
+        // Couldn't read it: show "can't be estimated" rather than waiting forever.
+        if (!cancelled) setDetails({ width: null, height: null, fps: null, duration: null, frameCount: null, sizeBytes: null, kind: single.kind === 'image' ? 'image' : 'video' })
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [single?.key, single?.filePath, single?.isDicom, single?.kind])
+  // The estimator's own H.265 factor already covers x265's efficiency, so it gets the preset's x264-style quality.
+  const estimate = details ? estimateOutputBytes(details, format, quality, scalePercent) : null
   // The main-process queue is single-batch (shared `destinationFolder`/
   // `activeOptions` module state) -- never let a second batch be started
   // while any job from the current one hasn't reached a final status yet.
@@ -389,7 +422,7 @@ export default function Converter(): JSX.Element {
         </div>
 
         <button className="btn btn-primary" disabled={sources.length === 0 || batchRunning} onClick={() => void startBatch()} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
-          Start conversion ({sources.length})
+          {sources.length === 1 ? 'Convert' : `Start batch (${sources.length})`}
         </button>
       </div>
 
@@ -406,7 +439,71 @@ export default function Converter(): JSX.Element {
           </div>
         ) : null}
 
-        {!queueActive ? (
+        {!queueActive && single ? (
+          // Guide §17 "One file": its details, a preview and the size estimate before Convert.
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>{mask(single.label)}</div>
+            {single.isDicom || !single.filePath ? (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>DICOM series — no preview before converting.</div>
+            ) : single.kind === 'image' ? (
+              previewFailed ? (
+                <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No preview for this picture type (it can still be converted).</div>
+              ) : (
+                <img
+                  src={toFileUrl(single.filePath)}
+                  alt=""
+                  onError={() => setPreviewFailed(true)}
+                  style={{ maxWidth: '100%', maxHeight: 320, objectFit: 'contain', background: '#000', borderRadius: 8 }}
+                />
+              )
+            ) : previewFailed ? (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No preview for this file type (it can still be converted).</div>
+            ) : (
+              <video
+                src={toFileUrl(single.filePath)}
+                controls
+                muted
+                preload="metadata"
+                onError={() => setPreviewFailed(true)}
+                style={{ maxWidth: '100%', maxHeight: 320, background: '#000', borderRadius: 8 }}
+              />
+            )}
+            {details ? (
+              <div style={{ fontSize: 13.5, display: 'grid', gridTemplateColumns: 'auto 1fr', gap: '4px 14px' }}>
+                {details.width && details.height ? (
+                  <>
+                    <span style={{ color: 'var(--text-muted)' }}>Size</span>
+                    <span>
+                      {details.width} × {details.height}
+                    </span>
+                  </>
+                ) : null}
+                {details.duration && details.kind === 'video' ? (
+                  <>
+                    <span style={{ color: 'var(--text-muted)' }}>Length</span>
+                    <span>
+                      {details.duration.toFixed(1)} s{details.fps ? ` · ${details.fps.toFixed(1)} fps` : ''}
+                    </span>
+                  </>
+                ) : null}
+                {details.sizeBytes !== null ? (
+                  <>
+                    <span style={{ color: 'var(--text-muted)' }}>File</span>
+                    <span>{formatMB(details.sizeBytes)}</span>
+                  </>
+                ) : null}
+                <span style={{ color: 'var(--text-muted)' }}>Copy</span>
+                <span>
+                  {estimate !== null
+                    ? `about ${formatMB(estimate)}${details.sizeBytes ? ` (≈ ${Math.max(1, Math.round((estimate / details.sizeBytes) * 100))}% of the original)` : ''} — an estimate${stripAudio || details.kind === 'image' ? '' : ', audio not counted'}`
+                    : 'size can’t be estimated for this format'}
+                </span>
+              </div>
+            ) : single.isDicom ? null : (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Reading the file…</div>
+            )}
+          </div>
+        ) : !queueActive ? (
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 15, textAlign: 'center' }}>
             Pick sources and a format on the left, then start the conversion.
             <br />

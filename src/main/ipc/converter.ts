@@ -1,10 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { cp, rm } from 'node:fs/promises'
+import { cp, rm, stat } from 'node:fs/promises'
 import { existsSync } from 'node:fs'
-import { join } from 'node:path'
+import { isAbsolute, join } from 'node:path'
 import * as converter from '../converter'
 import { isProjectorOpen, onProjectorClosed } from './projector'
-import { listEncoders } from '../ffmpeg'
+import { listEncoders, probe } from '../ffmpeg'
 import { readDicomDir } from '../dicom'
 import type {
   ConverterEncoderSupport,
@@ -12,7 +12,8 @@ import type {
   ConverterJobState,
   ConverterQueueState,
   ConverterSourceItem,
-  DicomDirResult
+  DicomDirResult,
+  SourceDetails
 } from '@shared/types'
 
 export function registerConverterHandlers(getWindow: () => BrowserWindow | null): void {
@@ -70,6 +71,23 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   )
 
   ipcMain.handle('converter:cancelJob', (_event, jobId: string): void => converter.cancelJob(jobId))
+  // Guide §17 "One file": details for the size estimate (never throws -- unknowns come back null).
+  ipcMain.handle('converter:sourceDetails', async (_event, filePath: string, kind: 'video' | 'image'): Promise<SourceDetails> => {
+    const none: SourceDetails = { width: null, height: null, fps: null, duration: null, frameCount: null, sizeBytes: null, kind }
+    if (typeof filePath !== 'string' || !isAbsolute(filePath)) return none
+    let sizeBytes: number | null = null
+    try {
+      sizeBytes = (await stat(filePath)).size
+    } catch {
+      sizeBytes = null
+    }
+    try {
+      const p = await probe(filePath)
+      return { width: p.width ?? null, height: p.height ?? null, fps: p.fps, duration: p.duration, frameCount: p.frameCount, sizeBytes, kind }
+    } catch {
+      return { width: null, height: null, fps: null, duration: null, frameCount: null, sizeBytes, kind }
+    }
+  })
   ipcMain.handle('converter:pauseJob', (_event, jobId: string): void => converter.pauseJob(jobId))
   ipcMain.handle('converter:resumeJob', (_event, jobId: string): void => converter.resumeJob(jobId))
   ipcMain.handle('converter:removeJob', (_event, jobId: string): void => converter.removeJob(jobId))

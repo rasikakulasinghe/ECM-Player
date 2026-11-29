@@ -161,6 +161,17 @@ export interface ConverterSourceItem {
   assessmentId: number | null
 }
 
+/** Guide §17 one-file view: what the Converter knows about a single source (unknowns null). */
+export interface SourceDetails {
+  width: number | null
+  height: number | null
+  fps: number | null
+  duration: number | null
+  frameCount: number | null
+  sizeBytes: number | null
+  kind: 'video' | 'image'
+}
+
 export interface ConverterJobOptions {
   format: ConverterFormat
   /** Remembered so a resumed batch shows the same preset. */
@@ -560,6 +571,8 @@ export interface PreloadApi {
     cancelJob: (jobId: string) => Promise<void>
     /** Guide §17 queue controls. */
     pauseJob: (jobId: string) => Promise<void>
+    /** Guide §17 one-file view: resolution, frame rate, duration and size of a source file. */
+    sourceDetails: (filePath: string, kind: 'video' | 'image') => Promise<SourceDetails>
     resumeJob: (jobId: string) => Promise<void>
     removeJob: (jobId: string) => Promise<void>
     pauseAll: () => Promise<void>
