@@ -50,6 +50,18 @@ const VIDEO_NOTES_COLUMNS = `(
     created_at    TEXT NOT NULL
   )`
 
+// One row per annotated picture (AD-10): the drawn shapes plus the path of a
+// hidden, shapes-free "base" image they're composited onto, so a saved
+// annotation can be reopened and genuinely edited (including erasing shapes).
+const ANNOTATIONS_COLUMNS = `(
+    id            INTEGER PRIMARY KEY AUTOINCREMENT,
+    recording_id  INTEGER NOT NULL UNIQUE REFERENCES recordings(id) ON DELETE CASCADE,
+    base_path     TEXT NOT NULL,
+    shapes_json   TEXT NOT NULL DEFAULT '[]',
+    created_at    TEXT NOT NULL,
+    updated_at    TEXT NOT NULL
+  )`
+
 const PLAYLIST_ITEMS_COLUMNS = `(
     id              INTEGER PRIMARY KEY AUTOINCREMENT,
     playlist_id     INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -171,6 +183,7 @@ export async function initDb(): Promise<void> {
   rawDb.run(`CREATE TABLE IF NOT EXISTS recordings ${RECORDINGS_COLUMNS};`)
   rawDb.run(`CREATE TABLE IF NOT EXISTS video_notes ${VIDEO_NOTES_COLUMNS};`)
   rawDb.run(`CREATE TABLE IF NOT EXISTS playlist_items ${PLAYLIST_ITEMS_COLUMNS};`)
+  rawDb.run(`CREATE TABLE IF NOT EXISTS annotations ${ANNOTATIONS_COLUMNS};`)
   persist()
 
   db = wrap(rawDb)
@@ -242,6 +255,7 @@ function migrate(): void {
   // dropped. Repair any table left referencing a table that doesn't exist.
   if (hasDanglingForeignKey('video_notes')) rebuildTable('video_notes', VIDEO_NOTES_COLUMNS)
   if (hasDanglingForeignKey('playlist_items')) rebuildTable('playlist_items', PLAYLIST_ITEMS_COLUMNS)
+  if (hasDanglingForeignKey('annotations')) rebuildTable('annotations', ANNOTATIONS_COLUMNS)
 
   rawDb!.run('PRAGMA foreign_keys = ON;')
   persist()

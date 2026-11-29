@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
@@ -164,6 +164,7 @@ export default function Stage(): JSX.Element {
   const patients = useAppStore((s) => s.patients)
   const playbackPath = useAppStore((s) => s.playbackPath)
   const playbackLoading = useAppStore((s) => s.playbackLoading)
+  const annotation = useAppStore((s) => s.annotation)
   const videoNotes = useAppStore((s) => s.videoNotes)
   const setCurrentFrame = useAppStore((s) => s.setCurrentFrame)
   const currentFrame = useAppStore((s) => s.currentFrame)
@@ -238,6 +239,12 @@ export default function Stage(): JSX.Element {
   const [textEditor, setTextEditor] = useState<TextEditorState | null>(null)
   const drawingRef = useRef<InProgressDraw | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
+  // Bumped after an in-place re-save of an annotated picture: `toFileUrl` is
+  // a pure function of the path, so without a query suffix the identical
+  // `src` would never reload and the pre-edit picture would keep showing.
+  const [imageCacheBust, setImageCacheBust] = useState(0)
+  // Recording id whose saved annotation has already been merged into `shapes`.
+  const seededForRecordingRef = useRef<number | null>(null)
 
   const [projectorOpen, setProjectorOpen] = useState(false)
   const [projectorBlank, setProjectorBlank] = useState(false)
@@ -269,7 +276,60 @@ export default function Stage(): JSX.Element {
     setTextEditor(null)
     setMediaSize(null)
     drawingRef.current = null
+    seededForRecordingRef.current = null
   }, [selectedRecording?.id])
+
+  // Seed the drawing layer from a saved annotation (AD-10) once the store's
+  // per-recording fetch resolves. Merged rather than replaced, so a shape
+  // drawn in the moment before the fetch landed isn't discarded (undo/redo
+  // track shapes by id, so prepending keeps them consistent). Seeds at most
+  // once per recording, so a refetch (re-selecting the same recording, or
+  // the reload after an in-place save) never re-adds shapes the user erased.
+  useEffect(() => {
+    if (!annotation || seededForRecordingRef.current === annotation.recordingId) return
+    seededForRecordingRef.current = annotation.recordingId
+    try {
+      const parsed: unknown = JSON.parse(annotation.shapesJson)
+      if (Array.isArray(parsed)) {
+        const saved = parsed as Shape[]
+        setShapes((prev) => {
+          const prevIds = new Set(prev.map((s) => s.id))
+          return [...saved.filter((s) => !prevIds.has(s.id)), ...prev]
+        })
+      }
+    } catch {
+      // Corrupt shapesJson -- leave shapes as they are.
+    }
+  }, [annotation])
+
+  // Ids of the shapes already burned into the annotated file on disk. Where
+  // that file is what's shown (the stage outside draw mode, and the projector
+  // always), overlaying those shapes again would draw them twice.
+  const savedShapeIds = useMemo(() => {
+    const ids = new Set<string>()
+    if (!annotation) return ids
+    try {
+      const parsed: unknown = JSON.parse(annotation.shapesJson)
+      if (Array.isArray(parsed)) {
+        for (const s of parsed as Shape[]) if (s && typeof s.id === 'string') ids.add(s.id)
+      }
+    } catch {
+      // Corrupt shapesJson -- treat as nothing burned in.
+    }
+    return ids
+  }, [annotation])
+  const showingBase = drawMode && !!annotation
+  const unsavedShapes = useMemo(() => shapes.filter((s) => !savedShapeIds.has(s.id)), [shapes, savedShapeIds])
+  const stageShapes = showingBase ? shapes : unsavedShapes
+
+  // While drawing on an annotated picture, show its pristine base instead of
+  // the public annotated file (which already has the saved shapes burned in),
+  // so the live view and the Ctrl+S composite both start from clean pixels.
+  const imageSrc = playbackPath
+    ? drawMode && annotation
+      ? toFileUrl(annotation.basePath)
+      : `${toFileUrl(playbackPath)}${imageCacheBust ? `?v=${imageCacheBust}` : ''}`
+    : null
 
   function syncFrame(time: number): void {
     setCurrentTime(time)
@@ -570,35 +630,92 @@ export default function Stage(): JSX.Element {
       return
     }
 
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
-      showToast('Could not prepare the capture.')
+    const recordingId = selectedRecording.id
+    const shapesSnapshot = shapes
+    const shapesJson = JSON.stringify(shapesSnapshot)
+    const overwritesInPlace = isImage && !!annotation
+    const sourceEl = source
+
+    function toPngBuffer(c: HTMLCanvasElement): Promise<ArrayBuffer> {
+      return new Promise((resolve, reject) => {
+        c.toBlob((blob) => {
+          if (!blob) reject(new Error('Could not create the annotated capture image.'))
+          else resolve(blob.arrayBuffer())
+        }, 'image/png')
+      })
+    }
+
+    function composite(from: CanvasImageSource): void {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) {
+        showToast('Could not prepare the capture.')
+        return
+      }
+
+      try {
+        // Video source (first-time annotation): also capture the pristine
+        // base -- drawn with NO filter, so brightness/contrast aren't baked
+        // into it and then applied a second time on every later re-edit.
+        let basePromise: Promise<ArrayBuffer | null> = Promise.resolve(null)
+        if (!isImage) {
+          const baseCanvas = document.createElement('canvas')
+          baseCanvas.width = width
+          baseCanvas.height = height
+          const baseCtx = baseCanvas.getContext('2d')
+          if (baseCtx) {
+            baseCtx.drawImage(from, 0, 0, width, height)
+            basePromise = toPngBuffer(baseCanvas).catch(() => null)
+          }
+        }
+
+        ctx.filter = filterCss
+        ctx.drawImage(from, 0, 0, width, height)
+        ctx.filter = 'none'
+        drawShapesToCanvas(ctx, shapesSnapshot)
+
+        void Promise.all([toPngBuffer(canvas), basePromise])
+          .then(([compositeBuf, baseBuf]) =>
+            window.api.library.saveAnnotatedFrame(
+              recordingId,
+              frame,
+              compositeBuf,
+              shapesJson,
+              isImage ? null : baseBuf,
+              // True only when we had the annotation loaded and so composited onto its base.
+              overwritesInPlace
+            )
+          )
+          .then(({ path }) => {
+            if (overwritesInPlace) {
+              setImageCacheBust((n) => n + 1)
+              // Refresh the saved-shape set to what's now burned into the file
+              // (the seed-once guard keeps this from re-merging shapes).
+              void useAppStore.getState().loadAnnotation(recordingId)
+            }
+            showToast(`Saved annotated frame to ${path}`)
+          })
+          .catch((err) => showToast(`Could not save annotated frame: ${(err as Error).message}`))
+      } catch (err) {
+        showToast(`Could not capture this frame: ${(err as Error).message}`)
+      }
+    }
+
+    // Re-saving an annotated picture must composite onto its pristine base.
+    // Always load it fresh rather than reading the on-screen <img>: outside
+    // draw mode that shows the annotated file (shapes already burned in), and
+    // just after entering draw mode it may still be loading the base.
+    if (isImage && annotation) {
+      const baseImg = new Image()
+      baseImg.onload = () => composite(baseImg)
+      baseImg.onerror = () => showToast('Could not load the original picture for this annotation.')
+      baseImg.src = toFileUrl(annotation.basePath)
       return
     }
 
-    try {
-      ctx.filter = filterCss
-      ctx.drawImage(source, 0, 0, width, height)
-      ctx.filter = 'none'
-      drawShapesToCanvas(ctx, shapes)
-
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          showToast('Could not create the annotated capture image.')
-          return
-        }
-        void blob
-          .arrayBuffer()
-          .then((buf) => window.api.library.saveAnnotatedFrame(selectedRecording.id, frame, buf))
-          .then(({ path }) => showToast(`Saved annotated frame to ${path}`))
-          .catch((err) => showToast(`Could not save annotated frame: ${(err as Error).message}`))
-      }, 'image/png')
-    } catch (err) {
-      showToast(`Could not capture this frame: ${(err as Error).message}`)
-    }
+    composite(sourceEl)
   }
 
   // Draw/Annotate: pointer handling -------------------------------------
@@ -853,7 +970,9 @@ export default function Stage(): JSX.Element {
       pan,
       brightness,
       contrast,
-      shapes: [...shapes, ...laserStrokes],
+      // The projector always shows the recording's own (annotated) file, so
+      // only shapes not already burned into it are overlaid.
+      shapes: [...unsavedShapes, ...laserStrokes],
       inProgress: inProgress ?? null
     }
     if (syncScheduledRef.current) return
@@ -862,7 +981,7 @@ export default function Stage(): JSX.Element {
       syncScheduledRef.current = false
       if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
     })
-  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, shapes, laserStrokes, inProgress])
+  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, unsavedShapes, laserStrokes, inProgress])
 
   // Laser strokes fade over ~1s, then disappear entirely -- they never enter
   // the undo stack or a Ctrl+S save.
@@ -1181,7 +1300,7 @@ export default function Stage(): JSX.Element {
   }, [isImage, playbackPath, playQueue?.index, settings.playAllPictureDurationSeconds])
 
   const badge = selectedRecording ? badgeFor(selectedRecording) : null
-  const liveShapes = inProgress ? [...shapes, ...laserStrokes, inProgress] : [...shapes, ...laserStrokes]
+  const liveShapes = inProgress ? [...stageShapes, ...laserStrokes, inProgress] : [...stageShapes, ...laserStrokes]
 
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
@@ -1443,7 +1562,7 @@ export default function Stage(): JSX.Element {
               {playbackPath && isImage ? (
                 <img
                   ref={imgRef}
-                  src={toFileUrl(playbackPath)}
+                  src={imageSrc ?? undefined}
                   alt={selectedRecording.fileName}
                   draggable={false}
                   onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}

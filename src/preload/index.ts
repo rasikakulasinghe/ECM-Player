@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import type {
+  Annotation,
   AppSettings,
   AppSettingsUpdate,
   ConverterEncoderSupport,
@@ -56,8 +57,23 @@ const api: PreloadApi = {
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<{ path: string }>,
-    saveAnnotatedFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
-      ipcRenderer.invoke('library:saveAnnotatedFrame', recordingId, frame, pngData) as Promise<{ path: string }>,
+    saveAnnotatedFrame: (
+      recordingId: number,
+      frame: number,
+      pngData: ArrayBuffer,
+      shapesJson: string,
+      baseData: ArrayBuffer | null,
+      compositedFromBase: boolean
+    ) =>
+      ipcRenderer.invoke(
+        'library:saveAnnotatedFrame',
+        recordingId,
+        frame,
+        pngData,
+        shapesJson,
+        baseData,
+        compositedFromBase
+      ) as Promise<{ path: string }>,
     saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCompareFrame', recordingId, frame, pngData) as Promise<{ path: string }>
   },
@@ -77,6 +93,11 @@ const api: PreloadApi = {
       ipcRenderer.invoke('videoNotes:add', recordingId, frame, note) as Promise<VideoNote>,
     update: (id, note) => ipcRenderer.invoke('videoNotes:update', id, note) as Promise<void>,
     remove: (id) => ipcRenderer.invoke('videoNotes:remove', id) as Promise<void>
+  },
+  annotations: {
+    get: (recordingId) => ipcRenderer.invoke('annotations:get', recordingId) as Promise<Annotation | null>,
+    update: (recordingId, shapesJson) =>
+      ipcRenderer.invoke('annotations:update', recordingId, shapesJson) as Promise<Annotation | null>
   },
   playlists: {
     list: () => ipcRenderer.invoke('playlists:list') as Promise<PlaylistSummary[]>,

@@ -62,6 +62,19 @@ export interface VideoNote {
   createdAt: string
 }
 
+/**
+ * Saved drawing shapes for one annotated picture (AD-10). `basePath` is a
+ * hidden, shapes-free copy of the picture's pixels (set once, never changed)
+ * that re-edits composite onto, so erased shapes genuinely disappear.
+ */
+export interface Annotation {
+  recordingId: number
+  basePath: string
+  shapesJson: string
+  createdAt: string
+  updatedAt: string
+}
+
 export interface PlayableResult {
   path: string
   transcoded: boolean
@@ -386,7 +399,15 @@ export interface PreloadApi {
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
-    saveAnnotatedFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
+    saveAnnotatedFrame: (
+      recordingId: number,
+      frame: number,
+      pngData: ArrayBuffer,
+      shapesJson: string,
+      baseData: ArrayBuffer | null,
+      /** True when the renderer composited onto the annotation's pristine base (it had the annotation loaded). */
+      compositedFromBase: boolean
+    ) => Promise<{ path: string }>
     saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
   }
   playback: {
@@ -403,6 +424,10 @@ export interface PreloadApi {
     add: (recordingId: number, frame: number, note: string) => Promise<VideoNote>
     update: (id: number, note: string) => Promise<void>
     remove: (id: number) => Promise<void>
+  }
+  annotations: {
+    get: (recordingId: number) => Promise<Annotation | null>
+    update: (recordingId: number, shapesJson: string) => Promise<Annotation | null>
   }
   playlists: {
     list: () => Promise<PlaylistSummary[]>

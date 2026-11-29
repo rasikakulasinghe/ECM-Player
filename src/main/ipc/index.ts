@@ -3,6 +3,7 @@ import { registerLibraryHandlers } from './library'
 import { registerPlaybackHandlers } from './playback'
 import { registerMarkHandlers } from './marks'
 import { registerVideoNoteHandlers } from './videoNotes'
+import { registerAnnotationsHandlers } from './annotations'
 import { registerSettingsHandlers } from './settings'
 import { registerPlaylistHandlers } from './playlists'
 import { registerExportHandlers } from './export'
@@ -14,6 +15,7 @@ export function registerAllIpcHandlers(getWindow: () => BrowserWindow | null): v
   registerPlaybackHandlers()
   registerMarkHandlers()
   registerVideoNoteHandlers()
+  registerAnnotationsHandlers()
   registerSettingsHandlers(getWindow)
   registerPlaylistHandlers(getWindow)
   registerExportHandlers(getWindow)

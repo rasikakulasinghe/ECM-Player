@@ -1,5 +1,6 @@
 import { create } from 'zustand'
 import type {
+  Annotation,
   AppSettings,
   AppSettingsUpdate,
   Mark,
@@ -195,6 +196,10 @@ interface AppState {
   playbackLoading: boolean
   loadPlayback: (recordingId: number) => Promise<void>
 
+  /** Saved drawing annotation for the selected picture (null for videos or un-annotated pictures). */
+  annotation: Annotation | null
+  loadAnnotation: (recordingId: number) => Promise<void>
+
   currentFrame: number
   setCurrentFrame: (frame: number) => void
 
@@ -344,9 +349,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedPatientId: null,
   selectedRecording: null,
   selectRecording: (recording, patientId) => {
-    set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0 })
+    set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0, annotation: null })
     void get().loadPlayback(recording.id)
     void get().loadVideoNotes(recording.id)
+    void get().loadAnnotation(recording.id)
     const nextRecent = [recording.id, ...get().recentRecordingIds.filter((id) => id !== recording.id)].slice(0, 8)
     set({ recentRecordingIds: nextRecent })
     saveRecentRecordingIds(nextRecent)
@@ -368,6 +374,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
     } finally {
       set({ playbackLoading: false })
+    }
+  },
+
+  annotation: null,
+  loadAnnotation: async (recordingId) => {
+    if (get().selectedRecording?.kind !== 'image') {
+      set({ annotation: null })
+      return
+    }
+    let annotation: Annotation | null = null
+    try {
+      annotation = await window.api.annotations.get(recordingId)
+    } catch {
+      // No saved annotation available -- the picture just isn't re-editable.
+    }
+    // Same staleness guard as loadPlayback: drop a late response for a recording that's no longer selected.
+    if (get().selectedRecording?.id === recordingId) {
+      set({ annotation })
     }
   },
 
