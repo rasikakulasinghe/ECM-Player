@@ -49,7 +49,7 @@ const DEFAULT_SETTINGS: AppSettings = {
   textSize: 'medium',
   fileListPosition: 'right',
   hidePatientNames: false,
-  alwaysSaveCaptures: true,
+  saveCapturesToImagesFolder: false,
   firstRunTips: true,
   playAllPictureDurationSeconds: 5,
   afterVideoEndsMode: 'stop',

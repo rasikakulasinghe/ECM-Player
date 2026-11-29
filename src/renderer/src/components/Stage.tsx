@@ -31,7 +31,8 @@ import LeaveDrawingsDialog from './LeaveDrawingsDialog'
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
   'not-re-editable': 'its drawings can’t be edited again later',
-  'shapes-not-recorded': 'the drawings weren’t recorded, so save again before leaving this picture'
+  'shapes-not-recorded': 'the drawings weren’t recorded, so save again before leaving this picture',
+  'saved-elsewhere': 'the usual folder couldn’t be written to, so it was saved in the folder shown'
 }
 
 const ZOOM_MIN = 1

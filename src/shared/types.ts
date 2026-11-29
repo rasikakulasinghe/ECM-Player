@@ -108,7 +108,8 @@ export interface AppSettings {
   textSize: TextSize
   fileListPosition: FileListPosition
   hidePatientNames: boolean
-  alwaysSaveCaptures: boolean
+  /** Guide §5: save frame captures in the visit's `images` folder instead of next to the video. */
+  saveCapturesToImagesFolder: boolean
   firstRunTips: boolean
 
   // Playback
@@ -365,7 +366,7 @@ export type Shape =
   | (ShapeBase & { kind: 'laser'; points: Point[]; createdAt: number })
 
 /** Bookkeeping that didn't happen after a capture/annotation file was written (the save itself succeeded). */
-export type SaveWarning = 'not-in-library' | 'not-re-editable' | 'shapes-not-recorded'
+export type SaveWarning = 'not-in-library' | 'not-re-editable' | 'shapes-not-recorded' | 'saved-elsewhere'
 
 /** Result of a capture/annotation save: the written file, plus any bookkeeping that failed. */
 export interface SaveResult {

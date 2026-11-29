@@ -87,7 +87,8 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
     const folderName = entry.name
     const parsed = parseName(folderName)
     if (!parsed) {
-      skipped.push(folderName)
+      // `images` is the app's own fallback folder for saved pictures, not a stray folder.
+      if (folderName.toLowerCase() !== 'images') skipped.push(folderName)
       continue
     }
 
@@ -103,18 +104,21 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
     const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
     assessmentCount++
 
-    let files: Dirent[]
-    try {
-      files = readdirSync(folderPath, { withFileTypes: true })
-    } catch {
-      continue
+    // The visit folder itself, plus its `images` subfolder (where saved pictures can go, guide §5).
+    const fileEntries: { dir: string; file: Dirent }[] = []
+    for (const dir of [folderPath, join(folderPath, 'images')]) {
+      try {
+        for (const file of readdirSync(dir, { withFileTypes: true })) fileEntries.push({ dir, file })
+      } catch {
+        // No images folder (or an unreadable visit folder) -- nothing to add.
+      }
     }
 
-    for (const file of files) {
+    for (const { dir, file } of fileEntries) {
       if (!file.isFile()) continue
 
       const fileName = file.name
-      const filePath = join(folderPath, fileName)
+      const filePath = join(dir, fileName)
       const ext = extname(fileName)
       const stem = basename(fileName, ext)
       const kind = classify(ext)

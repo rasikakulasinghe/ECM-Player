@@ -262,10 +262,16 @@ export default function SettingsModal(): JSX.Element | null {
               </label>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <input type="checkbox" checked={settings.alwaysSaveCaptures} onChange={(e) => void updateSettings({ alwaysSaveCaptures: e.target.checked })} />
+                <input
+                  type="checkbox"
+                  checked={settings.saveCapturesToImagesFolder}
+                  onChange={(e) => void updateSettings({ saveCapturesToImagesFolder: e.target.checked })}
+                />
                 <span>
-                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Always save captures without asking</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Frame captures save next to the recording immediately (current behavior).</div>
+                  <div style={{ fontSize: 13.5, fontWeight: 600 }}>Save pictures in the images folder</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Saved pictures (frames, compare frames and drawings) go into an &ldquo;images&rdquo; folder inside the visit folder instead of next to the video. If a folder can&rsquo;t be written to (for example a CD), pictures are saved in an images folder elsewhere and the message says where.
+                  </div>
                 </span>
               </label>
 

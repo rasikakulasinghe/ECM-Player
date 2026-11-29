@@ -22,7 +22,7 @@ function readSettings(): AppSettings {
     textSize: (getSetting('text_size') as AppSettings['textSize']) ?? 'medium',
     fileListPosition: (getSetting('file_list_position') as AppSettings['fileListPosition']) ?? 'right',
     hidePatientNames: getSetting('hide_patient_names') === '1',
-    alwaysSaveCaptures: getSetting('always_save_captures') !== '0',
+    saveCapturesToImagesFolder: getSetting('save_captures_to_images_folder') === '1',
     firstRunTips: getSetting('first_run_tips') !== '0',
 
     playAllPictureDurationSeconds: Number(getSetting('play_all_picture_duration_seconds') ?? '5'),
@@ -42,7 +42,7 @@ const SETTABLE_KEYS: Record<keyof AppSettingsUpdate, string> = {
   textSize: 'text_size',
   fileListPosition: 'file_list_position',
   hidePatientNames: 'hide_patient_names',
-  alwaysSaveCaptures: 'always_save_captures',
+  saveCapturesToImagesFolder: 'save_captures_to_images_folder',
   firstRunTips: 'first_run_tips',
   playAllPictureDurationSeconds: 'play_all_picture_duration_seconds',
   afterVideoEndsMode: 'after_video_ends_mode',

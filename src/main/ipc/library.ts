@@ -1,10 +1,11 @@
-import { ipcMain } from 'electron'
+import { app, ipcMain } from 'electron'
 import { readdirSync, existsSync } from 'node:fs'
-import { copyFile, rename, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
+import { pictureFolderCandidates } from '../pictureFolders'
 import { classify } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
 import {
@@ -14,7 +15,7 @@ import {
   refreshThumbnail,
   updateAnnotationShapes
 } from '../annotations'
-import type { OtherFile, PatientTreeNode, SaveResult, SaveWarning, ScanResult, StudyType } from '@shared/types'
+import type { OtherFile, PatientTreeNode, Recording, SaveResult, SaveWarning, ScanResult, StudyType } from '@shared/types'
 
 const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
 
@@ -50,6 +51,62 @@ function uniqueOutputPath(dir: string, stem: string, suffix: string, ext: string
 
 function releaseOutputPath(path: string): void {
   reservedOutputPaths.delete(path)
+}
+
+// Write failures that mean "this place can't take files" (read-only media such
+// as a CD, no permission, full or busy drive, folder gone) -- try the next folder.
+const UNWRITABLE_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOSPC', 'EBUSY'])
+// Paths written to a fallback folder, so the handler's result can say so.
+const savedElsewhere = new Set<string>()
+
+/**
+ * Writes a new picture (capture / compare / first-time annotation) and returns
+ * its reserved path -- the caller releases it (`releaseOutputPath`). Folder
+ * order: `pictureFolderCandidates`. A fallback folder is only created when its
+ * parent already exists, so a moved/deleted visit folder is never recreated.
+ */
+async function writeNewPicture(recording: Recording, suffix: string, data: ArrayBuffer): Promise<string> {
+  const ext = extname(recording.filePath)
+  const stem = basename(recording.filePath, ext)
+  const besideVideo = dirname(recording.filePath)
+  const visitFolder =
+    recording.assessmentId !== null
+      ? ((getDb().prepare('SELECT folder_path FROM assessments WHERE id = ?').get(recording.assessmentId) as { folder_path: string } | undefined)?.folder_path ?? null)
+      : null
+  const candidates = pictureFolderCandidates({
+    besideVideo,
+    visitFolder,
+    rootFolder: getSetting('root_folder'),
+    appDataFolder: app.getPath('userData'),
+    preferImagesFolder: getSetting('save_captures_to_images_folder') === '1'
+  })
+  let lastError: unknown = null
+  for (const [i, dir] of candidates.entries()) {
+    let out: string | null = null
+    let started = false
+    try {
+      if (!existsSync(dir)) {
+        if (!existsSync(dirname(dir))) continue
+        await mkdir(dir)
+      }
+      out = uniqueOutputPath(dir, stem, suffix, '.png')
+      started = true
+      await writeFile(out, Buffer.from(data))
+      if (i > 0) savedElsewhere.add(out)
+      return out
+    } catch (err) {
+      if (out) {
+        releaseOutputPath(out)
+        // Don't leave a truncated PNG behind (it would show up as a broken picture).
+        if (started) await unlink(out).catch(() => undefined)
+      }
+      lastError = err
+      const code = (err as NodeJS.ErrnoException).code
+      const noFreeName = !code && /Could not find a free filename/.test((err as Error).message)
+      if (!noFreeName && !UNWRITABLE_CODES.has(code ?? '')) throw err
+    }
+  }
+  throw lastError ?? new Error('No folder could take the picture.')
 }
 
 function otherFilesIn(folderPath: string): OtherFile[] {
@@ -130,7 +187,10 @@ export function registerLibraryHandlers(): void {
   function logBookkeeping(what: string, err: unknown): void {
     console.error(`[library] ${what} failed:`, err)
   }
-  const result = (path: string, warnings: SaveWarning[]): SaveResult => (warnings.length ? { path, warnings } : { path })
+  const result = (path: string, warnings: SaveWarning[], recordingId?: number): SaveResult => {
+    const all: SaveWarning[] = savedElsewhere.delete(path) ? [...warnings, 'saved-elsewhere'] : warnings
+    return { path, ...(all.length ? { warnings: all } : {}), ...(recordingId !== undefined ? { recordingId } : {}) }
+  }
 
   ipcMain.handle(
     'library:saveCapture',
@@ -139,12 +199,8 @@ export function registerLibraryHandlers(): void {
       if (!recording) {
         throw new Error('Recording not found.')
       }
-      const dir = dirname(recording.filePath)
-      const ext = extname(recording.filePath)
-      const stem = basename(recording.filePath, ext)
-      const outPath = uniqueOutputPath(dir, stem, `_f${frame}`, '.png')
+      const outPath = await writeNewPicture(recording, `_f${frame}`, pngData)
       try {
-        await writeFile(outPath, Buffer.from(pngData))
         let inserted
         try {
           inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
@@ -153,7 +209,7 @@ export function registerLibraryHandlers(): void {
           logBookkeeping('adding capture to library', err)
           return result(outPath, ['not-in-library'])
         }
-        return { path: outPath, recordingId: inserted.id }
+        return result(outPath, [], inserted.id)
       } finally {
         releaseOutputPath(outPath)
       }
@@ -240,18 +296,13 @@ export function registerLibraryHandlers(): void {
         }
       }
 
-      const dir = dirname(recording.filePath)
-      const ext = extname(recording.filePath)
-      const stem = basename(recording.filePath, ext)
-
       // First annotation of any other picture (a plain capture, a compare
       // capture, or a scanned/imported original): never overwrite the source
       // -- "drawings never change your original recordings". A copy of the
       // untouched source, kept in userData, becomes the pristine base.
       if (recording.kind === 'image') {
-        const outPath = uniqueOutputPath(dir, stem, `_f${frame}_annotated`, '.png')
+        const outPath = await writeNewPicture(recording, `_f${frame}_annotated`, pngData)
         try {
-          await writeFile(outPath, Buffer.from(pngData))
           let newRecordingId: number | null = null
           try {
             const inserted = await insertCaptureRecording(
@@ -279,7 +330,7 @@ export function registerLibraryHandlers(): void {
             await unlink(basePath).catch(() => undefined)
             return result(outPath, ['not-re-editable'])
           }
-          return { path: outPath }
+          return result(outPath, [])
         } finally {
           releaseOutputPath(outPath)
         }
@@ -287,11 +338,9 @@ export function registerLibraryHandlers(): void {
 
       // Video source, first-time annotation: write the annotated file plus a
       // hidden pristine base file (in userData, never the patient folder) for later re-edits.
-      const outPath = uniqueOutputPath(dir, stem, `_f${frame}_annotated`, '.png')
+      const outPath = await writeNewPicture(recording, `_f${frame}_annotated`, pngData)
       let basePath: string | null = null
       try {
-        await writeFile(outPath, Buffer.from(pngData))
-
         let baseWritten = false
         if (baseData) {
           try {
@@ -341,12 +390,8 @@ export function registerLibraryHandlers(): void {
       if (!recording) {
         throw new Error('Recording not found.')
       }
-      const dir = dirname(recording.filePath)
-      const ext = extname(recording.filePath)
-      const stem = basename(recording.filePath, ext)
-      const outPath = uniqueOutputPath(dir, stem, `_f${frame}_compare`, '.png')
+      const outPath = await writeNewPicture(recording, `_f${frame}_compare`, pngData)
       try {
-        await writeFile(outPath, Buffer.from(pngData))
         let inserted
         try {
           inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
@@ -355,7 +400,7 @@ export function registerLibraryHandlers(): void {
           logBookkeeping('adding capture to library', err)
           return result(outPath, ['not-in-library'])
         }
-        return { path: outPath, recordingId: inserted.id }
+        return result(outPath, [], inserted.id)
       } finally {
         releaseOutputPath(outPath)
       }
