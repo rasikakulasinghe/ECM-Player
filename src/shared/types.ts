@@ -390,6 +390,8 @@ export interface ProjectorSyncPayload {
    * burned-in file, so erased/moved saved drawings match the presenter's screen.
    */
   baseImagePath?: string | null
+  /** Mirrors Settings › Hide patient names, so the projector follows it live. */
+  hidePatientNames?: boolean
   /** Library-wide counter bumped after any in-place overwrite (so the projector re-reads the image; occasionally needlessly). */
   imageVersion?: number
   /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */

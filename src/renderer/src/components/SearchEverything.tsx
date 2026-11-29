@@ -2,6 +2,8 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
 import type { Mark, PatientTreeNode, PlaylistSummary, Recording, VideoNote } from '@shared/types'
+import Masked from './Masked'
+import { maskForDisplay } from '../lib/usePatientMask'
 
 // The Ctrl+K "search everything" modal -- distinct from the in-player file
 // search in SidePanel/Search.tsx. Per the spec, its index is built entirely
@@ -144,7 +146,7 @@ export default function SearchEverything(): JSX.Element | null {
           kind: 'note' as const,
           key: `note-${n.id}`,
           title: n.note,
-          subtitle: selectedRecording ? `${selectedRecording.fileName} — frame ${n.frame}` : `Frame ${n.frame}`,
+          subtitle: selectedRecording ? `${maskForDisplay(selectedRecording.fileName)} — frame ${n.frame}` : `Frame ${n.frame}`,
           action: () => goToNote(n)
         }))
       },
@@ -269,7 +271,7 @@ export default function SearchEverything(): JSX.Element | null {
                 ) : (
                   recentFiles.map((f) => (
                     <div key={f.recording.id} role="button" tabIndex={0} onClick={() => goToRecording(f.recording, f.patientId)} onKeyDown={(e) => activateOnKey(e, () => goToRecording(f.recording, f.patientId))} style={rowStyle(false)}>
-                      <div style={{ fontSize: 14, fontWeight: 600 }}>{f.recording.fileName}</div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}><Masked text={f.recording.fileName} /></div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{f.patientName}</div>
                     </div>
                   ))

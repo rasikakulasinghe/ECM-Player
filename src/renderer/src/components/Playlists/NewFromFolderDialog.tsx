@@ -4,6 +4,7 @@ import { trapTabKey } from '../../lib/trapTabKey'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { FolderPreviewResult } from '@shared/types'
+import { usePatientMask } from '../../lib/usePatientMask'
 
 function basenameOf(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? 'New playlist'
@@ -26,6 +27,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const [preview, setPreview] = useState<FolderPreviewResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [previewError, setPreviewError] = useState<string | null>(null)
+  const mask = usePatientMask()
   const [busyAction, setBusyAction] = useState<'create' | 'add' | null>(null)
   const busy = busyAction !== null
   const dialogRef = useRef<HTMLDivElement>(null)
@@ -180,7 +182,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Folder</div>
           <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
             <div
-              title={folderPath}
+              title={mask(folderPath)}
               style={{
                 flex: 1,
                 minWidth: 0,
@@ -194,7 +196,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
                 borderRadius: 6
               }}
             >
-              {folderPath}
+              {mask(folderPath)}
             </div>
             <button className="btn" onClick={() => void handleChangeFolder()} disabled={busy}>
               Change&hellip;

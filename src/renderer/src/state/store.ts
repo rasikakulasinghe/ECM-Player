@@ -12,6 +12,7 @@ import type {
   VideoNote
 } from '@shared/types'
 import { restorePlaylistItems } from './restorePlaylist'
+import { maskPatientNames } from '../lib/patientMask'
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
@@ -132,7 +133,10 @@ interface AppState {
   openRelink: (target: RelinkTarget) => void
   closeRelink: () => void
 
+  /** The tree as displayed: names masked when Settings › Hide patient names is on (see lib/patientMask). */
   patients: PatientTreeNode[]
+  /** The unmasked tree, for masking display text (paths, folder names) -- never render names from it. */
+  rawPatients: PatientTreeNode[]
   scanning: boolean
   scanError: string | null
   loadPatients: () => Promise<void>
@@ -255,11 +259,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSettingsSection: (section) => set({ settingsSection: section }),
   loadSettings: async () => {
     const settings = await window.api.settings.get()
-    set({ settings })
+    set({ settings, patients: settings.hidePatientNames ? maskPatientNames(get().rawPatients) : get().rawPatients })
   },
   updateSettings: async (partial) => {
     const settings = await window.api.settings.update(partial)
-    set({ settings })
+    // Re-derive the displayed tree so toggling Hide patient names applies at once.
+    set({ settings, patients: settings.hidePatientNames ? maskPatientNames(get().rawPatients) : get().rawPatients })
   },
   chooseRootFolder: async () => {
     const folder = await window.api.settings.selectRootFolder()
@@ -288,6 +293,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   closeRelink: () => set({ relinkTarget: null }),
 
   patients: [],
+  rawPatients: [],
   scanning: false,
   scanError: null,
   thumbVersion: 0,
@@ -302,8 +308,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after save failed:', r.reason)
   },
   loadPatients: async () => {
-    const patients = await window.api.library.getPatientTree()
-    set({ patients })
+    const rawPatients = await window.api.library.getPatientTree()
+    set({ rawPatients, patients: get().settings.hidePatientNames ? maskPatientNames(rawPatients) : rawPatients })
   },
   rescan: async () => {
     set({ scanning: true, scanError: null })

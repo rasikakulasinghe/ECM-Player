@@ -1,5 +1,6 @@
 import { useId } from 'react'
 import { useAppStore } from '../state/store'
+import Masked from './Masked'
 
 function formatTime(t: number): string {
   const m = Math.floor(t / 60)
@@ -44,7 +45,7 @@ export default function ResumeDialog(): JSX.Element | null {
     >
       <h2 id={titleId} style={{ margin: 0, fontSize: 16, fontWeight: 700 }}>Continue where you left off?</h2>
       <div id={descId} style={{ border: '1px solid var(--border)', borderRadius: 8, padding: 12 }}>
-        <div style={{ fontSize: 14, fontWeight: 600 }}>{recording.fileName}</div>
+        <div style={{ fontSize: 14, fontWeight: 600 }}><Masked text={recording.fileName} /></div>
         <div style={{ fontSize: 13, color: 'var(--mark-green)', marginTop: 4 }}>at {formatTime(positionSeconds)}</div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>

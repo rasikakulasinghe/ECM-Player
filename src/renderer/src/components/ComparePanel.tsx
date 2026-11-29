@@ -2,6 +2,7 @@ import { forwardRef, useEffect, useImperativeHandle, useMemo, useRef, useState }
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import type { Recording } from '@shared/types'
+import { maskForDisplay } from '../lib/usePatientMask'
 
 function formatTime(t: number): string {
   if (!Number.isFinite(t)) return '00:00.00'
@@ -148,7 +149,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           <option value="">{patient ? `${patient.name} — choose a file…` : 'Choose a file…'}</option>
           {options.map((o) => (
             <option key={o.id} value={o.id}>
-              {o.fileName}
+              {maskForDisplay(o.fileName)}
             </option>
           ))}
         </select>

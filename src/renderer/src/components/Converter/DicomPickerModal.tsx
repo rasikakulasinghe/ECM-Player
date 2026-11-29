@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react'
 import { useModalDialog } from '../../lib/useModalDialog'
 import type { ConverterSourceItem, DicomSeriesSummary } from '@shared/types'
+import { useAppStore } from '../../state/store'
 
 interface Props {
   rootPath: string
@@ -11,6 +12,10 @@ interface Props {
 /** Shown after the user picks a DICOM CD/DVD/USB drive or folder -- lists the series found in its DICOMDIR. */
 export default function DicomPickerModal({ rootPath, onClose, onAdd }: Props): JSX.Element {
   const dialog = useModalDialog({ onClose })
+  const hideNames = useAppStore((s) => s.settings.hidePatientNames)
+  // DICOM patient IDs are usually MRNs: when hiding names, number patients in
+  // order of appearance instead of showing the ID.
+  const dicomPatientLabel = (patientId: string): string => `Patient ${Math.max(1, [...new Set(series.map((s) => s.patientId))].indexOf(patientId) + 1)}`
   const [series, setSeries] = useState<DicomSeriesSummary[]>([])
   const [errors, setErrors] = useState<string[]>([])
   const [loading, setLoading] = useState(true)
@@ -41,7 +46,7 @@ export default function DicomPickerModal({ rootPath, onClose, onAdd }: Props): J
       .filter((s) => selected.has(s.seriesUid))
       .map((s) => ({
         key: s.seriesUid,
-        label: `${s.patientName} — ${s.seriesDescription}`,
+        label: `${hideNames ? dicomPatientLabel(s.patientId) : s.patientName} — ${s.seriesDescription}`,
         filePath: null,
         kind: 'dicom-series',
         isDicom: true,
@@ -87,7 +92,7 @@ export default function DicomPickerModal({ rootPath, onClose, onAdd }: Props): J
               <div style={{ flex: 1 }}>
                 <div style={{ fontSize: 14, fontWeight: 600 }}>{s.seriesDescription || 'Series'}</div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                  {s.patientName} &middot; {s.instanceCount} instance{s.instanceCount === 1 ? '' : 's'} {s.studyDate ? `· ${s.studyDate}` : ''}
+                  {hideNames ? dicomPatientLabel(s.patientId) : s.patientName} &middot; {s.instanceCount} instance{s.instanceCount === 1 ? '' : 's'} {s.studyDate ? `· ${s.studyDate}` : ''}
                 </div>
               </div>
             </label>

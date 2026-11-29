@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { badgeFor } from '../../lib/badge'
+import Masked from '../Masked'
 
 export default function Search(): JSX.Element {
   const patients = useAppStore((s) => s.patients)
@@ -174,7 +175,7 @@ export default function Search(): JSX.Element {
                                     </div>
                                     <div style={{ minWidth: 0, flex: 1 }}>
                                       <div style={{ fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                                        {recording.fileName}
+                                        <Masked text={recording.fileName} />
                                       </div>
                                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                                         {recording.capturedAt ?? ''} {recording.duration ? `· ${recording.duration.toFixed(1)}s` : ''}

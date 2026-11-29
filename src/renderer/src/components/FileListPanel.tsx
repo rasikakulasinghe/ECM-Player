@@ -3,6 +3,7 @@ import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import type { Recording } from '@shared/types'
+import Masked from './Masked'
 
 type Kind = 'all' | 'video' | 'image'
 type StudyFilter = 'all' | 'ECHO' | 'CATH'
@@ -393,7 +394,7 @@ export default function FileListPanel(): JSX.Element | null {
                 <span style={{ fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4, background: badge.color, color: '#fff', flex: 'none' }}>
                   {badge.label}
                 </span>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{r.fileName}</span>
+                <span style={{ flex: 1, minWidth: 0, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><Masked text={r.fileName} /></span>
                 {r.duration ? <span style={{ fontSize: 11, color: 'var(--text-muted)', flex: 'none' }}>{r.duration.toFixed(1)}s</span> : null}
               </div>
             )

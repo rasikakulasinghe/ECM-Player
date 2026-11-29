@@ -9,6 +9,7 @@ import type {
   ConverterQueueState,
   ConverterSourceItem
 } from '@shared/types'
+import { usePatientMask } from '../../lib/usePatientMask'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'h264', label: 'H.264 (MP4) -- compatible, good quality' },
@@ -34,6 +35,7 @@ export default function Converter(): JSX.Element {
   const showToast = useAppStore((s) => s.showToast)
   const loadPatients = useAppStore((s) => s.loadPatients)
   const defaultHidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
+  const mask = usePatientMask()
 
   const [sources, setSources] = useState<ConverterSourceItem[]>([])
   const [format, setFormat] = useState<ConverterFormat>('h264')
@@ -215,7 +217,7 @@ export default function Converter(): JSX.Element {
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflow: 'auto' }}>
               {sources.map((s) => (
                 <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, padding: '4px 6px', borderRadius: 6, background: 'var(--bg-input)' }}>
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{s.label}</span>
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mask(s.label)}</span>
                   <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => removeSource(s.key)} title="Remove">
                     &#10005;
                   </button>
@@ -279,7 +281,7 @@ export default function Converter(): JSX.Element {
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Destination</div>
           <div style={{ display: 'flex', gap: 8 }}>
             <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {destination ?? 'Choose a folder…'}
+              {destination ? mask(destination) : 'Choose a folder…'}
             </div>
             <button className="btn" onClick={() => void pickDestination()}>
               Browse&hellip;
@@ -347,7 +349,7 @@ export default function Converter(): JSX.Element {
                   </div>
                 ) : null}
                 {job.message ? <div style={{ fontSize: 12.5, color: job.status === 'error' ? 'var(--danger-text)' : 'var(--text-muted)' }}>{job.message}</div> : null}
-                {job.outputPath ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', wordBreak: 'break-all' }}>{job.outputPath}</div> : null}
+                {job.outputPath ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', wordBreak: 'break-all' }}>{mask(job.outputPath)}</div> : null}
               </div>
             ))}
           </div>

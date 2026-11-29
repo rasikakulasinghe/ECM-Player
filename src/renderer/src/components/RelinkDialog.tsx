@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react'
 import { useModalDialog } from '../lib/useModalDialog'
 import { useAppStore } from '../state/store'
 import type { RelinkCandidate } from '@shared/types'
+import { usePatientMask } from '../lib/usePatientMask'
 
 /**
  * "Imported/linked folder not found" dialog. Reachable via an explicit
@@ -15,6 +16,7 @@ export default function RelinkDialog(): JSX.Element | null {
   const loadSettings = useAppStore((s) => s.loadSettings)
   const showToast = useAppStore((s) => s.showToast)
 
+  const mask = usePatientMask()
   const [candidates, setCandidates] = useState<RelinkCandidate[]>([])
   const [loading, setLoading] = useState(false)
   const [relinking, setRelinking] = useState(false)
@@ -67,7 +69,7 @@ export default function RelinkDialog(): JSX.Element | null {
         <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
           This path no longer resolves:
           <div style={{ marginTop: 6, padding: '8px 10px', borderRadius: 6, background: 'var(--bg-input)', fontFamily: 'Consolas, monospace', fontSize: 12.5, wordBreak: 'break-all' }}>
-            {target.deadPath}
+            {mask(target.deadPath)}
           </div>
         </div>
 
@@ -84,7 +86,7 @@ export default function RelinkDialog(): JSX.Element | null {
                 onClick={() => void relinkTo(c.path)}
                 style={{ justifyContent: 'flex-start', fontWeight: 500, fontSize: 13, wordBreak: 'break-all', height: 'auto', padding: '8px 10px' }}
               >
-                {c.path}
+                {mask(c.path)}
               </button>
             ))}
           </div>

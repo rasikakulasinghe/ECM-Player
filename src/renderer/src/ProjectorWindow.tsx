@@ -4,11 +4,12 @@ import { badgeFor } from './lib/badge'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
+import { maskedPatientName, maskText } from './lib/patientMask'
 
-function findPatientName(patients: PatientTreeNode[], recordingId: number): string | null {
+function findPatient(patients: PatientTreeNode[], recordingId: number): PatientTreeNode | null {
   for (const p of patients) {
     for (const a of p.assessments) {
-      if (a.recordings.some((r) => r.id === recordingId)) return p.name
+      if (a.recordings.some((r) => r.id === recordingId)) return p
     }
   }
   return null
@@ -31,7 +32,9 @@ function findPatientName(patients: PatientTreeNode[], recordingId: number): stri
  */
 export default function ProjectorWindow({ recordingId }: { recordingId: number }): JSX.Element {
   const [recording, setRecording] = useState<Recording | null>(null)
-  const [patientName, setPatientName] = useState<string | null>(null)
+  const [patient, setPatient] = useState<PatientTreeNode | null>(null)
+  const [allPatients, setAllPatients] = useState<PatientTreeNode[]>([])
+  const [hideNamesAtOpen, setHideNamesAtOpen] = useState(false)
   const [path, setPath] = useState<string | null>(null)
   const [payload, setPayload] = useState<ProjectorSyncPayload | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
@@ -42,13 +45,17 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
 
   useEffect(() => {
     void (async () => {
-      const [rec, patients, playable] = await Promise.all([
+      const [rec, patients, playable, settings] = await Promise.all([
         window.api.library.getRecording(recordingId),
         window.api.library.getPatientTree(),
-        window.api.playback.ensurePlayable(recordingId)
+        window.api.playback.ensurePlayable(recordingId),
+        // Separate renderer: read Hide patient names directly (the audience must not see names either).
+        window.api.settings.get()
       ])
       setRecording(rec)
-      setPatientName(findPatientName(patients, recordingId))
+      setPatient(findPatient(patients, recordingId))
+      setAllPatients(patients)
+      setHideNamesAtOpen(settings.hidePatientNames)
       setPath(playable.path)
     })()
   }, [recordingId])
@@ -74,6 +81,10 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
   }
 
   const isImage = recording?.kind === 'image'
+  // The Stage pushes the live setting with every sync; before the first push, use the value read at open.
+  const hideNames = payload?.hidePatientNames ?? hideNamesAtOpen
+  const patientName = patient ? (hideNames ? maskedPatientName(patient.id) : patient.name) : null
+  const fileNameShown = recording ? (hideNames ? maskText(recording.fileName, allPatients) : recording.fileName) : ''
   // No current ingestion path inserts a `kind: 'other'` recording row, but
   // the type system allows it -- mirror Stage.tsx's placeholder instead of
   // assuming the file is video-playable.
@@ -101,7 +112,7 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
           <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badge.color, color: '#fff' }}>{badge.label}</span>
         ) : null}
         <span style={{ fontSize: 15, fontWeight: 600 }}>{patientName ?? 'Linked file'}</span>
-        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{recording?.fileName ?? ''}</span>
+        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{fileNameShown}</span>
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>ECM Player — Projector</span>
       </div>

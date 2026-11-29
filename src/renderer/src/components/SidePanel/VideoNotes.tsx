@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import { useAppStore } from '../../state/store'
+import Masked from '../Masked'
 
 function frameTime(frame: number, fps: number | null): string {
   if (!fps) return `Frame ${frame}`
@@ -37,7 +38,7 @@ export default function VideoNotes(): JSX.Element {
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <div style={{ padding: '14px 14px 10px 16px', fontSize: 18, fontWeight: 600 }}>Video notes</div>
       <div style={{ padding: '0 14px 10px 16px', fontSize: 13, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-        {selectedRecording.fileName}
+        <Masked text={selectedRecording.fileName} />
       </div>
       <div style={{ flex: 1, overflow: 'auto', padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {videoNotes.length === 0 ? (

@@ -4,6 +4,8 @@ import { trapTabKey } from '../../lib/trapTabKey'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { Recording } from '@shared/types'
+import Masked from '../Masked'
+import { maskForDisplay } from '../../lib/usePatientMask'
 
 interface Props {
   playlistId: number
@@ -69,7 +71,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
         await window.api.playlists.addRecording(playlistId, id, parentGroupId)
         added.add(id)
       } catch (err) {
-        const name = allRecordings.find((r) => r.recording.id === id)?.recording.fileName ?? `Video ${id}`
+        const name = maskForDisplay(allRecordings.find((r) => r.recording.id === id)?.recording.fileName ?? `Video ${id}`)
         failures.push(`${name}: ${cleanIpcError(err) || 'unknown error'}`)
       }
     }
@@ -141,7 +143,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
               >
                 <input type="checkbox" checked={selected.has(recording.id)} disabled={adding} onChange={() => toggle(recording.id)} />
                 <div style={{ minWidth: 0, flex: 1 }}>
-                  <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{recording.fileName}</div>
+                  <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><Masked text={recording.fileName} /></div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{patientName}</div>
                 </div>
               </label>

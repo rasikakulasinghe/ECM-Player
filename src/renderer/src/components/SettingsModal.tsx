@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAppStore, type SettingsSection } from '../state/store'
 import { trapTabKey } from '../lib/trapTabKey'
 import { onTablistKeyDown } from '../lib/tablistKeys'
+import { usePatientMask } from '../lib/usePatientMask'
 import { normalizeFolderPath } from '../lib/folderPath'
 import type { AfterVideoEndsMode, FileListPosition, TextSize } from '@shared/types'
 
@@ -100,6 +101,7 @@ export default function SettingsModal(): JSX.Element | null {
   const updateSettings = useAppStore((s) => s.updateSettings)
   const openRelink = useAppStore((s) => s.openRelink)
   const [flashId, setFlashId] = useState<string | null>(null)
+  const mask = usePatientMask()
 
   // On open: move focus into the dialog; on close: restore it to whatever had
   // it before (usually the Setup rail button). Escape is handled by App.tsx.
@@ -199,7 +201,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Data folder</div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {settings.rootFolder ?? 'No folder selected'}
+                    {settings.rootFolder ? mask(settings.rootFolder) : 'No folder selected'}
                   </div>
                   <button className="btn" onClick={() => void chooseRootFolder()}>
                     Change&hellip;
@@ -448,8 +450,8 @@ export default function SettingsModal(): JSX.Element | null {
                     {settings.importedPackages.map((p) => (
                       <div key={p.id} style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '8px 10px', borderRadius: 8, border: '1px solid var(--border)' }}>
                         <div style={{ flex: 1, minWidth: 0 }}>
-                          <div style={{ fontSize: 13.5, fontWeight: 600 }}>{p.name}</div>
-                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{p.folderPath}</div>
+                          <div style={{ fontSize: 13.5, fontWeight: 600 }}>{mask(p.name)}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mask(p.folderPath)}</div>
                         </div>
                         {p.missing ? (
                           <>

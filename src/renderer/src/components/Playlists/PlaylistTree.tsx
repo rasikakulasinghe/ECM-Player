@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { toFileUrl } from '../../lib/fileUrl'
 import type { PlaylistItemNode } from '@shared/types'
+import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
+import Masked from '../Masked'
 
 function formatDuration(seconds: number | null): string {
   if (!seconds) return ''
@@ -63,6 +65,7 @@ function TreeNode({
   const [dragOver, setDragOver] = useState(false)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const thumbVersion = useAppStore((s) => s.thumbVersion)
+  const mask = usePatientMask()
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const setTab = useAppStore((s) => s.setTab)
   const moveItem = useAppStore((s) => s.moveItem)
@@ -126,7 +129,7 @@ function TreeNode({
             {rec.thumbPath ? <img src={toFileUrl(rec.thumbPath, thumbVersion)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
-            <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{rec.fileName}</div>
+            <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><Masked text={rec.fileName} /></div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{formatDuration(rec.duration)}</div>
           </div>
         </div>
@@ -142,7 +145,7 @@ function TreeNode({
   // apply) exactly when its own parent is itself a linked folder: that's
   // what `insideLinkedFolder` (the prop this node received) already means.
   const readOnly = isLinked && insideLinkedFolder
-  const meta = isLinked ? node.folderPath ?? '' : `Group · ${node.children.length} item${node.children.length === 1 ? '' : 's'}`
+  const meta = isLinked ? maskForDisplay(node.folderPath ?? '') : `Group · ${node.children.length} item${node.children.length === 1 ? '' : 's'}`
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -228,7 +231,7 @@ function TreeNode({
             style={{ flex: 1, minWidth: 0 }}
             title={readOnly ? undefined : 'Double-click to rename'}
           >
-            <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{node.name}</div>
+            <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{node.kind === 'linked_folder' ? mask(node.name ?? '') : node.name}</div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</div>
           </div>
         )}
@@ -245,7 +248,7 @@ function TreeNode({
         ) : null}
         {isLinked && node.missing && !readOnly ? (
           <>
-            <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={node.folderPath ?? ''}>
+            <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={maskForDisplay(node.folderPath ?? '')}>
               not found
             </span>
             <button
@@ -258,7 +261,7 @@ function TreeNode({
           </>
         ) : null}
         {isLinked && node.missing && readOnly ? (
-          <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={node.folderPath ?? ''}>
+          <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={maskForDisplay(node.folderPath ?? '')}>
             not found
           </span>
         ) : null}

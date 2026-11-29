@@ -24,6 +24,8 @@ import DrawToolbar, {
   type WidthPresetKey
 } from './DrawToolbar'
 import type { DrawTool, Point, ProjectorSyncPayload, SaveWarning, Shape } from '@shared/types'
+import { maskForDisplay } from '../lib/usePatientMask'
+import Masked from './Masked'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
@@ -285,6 +287,7 @@ export default function Stage(): JSX.Element {
   // Bumped (store-wide) after an in-place re-save of an annotated picture:
   // without a version suffix the identical `src` would never reload.
   const thumbVersion = useAppStore((s) => s.thumbVersion)
+  const hidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
   // Recording id whose saved annotation has already been merged into `shapes`.
   const seededForRecordingRef = useRef<number | null>(null)
 
@@ -664,7 +667,9 @@ export default function Stage(): JSX.Element {
   // shape composited on top (shapes are already stored in native media pixel
   // space, matching this canvas 1:1 -- no extra scaling needed).
   /** After any capture/annotation save succeeds: confirm it and refresh the library views. */
-  function onLibrarySaved(message: string, overwroteInPlace = false, warnings: SaveWarning[] = []): void {
+  function onLibrarySaved(rawMessage: string, overwroteInPlace = false, warnings: SaveWarning[] = []): void {
+    // The message carries the saved path, which can include a patient-named folder.
+    const message = maskForDisplay(rawMessage)
     if (warnings.length === 0) showToast(message)
     else showToast(`${message} — ${warnings.map((w) => SAVE_WARNING_TEXT[w]).join('; ')}.`, 8000)
     void useAppStore.getState().refreshAfterLibrarySave({ bustThumbs: overwroteInPlace })
@@ -1237,7 +1242,8 @@ export default function Stage(): JSX.Element {
       shapes: [...stageShapes, ...laserStrokes],
       inProgress: inProgress ?? null,
       baseImagePath: showingBase && annotation ? annotation.basePath : null,
-      imageVersion: thumbVersion
+      imageVersion: thumbVersion,
+      hidePatientNames: useAppStore.getState().settings.hidePatientNames
     }
     if (syncScheduledRef.current) return
     syncScheduledRef.current = true
@@ -1245,7 +1251,7 @@ export default function Stage(): JSX.Element {
       syncScheduledRef.current = false
       if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
     })
-  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion])
+  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames])
 
   // Laser strokes fade over ~1s, then disappear entirely -- they never enter
   // the undo stack or a Ctrl+S save.
@@ -1607,9 +1613,9 @@ export default function Stage(): JSX.Element {
             <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badge.color, color: '#fff', flex: 'none' }}>
               {badge.label}
             </span>
-            <span style={{ fontSize: 16, fontWeight: 600, flex: 'none' }}>{patient?.name ?? selectedRecording.fileName}</span>
+            <span style={{ fontSize: 16, fontWeight: 600, flex: 'none' }}>{patient?.name ?? <Masked text={selectedRecording.fileName} />}</span>
             <span style={{ fontSize: 13, color: 'var(--text-muted)', minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {patient ? selectedRecording.fileName : ''}
+              {patient ? <Masked text={selectedRecording.fileName} /> : ''}
             </span>
             {playbackLoading ? <span style={{ fontSize: 13, color: 'var(--text-muted)', flex: 'none' }}>Preparing…</span> : null}
           </>
