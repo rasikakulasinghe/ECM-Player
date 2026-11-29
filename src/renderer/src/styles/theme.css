@@ -263,3 +263,24 @@ input[type='range'] {
   cursor: default;
   filter: none;
 }
+
+/* Windows High Contrast / forced colors: author background/color tints are
+   replaced by system colors, which erases tint-only "active" cues -- the
+   active side-rail item, the selected tab in any tablist (main tabs, Settings
+   sections) and pressed toggle buttons (drawing toolbar, Settings choices).
+   Give them an inset Highlight outline (outlines survive forced colors), and
+   keep keyboard focus distinguishable with an outer ring on top of that. */
+@media (forced-colors: active) {
+  [data-rail-item][aria-current='page'],
+  [role='tablist'] [role='tab'][aria-selected='true'],
+  button[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  [data-rail-item][aria-current='page']:focus-visible,
+  [role='tablist'] [role='tab'][aria-selected='true']:focus-visible,
+  button[aria-pressed='true']:focus-visible {
+    outline: 3px solid CanvasText;
+    outline-offset: 2px;
+  }
+}

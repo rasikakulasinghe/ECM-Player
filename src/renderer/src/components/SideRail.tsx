@@ -84,6 +84,9 @@ export default function SideRail(): JSX.Element {
       >
         {announcement}
       </span>
+      {/* ARIA note: a nav of disclosure buttons (aria-current/aria-expanded), not a
+          tablist like TabBar -- togglePanel can close the panel, leaving no item
+          selected, which a tablist can't express. Don't "unify" the two. */}
       <nav aria-label="Side panel" style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
         {ITEMS.map((item) => {
           const active = panelOpen && sideTab === item.id
@@ -93,6 +96,7 @@ export default function SideRail(): JSX.Element {
               key={item.id}
               type="button"
               id={sideRailItemId(item.id)}
+              data-rail-item // hook for the forced-colors active cue in theme.css
               aria-current={active ? 'page' : undefined}
               aria-expanded={active}
               aria-controls={active ? SIDE_PANEL_CONTENT_ID : undefined}

@@ -34,6 +34,11 @@ export default function TabBar(): JSX.Element {
   const tab = useAppStore((s) => s.tab)
   const setTab = useAppStore((s) => s.setTab)
 
+  // ARIA note: tablist semantics (role="tab" + aria-selected) fit because
+  // setTab always leaves exactly one tab selected (arrow-key/roving-tabindex
+  // support is still missing -- see deferred-work.md). SideRail looks similar but
+  // deliberately uses nav + aria-current/aria-expanded instead, since its
+  // togglePanel can deselect every item -- don't "unify" the two.
   return (
     <div role="tablist" aria-label="Main sections" style={{ display: 'flex', alignSelf: 'stretch', gap: 2 }}>
       {TABS.map((t) => {
