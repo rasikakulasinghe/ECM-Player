@@ -56,6 +56,7 @@ export default function TitleBar(): JSX.Element {
       <div style={{ flex: 1 }} />
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, WebkitAppRegion: 'no-drag' } as CSSProperties}>
         <button
+          data-tour="search"
           onClick={openSearch}
           title="Search patients, files, notes, bookmarks and playlists (Ctrl+K)"
           aria-label="Search everything (Ctrl+K)"
@@ -83,6 +84,7 @@ export default function TitleBar(): JSX.Element {
         </button>
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 8, WebkitAppRegion: 'no-drag' } as CSSProperties}>
+        <div data-tour="import-export" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
         <button className="btn" onClick={() => openImport()} title="Import an export folder" style={{ height: 34, padding: '0 12px', fontSize: 13.5 }}>
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
             <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
@@ -100,6 +102,7 @@ export default function TitleBar(): JSX.Element {
           </svg>
           Export&hellip;
         </button>
+        </div>
         <div style={{ width: 1, height: 22, background: 'var(--border)' }} />
         <button className="icon-btn" onClick={() => openSettings()} title="Settings" aria-label="Settings" style={{ background: 'transparent' }}>
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinejoin="round">

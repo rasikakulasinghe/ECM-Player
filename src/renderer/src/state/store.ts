@@ -219,6 +219,9 @@ interface AppState {
   removePlaylist: (playlistId: number) => Promise<void>
   /** Deletes a playlist immediately, then offers a 6s "Undo" toast that recreates it (best-effort) from a pre-delete snapshot. */
   deletePlaylistWithUndo: (playlistId: number) => Promise<void>
+  /** Bumped by Settings › "Show tips again" so the first-run tips restart from tip 1. */
+  tipsReplay: number
+  replayTips: () => void
   /** Guide §10: deleting asks first (App renders the confirm), then offers Undo. */
   deleteConfirm: { playlistId: number; name: string } | null
   requestDeletePlaylist: (playlistId: number) => void
@@ -519,6 +522,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     await get().loadPlaylists()
     if (get().activePlaylistId === playlistId) set({ activePlaylistId: null, playlistDetail: null })
     if (get().playQueue?.playlistId === playlistId) get().stopPlayAll()
+  },
+  tipsReplay: 0,
+  replayTips: () => {
+    set((s) => ({ tipsReplay: s.tipsReplay + 1, tab: 'player' }))
+    void get().updateSettings({ firstRunTips: true })
   },
   deleteConfirm: null,
   requestDeletePlaylist: (playlistId) => {

@@ -2,6 +2,7 @@ import { useEffect, useMemo } from 'react'
 import { useAppStore } from './state/store'
 import TitleBar from './components/TitleBar'
 import { MAIN_TABPANEL_ID, mainTabId } from './components/TabBar'
+import FirstRunTour from './components/FirstRunTour'
 import SideRail from './components/SideRail'
 import SidePanel, { SIDE_PANEL_CONTENT_ID, sideRailItemId } from './components/SidePanel'
 import Stage from './components/Stage'
@@ -37,7 +38,6 @@ export default function App(): JSX.Element {
   const exportInitialPlaylistId = useAppStore((s) => s.exportInitialPlaylistId)
   const closeExport = useAppStore((s) => s.closeExport)
   const updateSettings = useAppStore((s) => s.updateSettings)
-  const firstRunTips = settings.firstRunTips
 
   useEffect(() => {
     void (async () => {
@@ -131,27 +131,7 @@ export default function App(): JSX.Element {
       style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}
     >
       <TitleBar />
-      {firstRunTips && settings.rootFolder ? (
-        <div
-          style={{
-            flex: 'none',
-            padding: '8px 14px',
-            background: 'rgba(47,163,191,.12)',
-            borderBottom: '1px solid var(--border)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 10,
-            fontSize: 13
-          }}
-        >
-          <span style={{ flex: 1 }}>
-            Tip: press <b>Ctrl+K</b> to search everything, or use <b>Import&hellip;</b> / <b>Export&hellip;</b> in the title bar to move playlists between machines.
-          </span>
-          <button className="btn" style={{ height: 28, padding: '0 10px', fontSize: 12.5 }} onClick={() => void updateSettings({ firstRunTips: false })}>
-            Got it
-          </button>
-        </div>
-      ) : null}
+      <FirstRunTour />
       <div role="tabpanel" id={MAIN_TABPANEL_ID} aria-labelledby={mainTabId(tab)} style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {tab === 'player' ? (
           settings.fileListPosition === 'left' ? (

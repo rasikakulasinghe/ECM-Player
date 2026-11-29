@@ -280,10 +280,18 @@ export default function SettingsModal(): JSX.Element | null {
                   <input type="checkbox" checked={settings.firstRunTips} onChange={(e) => void updateSettings({ firstRunTips: e.target.checked })} />
                   <span>
                     <div style={{ fontSize: 13.5, fontWeight: 600 }}>Show first-run tips</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Shows the dismissible tip banner under the title bar.</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Three short tips that point to the main controls (search, side menu, file list).</div>
                   </span>
                 </label>
-                <button className="btn" disabled={!settings.rootFolder} onClick={() => void updateSettings({ firstRunTips: true })}>
+                <button
+                  className="btn"
+                  disabled={!settings.rootFolder}
+                  onClick={() => {
+                    // Close Settings so the tips (on the Player screen) can be seen.
+                    useAppStore.getState().replayTips()
+                    closeSettings()
+                  }}
+                >
                   Show tips again
                 </button>
               </div>
