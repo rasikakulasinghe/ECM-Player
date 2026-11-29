@@ -159,7 +159,15 @@ interface AppState {
 
   selectedPatientId: string | null
   selectedRecording: Recording | null
-  selectRecording: (recording: Recording, patientId: string | null) => void
+  /**
+   * Opens a recording. If a navigation guard is set (Stage, while drawings are
+   * unsaved) it may hold the switch for a Save / Discard / Cancel choice;
+   * `onSelected` runs only when the switch actually happens.
+   */
+  selectRecording: (recording: Recording, patientId: string | null, onSelected?: () => void) => void
+  /** Returns true if it took over the switch (and will call `proceed` itself, or never on Cancel). */
+  navigationGuard: ((proceed: () => void) => boolean) | null
+  setNavigationGuard: (guard: ((proceed: () => void) => boolean) | null) => void
   /** Most-recently-opened recording ids, newest first -- backs the Search-everything modal's empty state. */
   recentRecordingIds: number[]
 
@@ -343,15 +351,24 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   selectedPatientId: null,
   selectedRecording: null,
-  selectRecording: (recording, patientId) => {
-    set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0, annotation: null })
-    void get().loadPlayback(recording.id)
-    void get().loadVideoNotes(recording.id)
-    void get().loadAnnotation(recording.id)
-    const nextRecent = [recording.id, ...get().recentRecordingIds.filter((id) => id !== recording.id)].slice(0, 8)
-    set({ recentRecordingIds: nextRecent })
-    saveRecentRecordingIds(nextRecent)
+  selectRecording: (recording, patientId, onSelected) => {
+    const doSelect = (): void => {
+      onSelected?.()
+      set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0, annotation: null })
+      void get().loadPlayback(recording.id)
+      void get().loadVideoNotes(recording.id)
+      void get().loadAnnotation(recording.id)
+      const nextRecent = [recording.id, ...get().recentRecordingIds.filter((id) => id !== recording.id)].slice(0, 8)
+      set({ recentRecordingIds: nextRecent })
+      saveRecentRecordingIds(nextRecent)
+    }
+    const current = get().selectedRecording
+    const guard = get().navigationGuard
+    if (guard && current && current.id !== recording.id && guard(doSelect)) return
+    doSelect()
   },
+  navigationGuard: null,
+  setNavigationGuard: (guard) => set({ navigationGuard: guard }),
   recentRecordingIds: loadRecentRecordingIds(),
 
   playbackPath: null,
@@ -635,15 +652,29 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     const index = q.index + 1
-    set({ playQueue: { ...q, index } })
-    get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
+    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
+    const target = q.items[index]
+    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      const latest = get().playQueue
+      if (!latest || latest.playlistId !== q.playlistId) return
+      // The queue may have been reloaded meanwhile: point at the item actually opened.
+      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
+      if (at !== -1) set({ playQueue: { ...latest, index: at } })
+    })
   },
   playQueuePrev: () => {
     const q = get().playQueue
     if (!q || q.index === 0) return
     const index = q.index - 1
-    set({ playQueue: { ...q, index } })
-    get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
+    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
+    const target = q.items[index]
+    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      const latest = get().playQueue
+      if (!latest || latest.playlistId !== q.playlistId) return
+      // The queue may have been reloaded meanwhile: point at the item actually opened.
+      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
+      if (at !== -1) set({ playQueue: { ...latest, index: at } })
+    })
   },
   playQueueRandom: () => {
     const q = get().playQueue
@@ -656,8 +687,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     do {
       index = Math.floor(Math.random() * q.items.length)
     } while (index === q.index)
-    set({ playQueue: { ...q, index } })
-    get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
+    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
+    const target = q.items[index]
+    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      const latest = get().playQueue
+      if (!latest || latest.playlistId !== q.playlistId) return
+      // The queue may have been reloaded meanwhile: point at the item actually opened.
+      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
+      if (at !== -1) set({ playQueue: { ...latest, index: at } })
+    })
   },
 
   compareOpen: false,

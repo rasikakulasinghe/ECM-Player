@@ -202,11 +202,13 @@ export default function FileListPanel(): JSX.Element | null {
     }
     const next = multiSelect.some((m) => m.id === r.id) ? multiSelect.filter((m) => m.id !== r.id) : [...multiSelect, r].slice(-2)
     if (next.length === 2) {
-      selectRecording(next[0], patient!.id)
-      setCompareRecording(next[1])
-      if (!compareOpen) toggleCompare()
-      showToast('Opened both in Compare.')
       setMultiSelect([])
+      // Only once the main recording actually opens (unsaved drawings may hold the switch).
+      selectRecording(next[0], patient!.id, () => {
+        setCompareRecording(next[1])
+        if (!useAppStore.getState().compareOpen) toggleCompare()
+        showToast('Opened both in Compare.')
+      })
     } else {
       setMultiSelect(next)
     }

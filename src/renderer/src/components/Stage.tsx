@@ -26,6 +26,7 @@ import DrawToolbar, {
 import type { DrawTool, Point, ProjectorSyncPayload, SaveResult, SaveWarning, Shape } from '@shared/types'
 import { maskForDisplay } from '../lib/usePatientMask'
 import Masked from './Masked'
+import LeaveDrawingsDialog from './LeaveDrawingsDialog'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
@@ -289,6 +290,13 @@ export default function Stage(): JSX.Element {
   const thumbVersion = useAppStore((s) => s.thumbVersion)
   // Bumped on each successful frame capture to replay the white flash.
   const [flashKey, setFlashKey] = useState(0)
+  // Switching recordings with unsaved drawings asks first (Save / Discard / Cancel).
+  const [leavePrompt, setLeavePrompt] = useState<{ proceed: () => void } | null>(null)
+  const [leaveSaving, setLeaveSaving] = useState(false)
+  const hasUnsavedDrawingsRef = useRef(false)
+  const leavePromptOpenRef = useRef(false)
+  // Latest saveAnnotatedFrame (it closes over current shapes), for the deferred Save above.
+  const saveAnnotatedFrameRef = useRef<((onDone?: (ok: boolean) => void) => void) | null>(null)
   const hidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
   // Recording id whose saved annotation has already been merged into `shapes`.
   const seededForRecordingRef = useRef<number | null>(null)
@@ -381,6 +389,19 @@ export default function Stage(): JSX.Element {
   // draw mode and the projector -- on the next Ctrl+S.
   const pendingSavedEdits = useMemo(() => countPendingSavedEdits(savedShapesById, shapes), [shapes, savedShapesById])
   const unsavedChangeCount = unsavedShapes.length + pendingSavedEdits
+  hasUnsavedDrawingsRef.current = unsavedChangeCount > 0 || !!textEditor?.value.trim()
+  leavePromptOpenRef.current = leavePrompt !== null
+  useEffect(() => {
+    useAppStore.getState().setNavigationGuard((proceed) => {
+      if (!hasUnsavedDrawingsRef.current) return false
+      // Keep the first pending request: a later automatic one (Play all
+      // advancing behind the prompt) must not replace the user's own choice.
+      setLeavePrompt((pending) => pending ?? { proceed })
+      videoRef.current?.pause()
+      return true
+    })
+    return () => useAppStore.getState().setNavigationGuard(null)
+  }, [])
   const unsavedSummary =
     unsavedChangeCount === 0
       ? ''
@@ -728,8 +749,13 @@ export default function Stage(): JSX.Element {
   // Ctrl+S: same source-frame capture as above, plus every non-laser drawn
   // shape composited on top (shapes are already stored in native media pixel
   // space, matching this canvas 1:1 -- no extra scaling needed).
-  function saveAnnotatedFrame(): void {
-    if (!selectedRecording) return
+  /** `onDone(ok)` reports the outcome (used by the leave-with-unsaved-drawings prompt). */
+  saveAnnotatedFrameRef.current = saveAnnotatedFrame
+  function saveAnnotatedFrame(onDone?: (ok: boolean) => void): void {
+    if (!selectedRecording) {
+      onDone?.(false)
+      return
+    }
     // Annotating a just-saved capture ends its Undo window (Undo would discard the drawings too).
     const undo = useAppStore.getState().undoToast
     if (undo?.key === `capture:${selectedRecording.id}`) useAppStore.getState().dismissUndoToast()
@@ -743,6 +769,7 @@ export default function Stage(): JSX.Element {
       source = imgRef.current
       if (!source) {
         showToast('No image to capture.')
+        onDone?.(false)
         return
       }
       width = source.naturalWidth
@@ -752,6 +779,7 @@ export default function Stage(): JSX.Element {
       source = videoRef.current
       if (!source) {
         showToast('No video to capture.')
+        onDone?.(false)
         return
       }
       width = source.videoWidth
@@ -761,6 +789,7 @@ export default function Stage(): JSX.Element {
 
     if (!width || !height) {
       showToast('Nothing to capture yet.')
+      onDone?.(false)
       return
     }
 
@@ -786,6 +815,7 @@ export default function Stage(): JSX.Element {
       const ctx = canvas.getContext('2d')
       if (!ctx) {
         showToast('Could not prepare the capture.')
+        onDone?.(false)
         return
       }
 
@@ -831,10 +861,15 @@ export default function Stage(): JSX.Element {
             }
             // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
             onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace, warnings)
+            onDone?.(true)
           })
-          .catch((err) => showToast(`Could not save annotated frame: ${(err as Error).message}`))
+          .catch((err) => {
+            showToast(`Could not save annotated frame: ${(err as Error).message}`)
+            onDone?.(false)
+          })
       } catch (err) {
         showToast(`Could not capture this frame: ${(err as Error).message}`)
+        onDone?.(false)
       }
     }
 
@@ -845,7 +880,10 @@ export default function Stage(): JSX.Element {
     if (isImage && annotation) {
       const baseImg = new Image()
       baseImg.onload = () => composite(baseImg)
-      baseImg.onerror = () => showToast('Could not load the original picture for this annotation.')
+      baseImg.onerror = () => {
+        showToast('Could not load the original picture for this annotation.')
+        onDone?.(false)
+      }
       baseImg.src = toFileUrl(annotation.basePath)
       return
     }
@@ -1349,6 +1387,8 @@ export default function Stage(): JSX.Element {
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
       if (tab !== 'player' || !selectedRecording || isTypingTarget(e.target)) return
+      // The leave prompt is modal: no stage shortcuts (Ctrl+S, Ctrl+Z, Space…) behind it.
+      if (leavePromptOpenRef.current) return
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
@@ -1594,6 +1634,8 @@ export default function Stage(): JSX.Element {
     function onKeyDownCapture(e: KeyboardEvent): void {
       if (e.key !== 'Escape') return
       if (useAppStore.getState().settingsOpen) return
+      // Let the leave prompt's own Escape (Cancel) handle it, keeping the label being typed.
+      if (leavePromptOpenRef.current) return
 
       if (bcOpen) {
         setBcOpen(false)
@@ -1975,7 +2017,7 @@ export default function Stage(): JSX.Element {
                 onUndo={undo}
                 onRedo={redo}
                 canSave={!!playbackPath}
-                onSave={saveAnnotatedFrame}
+                onSave={() => saveAnnotatedFrame()}
                 pendingSavedEdits={pendingSavedEdits}
                 onClose={exitDrawMode}
                 live={projectorOpen}
@@ -1984,6 +2026,46 @@ export default function Stage(): JSX.Element {
           ) : null}
 
           {flashKey ? <div key={flashKey} className="capture-flash" aria-hidden="true" /> : null}
+
+          {leavePrompt ? (
+            <LeaveDrawingsDialog
+              saving={leaveSaving}
+              summary={unsavedSummary.replace(/ — click to edit$/, '.')}
+              onCancel={() => {
+                setLeavePrompt(null)
+                // Play all can't continue past unsaved drawings without a choice: stop it, and say so.
+                if (useAppStore.getState().playQueue) {
+                  useAppStore.getState().stopPlayAll()
+                  showToast('Play all stopped — your drawings are still here.')
+                }
+              }}
+              onDiscard={() => {
+                const { proceed } = leavePrompt
+                if (textEditor) cancelledTextIdRef.current = textEditor.id
+                setLeavePrompt(null)
+                proceed()
+              }}
+              onSave={() => {
+                const { proceed } = leavePrompt
+                if (textEditor) commitText()
+                setLeaveSaving(true)
+                // Let a just-committed label land in state before compositing.
+                setTimeout(() => {
+                  const save = saveAnnotatedFrameRef.current
+                  if (!save) {
+                    setLeaveSaving(false)
+                    return
+                  }
+                  save((ok) => {
+                    setLeaveSaving(false)
+                    if (!ok) return // stay here; the toast says why
+                    setLeavePrompt(null)
+                    proceed()
+                  })
+                })
+              }}
+            />
+          ) : null}
 
           {!drawMode && selectedRecording && unsavedChangeCount > 0 ? (
             <div
@@ -2043,7 +2125,7 @@ export default function Stage(): JSX.Element {
               <button
                 type="button"
                 className="draw-tb-btn"
-                onClick={saveAnnotatedFrame}
+                onClick={() => saveAnnotatedFrame()}
                 disabled={!playbackPath}
                 title={pendingSavedEdits > 0 ? 'Save frame with drawings (Ctrl+S) — includes changes to saved drawings' : 'Save frame with drawings (Ctrl+S)'}
                 aria-label={pendingSavedEdits > 0 ? 'Save frame with drawings (unsaved changes)' : 'Save frame with drawings'}
