@@ -10,6 +10,7 @@ import type {
   PatientConflictResolution,
   PlaylistConflictResolution
 } from '@shared/types'
+import { usePatientMask } from '../../lib/usePatientMask'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
 
@@ -30,7 +31,14 @@ export default function ImportModal(): JSX.Element | null {
   const [conflicts, setConflicts] = useState<ImportConflicts | null>(null)
   const [patientChoices, setPatientChoices] = useState<Record<string, PatientConflictResolution>>({})
   const [playlistChoices, setPlaylistChoices] = useState<Record<string, PlaylistConflictResolution>>({})
+  const mask = usePatientMask()
   const [runResult, setRunResult] = useState<ImportRunResult | null>(null)
+  // Guide §15 "Copy files to": keep the suggested folder or pick another (null = suggested).
+  const [copyTo, setCopyTo] = useState<string | null>(null)
+  const [suggestedCopyTo, setSuggestedCopyTo] = useState('')
+  useEffect(() => {
+    if (open) void window.api.import.defaultCopyTo().then(setSuggestedCopyTo).catch(() => undefined)
+  }, [open])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
 
@@ -44,6 +52,7 @@ export default function ImportModal(): JSX.Element | null {
     setPatientChoices({})
     setPlaylistChoices({})
     setRunResult(null)
+    setCopyTo(null)
     setError(null)
   }, [open, initialFolder])
 
@@ -108,7 +117,7 @@ export default function ImportModal(): JSX.Element | null {
     setBusy(true)
     setError(null)
     try {
-      const resolutions: ImportResolutions = { patients: patientChoices, playlists: playlistChoices }
+      const resolutions: ImportResolutions = { patients: patientChoices, playlists: playlistChoices, copyTo }
       const result = await window.api.import.run(folder, resolutions)
       setRunResult(result)
       setStep('done')
@@ -201,6 +210,40 @@ export default function ImportModal(): JSX.Element | null {
           {step === 'resolve' ? (
             <>
               {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+              <div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Copy files to</div>
+                <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
+                  <div
+                    title={mask(copyTo ?? suggestedCopyTo)}
+                    style={{ flex: 1, minWidth: 0, padding: '8px 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 12.5, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                  >
+                    {copyTo || suggestedCopyTo ? mask(copyTo ?? suggestedCopyTo) : 'The app’s own _Imported folder'}
+                  </div>
+                  <button
+                    className="btn"
+                    disabled={busy}
+                    onClick={() =>
+                      void window.api.import
+                        .selectCopyTo()
+                        .then((picked) => picked && setCopyTo(picked))
+                        .catch((err: unknown) => setError(`Could not open the folder picker: ${(err as Error).message}`))
+                    }
+                  >
+                    Change&hellip;
+                  </button>
+                  {copyTo ? (
+                    <button className="btn" disabled={busy} onClick={() => setCopyTo(null)} title="Use the suggested folder">
+                      Use default
+                    </button>
+                  ) : null}
+                </div>
+                <div style={{ fontSize: 11.5, color: 'var(--text-faint)', marginTop: 4 }}>Keep this folder after importing; the videos stay there.</div>
+              </div>
+              {/* Exports don't include view settings yet (deferred §14 "Your data" work) -- shown off, per the guide. */}
+              <label style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: 'var(--text-muted)' }}>
+                <input type="checkbox" checked={false} disabled readOnly />
+                Apply view settings from the export (exports don&rsquo;t include view settings yet)
+              </label>
               {conflicts && conflicts.patientConflicts.length === 0 && conflicts.playlistConflicts.length === 0 ? (
                 <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>No conflicts found -- ready to import.</div>
               ) : null}
@@ -304,9 +347,24 @@ export default function ImportModal(): JSX.Element | null {
             </>
           ) : null}
           {step === 'done' ? (
-            <button className="btn btn-primary" onClick={finish}>
-              Done
-            </button>
+            <>
+              {runResult && runResult.playlistIds.length > 0 ? (
+                <button
+                  className="btn"
+                  onClick={() => {
+                    const id = runResult.playlistIds[0]
+                    finish()
+                    useAppStore.getState().setTab('playlists')
+                    void useAppStore.getState().selectPlaylist(id)
+                  }}
+                >
+                  {runResult.playlistIds.length > 1 ? 'Open the first playlist' : 'Open playlist'}
+                </button>
+              ) : null}
+              <button className="btn btn-primary" onClick={finish}>
+                Done
+              </button>
+            </>
           ) : null}
         </div>
       </div>

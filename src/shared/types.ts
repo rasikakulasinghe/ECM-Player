@@ -342,9 +342,13 @@ export type PlaylistConflictResolution = 'merge' | 'keep-separate'
 export interface ImportResolutions {
   patients: Record<string, PatientConflictResolution>
   playlists: Record<string, PlaylistConflictResolution>
+  /** Guide §15 "Copy files to": the folder to keep the imported videos in (default: `<data folder>/_Imported`). */
+  copyTo?: string | null
 }
 
 export interface ImportRunResult {
+  /** The playlists created or merged into, in export order (guide §15 "Open playlist"). */
+  playlistIds: number[]
   patients: number
   playlists: number
   recordings: number
@@ -538,6 +542,9 @@ export interface PreloadApi {
     verify: (folderPath: string) => Promise<ImportVerifyResult>
     resolveConflicts: (folderPath: string) => Promise<ImportConflicts>
     run: (folderPath: string, resolutions: ImportResolutions) => Promise<ImportRunResult>
+    /** The default "Copy files to" folder, and a folder picker for changing it. */
+    defaultCopyTo: () => Promise<string>
+    selectCopyTo: () => Promise<string | null>
     relink: (packageId: string, newFolderPath: string) => Promise<void>
     onProgress: (cb: (progress: ImportProgress) => void) => () => void
   }

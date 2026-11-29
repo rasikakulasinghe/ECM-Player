@@ -1,6 +1,6 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { exportPreflight, getExportOptions, runExport } from '../export'
-import { detectConflicts, relinkImportedPackage, runImport, verifyImportPackage } from '../import'
+import { defaultImportCopyTo, detectConflicts, relinkImportedPackage, runImport, verifyImportPackage } from '../import'
 import type {
   ExportPlaylistOption,
   ExportPreflight,
@@ -48,6 +48,13 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     detectConflicts(folderPath)
   )
 
+  ipcMain.handle('import:defaultCopyTo', (): string => defaultImportCopyTo())
+  ipcMain.handle('import:selectCopyTo', async (): Promise<string | null> => {
+    const win = getWindow()
+    const options = { title: 'Keep the imported videos in…', properties: ['openDirectory' as const, 'createDirectory' as const] }
+    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
+  })
   ipcMain.handle(
     'import:run',
     async (_event, folderPath: string, resolutions: ImportResolutions): Promise<ImportRunResult> =>

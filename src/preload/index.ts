@@ -169,6 +169,8 @@ const api: PreloadApi = {
       ipcRenderer.invoke('import:resolveConflicts', folderPath) as Promise<ImportConflicts>,
     run: (folderPath: string, resolutions: ImportResolutions) =>
       ipcRenderer.invoke('import:run', folderPath, resolutions) as Promise<ImportRunResult>,
+    defaultCopyTo: () => ipcRenderer.invoke('import:defaultCopyTo') as Promise<string>,
+    selectCopyTo: () => ipcRenderer.invoke('import:selectCopyTo') as Promise<string | null>,
     relink: (packageId: string, newFolderPath: string) =>
       ipcRenderer.invoke('import:relink', packageId, newFolderPath) as Promise<void>,
     onProgress: (cb: (progress: ImportProgress) => void) => {

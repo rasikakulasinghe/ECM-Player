@@ -1,6 +1,8 @@
 import { randomUUID, createHash } from 'node:crypto'
 import { app } from 'electron'
 import {
+  accessSync,
+  constants as fsConstants,
   copyFileSync,
   existsSync,
   mkdirSync,
@@ -9,7 +11,7 @@ import {
   statSync,
   writeFileSync
 } from 'node:fs'
-import { basename, dirname, join } from 'node:path'
+import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
 import { probeAndThumbnail } from './recordings'
@@ -167,10 +169,29 @@ export function detectConflicts(folderPath: string): ImportConflicts {
   return { patientConflicts, playlistConflicts }
 }
 
-function importDestRoot(exportId: string): string {
+/** Where an import's files are kept: the chosen "Copy files to" folder, else `<data folder>/_Imported`; one subfolder per export. */
+function importDestRoot(exportId: string, copyTo: string | null | undefined, packageFolder: string): string {
+  if (copyTo) {
+    if (!existsSync(copyTo)) throw new Error('The "Copy files to" folder no longer exists.')
+    // Never inside the package being imported (its files would be read again on a later re-import).
+    const rel = relative(resolve(packageFolder), resolve(copyTo))
+    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) throw new Error('Choose a "Copy files to" folder outside the export folder.')
+    try {
+      accessSync(copyTo, fsConstants.W_OK)
+    } catch {
+      throw new Error('The "Copy files to" folder can\'t be written to.')
+    }
+    return join(copyTo, exportId)
+  }
   const root = getSetting('root_folder')
   const base = root && existsSync(root) ? root : app.getPath('userData')
   return join(base, '_Imported', exportId)
+}
+
+/** The default "Copy files to" folder shown in Import (guide §15). */
+export function defaultImportCopyTo(): string {
+  const root = getSetting('root_folder')
+  return join(root && existsSync(root) ? root : app.getPath('userData'), '_Imported')
 }
 
 function slug(name: string): string {
@@ -238,7 +259,7 @@ export async function runImport(
   const manifest = readManifest(folderPath)
   const importedPatients = readPatients(folderPath)
 
-  const destRoot = importDestRoot(manifest.exportId)
+  const destRoot = importDestRoot(manifest.exportId, resolutions.copyTo, folderPath)
   mkdirSync(destRoot, { recursive: true })
 
   // Resolve each imported patient to a local patient id -- either an
@@ -349,6 +370,7 @@ export async function runImport(
 
   let playlistCount = 0
   const localPlaylistIdByImportedName = new Map<string, number>()
+  const importedPlaylistIds: number[] = []
   for (const ref of manifest.playlists) {
     const exported = readPlaylist(folderPath, ref.fileName)
     if (!exported) continue
@@ -370,6 +392,7 @@ export async function runImport(
       playlistCount++
     }
     localPlaylistIdByImportedName.set(ref.name, targetPlaylistId)
+    if (!importedPlaylistIds.includes(targetPlaylistId)) importedPlaylistIds.push(targetPlaylistId)
     createItemsFromExport(targetPlaylistId, null, exported.items)
   }
 
@@ -411,7 +434,7 @@ export async function runImport(
 
   emit({ phase: 'done', current: allMediaPaths.length, total: allMediaPaths.length, label: 'Done' })
 
-  return { patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount }
+  return { playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount }
 }
 
 export function relinkImportedPackage(packageId: string, newFolderPath: string): void {
