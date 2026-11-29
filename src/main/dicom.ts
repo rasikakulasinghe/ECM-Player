@@ -31,7 +31,11 @@ interface SeriesAccumulator {
 // Converter flow always reads a DICOM source immediately before converting
 // it, so a single-slot cache (rather than a multi-root map) is sufficient and
 // keeps the IPC payload itself (DicomSeriesSummary) free of raw file lists.
-let lastSeriesInstanceFiles = new Map<string, string[]>()
+// Series UID → its instance files, for every DICOM source read this session.
+// Merged (not replaced) on each read: DICOM series UIDs are globally unique, so
+// jobs queued from an earlier disc/folder keep finding their files, and
+// re-reading a disc copy points the same series at the copied files.
+const seriesInstanceFiles = new Map<string, string[]>()
 
 function findDicomDir(rootPath: string): string | null {
   const direct = join(rootPath, 'DICOMDIR')
@@ -140,7 +144,7 @@ export function readDicomDir(rootPath: string): DicomDirResult {
   }
   if (current && current.instanceFiles.length > 0) seriesList.push(current)
 
-  lastSeriesInstanceFiles = new Map(seriesList.map((s) => [s.seriesUid, s.instanceFiles]))
+  for (const s of seriesList) seriesInstanceFiles.set(s.seriesUid, s.instanceFiles)
 
   const series: DicomSeriesSummary[] = seriesList.map((s) => ({
     seriesUid: s.seriesUid,
@@ -175,7 +179,7 @@ function frameRateFor(dataSet: dicomParser.DataSet): number {
  * per-series error instead of throwing, per the spec's DICOM-import decision.
  */
 export async function decodeSeriesToMp4(seriesUid: string, destPath: string): Promise<DecodeOk | DecodeErr> {
-  const files = lastSeriesInstanceFiles.get(seriesUid)
+  const files = seriesInstanceFiles.get(seriesUid)
   if (!files || files.length === 0) {
     return { error: 'This series is no longer available -- re-read the DICOM source and try again.' }
   }

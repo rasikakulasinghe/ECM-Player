@@ -13,7 +13,3 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-presets-destination.md`
   summary: The Converter's "Lossless archive (DICOM JPEG-LS)" output isn't a real DICOM file: `outputExtensionFor('dicom-jpegls')` yields `.mp4`, so the JPEG-LS stream lands in an MP4 container (often unplayable) and is linked into the library as a `video`.
   evidence: Review finding (Blind Hunter) on spec-converter-presets-destination.md -- real and pre-existing; "Same as input" now avoids it (DICOM → MP4), but the explicit Lossless preset/format still produces it. Fix needs a real DICOM writer (dcmtk-style encapsulation) or a different archive container.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-converter-queue-controls.md`
-  summary: DICOM series → file mapping lives in a single-slot cache (`lastSeriesInstanceFiles` in `src/main/dicom.ts`): opening the DICOM picker for a second disc/folder while earlier DICOM jobs are queued or paused replaces it, so those older jobs can no longer find their series when they run or resume.
-  evidence: Review finding (Blind Hunter) on spec-converter-queue-controls.md -- real and pre-existing; pause/resume and copy-first widen the window. Fix: store each series' instance file list on its ConverterSourceItem (or key the cache by root path).
