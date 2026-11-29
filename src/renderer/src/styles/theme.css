@@ -27,6 +27,8 @@
   --badge-echo: #2fa3bf;
   --badge-cath: #8b5fd1;
   --badge-img: #b9842f;
+  /* Green CONVERTED badge (guide §17); white label text on it is AA. */
+  --badge-converted: #1f7a45;
   --badge-video: #5a4fb0;
   --radius: 8px;
   --radius-sm: 6px;

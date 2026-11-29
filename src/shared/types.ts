@@ -30,7 +30,8 @@ export interface Recording {
   codec: string | null
   thumbPath: string | null
   /** NULL for an imported/scanned recording; `'capture'` for a frame saved by the stage's capture/annotate/compare tools. */
-  source: 'capture' | null
+  /** 'capture': saved from the stage; 'converted': made by the Converter (green CONVERTED badge). */
+  source: 'capture' | 'converted' | null
 }
 
 export interface OtherFile {
@@ -132,7 +133,14 @@ export type AppSettingsUpdate = Partial<
 
 // Converter -----------------------------------------------------------------
 
-export type ConverterFormat = 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
+/** 'same' (guide §17 "Same as input"): videos → MP4 (H.264), pictures → PNG, DICOM → lossless DICOM copy when available. */
+export type ConverterFormat = 'same' | 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
+
+/** Guide §17 quality presets (a UI choice that sets quality/scale; 'lossless' also picks the DICOM format). */
+export type ConverterPreset = 'visually-lossless' | 'balanced' | 'small' | 'lossless' | 'custom'
+
+/** Converter destination meaning "each copy goes into its patient's own folder" (guide §17 default). */
+export const PATIENT_FOLDER_DESTINATION = '@patient-folder'
 
 export interface ConverterEncoderSupport {
   h265: boolean
@@ -155,6 +163,8 @@ export interface ConverterSourceItem {
 
 export interface ConverterJobOptions {
   format: ConverterFormat
+  /** Remembered so a resumed batch shows the same preset. */
+  preset?: ConverterPreset
   quality: number // CRF-ish, 0-51 (lower = better) for h264/h265; ignored for png/jpegls
   scalePercent: number // 25-200, 100 = source size
   stripAudio: boolean

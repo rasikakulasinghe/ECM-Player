@@ -15,7 +15,7 @@ export interface RecordingRow {
   duration: number | null
   codec: string | null
   thumb_path: string | null
-  source: 'capture' | null
+  source: 'capture' | 'converted' | null
 }
 
 export function toRecording(row: RecordingRow): Recording {
@@ -117,17 +117,18 @@ export async function insertRecordingForAssessment(
   assessmentId: number,
   filePath: string,
   fileName: string,
-  kind: 'video' | 'image'
+  kind: 'video' | 'image',
+  source: 'converted' | null = null
 ): Promise<Recording> {
   const { fps, frameCount, duration, codec, thumbPath } = await probeAndThumbnail(filePath, kind)
 
   getDb()
     .prepare(
-      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
-       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
+      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, source, captured_at, fps, frame_count, duration, codec, thumb_path)
+       VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id, source = COALESCE(excluded.source, recordings.source)`
     )
-    .run(assessmentId, filePath, fileName, kind, fps, frameCount, duration, codec, thumbPath)
+    .run(assessmentId, filePath, fileName, kind, source, fps, frameCount, duration, codec, thumbPath)
 
   return getRecordingByPath(filePath)!
 }

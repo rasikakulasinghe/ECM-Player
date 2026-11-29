@@ -7,16 +7,28 @@ import type {
   ConverterJobOptions,
   ConverterJobState,
   ConverterQueueState,
+  ConverterPreset,
   ConverterSourceItem
 } from '@shared/types'
+import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
-  { id: 'h264', label: 'H.264 (MP4) -- compatible, good quality' },
-  { id: 'h265', label: 'H.265 / HEVC (MP4) -- smaller files', needsEncoder: 'h265' },
+  { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
+  { id: 'h264', label: 'MP4 (H.264) -- plays everywhere' },
+  { id: 'h265', label: 'Smaller MP4 (H.265)', needsEncoder: 'h265' },
   { id: 'dicom-jpegls', label: 'Lossless archive (DICOM JPEG-LS)', needsEncoder: 'jpegls' },
   { id: 'png-sequence', label: 'PNG sequence (one file per frame)' },
   { id: 'png-still', label: 'Single PNG still (first frame)' }
+]
+
+/** Guide §17 presets: how much to shrink the file. */
+const PRESETS: { id: ConverterPreset; label: string; hint: string; quality?: number; scalePercent?: number }[] = [
+  { id: 'visually-lossless', label: 'Visually lossless', hint: 'Teaching, projector and compare. Looks the same as the original', quality: 18, scalePercent: 100 },
+  { id: 'balanced', label: 'Balanced', hint: 'Everyday sharing between computers', quality: 23, scalePercent: 100 },
+  { id: 'small', label: 'Small for sharing', hint: 'Email, messaging, slow USB sticks (frames at 75% size)', quality: 28, scalePercent: 75 },
+  { id: 'lossless', label: 'Lossless archive', hint: 'Shrinking DICOM CD copies without losing any detail' },
+  { id: 'custom', label: 'Custom', hint: 'Your own quality, size and options' }
 ]
 
 function extToKind(path: string): 'video' | 'image' {
@@ -38,9 +50,19 @@ export default function Converter(): JSX.Element {
   const mask = usePatientMask()
 
   const [sources, setSources] = useState<ConverterSourceItem[]>([])
-  const [format, setFormat] = useState<ConverterFormat>('h264')
-  const [quality, setQuality] = useState(20)
+  const [format, setFormat] = useState<ConverterFormat>('same')
+  const [preset, setPreset] = useState<ConverterPreset>('visually-lossless')
+  const [quality, setQuality] = useState(18)
   const [scalePercent, setScalePercent] = useState(100)
+  function choosePreset(id: ConverterPreset): void {
+    setPreset(id)
+    const p = PRESETS.find((x) => x.id === id)
+    if (p?.quality !== undefined) setQuality(p.quality)
+    if (p?.scalePercent !== undefined) setScalePercent(p.scalePercent)
+    // A lossless DICOM copy is a format of its own.
+    if (id === 'lossless') setFormat('dicom-jpegls')
+    else if (format === 'dicom-jpegls') setFormat('same')
+  }
   const [stripAudio, setStripAudio] = useState(false)
   const [deIdentify, setDeIdentify] = useState(defaultHidePatientNames)
   const [destination, setDestination] = useState<string | null>(null)
@@ -131,9 +153,12 @@ export default function Converter(): JSX.Element {
   }
 
   async function startBatch(): Promise<void> {
-    if (sources.length === 0 || !destination) return
-    const options: ConverterJobOptions = { format, quality, scalePercent, stripAudio, deIdentify }
-    await window.api.converter.enqueue(sources, destination, options)
+    if (sources.length === 0) return
+    // Preset quality values are x264 CRFs; x265 reaches similar quality at a CRF about 4 higher.
+    const crf = preset !== 'custom' && format === 'h265' ? quality + 4 : quality
+    const options: ConverterJobOptions = { format, preset, quality: crf, scalePercent, stripAudio, deIdentify }
+    // No folder chosen = guide §17 default: each copy into its patient's own folder.
+    await window.api.converter.enqueue(sources, destination ?? PATIENT_FOLDER_DESTINATION, options)
     setResumeBanner(null)
   }
 
@@ -141,11 +166,12 @@ export default function Converter(): JSX.Element {
     if (!resumeBanner) return
     setSources(resumeBanner.sources)
     setFormat(resumeBanner.options.format)
+    setPreset(resumeBanner.options.preset ?? 'custom')
     setQuality(resumeBanner.options.quality)
     setScalePercent(resumeBanner.options.scalePercent)
     setStripAudio(resumeBanner.options.stripAudio)
     setDeIdentify(resumeBanner.options.deIdentify)
-    setDestination(resumeBanner.destinationFolder)
+    setDestination(resumeBanner.destinationFolder === PATIENT_FOLDER_DESTINATION ? null : resumeBanner.destinationFolder)
     const pending = resumeBanner.sources.filter((s) =>
       resumeBanner.jobs.some((j) => j.sourceKey === s.key && (j.status === 'queued' || j.status === 'error' || j.status === 'running'))
     )
@@ -245,24 +271,66 @@ export default function Converter(): JSX.Element {
                   cursor: opt.disabled ? 'not-allowed' : 'pointer'
                 }}
               >
-                <input type="radio" name="converter-format" disabled={opt.disabled} checked={format === opt.id} onChange={() => setFormat(opt.id)} />
+                <input type="radio" name="converter-format" disabled={opt.disabled} checked={format === opt.id} onChange={() => {
+                    setFormat(opt.id)
+                    // Choosing a format by hand means the preset no longer describes it.
+                    if (opt.id === 'dicom-jpegls') setPreset('lossless')
+                    else if (preset === 'lossless') setPreset('custom')
+                  }} />
                 <span style={{ fontSize: 13 }}>{opt.label}</span>
               </label>
             ))}
           </div>
         </div>
 
-        {format === 'h264' || format === 'h265' ? (
-          <div>
-            <div style={{ fontSize: 13, marginBottom: 6 }}>Quality (CRF {quality}, lower = better)</div>
-            <input type="range" min={10} max={32} value={quality} onChange={(e) => setQuality(Number(e.target.value))} style={{ width: '100%' }} />
-          </div>
-        ) : null}
-
         <div>
-          <div style={{ fontSize: 13, marginBottom: 6 }}>Scale ({scalePercent}%)</div>
-          <input type="range" min={25} max={200} step={5} value={scalePercent} onChange={(e) => setScalePercent(Number(e.target.value))} style={{ width: '100%' }} />
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Preset</div>
+          <div role="radiogroup" aria-label="Preset" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+            {PRESETS.map((p) => {
+              const unavailable = p.id === 'lossless' && (!encoders?.jpegls || !sources.some((s) => s.isDicom))
+              return (
+                <label
+                  key={p.id}
+                  title={unavailable ? (!encoders?.jpegls ? 'Needs the JPEG-LS encoder, which this ffmpeg build lacks' : 'Only for DICOM sources -- add a DICOM CD first') : undefined}
+                  style={{
+                    display: 'flex',
+                    alignItems: 'flex-start',
+                    gap: 8,
+                    padding: '6px 10px',
+                    borderRadius: 8,
+                    border: preset === p.id ? '1px solid var(--accent)' : '1px solid var(--border)',
+                    opacity: unavailable ? 0.5 : 1,
+                    cursor: unavailable ? 'not-allowed' : 'pointer'
+                  }}
+                >
+                  <input type="radio" name="converter-preset" disabled={unavailable} checked={preset === p.id} onChange={() => choosePreset(p.id)} style={{ marginTop: 2 }} />
+                  <span>
+                    <div style={{ fontSize: 13, fontWeight: 600 }}>
+                      {p.label}
+                      {p.id === 'visually-lossless' ? ' (default)' : ''}
+                    </div>
+                    <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>{p.hint}</div>
+                  </span>
+                </label>
+              )
+            })}
+          </div>
         </div>
+
+        {preset === 'custom' ? (
+          <>
+            {format === 'h264' || format === 'h265' || format === 'same' ? (
+              <div>
+                <div style={{ fontSize: 13, marginBottom: 6 }}>Quality (CRF {quality}, lower = better)</div>
+                <input type="range" min={10} max={32} value={quality} onChange={(e) => setQuality(Number(e.target.value))} style={{ width: '100%' }} />
+              </div>
+            ) : null}
+            <div>
+              <div style={{ fontSize: 13, marginBottom: 6 }}>Scale ({scalePercent}%)</div>
+              <input type="range" min={25} max={200} step={5} value={scalePercent} onChange={(e) => setScalePercent(Number(e.target.value))} style={{ width: '100%' }} />
+            </div>
+          </>
+        ) : null}
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <input type="checkbox" checked={stripAudio} onChange={(e) => setStripAudio(e.target.checked)} />
@@ -278,18 +346,26 @@ export default function Converter(): JSX.Element {
         </label>
 
         <div>
-          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Destination</div>
+          <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Save copies</div>
           <div style={{ display: 'flex', gap: 8 }}>
-            <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-              {destination ? mask(destination) : 'Choose a folder…'}
+            <div
+              title={destination ? mask(destination) : "Each copy goes into its patient's own folder and appears in the app with a green CONVERTED label"}
+              style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 12.5, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+            >
+              {destination ? mask(destination) : "Patient's own folder"}
             </div>
             <button className="btn" onClick={() => void pickDestination()}>
-              Browse&hellip;
+              Change&hellip;
             </button>
+            {destination ? (
+              <button className="btn" onClick={() => setDestination(null)} title="Save into each patient's own folder again">
+                Reset
+              </button>
+            ) : null}
           </div>
         </div>
 
-        <button className="btn btn-primary" disabled={sources.length === 0 || !destination || batchRunning} onClick={() => void startBatch()} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
+        <button className="btn btn-primary" disabled={sources.length === 0 || batchRunning} onClick={() => void startBatch()} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
           Start conversion ({sources.length})
         </button>
       </div>

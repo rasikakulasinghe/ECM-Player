@@ -39,7 +39,7 @@ const RECORDINGS_COLUMNS = `(
     duration      REAL,
     codec         TEXT,
     thumb_path    TEXT,
-    source        TEXT CHECK (source IN ('capture') OR source IS NULL)
+    source        TEXT CHECK (source IN ('capture','converted') OR source IS NULL)
   )`
 
 const VIDEO_NOTES_COLUMNS = `(
@@ -234,7 +234,7 @@ function migrate(): void {
   if (tableExists('recordings')) {
     const recordingsColumns = rowsFromExec(rawDb!.exec('PRAGMA table_info(recordings)')) as { name: string }[]
     if (!recordingsColumns.some((c) => c.name === 'source')) {
-      rawDb!.run("ALTER TABLE recordings ADD COLUMN source TEXT CHECK (source IN ('capture') OR source IS NULL);")
+      rawDb!.run("ALTER TABLE recordings ADD COLUMN source TEXT CHECK (source IN ('capture','converted') OR source IS NULL);")
     }
   }
 
@@ -246,6 +246,19 @@ function migrate(): void {
   const assessmentIdCol = columns.find((c) => c.name === 'assessment_id')
   if (assessmentIdCol && assessmentIdCol.notnull === 1) {
     rebuildTable('recordings', RECORDINGS_COLUMNS)
+  }
+
+  // The Converter's 'converted' source (green CONVERTED badge, guide §17) is
+  // newer than the CHECK on `recordings.source`; SQLite can't alter a CHECK in
+  // place, so rebuild the table when the stored definition doesn't allow it.
+  // Copied by explicit column list (not SELECT *), so column order can't misalign.
+  const recordingsSql = rowsFromExec(rawDb!.exec("SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'recordings'")) as { sql: string }[]
+  if (recordingsSql[0] && /source/i.test(recordingsSql[0].sql) && !recordingsSql[0].sql.includes("'converted'")) {
+    const cols = (rowsFromExec(rawDb!.exec('PRAGMA table_info(recordings)')) as { name: string }[]).map((c) => c.name).join(', ')
+    rawDb!.run('ALTER TABLE recordings RENAME TO recordings_source_tmp;')
+    rawDb!.run(`CREATE TABLE recordings ${RECORDINGS_COLUMNS};`)
+    rawDb!.run(`INSERT INTO recordings (${cols}) SELECT ${cols} FROM recordings_source_tmp;`)
+    rawDb!.run('DROP TABLE recordings_source_tmp;')
   }
 
   // Renaming `recordings` above (just now, or in an earlier run of a buggy

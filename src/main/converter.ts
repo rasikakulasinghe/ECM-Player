@@ -1,13 +1,14 @@
 import { randomUUID } from 'node:crypto'
-import { basename as basenameOf, extname, join } from 'node:path'
-import { mkdirSync, readdirSync, rmSync, type Dirent } from 'node:fs'
-import type { BrowserWindow } from 'electron'
-import { convert } from './ffmpeg'
+import { basename as basenameOf, dirname, extname, join } from 'node:path'
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, rmSync, type Dirent } from 'node:fs'
+import { app, type BrowserWindow } from 'electron'
+import { convert, listEncoders } from './ffmpeg'
 import { decodeSeriesToMp4 } from './dicom'
 import { classify } from './mediaTypes'
-import { getSetting, setSetting } from './db'
+import { getDb, getSetting, setSetting } from './db'
 import { insertRecordingForAssessment } from './recordings'
-import type { ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
+import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
+import type { ConverterFormat, ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { availableParallelism } from 'node:os'
@@ -129,13 +130,55 @@ async function materializeSource(item: ConverterSourceItem, job: ConverterJobSta
     if (!item.filePath) throw new Error('No source file.')
     return item.filePath
   }
-  const tmpPath = join(destination, `.dicom-intermediate-${job.id}.mp4`)
+  const tmpPath = join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`)
   const result = await decodeSeriesToMp4(item.key, tmpPath)
   if ('error' in result) throw new Error(result.error)
   return result.path
 }
 
-async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: ConverterJobOptions): Promise<void> {
+/** Guide §17 "Same as input": keep each file's type. */
+async function resolveFormat(format: ConverterFormat, item: ConverterSourceItem): Promise<Exclude<ConverterFormat, 'same'>> {
+  if (format !== 'same') return format
+  // A DICOM series becomes a playable MP4 (the JPEG-LS path isn't a real DICOM file yet).
+  if (item.isDicom) return 'h264'
+  return item.kind === 'image' ? 'png-still' : 'h264'
+}
+
+/**
+ * Where this job's copy goes. With the default `PATIENT_FOLDER_DESTINATION`
+ * (guide §17: "By default they go into the patient's own folder"), that's the
+ * source's visit folder, else the folder beside the source file; a DICOM disc
+ * or other unwritable place falls back to `<data folder>/Converted`.
+ */
+function destinationForJob(item: ConverterSourceItem, chosen: string): string {
+  if (chosen !== PATIENT_FOLDER_DESTINATION) return chosen
+  const candidates: string[] = []
+  if (item.assessmentId !== null) {
+    const row = getDb().prepare('SELECT folder_path FROM assessments WHERE id = ?').get(item.assessmentId) as { folder_path: string } | undefined
+    if (row) candidates.push(row.folder_path)
+  }
+  if (!item.isDicom && item.filePath) candidates.push(dirname(item.filePath))
+  for (const dir of candidates) {
+    try {
+      accessSync(dir, fsConstants.W_OK)
+      return dir
+    } catch {
+      // Read-only (e.g. a CD) or gone -- try the next place.
+    }
+  }
+  const root = getSetting('root_folder')
+  return join(root ?? app.getPath('userData'), 'Converted')
+}
+
+/** Converter scratch space (DICOM intermediates) -- never inside a patient folder a scan could pick up. */
+function scratchDir(): string {
+  const dir = join(app.getPath('temp'), 'ecm-player-converter')
+  mkdirSync(dir, { recursive: true })
+  return dir
+}
+
+async function runJob(item: ConverterSourceItem, job: ConverterJobState, requested: ConverterJobOptions): Promise<void> {
+  const opts = { ...requested, format: await resolveFormat(requested.format, item) }
   if (opts.format === 'dicom-jpegls' && !item.isDicom) {
     job.status = 'skipped'
     job.message = 'Lossless archive (DICOM JPEG-LS) only applies to DICOM sources -- skipped.'
@@ -146,13 +189,22 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
   job.status = 'running'
   job.progressPct = 5
   // Captured now: a later batch may change the module-level destination while this job runs.
-  const destination = destinationFolder
+  const destination = destinationForJob(item, destinationFolder)
+  const usedFallback = destinationFolder === PATIENT_FOLDER_DESTINATION && /[\\/]Converted$/.test(destination)
+  try {
+    mkdirSync(destination, { recursive: true })
+  } catch (err) {
+    job.status = 'error'
+    job.message = `Could not use the output folder: ${(err as Error).message}`
+    emitProgress()
+    return
+  }
   emitProgress()
 
   // Only set for a DICOM source -- `materializeSource` writes this
   // intermediate into the destination folder for `convert()` to read, and it
   // must not linger there afterwards, whatever happens next.
-  const dicomIntermediatePath = item.isDicom ? join(destination, `.dicom-intermediate-${job.id}.mp4`) : null
+  const dicomIntermediatePath = item.isDicom ? join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`) : null
   function cleanupIntermediate(): void {
     if (!dicomIntermediatePath) return
     try {
@@ -185,14 +237,17 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
   // Same-named sources in the queue must not share an output (AD-11 runs them
   // concurrently): suffix _2, _3, ... against paths in use by running jobs or
   // already produced by other jobs in this queue, so names don't depend on timing.
+  // Never the source itself, nor any file already on disk: the default
+  // destination is the patient's own folder, and ffmpeg runs with -y.
   const taken = new Set([...outputsInUse, ...queue.filter((j) => j !== job && j.outputPath).map((j) => j.outputPath!.toLowerCase())])
+  if (item.filePath) taken.add(item.filePath.toLowerCase())
   let n = 1
   let outputPath = ''
   do {
     const stem = n === 1 ? baseName : `${baseName}_${n}`
     outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
     n++
-  } while (taken.has(outputPath.toLowerCase()))
+  } while (taken.has(outputPath.toLowerCase()) || existsSync(outputPath))
   outputsInUse.add(outputPath.toLowerCase())
 
   try {
@@ -208,6 +263,7 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
     job.status = 'done'
     job.progressPct = 100
     job.outputPath = result.outputPath
+    if (usedFallback) job.message = 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
 
     // Re-link the converted copy into the library next to its source, when
     // the source came from a known patient (Patient/Playlist pick) and the
@@ -216,7 +272,7 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, opts: C
     if (item.assessmentId !== null && opts.format !== 'png-sequence') {
       try {
         const kind = opts.format === 'png-still' ? 'image' : 'video'
-        const recording = await insertRecordingForAssessment(item.assessmentId, result.outputPath, basenameOf(result.outputPath), kind)
+        const recording = await insertRecordingForAssessment(item.assessmentId, result.outputPath, basenameOf(result.outputPath), kind, 'converted')
         job.outputRecordingId = recording.id
       } catch (err) {
         // Conversion itself succeeded -- a library-link failure shouldn't flip the job to 'error'.
@@ -288,7 +344,7 @@ export function enqueue(
   getWindowRef = getWindow
   destinationFolder = destination
   activeOptions = jobOptions
-  mkdirSync(destination, { recursive: true })
+  if (destination !== PATIENT_FOLDER_DESTINATION) mkdirSync(destination, { recursive: true })
 
   const newJobs: ConverterJobState[] = sources.map((s) => ({
     id: randomUUID(),
