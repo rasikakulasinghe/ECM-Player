@@ -51,7 +51,6 @@ export default function SearchEverything(): JSX.Element | null {
   const setTab = useAppStore((s) => s.setTab)
   const setQuery = useAppStore((s) => s.setQuery)
   const selectRecording = useAppStore((s) => s.selectRecording)
-  const setCurrentFrame = useAppStore((s) => s.setCurrentFrame)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
 
   const [query, setLocalQuery] = useState('')
@@ -85,7 +84,7 @@ export default function SearchEverything(): JSX.Element | null {
 
   function goToNote(note: VideoNote): void {
     setTab('player')
-    setCurrentFrame(note.frame)
+    useAppStore.getState().requestSeekToFrame(note.frame, note.recordingId)
     closeSearch()
   }
 

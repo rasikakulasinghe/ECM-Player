@@ -436,6 +436,23 @@ export default function Stage(): JSX.Element {
     else el.pause()
   }
 
+  // Jump requests from outside the Stage (note times, search): wait until the media is ready.
+  const seekRequest = useAppStore((s) => s.seekRequest)
+  // The media path whose metadata has loaded -- so a jump into another recording waits for *its* video.
+  const [metadataLoadedFor, setMetadataLoadedFor] = useState<string | null>(null)
+  useEffect(() => {
+    if (!seekRequest) return
+    // Expire a request whose recording never became playable (no fps, failed load).
+    if (Date.now() - seekRequest.at > 15000) {
+      useAppStore.getState().clearSeekRequest()
+      return
+    }
+    if (!fps || !duration) return
+    if (selectedRecording?.id !== seekRequest.recordingId || !playbackPath || metadataLoadedFor !== playbackPath) return
+    seekTo(seekRequest.frame / fps)
+    useAppStore.getState().clearSeekRequest()
+  }, [seekRequest, fps, duration, selectedRecording?.id, playbackPath, metadataLoadedFor])
+
   function seekTo(time: number): void {
     const el = videoRef.current
     if (!el) return
@@ -454,6 +471,8 @@ export default function Stage(): JSX.Element {
   // Resume a saved position once, the first time this recording's metadata loads.
   function handleLoadedMetadata(d: number, mediaW: number, mediaH: number): void {
     setDuration(d)
+    // The store's current path (not this render's), so a path change mid-load can't mis-match.
+    setMetadataLoadedFor(useAppStore.getState().playbackPath)
     setMediaSize({ w: mediaW, h: mediaH })
     const resumeAt = consumeResumeSeek()
     if (resumeAt) seekTo(resumeAt)

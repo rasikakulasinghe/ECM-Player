@@ -36,20 +36,34 @@ export default function Transport(props: TransportProps): JSX.Element {
           style={{ width: '100%' }}
         />
         {marks.map((t, i) => (
-          <div
+          // Guide §8: click a note's mark on the time line to jump to it. A wider
+          // transparent hit area around the thin pink line keeps it easy to hit.
+          <button
             key={i}
-            title={formatTime(t)}
+            type="button"
+            title={`Note at ${formatTime(t)}`}
+            aria-label={`Jump to note at ${formatTime(t)}`}
+            tabIndex={-1}
+            disabled={disabled}
+            onMouseDown={(e) => e.preventDefault()}
+            onClick={() => onSeek(t)}
             style={{
               position: 'absolute',
               left: duration ? `${(t / duration) * 100}%` : 0,
               top: '50%',
-              width: 2,
-              height: 10,
-              transform: 'translate(-1px,-50%)',
-              background: 'var(--mark-pink)',
-              pointerEvents: 'none'
+              width: 10,
+              height: 16,
+              transform: 'translate(-5px,-50%)',
+              padding: 0,
+              border: 0,
+              background: 'transparent',
+              cursor: 'pointer',
+              // Disabled marks mustn't sit on top of (and swallow clicks for) the slider.
+              pointerEvents: disabled ? 'none' : 'auto'
             }}
-          />
+          >
+            <span aria-hidden="true" style={{ display: 'block', margin: '0 auto', width: 2, height: 10, background: 'var(--mark-pink)' }} />
+          </button>
         ))}
       </div>
       <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>

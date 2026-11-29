@@ -106,7 +106,9 @@ const api: PreloadApi = {
     add: (recordingId, frame, note) =>
       ipcRenderer.invoke('videoNotes:add', recordingId, frame, note) as Promise<VideoNote>,
     update: (id, note) => ipcRenderer.invoke('videoNotes:update', id, note) as Promise<void>,
-    remove: (id) => ipcRenderer.invoke('videoNotes:remove', id) as Promise<void>
+    remove: (id) => ipcRenderer.invoke('videoNotes:remove', id) as Promise<void>,
+    listAll: () => ipcRenderer.invoke('videoNotes:listAll') as Promise<VideoNote[]>,
+    setFrame: (id, frame) => ipcRenderer.invoke('videoNotes:setFrame', id, frame) as Promise<void>
   },
   annotations: {
     get: (recordingId) => ipcRenderer.invoke('annotations:get', recordingId) as Promise<Annotation | null>,

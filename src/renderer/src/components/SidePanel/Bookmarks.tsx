@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { maskForDisplay } from '../../lib/usePatientMask'
 
 export default function Bookmarks(): JSX.Element {
   const marks = useAppStore((s) => s.marks)
@@ -12,6 +13,11 @@ export default function Bookmarks(): JSX.Element {
   const patients = useAppStore((s) => s.patients)
 
   const [undo, setUndo] = useState<{ kind: 'patient' | 'file'; refId: string; note: string } | null>(null)
+  const [sort, setSort] = useState<'az' | 'newest'>('newest')
+  const [search, setSearch] = useState('')
+  const goToPatient = useAppStore((s) => s.goToPatient)
+  const selectRecording = useAppStore((s) => s.selectRecording)
+  const setTab = useAppStore((s) => s.setTab)
 
   useEffect(() => {
     void loadMarks()
@@ -36,6 +42,32 @@ export default function Bookmarks(): JSX.Element {
     return `File ${refId}`
   }
 
+  /** Guide §9 "Open: click a bookmark's name". */
+  function openMark(kind: 'patient' | 'file', refId: string): void {
+    if (kind === 'patient') {
+      goToPatient(refId)
+      return
+    }
+    for (const patient of patients) {
+      for (const assessment of patient.assessments) {
+        const rec = assessment.recordings.find((r) => String(r.id) === refId)
+        if (rec) {
+          setTab('player')
+          selectRecording(rec, patient.id)
+          return
+        }
+      }
+    }
+    useAppStore.getState().showToast('This recording is no longer in the library. You can remove the bookmark with ✕.')
+  }
+
+  // Guide §9: A–Z / Newest order, and a search over names and reminders.
+  const q = search.trim().toLowerCase()
+  const shown = marks
+    .map((m) => ({ m, label: maskForDisplay(labelFor(m.kind, m.refId)) }))
+    .filter(({ m, label }) => !q || label.toLowerCase().includes(q) || m.note.toLowerCase().includes(q))
+    .sort((a, b) => (sort === 'az' ? a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) : b.m.createdAt.localeCompare(a.m.createdAt)))
+
   async function handleRemove(id: number, kind: 'patient' | 'file', refId: string, note: string): Promise<void> {
     setUndo({ kind, refId, note })
     await removeMark(id)
@@ -47,16 +79,38 @@ export default function Bookmarks(): JSX.Element {
   return (
     <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
       <div style={{ padding: '14px 14px 10px 16px', fontSize: 18, fontWeight: 600 }}>Bookmarks</div>
-      <div style={{ padding: '0 14px 10px 16px', fontSize: 14, color: 'var(--text-muted)' }}>
-        {marks.length} bookmark{marks.length === 1 ? '' : 's'}
+      <div style={{ padding: '0 14px 8px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <span style={{ flex: 1, fontSize: 14, color: 'var(--text-muted)' }}>
+          {marks.length} bookmark{marks.length === 1 ? '' : 's'}
+        </span>
+        <button
+          type="button"
+          className="btn"
+          style={{ height: 26, padding: '0 8px', fontSize: 12 }}
+          onClick={() => setSort((s) => (s === 'az' ? 'newest' : 'az'))}
+          title="Change the order"
+        >
+          {sort === 'az' ? 'A–Z' : 'Newest'}
+        </button>
+      </div>
+      <div style={{ padding: '0 14px 10px 16px' }}>
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search names and reminders…"
+          aria-label="Search bookmarks"
+          style={{ width: '100%', boxSizing: 'border-box', height: 32, padding: '0 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 13.5, outline: 'none' }}
+        />
       </div>
       <div style={{ flex: 1, overflow: 'auto', padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {marks.length === 0 ? (
           <div style={{ padding: '20px 8px', fontSize: 15, color: 'var(--text-muted)', textAlign: 'center' }}>
-            No bookmarks yet. Bookmark the current patient or file below.
+            No bookmarks yet. Bookmark the current patient or file below, or use the ribbon in the search list.
           </div>
+        ) : shown.length === 0 ? (
+          <div style={{ padding: '20px 8px', fontSize: 15, color: 'var(--text-muted)', textAlign: 'center' }}>No bookmark matches "{search}".</div>
         ) : (
-          marks.map((m) => (
+          shown.map(({ m, label }) => (
             <div key={m.id} style={{ padding: 10, borderRadius: 8, background: 'var(--bg-button)', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span
@@ -71,9 +125,14 @@ export default function Bookmarks(): JSX.Element {
                 >
                   {m.kind === 'patient' ? 'PATIENT' : 'FILE'}
                 </span>
-                <div style={{ flex: 1, minWidth: 0, fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
-                  {labelFor(m.kind, m.refId)}
-                </div>
+                <button
+                  type="button"
+                  onClick={() => openMark(m.kind, m.refId)}
+                  title={`Open ${label}`}
+                  style={{ flex: 1, minWidth: 0, textAlign: 'left', border: 0, padding: 0, background: 'transparent', color: 'var(--text)', cursor: 'pointer', fontSize: 15, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}
+                >
+                  {label}
+                </button>
                 <button
                   onClick={() => void handleRemove(m.id, m.kind, m.refId, m.note)}
                   title="Delete"

@@ -468,6 +468,8 @@ export interface PreloadApi {
     add: (recordingId: number, frame: number, note: string) => Promise<VideoNote>
     update: (id: number, note: string) => Promise<void>
     remove: (id: number) => Promise<void>
+    listAll: () => Promise<VideoNote[]>
+    setFrame: (id: number, frame: number) => Promise<void>
   }
   annotations: {
     get: (recordingId: number) => Promise<Annotation | null>

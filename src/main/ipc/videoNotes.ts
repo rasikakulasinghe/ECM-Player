@@ -37,6 +37,18 @@ export function registerVideoNoteHandlers(): void {
     getDb().prepare('UPDATE video_notes SET note = ? WHERE id = ?').run(note, id)
   })
 
+  // Guide §8 "All videos": every note, for the grouped-by-patient view.
+  ipcMain.handle('videoNotes:listAll', (): VideoNote[] => {
+    const rows = getDb().prepare('SELECT * FROM video_notes ORDER BY recording_id, frame').all() as VideoNoteRow[]
+    return rows.map(toVideoNote)
+  })
+
+  // Guide §8 "Move a note to the frame on screen now".
+  ipcMain.handle('videoNotes:setFrame', (_event, id: number, frame: number): void => {
+    if (!Number.isFinite(frame)) throw new Error('Invalid frame.')
+    getDb().prepare('UPDATE video_notes SET frame = ? WHERE id = ?').run(Math.max(0, Math.round(frame)), id)
+  })
+
   ipcMain.handle('videoNotes:remove', (_event, id: number): void => {
     getDb().prepare('DELETE FROM video_notes WHERE id = ?').run(id)
   })

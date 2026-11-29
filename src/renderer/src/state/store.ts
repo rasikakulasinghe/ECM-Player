@@ -181,6 +181,13 @@ interface AppState {
 
   currentFrame: number
   setCurrentFrame: (frame: number) => void
+  /** Ask the Stage to jump to a frame (note times, time-line marks, search). It clears this once done. */
+  /** `recordingId`: the recording the frame belongs to -- applied only once that recording's media has loaded. */
+  seekRequest: { frame: number; recordingId: number; nonce: number; at: number } | null
+  requestSeekToFrame: (frame: number, recordingId?: number) => void
+  clearSeekRequest: () => void
+  /** Show a patient in the side Search panel (bookmarks, search results). */
+  goToPatient: (patientId: string) => void
 
   marks: Mark[]
   loadMarks: () => Promise<void>
@@ -193,6 +200,7 @@ interface AppState {
   addVideoNote: (recordingId: number, frame: number, note: string) => Promise<void>
   updateVideoNote: (id: number, note: string) => Promise<void>
   removeVideoNote: (id: number) => Promise<void>
+  moveVideoNote: (id: number, frame: number) => Promise<void>
 
   toast: string | null
   /** `durationMs` defaults to 2.5 s; use longer for messages the user must read (e.g. save warnings). */
@@ -358,6 +366,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectRecording: (recording, patientId, onSelected) => {
     const doSelect = (): void => {
       onSelected?.()
+      // A jump queued for some other recording must not fire later, out of the blue.
+      const pending = get().seekRequest
+      if (pending && pending.recordingId !== recording.id) set({ seekRequest: null })
       set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0, annotation: null })
       void get().loadPlayback(recording.id)
       void get().loadVideoNotes(recording.id)
@@ -413,6 +424,19 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   currentFrame: 0,
   setCurrentFrame: (frame) => set({ currentFrame: frame }),
+  seekRequest: null,
+  requestSeekToFrame: (frame, recordingId) => {
+    const target = recordingId ?? get().selectedRecording?.id
+    if (target === undefined) return
+    set((s) => ({ seekRequest: { frame, recordingId: target, nonce: (s.seekRequest?.nonce ?? 0) + 1, at: Date.now() } }))
+  },
+  clearSeekRequest: () => set({ seekRequest: null }),
+  goToPatient: (patientId) => {
+    // Force the side panel open on Search (togglePanel would close it if already open there).
+    // Search by the (displayed) name: the side search matches names exactly, IDs only by substring.
+    const name = get().patients.find((p) => p.id === patientId)?.name ?? patientId
+    set({ tab: 'player', panelOpen: true, sideTab: 'search', query: name, selectedPatientId: patientId })
+  },
 
   marks: [],
   loadMarks: async () => {
@@ -443,6 +467,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   updateVideoNote: async (id, note) => {
     await window.api.videoNotes.update(id, note)
+    const recId = get().selectedRecording?.id
+    if (recId) await get().loadVideoNotes(recId)
+  },
+  moveVideoNote: async (id, frame) => {
+    await window.api.videoNotes.setFrame(id, frame)
     const recId = get().selectedRecording?.id
     if (recId) await get().loadVideoNotes(recId)
   },

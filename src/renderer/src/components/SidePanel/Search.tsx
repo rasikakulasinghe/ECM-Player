@@ -1,7 +1,28 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { badgeFor } from '../../lib/badge'
 import Masked from '../Masked'
+import { maskForDisplay } from '../../lib/usePatientMask'
+
+/** Guide §9: the small ribbon next to a patient or recording. Module-level so a toggle doesn't remount it (keeps focus). */
+function Ribbon({ on, label, onToggle }: { on: boolean; label: string; onToggle: (e: React.MouseEvent) => void }): JSX.Element {
+  return (
+    <button
+      type="button"
+      className="icon-btn"
+      aria-pressed={on}
+      aria-label={on ? `Remove bookmark: ${label}` : `Bookmark ${label}`}
+      title={on ? 'Remove bookmark' : 'Bookmark'}
+      onClick={onToggle}
+      onKeyDown={(e) => e.stopPropagation()}
+      style={{ width: 26, height: 26, flex: 'none', color: on ? 'var(--accent-light)' : 'var(--text-faint)' }}
+    >
+      <svg width="14" height="14" viewBox="0 0 24 24" fill={on ? 'currentColor' : 'none'} stroke="currentColor" strokeWidth={2} strokeLinejoin="round" aria-hidden="true">
+        <path d="M6 3h12v18l-6-4.5L6 21z" />
+      </svg>
+    </button>
+  )
+}
 
 export default function Search(): JSX.Element {
   const patients = useAppStore((s) => s.patients)
@@ -12,6 +33,24 @@ export default function Search(): JSX.Element {
   const scanning = useAppStore((s) => s.scanning)
   const scanError = useAppStore((s) => s.scanError)
   const rescan = useAppStore((s) => s.rescan)
+  const marks = useAppStore((s) => s.marks)
+  const loadMarks = useAppStore((s) => s.loadMarks)
+  const addMark = useAppStore((s) => s.addMark)
+  const removeMark = useAppStore((s) => s.removeMark)
+  const showUndoToast = useAppStore((s) => s.showUndoToast)
+  useEffect(() => {
+    void loadMarks()
+  }, [loadMarks])
+  /** Guide §9: the small ribbon bookmarks a patient or recording; clicking it again removes it (with Undo). */
+  function toggleBookmark(e: React.MouseEvent, kind: 'patient' | 'file', refId: string): void {
+    e.stopPropagation()
+    const existing = marks.find((m) => m.kind === kind && m.refId === refId)
+    if (!existing) {
+      void addMark(kind, refId, '')
+      return
+    }
+    void removeMark(existing.id).then(() => showUndoToast('Bookmark removed.', () => void addMark(kind, refId, existing.note)))
+  }
 
   const [expandedPatients, setExpandedPatients] = useState<Set<string>>(new Set())
   const [expandedAssessments, setExpandedAssessments] = useState<Set<number>>(new Set())
@@ -119,6 +158,7 @@ export default function Search(): JSX.Element {
                       ID {patient.id} &middot; {recordingCount} item{recordingCount === 1 ? '' : 's'}
                     </div>
                   </div>
+                  <Ribbon on={marks.some((m) => m.kind === 'patient' && m.refId === patient.id)} label={patient.name} onToggle={(e) => toggleBookmark(e, 'patient', patient.id)} />
                 </div>
                 {open ? (
                   <div style={{ marginLeft: 14, borderLeft: '2px solid var(--accent)', paddingLeft: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
@@ -181,6 +221,7 @@ export default function Search(): JSX.Element {
                                         {recording.capturedAt ?? ''} {recording.duration ? `· ${recording.duration.toFixed(1)}s` : ''}
                                       </div>
                                     </div>
+                                    <Ribbon on={marks.some((m) => m.kind === 'file' && m.refId === String(recording.id))} label={maskForDisplay(recording.fileName)} onToggle={(e) => toggleBookmark(e, 'file', String(recording.id))} />
                                   </div>
                                 )
                               })
