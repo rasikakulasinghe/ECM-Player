@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
+import { cleanIpcError } from '../../lib/ipcError'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { FolderPreviewResult } from '@shared/types'
 
@@ -25,7 +26,8 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const [preview, setPreview] = useState<FolderPreviewResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [previewError, setPreviewError] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [busyAction, setBusyAction] = useState<'create' | 'add' | null>(null)
+  const busy = busyAction !== null
   const dialogRef = useRef<HTMLDivElement>(null)
   useKeepFocusWhileBusy(dialogRef, busy)
 
@@ -44,6 +46,8 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const addLinkedFolder = useAppStore((s) => s.addLinkedFolder)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
   const showToast = useAppStore((s) => s.showToast)
+  // Only link a folder whose scan finished and found something.
+  const canCommit = !loading && !previewError && !!preview && preview.mediaCount > 0
 
   useEffect(() => {
     let cancelled = false
@@ -56,10 +60,10 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
         setPreview(result)
         setLoading(false)
       })
-      .catch((err: Error) => {
+      .catch((err: unknown) => {
         if (cancelled) return
         setPreview(null)
-        setPreviewError(err.message || 'Could not scan this folder.')
+        setPreviewError(cleanIpcError(err) || 'unknown error')
         setLoading(false)
       })
     return () => {
@@ -75,7 +79,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   }
 
   async function handleCreateNew(): Promise<void> {
-    setBusy(true)
+    setBusyAction('create')
     try {
       const playlist = await createPlaylist(name.trim() || 'New playlist')
       await addLinkedFolder(playlist.id, null, folderPath)
@@ -84,20 +88,20 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     } catch (err) {
       showToast(`Could not create the playlist: ${(err as Error).message}`)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
   async function handleAddToCurrent(): Promise<void> {
     if (activePlaylistId === null) return
-    setBusy(true)
+    setBusyAction('add')
     try {
       await addLinkedFolder(activePlaylistId, null, folderPath)
       onClose()
     } catch (err) {
       showToast(`Could not link the folder: ${(err as Error).message}`)
     } finally {
-      setBusy(false)
+      setBusyAction(null)
     }
   }
 
@@ -115,7 +119,6 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
         role="dialog"
         aria-modal="true"
         aria-labelledby="new-from-folder-title"
-        aria-busy={busy}
         tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
         onKeyDown={(e) => {
@@ -156,8 +159,13 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
           </div>
         </div>
 
-        <div style={{ fontSize: 13, color: previewError ? 'var(--danger-text)' : 'var(--text-muted)' }}>
-          {loading ? (
+        {/* Persistent polite live region: scan progress, the media count and scan errors are announced as they change. */}
+        <div role="status" style={{ fontSize: 13, color: previewError ? 'var(--danger-text)' : 'var(--text-muted)' }}>
+          {busyAction === 'create' ? (
+            'Creating the playlist…'
+          ) : busyAction === 'add' ? (
+            'Adding the folder to the current playlist…'
+          ) : loading ? (
             'Scanning folder…'
           ) : previewError ? (
             `Could not scan this folder: ${previewError}`
@@ -188,12 +196,12 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
             Cancel
           </button>
           {activePlaylistId !== null && playlistDetail ? (
-            <button className="btn" onClick={() => void handleAddToCurrent()} disabled={busy}>
-              Add to current playlist
+            <button className="btn" onClick={() => void handleAddToCurrent()} disabled={busy || !canCommit}>
+              {busyAction === 'add' ? 'Adding…' : 'Add to current playlist'}
             </button>
           ) : null}
-          <button className="btn btn-accent" onClick={() => void handleCreateNew()} disabled={busy}>
-            New playlist
+          <button className="btn btn-accent" onClick={() => void handleCreateNew()} disabled={busy || !canCommit}>
+            {busyAction === 'create' ? 'Creating…' : 'New playlist'}
           </button>
         </div>
       </div>

@@ -1,6 +1,7 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
+import { cleanIpcError } from '../../lib/ipcError'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { Recording } from '@shared/types'
 
@@ -69,7 +70,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
         added.add(id)
       } catch (err) {
         const name = allRecordings.find((r) => r.recording.id === id)?.recording.fileName ?? `Video ${id}`
-        failures.push(`${name}: ${cleanIpcError(err)}`)
+        failures.push(`${name}: ${cleanIpcError(err) || 'unknown error'}`)
       }
     }
     try {
@@ -163,10 +164,4 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
       </div>
     </div>
   )
-}
-
-/** Electron wraps main-process errors as "Error invoking remote method 'x': Error: msg" -- keep just "msg". */
-function cleanIpcError(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err)
-  return raw.replace(/^Error invoking remote method '[^']*':\s*(?:Error:\s*)?/, '') || 'unknown error'
 }
