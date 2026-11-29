@@ -68,6 +68,7 @@ const api: PreloadApi = {
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
     deleteCapture: (recordingId: number) => ipcRenderer.invoke('library:deleteCapture', recordingId) as Promise<void>,
+    importFiles: () => ipcRenderer.invoke('library:importFiles') as Promise<{ recordings: Recording[]; skipped: string[] }>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<SaveResult>,
     saveAnnotatedFrame: (

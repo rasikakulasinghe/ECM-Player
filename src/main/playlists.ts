@@ -1,5 +1,5 @@
 import { existsSync, readdirSync, type Dirent } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { basename, extname, join, relative } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
 import { ensureRecordingForFile, getRecordingById, getRecordingByPath, toRecording, type RecordingRow } from './recordings'
@@ -11,6 +11,7 @@ import type {
   PlaylistItemNode,
   PlaylistSummary
 } from '@shared/types'
+import { parseName } from './scan'
 
 interface PlaylistItemRow {
   id: number
@@ -414,6 +415,9 @@ export async function rescanLinkedFolder(itemId: number): Promise<LinkedFolderSc
 export function previewFolder(folderPath: string): FolderPreviewResult {
   let mediaCount = 0
   let alreadyInLibraryCount = 0
+  let videoCount = 0
+  let pictureCount = 0
+  const patientIds = new Set<string>()
 
   function walk(dir: string): void {
     let entries: Dirent[]
@@ -429,14 +433,26 @@ export function previewFolder(folderPath: string): FolderPreviewResult {
         continue
       }
       if (!entry.isFile()) continue
-      if (classify(extname(entry.name)) === 'other') continue
+      const kind = classify(extname(entry.name))
+      if (kind === 'other') continue
       mediaCount++
+      if (kind === 'video') videoCount++
+      else pictureCount++
+      // A patient is named by the nearest patient-style folder (ID name date) on the way down.
+      const rel = relative(folderPath, dir)
+      for (const seg of [basename(folderPath), ...(rel ? rel.split(/[\\/]/) : [])].reverse()) {
+        const parsed = parseName(seg)
+        if (parsed) {
+          patientIds.add(parsed.patientId)
+          break
+        }
+      }
       if (getRecordingByPath(fullPath)) alreadyInLibraryCount++
     }
   }
   walk(folderPath)
 
-  return { mediaCount, alreadyInLibraryCount }
+  return { mediaCount, alreadyInLibraryCount, videoCount, pictureCount, patientCount: patientIds.size }
 }
 
 /** Clears the one-time "NEW" badge on every item in this playlist, after the user has viewed it once (called from `selectPlaylist`, never from a rescan). */

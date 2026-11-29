@@ -5,6 +5,7 @@ import PlaylistTree from './PlaylistTree'
 import AddVideosModal from './AddVideosModal'
 import ExportModal from './ExportModal'
 import NewFromFolderDialog from './NewFromFolderDialog'
+import { cleanIpcError } from '../../lib/ipcError'
 
 function formatDuration(seconds: number): string {
   const m = Math.floor(seconds / 60)
@@ -27,11 +28,11 @@ export default function Playlists(): JSX.Element {
   const createPlaylist = useAppStore((s) => s.createPlaylist)
   const renamePlaylist = useAppStore((s) => s.renamePlaylist)
   const requestDeletePlaylist = useAppStore((s) => s.requestDeletePlaylist)
+  const showToast = useAppStore((s) => s.showToast)
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
   const playlistDetail = useAppStore((s) => s.playlistDetail)
   const addGroup = useAppStore((s) => s.addGroup)
-  const addLinkedFolder = useAppStore((s) => s.addLinkedFolder)
   const startPlayAll = useAppStore((s) => s.startPlayAll)
 
   const [creating, setCreating] = useState(false)
@@ -253,7 +254,15 @@ export default function Playlists(): JSX.Element {
               <button
                 className="btn"
                 style={{ border: '1px dashed #c98a1a', color: '#f2d68a', background: 'transparent' }}
-                onClick={() => void addLinkedFolder(playlistDetail.id, null)}
+                onClick={() => {
+                  // Guide §11: show what's in the folder before linking it (Add to this playlist / New playlist).
+                  window.api.playlists
+                    .selectFolder()
+                    .then((folder) => {
+                      if (folder) setNewFromFolderPath(folder)
+                    })
+                    .catch((err: unknown) => showToast(`Could not open the folder picker: ${cleanIpcError(err) || 'unknown error'}`))
+                }}
               >
                 + Linked folder…
               </button>

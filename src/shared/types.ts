@@ -241,6 +241,11 @@ export interface LinkedFolderScanResult {
 export interface FolderPreviewResult {
   mediaCount: number
   alreadyInLibraryCount: number
+  /** Guide §11: "how many videos, pictures and patients it found". */
+  videoCount: number
+  pictureCount: number
+  /** Distinct patients, from patient-named folders (ID + name + date) inside the folder. */
+  patientCount: number
 }
 
 export interface ExportPlaylistOption {
@@ -435,6 +440,8 @@ export interface PreloadApi {
     getRecording: (recordingId: number) => Promise<Recording | null>
     /** Undo of a capture: removes a `source = 'capture'` recording, its file, thumbnail, annotation base and playlist rows. */
     deleteCapture: (recordingId: number) => Promise<void>
+    /** Guide §11 "Browse files on disk…": opens a file picker; picked files join the library (empty when cancelled). */
+    importFiles: () => Promise<{ recordings: Recording[]; skipped: string[] }>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
     saveAnnotatedFrame: (
       recordingId: number,

@@ -18,7 +18,7 @@ interface ParsedName {
   dateTime: string | null // ISO datetime, when the trailing group had a time component
 }
 
-function parseName(stem: string): ParsedName | null {
+export function parseName(stem: string): ParsedName | null {
   const match = NAME_PATTERN.exec(stem)
   if (!match) return null
 

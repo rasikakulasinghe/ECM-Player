@@ -1,12 +1,13 @@
-import { app, ipcMain } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { readdirSync, existsSync } from 'node:fs'
 import { copyFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
+import { importFilesIntoLibrary } from '../diskImport'
 import { pictureFolderCandidates } from '../pictureFolders'
-import { classify } from '../mediaTypes'
+import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
 import {
   createAnnotation,
@@ -215,6 +216,23 @@ export function registerLibraryHandlers(): void {
       }
     }
   )
+
+  // Guide §11 "Browse files on disk…": pick files (Ctrl/Shift for several), add them to the library.
+  ipcMain.handle('library:importFiles', async (event): Promise<{ recordings: Recording[]; skipped: string[] }> => {
+    const win = BrowserWindow.fromWebContents(event.sender)
+    const options = {
+      title: 'Choose recordings to add',
+      properties: ['openFile' as const, 'multiSelections' as const],
+      filters: [
+        // Built from the app's own media types so the picker can't offer files the import then rejects.
+        { name: 'Videos and pictures', extensions: [...VIDEO_EXT, ...IMAGE_EXT].map((e) => e.slice(1)).concat('dcm') },
+        { name: 'All files', extensions: ['*'] }
+      ]
+    }
+    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    if (picked.canceled || picked.filePaths.length === 0) return { recordings: [], skipped: [] }
+    return importFilesIntoLibrary(picked.filePaths)
+  })
 
   // Undo of a just-saved capture (guide §5). Restricted to app-made captures,
   // so it can never delete a patient's original recording.

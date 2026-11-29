@@ -216,11 +216,10 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
             `Could not scan this folder: ${previewError}`
           ) : preview ? (
             <>
-              {preview.mediaCount} media file{preview.mediaCount === 1 ? '' : 's'} found
-              {preview.alreadyInLibraryCount > 0
-                ? `, ${preview.alreadyInLibraryCount} already in library`
-                : ''}
-              .
+              Found {preview.videoCount} video{preview.videoCount === 1 ? '' : 's'}, {preview.pictureCount} picture
+              {preview.pictureCount === 1 ? '' : 's'}
+              {preview.patientCount > 0 ? ` and ${preview.patientCount} patient${preview.patientCount === 1 ? '' : 's'}` : ''}
+              {preview.alreadyInLibraryCount > 0 ? ` (${preview.alreadyInLibraryCount} already in the library)` : ''}.
             </>
           ) : null}
         </div>
@@ -242,7 +241,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
           </button>
           {activePlaylistId !== null && playlistDetail ? (
             <button className="btn" onClick={() => void handleAddToCurrent()} disabled={busy || !canCommit}>
-              {busyAction === 'add' ? 'Adding…' : 'Add to current playlist'}
+              {busyAction === 'add' ? 'Adding…' : `Add to "${mask(playlistDetail.name)}"`}
             </button>
           ) : null}
           <button className="btn btn-accent" onClick={() => void handleCreateNew()} disabled={busy || !canCommit}>
