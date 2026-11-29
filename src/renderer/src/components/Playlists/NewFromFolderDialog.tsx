@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import type { FolderPreviewResult } from '@shared/types'
 
@@ -27,10 +27,11 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
 
   // Restore focus to whatever had it before this dialog opened (a keyboard
   // or screen-reader user otherwise loses focus to a removed node on close).
-  const previouslyFocusedRef = useRef<HTMLElement | null>(null)
+  // Captured during the first render: an `autoFocus` child takes focus during
+  // commit, before any effect could read the original element.
+  const [previouslyFocused] = useState(() => document.activeElement as HTMLElement | null)
   useEffect(() => {
-    previouslyFocusedRef.current = document.activeElement as HTMLElement | null
-    return () => previouslyFocusedRef.current?.focus()
+    return () => previouslyFocused?.focus()
   }, [])
 
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)

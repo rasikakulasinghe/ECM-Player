@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import type { Recording } from '@shared/types'
 
@@ -14,6 +14,16 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
   const [query, setQuery] = useState('')
   const [selected, setSelected] = useState<Set<number>>(new Set())
   const [adding, setAdding] = useState(false)
+  const titleId = useId()
+
+  // Restore focus to whatever had it before this dialog opened (a keyboard
+  // or screen-reader user otherwise loses focus to a removed node on close).
+  // Captured during the first render: an `autoFocus` child takes focus during
+  // commit, before any effect could read the original element.
+  const [previouslyFocused] = useState(() => document.activeElement as HTMLElement | null)
+  useEffect(() => {
+    return () => previouslyFocused?.focus()
+  }, [])
 
   const allRecordings = useMemo(() => {
     const out: { recording: Recording; patientName: string }[] = []
@@ -54,9 +64,20 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
 
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 520, maxHeight: '80%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return
+          // Keep App.tsx's window-level Escape handler from also acting on this press.
+          e.stopPropagation()
+          if (!adding) onClose()
+        }}
+        style={{ width: 520, maxHeight: '80%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Add videos</div>
+          <h2 id={titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Add videos</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             &#10005;
           </button>

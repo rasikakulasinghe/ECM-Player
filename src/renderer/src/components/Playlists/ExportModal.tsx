@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { normalizeFolderPath } from '../../lib/folderPath'
 import type { ExportPlaylistOption, ExportProgress, ExportResult } from '@shared/types'
@@ -20,6 +20,18 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
     rememberLastExportFolder ? recentExportFolders[0] ?? null : null
   )
   const [exporting, setExporting] = useState(false)
+
+  // Restore focus to whatever had it before this dialog opened (a keyboard
+  // or screen-reader user otherwise loses focus to a removed node on close).
+  // Captured during the first render: an `autoFocus` child takes focus during
+  // commit, before any effect could read the original element.
+  const [previouslyFocused] = useState(() => document.activeElement as HTMLElement | null)
+  const dialogRef = useRef<HTMLDivElement>(null)
+  const titleId = useId()
+  useEffect(() => {
+    dialogRef.current?.focus()
+    return () => previouslyFocused?.focus()
+  }, [])
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -73,9 +85,22 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
 
   return (
     <div onClick={onClose} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
-      <div onClick={(e) => e.stopPropagation()} style={{ width: 760, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
+      <div
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby={titleId}
+        tabIndex={-1}
+        onClick={(e) => e.stopPropagation()}
+        onKeyDown={(e) => {
+          if (e.key !== 'Escape') return
+          // Keep App.tsx's window-level Escape handler from also acting on this press.
+          e.stopPropagation()
+          if (!exporting) onClose()
+        }}
+        style={{ outline: 'none', width: 760, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Export playlists</div>
+          <h2 id={titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Export playlists</h2>
           <button className="icon-btn" onClick={onClose} aria-label="Close">
             &#10005;
           </button>

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore, type SettingsSection } from '../state/store'
 import { normalizeFolderPath } from '../lib/folderPath'
 import type { AfterVideoEndsMode, FileListPosition, TextSize } from '@shared/types'
@@ -98,6 +98,16 @@ export default function SettingsModal(): JSX.Element | null {
   const openRelink = useAppStore((s) => s.openRelink)
   const [flashId, setFlashId] = useState<string | null>(null)
 
+  // On open: move focus into the dialog; on close: restore it to whatever had
+  // it before (usually the Setup rail button). Escape is handled by App.tsx.
+  const dialogRef = useRef<HTMLDivElement>(null)
+  useEffect(() => {
+    if (!settingsOpen) return
+    const previouslyFocused = document.activeElement as HTMLElement | null
+    dialogRef.current?.focus()
+    return () => previouslyFocused?.focus()
+  }, [settingsOpen])
+
   if (!settingsOpen) return null
 
   function flash(id: string): void {
@@ -127,11 +137,16 @@ export default function SettingsModal(): JSX.Element | null {
     >
       <div
         id={SETTINGS_MODAL_ID}
+        ref={dialogRef}
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="settings-modal-title"
+        tabIndex={-1}
         onClick={(e) => e.stopPropagation()}
-        style={{ width: 680, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        style={{ outline: 'none', width: 680, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
-          <div style={{ flex: 1, fontSize: 17, fontWeight: 600 }}>Settings</div>
+          <h2 id="settings-modal-title" style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Settings</h2>
           <button className="icon-btn" onClick={closeSettings} aria-label="Close">
             &#10005;
           </button>
