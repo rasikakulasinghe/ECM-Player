@@ -11,6 +11,7 @@ import SettingsModal from './components/SettingsModal'
 import SearchEverything from './components/SearchEverything'
 import ImportModal from './components/Import'
 import CompareChooser from './components/CompareChooser'
+import CompareDiscardDialog from './components/CompareDiscardDialog'
 import ExportModal from './components/Playlists/ExportModal'
 import RelinkDialog from './components/RelinkDialog'
 import Playlists from './components/Playlists'
@@ -183,6 +184,7 @@ export default function App(): JSX.Element {
       <RelinkDialog />
       <ConfirmDeletePlaylistDialog />
       <CompareChooser />
+      <CompareDiscardDialog />
       <ResumeDialog />
       {toast || undoToast ? (
         <div

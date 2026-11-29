@@ -37,6 +37,7 @@ function useFitScale(): { ref: RefObject<HTMLDivElement>; scale: number } {
   return { ref, scale }
 }
 import type { DrawTool } from '@shared/types'
+import { LASER_COLOR } from '../lib/drawingShapes'
 
 // Presets (screen px; Stage converts them to native media px via its fit scale).
 
@@ -49,7 +50,7 @@ export const DRAW_COLORS: { value: string; label: string }[] = [
 ]
 export const DEFAULT_DRAW_COLOR = '#ff4d4d'
 /** The laser pointer ignores the chosen colour and is always this red. */
-export const LASER_COLOR = '#ff4d4d'
+export { LASER_COLOR }
 
 export type WidthPresetKey = 'thin' | 'medium' | 'thick'
 export const WIDTH_PRESETS: { key: WidthPresetKey; label: string; px: number }[] = [

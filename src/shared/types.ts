@@ -452,6 +452,8 @@ export interface ProjectorSyncPayload {
   imageVersion?: number
   /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */
   blank?: boolean
+  /** Compare is open: the projector shows the right side too, at this time, with its own drawings (guide §7). */
+  compare?: { recordingId: number; time: number; shapes: Shape[] } | null
 }
 
 // The API surface exposed on `window.api` by the preload script.

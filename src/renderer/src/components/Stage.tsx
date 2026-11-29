@@ -5,9 +5,10 @@ import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits } from '../lib/annotationDiff'
+import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
-import ComparePanel, { ActiveTag, type ComparePanelHandle } from './ComparePanel'
+import ComparePanel, { ActiveTag, type ComparePanelHandle, type CompareSideState } from './ComparePanel'
 import MoreToolsMenu from './MoreToolsMenu'
 import UnpreviewablePlaceholder from './UnpreviewablePlaceholder'
 import DrawToolbar, {
@@ -49,26 +50,6 @@ const CONTRAST_MAX = 150
 
 // Draw/Annotate -------------------------------------------------------------
 
-const ERASER_RADIUS_PX = 14
-/** Screen px a press on a text label must travel before it becomes a move instead of a click-to-edit. */
-const TEXT_DRAG_THRESHOLD_PX = 3
-
-const TOOL_BY_DIGIT: Record<string, DrawTool> = {
-  '1': 'pen',
-  '2': 'line',
-  '3': 'arrow',
-  '4': 'circle',
-  '5': 'rect',
-  '6': 'text',
-  '7': 'laser',
-  '8': 'eraser'
-}
-
-type HistoryAction =
-  | { type: 'add'; shape: Shape }
-  | { type: 'erase'; removed: Shape[] }
-  | { type: 'replace'; before: Shape; after: Shape }
-
 interface TextEditorState {
   id: string
   /** Position relative to `stageContainerRef`, in real on-screen CSS px -- this input lives outside the zoom/pan transform. */
@@ -87,106 +68,13 @@ interface TextEditorState {
   bg: string | null
 }
 
+
 interface TextDragState {
   shape: Extract<Shape, { kind: 'text' }>
   startClientX: number
   startClientY: number
   startPoint: Point
   moved: boolean
-}
-
-interface InProgressDraw {
-  id: string
-  tool: DrawTool
-  start: Point
-  points: Point[]
-  widthNative: number
-  eraserRadiusNative: number
-  erased: Shape[]
-}
-
-let shapeIdSeq = 0
-function newShapeId(): string {
-  shapeIdSeq += 1
-  return `shape_${Date.now()}_${shapeIdSeq}`
-}
-
-/** How much a 1-native-pixel stroke is shown on screen right now: min(container/media) per axis, "contain" fit, same as the <video>/<img> element's own sizing and the SVG overlay's `preserveAspectRatio`. */
-function computeFitScale(containerRect: { width: number; height: number }, mediaW: number, mediaH: number): number {
-  if (!mediaW || !mediaH) return 1
-  return Math.min(containerRect.width / mediaW, containerRect.height / mediaH) || 1
-}
-
-/** Converts a mouse event's screen position into the recording's native media pixel space, accounting for the stage's current pan/zoom. */
-function clientToMediaPoint(
-  clientX: number,
-  clientY: number,
-  containerRect: { left: number; top: number; width: number; height: number },
-  pan: Point,
-  zoom: number,
-  scale: number,
-  mediaW: number,
-  mediaH: number
-): Point {
-  const qx = clientX - containerRect.left - containerRect.width / 2
-  const qy = clientY - containerRect.top - containerRect.height / 2
-  const localX = (qx - pan.x) / zoom
-  const localY = (qy - pan.y) / zoom
-  return { x: mediaW / 2 + localX / scale, y: mediaH / 2 + localY / scale }
-}
-
-function distToSegment(p: Point, a: Point, b: Point): number {
-  const dx = b.x - a.x
-  const dy = b.y - a.y
-  const lenSq = dx * dx + dy * dy
-  if (lenSq === 0) return Math.hypot(p.x - a.x, p.y - a.y)
-  let t = ((p.x - a.x) * dx + (p.y - a.y) * dy) / lenSq
-  t = Math.max(0, Math.min(1, t))
-  return Math.hypot(p.x - (a.x + t * dx), p.y - (a.y + t * dy))
-}
-
-function hitTestShape(shape: Shape, p: Point, radius: number): boolean {
-  switch (shape.kind) {
-    case 'pen':
-    case 'laser':
-      return shape.points.some((pt) => Math.hypot(pt.x - p.x, pt.y - p.y) <= radius)
-    case 'line':
-    case 'arrow':
-      return distToSegment(p, shape.from, shape.to) <= radius
-    case 'circle':
-    case 'rect': {
-      const minX = Math.min(shape.from.x, shape.to.x) - radius
-      const maxX = Math.max(shape.from.x, shape.to.x) + radius
-      const minY = Math.min(shape.from.y, shape.to.y) - radius
-      const maxY = Math.max(shape.from.y, shape.to.y) + radius
-      return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY
-    }
-    case 'text': {
-      const boxW = Math.max(shape.fontSize, shape.text.length * shape.fontSize * 0.6) + 8
-      const boxH = shape.fontSize * 1.4
-      return p.x >= shape.at.x - radius && p.x <= shape.at.x + boxW + radius && p.y >= shape.at.y - boxH - radius && p.y <= shape.at.y + radius
-    }
-    default:
-      return false
-  }
-}
-
-function buildDraggableShape(d: InProgressDraw, currentPoint: Point, color: string): Shape {
-  switch (d.tool) {
-    case 'pen':
-      return { id: d.id, kind: 'pen', points: d.points, color, width: d.widthNative }
-    case 'laser':
-      return { id: d.id, kind: 'laser', points: d.points, color: LASER_COLOR, width: d.widthNative, createdAt: Date.now() }
-    case 'line':
-      return { id: d.id, kind: 'line', from: d.start, to: currentPoint, color, width: d.widthNative }
-    case 'arrow':
-      return { id: d.id, kind: 'arrow', from: d.start, to: currentPoint, color, width: d.widthNative }
-    case 'circle':
-      return { id: d.id, kind: 'circle', from: d.start, to: currentPoint, color, width: d.widthNative }
-    case 'rect':
-    default:
-      return { id: d.id, kind: 'rect', from: d.start, to: currentPoint, color, width: d.widthNative }
-  }
 }
 
 export default function Stage(): JSX.Element {
@@ -302,11 +190,17 @@ export default function Stage(): JSX.Element {
   // Recording id whose saved annotation has already been merged into `shapes`.
   const seededForRecordingRef = useRef<number | null>(null)
 
+  // The compare pane's own drawing state (guide §7 "Each side keeps its own drawings").
+  const [compareSide, setCompareSide] = useState<CompareSideState | null>(null)
+  // Bumped when the right side's time/drawings change -- only while the projector shows it.
+  const [compareMirrorTick, setCompareMirrorTick] = useState(0)
+  const projectorOpenRef = useRef(false)
   const [projectorOpen, setProjectorOpen] = useState(false)
   const [projectorBlank, setProjectorBlank] = useState(false)
   const syncStateRef = useRef<ProjectorSyncPayload | null>(null)
   const syncScheduledRef = useRef(false)
 
+  projectorOpenRef.current = projectorOpen
   const fps = selectedRecording?.fps ?? null
   const frameCount = selectedRecording?.frameCount ?? null
   const filterCss = `brightness(${brightness}%) contrast(${contrast}%)`
@@ -393,8 +287,18 @@ export default function Stage(): JSX.Element {
   hasUnsavedDrawingsRef.current = unsavedChangeCount > 0 || !!textEditor?.value.trim()
   leavePromptOpenRef.current = leavePrompt !== null
   useEffect(() => {
-    useAppStore.getState().setNavigationGuard((proceed, reason = 'navigate') => {
-      if (!hasUnsavedDrawingsRef.current) return false
+    useAppStore.getState().setNavigationGuard((proceedRaw, reason = 'navigate') => {
+      // Closing the app also drops the compare pane's own drawings: ask about those too (after the left side's).
+      const rightUnsaved = (): boolean => reason === 'close' && useAppStore.getState().compareRightUnsaved > 0
+      const proceed = (): void => {
+        if (rightUnsaved()) useAppStore.setState({ compareDiscardPrompt: { proceed: proceedRaw } })
+        else proceedRaw()
+      }
+      if (!hasUnsavedDrawingsRef.current) {
+        if (!rightUnsaved()) return false
+        proceed()
+        return true
+      }
       // Keep the first pending switch: a later automatic one (Play all
       // advancing behind the prompt) must not replace the user's own choice.
       // Closing the app takes priority over any pending switch.
@@ -615,7 +519,20 @@ export default function Stage(): JSX.Element {
       ctx.filter = filterCss
       ctx.drawImage(mainSource, 0, 0, mainDrawWidth, targetHeight)
       ctx.filter = 'none'
+      // Each side's drawings, scaled from its own media pixels (laser strokes are skipped).
+      ctx.save()
+      ctx.scale(mainDrawWidth / mainWidth, targetHeight / mainHeight)
+      drawShapesToCanvas(ctx, stageShapes)
+      ctx.restore()
       ctx.drawImage(compareCapture.el, mainDrawWidth, 0, compareDrawWidth, targetHeight)
+      const rightShapes = comparePanelRef.current?.peekShapes() ?? []
+      if (rightShapes.length) {
+        ctx.save()
+        ctx.translate(mainDrawWidth, 0)
+        ctx.scale(compareDrawWidth / compareCapture.width, targetHeight / compareCapture.height)
+        drawShapesToCanvas(ctx, rightShapes)
+        ctx.restore()
+      }
 
       const frame = fps ? Math.round(mainTime * fps) : 0
 
@@ -756,6 +673,74 @@ export default function Stage(): JSX.Element {
       'success',
       `capture:${recordingId}`
     )
+  }
+
+  // Guide §7: "Magnifier, sun and Draw work on the active side. Each side keeps its own drawings."
+  // The toolbar and Ctrl+Z / Ctrl+Y / Ctrl+S act on the right side while it's active.
+  const rightDrawActive = compareOpen && compareActivePane === 1 && !!compareRecording
+
+  function activeUndo(): void {
+    if (rightDrawActive) comparePanelRef.current?.undo()
+    else undo()
+  }
+
+  function activeRedo(): void {
+    if (rightDrawActive) comparePanelRef.current?.redo()
+    else redo()
+  }
+
+  function activeClearAll(): void {
+    if (!rightDrawActive) {
+      clearAllShapes()
+      return
+    }
+    if (comparePanelRef.current?.clear()) showToast('Right side drawings cleared — Ctrl+Z brings them back')
+  }
+
+  function activeSave(): void {
+    if (rightDrawActive) saveRightAnnotated()
+    else saveAnnotatedFrame()
+  }
+
+  /** Ctrl+S on the right side: its frame with its own drawings, saved as an annotated picture of that recording. */
+  function saveRightAnnotated(): void {
+    const target = compareRecording
+    const panel = comparePanelRef.current
+    const capture = panel?.getCaptureSource()
+    if (!target || !panel || !capture || !capture.width || !capture.height) {
+      showToast('Nothing to save on the right side yet.')
+      return
+    }
+    const shapesSnapshot = panel.takeShapes()
+    if (shapesSnapshot.length === 0) {
+      showToast('Nothing drawn on the right side yet.')
+      return
+    }
+    const { width, height } = capture
+    const isPicture = target.kind === 'image'
+    const frame = !isPicture && target.fps ? Math.round(capture.currentTime * target.fps) : 0
+    const toPng = (c: HTMLCanvasElement): Promise<ArrayBuffer> =>
+      new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b.arrayBuffer()) : reject(new Error('Could not create the image.'))), 'image/png'))
+    try {
+      const canvas = document.createElement('canvas')
+      canvas.width = width
+      canvas.height = height
+      const ctx = canvas.getContext('2d')
+      if (!ctx) throw new Error('Could not prepare the capture.')
+      ctx.drawImage(capture.el, 0, 0, width, height)
+      // A video frame keeps a clean copy (so its drawings stay re-editable); a picture is its own base.
+      const basePromise = isPicture ? Promise.resolve(null) : toPng(canvas).catch(() => null)
+      drawShapesToCanvas(ctx, shapesSnapshot)
+      void Promise.all([toPng(canvas), basePromise])
+        .then(([png, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, png, JSON.stringify(shapesSnapshot), base, false))
+        .then(({ path, warnings = [] }) => {
+          comparePanelRef.current?.markSaved(shapesSnapshot.map((s) => s.id))
+          onLibrarySaved(`Saved right side to ${path}`, false, warnings)
+        })
+        .catch((err) => showToast(`Could not save the right side: ${(err as Error).message}`))
+    } catch (err) {
+      showToast(`Could not capture the right side: ${(err as Error).message}`)
+    }
   }
 
   /** After any capture/annotation save succeeds: confirm it and refresh the library views. */
@@ -1180,13 +1165,7 @@ export default function Stage(): JSX.Element {
   function undo(): void {
     if (!undoStack.length) return
     const action = undoStack[undoStack.length - 1]
-    if (action.type === 'add') {
-      setShapes(shapes.filter((s) => s.id !== action.shape.id))
-    } else if (action.type === 'replace') {
-      setShapes(shapes.map((s) => (s.id === action.after.id ? action.before : s)))
-    } else {
-      setShapes([...shapes, ...action.removed])
-    }
+    setShapes(applyUndo(shapes, action))
     setUndoStack(undoStack.slice(0, -1))
     setRedoStack([...redoStack, action])
   }
@@ -1194,14 +1173,7 @@ export default function Stage(): JSX.Element {
   function redo(): void {
     if (!redoStack.length) return
     const action = redoStack[redoStack.length - 1]
-    if (action.type === 'add') {
-      setShapes([...shapes, action.shape])
-    } else if (action.type === 'replace') {
-      setShapes(shapes.map((s) => (s.id === action.before.id ? action.after : s)))
-    } else {
-      const removedIds = new Set(action.removed.map((r) => r.id))
-      setShapes(shapes.filter((s) => !removedIds.has(s.id)))
-    }
+    setShapes(applyRedo(shapes, action))
     setRedoStack(redoStack.slice(0, -1))
     setUndoStack([...undoStack, action])
   }
@@ -1360,7 +1332,12 @@ export default function Stage(): JSX.Element {
       inProgress: inProgress ?? null,
       baseImagePath: showingBase && annotation ? annotation.basePath : null,
       imageVersion: thumbVersion,
-      hidePatientNames: useAppStore.getState().settings.hidePatientNames
+      hidePatientNames: useAppStore.getState().settings.hidePatientNames,
+      // Guide §7 "Screen button: the projector shows both sides."
+      compare:
+        compareOpen && compareRecording
+          ? { recordingId: compareRecording.id, ...(comparePanelRef.current?.getMirror() ?? { time: 0, shapes: [] }) }
+          : null
     }
     if (syncScheduledRef.current) return
     syncScheduledRef.current = true
@@ -1368,7 +1345,7 @@ export default function Stage(): JSX.Element {
       syncScheduledRef.current = false
       if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
     })
-  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames])
+  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick])
 
   // Laser strokes fade over ~1s, then disappear entirely -- they never enter
   // the undo stack or a Ctrl+S save.
@@ -1417,17 +1394,17 @@ export default function Stage(): JSX.Element {
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
-        undo()
+        activeUndo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'y' || e.key === 'Y')) {
         e.preventDefault()
-        redo()
+        activeRedo()
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 's' || e.key === 'S')) {
         e.preventDefault()
-        saveAnnotatedFrame()
+        activeSave()
         return
       }
       if ((e.ctrlKey || e.metaKey) && (e.key === 'd' || e.key === 'D')) {
@@ -1664,6 +1641,10 @@ export default function Stage(): JSX.Element {
 
       if (bcOpen) {
         setBcOpen(false)
+        e.stopImmediatePropagation()
+        return
+      }
+      if (drawMode && comparePanelRef.current?.cancelText()) {
         e.stopImmediatePropagation()
         return
       }
@@ -2037,13 +2018,13 @@ export default function Stage(): JSX.Element {
                 onSetTextSizePreset={setTextSizePreset}
                 textBg={textBgOn}
                 onToggleTextBg={() => setTextBgOn((v) => !v)}
-                onClearAll={clearAllShapes}
-                canUndo={undoStack.length > 0}
-                canRedo={redoStack.length > 0}
-                onUndo={undo}
-                onRedo={redo}
-                canSave={!!playbackPath}
-                onSave={() => saveAnnotatedFrame()}
+                onClearAll={activeClearAll}
+                canUndo={rightDrawActive ? !!compareSide?.canUndo : undoStack.length > 0}
+                canRedo={rightDrawActive ? !!compareSide?.canRedo : redoStack.length > 0}
+                onUndo={activeUndo}
+                onRedo={activeRedo}
+                canSave={rightDrawActive ? true : !!playbackPath}
+                onSave={activeSave}
                 pendingSavedEdits={pendingSavedEdits}
                 onClose={exitDrawMode}
                 live={projectorOpen}
@@ -2210,6 +2191,12 @@ export default function Stage(): JSX.Element {
             mainCurrentTime={currentTime}
             mainPlaying={playing}
             mainDuration={duration}
+            drawMode={drawMode}
+            drawSettings={{ tool, color, strokeWidthPx, textSizePx, textBg: textBgOn }}
+            onStateChange={setCompareSide}
+            onMirrorChange={() => {
+              if (projectorOpenRef.current) setCompareMirrorTick((n) => n + 1)
+            }}
           />
         ) : null}
       </div>

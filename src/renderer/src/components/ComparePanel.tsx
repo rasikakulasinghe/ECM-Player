@@ -1,367 +1,487 @@
-import {
-  forwardRef,
-  useEffect,
-  useImperativeHandle,
-  useRef,
-  useState,
-} from "react";
-import { useAppStore } from "../state/store";
-import { toFileUrl } from "../lib/fileUrl";
-import { maskForDisplay } from "../lib/usePatientMask";
+import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
+import type { Shape } from '@shared/types'
+import { useAppStore } from '../state/store'
+import { toFileUrl } from '../lib/fileUrl'
+import { maskForDisplay } from '../lib/usePatientMask'
+import { DrawingLayer } from '../lib/drawingShapes'
+import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 
 function formatTime(t: number): string {
-  if (!Number.isFinite(t)) return "00:00.00";
-  const m = Math.floor(t / 60);
-  const s = (t % 60).toFixed(2).padStart(5, "0");
-  return `${String(m).padStart(2, "0")}:${s}`;
+  if (!Number.isFinite(t)) return '00:00.00'
+  const m = Math.floor(t / 60)
+  const s = (t % 60).toFixed(2).padStart(5, '0')
+  return `${String(m).padStart(2, '0')}:${s}`
 }
 
 export interface ComparePanelCaptureSource {
-  el: HTMLVideoElement | HTMLImageElement;
-  width: number;
-  height: number;
+  el: HTMLVideoElement | HTMLImageElement
+  width: number
+  height: number
   /** 0 for an image-kind recording, which has no time axis. */
-  currentTime: number;
+  currentTime: number
 }
 
 export interface ComparePanelHandle {
   /** The compare pane's current frame source, or null when there's nothing ready to capture. */
-  getCaptureSource(): ComparePanelCaptureSource | null;
+  getCaptureSource(): ComparePanelCaptureSource | null
+  /** This side's own drawings (guide §7 "Each side keeps its own drawings"); a label being typed is committed first. */
+  takeShapes(): Shape[]
+  /** The same, read-only (a label being typed is included but not committed) -- for the Both capture. */
+  peekShapes(): Shape[]
+  /** Time and live drawings for the projector mirror (read on demand, not kept in Stage state). */
+  getMirror(): { time: number; shapes: Shape[] }
+  undo(): void
+  redo(): void
+  /** False when there was nothing to clear. */
+  clear(): boolean
+  markSaved(ids: string[]): void
+  /** Esc: cancels a label being typed on this side; true when there was one. */
+  cancelText(): boolean
+}
+
+/** What the main stage needs to know about this side (toolbar state, projector mirror). */
+export interface CompareSideState {
+  canUndo: boolean
+  canRedo: boolean
+  unsavedCount: number
 }
 
 interface ComparePanelProps {
   /** Whether this pane's playback should follow the main stage's time proportionally. */
-  linked: boolean;
+  linked: boolean
   /** Which pane ("C" without Shift) and keyboard focus (`[`/`]`) currently target: 0 = main stage, 1 = this pane. */
-  activePane: 0 | 1;
-  mainCurrentTime: number;
-  mainPlaying: boolean;
-  mainDuration: number;
+  activePane: 0 | 1
+  mainCurrentTime: number
+  mainPlaying: boolean
+  mainDuration: number
+  /** The main stage's draw mode and toolbar choices: drawing here uses the same tools. */
+  drawMode: boolean
+  drawSettings: SideDrawingSettings
+  onStateChange: (state: CompareSideState) => void
+  /** Called when the projector mirror (time or live drawings) needs a refresh; read the values with `getMirror()`. */
+  onMirrorChange: () => void
 }
 
-const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(
-  function ComparePanel(
-    { linked, activePane, mainCurrentTime, mainPlaying, mainDuration },
-    ref,
-  ) {
-    const compareRecording = useAppStore((s) => s.compareRecording);
-    const thumbVersion = useAppStore((s) => s.thumbVersion);
-    const toggleCompare = useAppStore((s) => s.toggleCompare);
-    const toggleCompareLink = useAppStore((s) => s.toggleCompareLink);
-    const swapCompare = useAppStore((s) => s.swapCompare);
-    const openCompareChooser = useAppStore((s) => s.openCompareChooser);
-    const setCompareActivePane = useAppStore((s) => s.setCompareActivePane);
+const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function ComparePanel(
+  { linked, activePane, mainCurrentTime, mainPlaying, mainDuration, drawMode, drawSettings, onStateChange, onMirrorChange },
+  ref
+) {
+  const compareRecording = useAppStore((s) => s.compareRecording)
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
+  const toggleCompare = useAppStore((s) => s.toggleCompare)
+  const toggleCompareLink = useAppStore((s) => s.toggleCompareLink)
+  const swapCompare = useAppStore((s) => s.swapCompare)
+  const openCompareChooser = useAppStore((s) => s.openCompareChooser)
+  const setCompareActivePane = useAppStore((s) => s.setCompareActivePane)
 
-    const [playbackPath, setPlaybackPath] = useState<string | null>(null);
-    const videoRef = useRef<HTMLVideoElement>(null);
-    const imgRef = useRef<HTMLImageElement>(null);
-    const [currentTime, setCurrentTime] = useState(0);
-    const [duration, setDuration] = useState(0);
+  const [playbackPath, setPlaybackPath] = useState<string | null>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
+  const imgRef = useRef<HTMLImageElement>(null)
+  const [currentTime, setCurrentTime] = useState(0)
+  const [duration, setDuration] = useState(0)
+  const surfaceRef = useRef<HTMLDivElement>(null)
+  const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
+  const drawing = useSideDrawing(compareRecording?.id ?? null)
+  const canDraw = drawMode && activePane === 1 && !!mediaSize
 
-    const isVideo = !!compareRecording && compareRecording.kind !== "image";
+  // Swap hands this side a start time (guide §7: each side stays where it was).
+  const startTimeRef = useRef<number | null>(null)
+  useEffect(() => {
+    startTimeRef.current = useAppStore.getState().compareStartTime
+    if (startTimeRef.current !== null) useAppStore.setState({ compareStartTime: null })
+  }, [compareRecording?.id])
 
-    useEffect(() => {
-      setPlaybackPath(null);
-      setCurrentTime(0);
-      setDuration(0);
-      if (!compareRecording) return;
-      void (async () => {
-        if (compareRecording.kind === "image") {
-          setPlaybackPath(compareRecording.filePath);
-          return;
-        }
-        const result = await window.api.playback.ensurePlayable(
-          compareRecording.id,
-        );
-        setPlaybackPath(result.path);
-      })();
-    }, [compareRecording]);
+  // Leaving draw mode abandons a stroke or label in progress (like the main stage).
+  useEffect(() => {
+    if (!drawMode) drawing.cancelInProgress()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawMode])
 
-    function step(delta: number): void {
-      const el = videoRef.current;
-      if (!el || !compareRecording?.fps) return;
-      el.pause();
-      el.currentTime = Math.max(
-        0,
-        el.currentTime + delta / compareRecording.fps,
-      );
-    }
+  const liveShapes = drawing.inProgress ? [...drawing.shapes, ...drawing.laser, drawing.inProgress] : [...drawing.shapes, ...drawing.laser]
+  // Toolbar state: only when it actually changes (Stage re-renders on it).
+  useEffect(() => {
+    onStateChange({ canUndo: drawing.canUndo, canRedo: drawing.canRedo, unsavedCount: drawing.unsavedCount })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [drawing.canUndo, drawing.canRedo, drawing.unsavedCount])
+  const pendingLabel = drawing.textDraft?.value.trim() ? 1 : 0
+  useEffect(() => {
+    useAppStore.setState({ compareRightUnsaved: drawing.unsavedCount + pendingLabel })
+  }, [drawing.unsavedCount, pendingLabel])
+  // Time (for Swap) and the projector mirror: no Stage state, just a nudge.
+  const mirrorRef = useRef({ time: 0, shapes: [] as Shape[] })
+  mirrorRef.current = { time: currentTime, shapes: liveShapes }
+  useEffect(() => {
+    useAppStore.setState({ compareRightTime: currentTime })
+  }, [currentTime])
+  useEffect(() => {
+    onMirrorChange()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress])
+  useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareRightTime: 0 }), [])
 
-    function togglePlay(): void {
-      const el = videoRef.current;
-      if (!el) return;
-      if (el.paused) void el.play();
-      else el.pause();
-    }
+  const isVideo = !!compareRecording && compareRecording.kind !== 'image'
 
-    // Link-sync: when linked, follow the main stage's time proportionally
-    // (duration-ratio mapping, no manual offset) instead of a fixed delta --
-    // skipped for an image-kind compare recording, which has no time axis.
-    useEffect(() => {
-      if (!linked || !isVideo) return;
-      const el = videoRef.current;
-      if (!el || !mainDuration || !duration) return;
-      const target = Math.max(
-        0,
-        Math.min(duration, (mainCurrentTime / mainDuration) * duration),
-      );
-      if (Math.abs(el.currentTime - target) > 0.2) {
-        el.currentTime = target;
+  useEffect(() => {
+    setPlaybackPath(null)
+    setCurrentTime(0)
+    setDuration(0)
+    setMediaSize(null)
+    if (!compareRecording) return
+    void (async () => {
+      if (compareRecording.kind === 'image') {
+        setPlaybackPath(compareRecording.filePath)
+        return
       }
-    }, [linked, isVideo, mainCurrentTime, mainDuration, duration]);
+      const result = await window.api.playback.ensurePlayable(compareRecording.id)
+      setPlaybackPath(result.path)
+    })()
+  }, [compareRecording])
 
-    useEffect(() => {
-      if (!linked || !isVideo) return;
-      const el = videoRef.current;
-      if (!el) return;
-      if (mainPlaying && el.paused) void el.play();
-      else if (!mainPlaying && !el.paused) el.pause();
-    }, [linked, isVideo, mainPlaying]);
+  function step(delta: number): void {
+    const el = videoRef.current
+    if (!el || !compareRecording?.fps) return
+    el.pause()
+    el.currentTime = Math.max(0, el.currentTime + delta / compareRecording.fps)
+  }
 
-    useImperativeHandle(
-      ref,
-      () => ({
-        getCaptureSource() {
-          if (!compareRecording || !playbackPath) return null;
-          if (compareRecording.kind === "image") {
-            const el = imgRef.current;
-            if (!el || !el.naturalWidth || !el.naturalHeight) return null;
-            return {
-              el,
-              width: el.naturalWidth,
-              height: el.naturalHeight,
-              currentTime: 0,
-            };
-          }
-          const el = videoRef.current;
-          if (!el || !el.videoWidth || !el.videoHeight) return null;
+  function togglePlay(): void {
+    const el = videoRef.current
+    if (!el) return
+    if (el.paused) void el.play()
+    else el.pause()
+  }
+
+  // Link-sync: when linked, follow the main stage's time proportionally
+  // (duration-ratio mapping, no manual offset) instead of a fixed delta --
+  // skipped for an image-kind compare recording, which has no time axis.
+  useEffect(() => {
+    if (!linked || !isVideo) return
+    const el = videoRef.current
+    if (!el || !mainDuration || !duration) return
+    const target = Math.max(0, Math.min(duration, (mainCurrentTime / mainDuration) * duration))
+    if (Math.abs(el.currentTime - target) > 0.2) {
+      el.currentTime = target
+    }
+  }, [linked, isVideo, mainCurrentTime, mainDuration, duration])
+
+  useEffect(() => {
+    if (!linked || !isVideo) return
+    const el = videoRef.current
+    if (!el) return
+    if (mainPlaying && el.paused) void el.play()
+    else if (!mainPlaying && !el.paused) el.pause()
+  }, [linked, isVideo, mainPlaying])
+
+  useImperativeHandle(
+    ref,
+    () => ({
+      getCaptureSource() {
+        if (!compareRecording || !playbackPath) return null
+        if (compareRecording.kind === 'image') {
+          const el = imgRef.current
+          if (!el || !el.naturalWidth || !el.naturalHeight) return null
           return {
             el,
-            width: el.videoWidth,
-            height: el.videoHeight,
-            currentTime: el.currentTime,
-          };
-        },
-      }),
-      [compareRecording, playbackPath],
-    );
+            width: el.naturalWidth,
+            height: el.naturalHeight,
+            currentTime: 0
+          }
+        }
+        const el = videoRef.current
+        if (!el || !el.videoWidth || !el.videoHeight) return null
+        return {
+          el,
+          width: el.videoWidth,
+          height: el.videoHeight,
+          currentTime: el.currentTime
+        }
+      },
+      takeShapes() {
+        const draft = drawing.textDraft
+        const value = draft?.value.trim()
+        if (!draft || !value) return drawing.shapes
+        drawing.commitText()
+        return [
+          ...drawing.shapes,
+          {
+            id: draft.id,
+            kind: 'text',
+            at: draft.mediaPoint,
+            text: value,
+            color: draft.color,
+            width: draft.fontSizeNative,
+            fontSize: draft.fontSizeNative,
+            bg: draft.bg
+          }
+        ]
+      },
+      peekShapes: drawing.peekShapes,
+      getMirror: () => mirrorRef.current,
+      undo: drawing.undo,
+      redo: drawing.redo,
+      clear: drawing.clear,
+      markSaved: drawing.markSaved,
+      cancelText() {
+        if (!drawing.textDraft) return false
+        drawing.setTextDraft(null)
+        return true
+      }
+    }),
+    [compareRecording, playbackPath, drawing]
+  )
 
-    const isActivePane = activePane === 1;
+  function surfaceRect(): DOMRect | null {
+    return surfaceRef.current?.getBoundingClientRect() ?? null
+  }
 
-    return (
+  const isActivePane = activePane === 1
+
+  return (
+    <div
+      style={{
+        width: '50%',
+        flex: 'none',
+        borderLeft: '1px solid var(--border)',
+        outline: isActivePane ? '2px solid var(--accent)' : 'none',
+        outlineOffset: -2,
+        display: 'flex',
+        flexDirection: 'column',
+        minHeight: 0,
+        background: '#000'
+      }}
+    >
+      {/* Guide §7 "The compare buttons above the two pictures". */}
       <div
         style={{
-          width: "50%",
-          flex: "none",
-          borderLeft: "1px solid var(--border)",
-          outline: isActivePane ? "2px solid var(--accent)" : "none",
-          outlineOffset: -2,
-          display: "flex",
-          flexDirection: "column",
-          minHeight: 0,
-          background: "#000",
+          padding: '6px 10px',
+          display: 'flex',
+          alignItems: 'center',
+          gap: 6,
+          background: 'var(--bg-header)',
+          borderBottom: '1px solid var(--border)'
         }}
       >
-        {/* Guide §7 "The compare buttons above the two pictures". */}
-        <div
+        <button
+          type="button"
+          className="btn"
+          aria-pressed={linked}
+          disabled={!compareRecording}
           style={{
-            padding: "6px 10px",
-            display: "flex",
-            alignItems: "center",
-            gap: 6,
-            background: "var(--bg-header)",
-            borderBottom: "1px solid var(--border)",
+            height: 30,
+            padding: '0 10px',
+            fontWeight: 600,
+            color: linked ? 'var(--accent)' : undefined
           }}
+          title={linked ? 'Linked: one Play runs both (L)' : 'Unlinked: each side has its own play bar (L)'}
+          onClick={toggleCompareLink}
         >
-          <button
-            type="button"
-            className="btn"
-            aria-pressed={linked}
-            disabled={!compareRecording}
-            style={{
-              height: 30,
-              padding: "0 10px",
-              fontWeight: 600,
-              color: linked ? "var(--accent)" : undefined,
-            }}
-            title={
-              linked
-                ? "Linked: one Play runs both (L)"
-                : "Unlinked: each side has its own play bar (L)"
-            }
-            onClick={toggleCompareLink}
-          >
-            {linked ? "🔗 Linked" : "Unlinked"}
-          </button>
-          <button
-            type="button"
-            className="btn"
-            style={{ height: 30, padding: "0 10px" }}
-            disabled={!compareRecording}
-            title="Change left and right"
-            onClick={swapCompare}
-          >
-            ⇄ Swap
-          </button>
-          <div
-            style={{
-              flex: 1,
-              minWidth: 0,
-              fontSize: 12.5,
-              color: "var(--text-muted)",
-              whiteSpace: "nowrap",
-              overflow: "hidden",
-              textOverflow: "ellipsis",
-            }}
-          >
-            {compareRecording ? maskForDisplay(compareRecording.fileName) : ""}
-          </div>
-          <button
-            className="btn"
-            style={{ height: 30, padding: "0 10px" }}
-            title="Close compare (Esc or Ctrl+D)"
-            onClick={toggleCompare}
-          >
-            ✕ Close compare
-          </button>
-        </div>
+          {linked ? '🔗 Linked' : 'Unlinked'}
+        </button>
+        <button
+          type="button"
+          className="btn"
+          style={{ height: 30, padding: '0 10px' }}
+          disabled={!compareRecording}
+          title="Change left and right"
+          onClick={swapCompare}
+        >
+          ⇄ Swap
+        </button>
         <div
           style={{
             flex: 1,
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "center",
-            minHeight: 0,
-            position: "relative",
-          }}
-          role="region"
-          aria-label={isActivePane ? "Right side (active)" : "Right side"}
-          onMouseDown={() => {
-            if (compareRecording) setCompareActivePane(1);
+            minWidth: 0,
+            fontSize: 12.5,
+            color: 'var(--text-muted)',
+            whiteSpace: 'nowrap',
+            overflow: 'hidden',
+            textOverflow: 'ellipsis'
           }}
         >
-          {isActivePane ? <ActiveTag /> : null}
-          {compareRecording ? (
-            <button
-              type="button"
-              className="icon-btn"
-              title="Pick a different recording for the right side"
-              aria-label="Pick a different recording for the right side"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={() => openCompareChooser("right")}
-              style={{
-                position: "absolute",
-                top: 8,
-                right: 8,
-                width: 32,
-                height: 32,
-                zIndex: 2,
-                background: "rgba(0,0,0,.55)",
-                color: "#fff",
-                borderRadius: 6,
-              }}
-            >
-              ⇆
-            </button>
-          ) : null}
-          {!compareRecording ? (
-            <button
-              type="button"
-              className="btn btn-primary"
-              onClick={() => openCompareChooser("right")}
-            >
-              Choose a recording…
-            </button>
-          ) : !playbackPath ? (
-            <div style={{ color: "var(--text-muted)", fontSize: 13 }}>
-              Preparing…
-            </div>
-          ) : compareRecording.kind === "image" ? (
-            <img
-              ref={imgRef}
-              src={toFileUrl(playbackPath, thumbVersion)}
-              alt={compareRecording.fileName}
-              style={{
-                maxWidth: "100%",
-                maxHeight: "100%",
-                objectFit: "contain",
-              }}
-            />
-          ) : (
-            <video
-              ref={videoRef}
-              src={toFileUrl(playbackPath)}
-              style={{ maxWidth: "100%", maxHeight: "100%" }}
-              onLoadedMetadata={(e) => setDuration(e.currentTarget.duration)}
-              onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
-              onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
-            />
-          )}
+          {compareRecording ? maskForDisplay(compareRecording.fileName) : ''}
         </div>
-        {compareRecording && compareRecording.kind !== "image" ? (
-          <div
+        <button className="btn" style={{ height: 30, padding: '0 10px' }} title="Close compare (Esc or Ctrl+D)" onClick={toggleCompare}>
+          ✕ Close compare
+        </button>
+      </div>
+      <div
+        style={{
+          flex: 1,
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          minHeight: 0,
+          position: 'relative'
+        }}
+        role="region"
+        aria-label={isActivePane ? 'Right side (active)' : 'Right side'}
+        onMouseDown={(e) => {
+          if (!compareRecording) return
+          const wasActive = activePane === 1
+          setCompareActivePane(1)
+          // A click that only switches to this side doesn't draw (the crosshair shows once it's active).
+          if (!wasActive) return
+          // Draw mode: this side draws with the shared tools ("Each side keeps its own drawings").
+          const rect = surfaceRect()
+          if (drawMode && mediaSize && rect && e.button === 0 && surfaceRef.current?.contains(e.target as Node)) {
+            e.preventDefault()
+            drawing.begin(e, rect, mediaSize, drawSettings)
+          }
+        }}
+        onMouseMove={(e) => {
+          const rect = surfaceRect()
+          if (rect && mediaSize && drawing.isDrawing()) drawing.move(e, rect, mediaSize)
+        }}
+        onMouseUp={() => drawing.end()}
+        onMouseLeave={() => drawing.end()}
+      >
+        {isActivePane ? <ActiveTag /> : null}
+        {compareRecording ? (
+          <button
+            type="button"
+            className="icon-btn"
+            title="Pick a different recording for the right side"
+            aria-label="Pick a different recording for the right side"
+            onMouseDown={(e) => e.stopPropagation()}
+            onClick={() => openCompareChooser('right')}
             style={{
-              display: "flex",
-              alignItems: "center",
-              gap: 8,
-              padding: "10px 12px",
-              borderTop: "1px solid var(--border)",
+              position: 'absolute',
+              top: 8,
+              right: 8,
+              width: 32,
+              height: 32,
+              zIndex: 2,
+              background: 'rgba(0,0,0,.55)',
+              color: '#fff',
+              borderRadius: 6
             }}
           >
-            <button
-              className="btn btn-primary"
-              style={{ height: 34, padding: "0 14px" }}
-              onClick={togglePlay}
-              disabled={linked && isVideo}
-              title={
-                linked && isVideo
-                  ? "Unlink to control this pane directly"
-                  : undefined
-              }
-            >
-              Play
-            </button>
-            <button
-              className="btn"
-              style={{ height: 34, padding: "0 10px" }}
-              onClick={() => step(-1)}
-              disabled={linked && isVideo}
-              title={
-                linked && isVideo
-                  ? "Unlink to control this pane directly"
-                  : "Previous frame"
-              }
-            >
-              −1
-            </button>
-            <button
-              className="btn"
-              style={{ height: 34, padding: "0 10px" }}
-              onClick={() => step(1)}
-              disabled={linked && isVideo}
-              title={
-                linked && isVideo
-                  ? "Unlink to control this pane directly"
-                  : "Next frame"
-              }
-            >
-              +1
-            </button>
-            <div
-              style={{
-                fontSize: 12,
-                color: "var(--text-muted)",
-                fontVariantNumeric: "tabular-nums",
-              }}
-            >
-              {formatTime(currentTime)}
-            </div>
-          </div>
+            ⇆
+          </button>
         ) : null}
+        {!compareRecording ? (
+          <button type="button" className="btn btn-primary" onClick={() => openCompareChooser('right')}>
+            Choose a recording…
+          </button>
+        ) : !playbackPath ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Preparing…</div>
+        ) : (
+          // The media fills this box "contain"-style, so the drawing overlay (same fit) lines up exactly.
+          <div ref={surfaceRef} style={{ position: 'relative', width: '100%', height: '100%', cursor: canDraw ? 'crosshair' : undefined }}>
+            {compareRecording.kind === 'image' ? (
+              <img
+                ref={imgRef}
+                src={toFileUrl(playbackPath, thumbVersion)}
+                alt={compareRecording.fileName}
+                draggable={false}
+                onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+              />
+            ) : (
+              <video
+                ref={videoRef}
+                src={toFileUrl(playbackPath)}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+                onLoadedMetadata={(e) => {
+                  const el = e.currentTarget
+                  setDuration(el.duration)
+                  setMediaSize({ w: el.videoWidth, h: el.videoHeight })
+                  const start = startTimeRef.current
+                  startTimeRef.current = null
+                  if (start !== null && start > 0) el.currentTime = Math.min(start, el.duration || start)
+                }}
+                onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
+              />
+            )}
+            {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
+            {drawing.textDraft ? (
+              <div style={{ position: 'absolute', left: drawing.textDraft.screenX, top: drawing.textDraft.screenY, transform: 'translate(-2px, -100%)', zIndex: 3 }}>
+                <textarea
+                  autoFocus
+                  rows={1}
+                  aria-label="Label text (right side)"
+                  value={drawing.textDraft.value}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={(e) => e.stopPropagation()}
+                  onChange={(e) => {
+                    const value = e.target.value
+                    drawing.setTextDraft((d) => (d ? { ...d, value } : d))
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && !e.shiftKey) {
+                      e.preventDefault()
+                      drawing.commitText()
+                    }
+                  }}
+                  onBlur={() => drawing.commitText()}
+                  style={{
+                    fontFamily: 'Consolas, monospace',
+                    fontSize: drawing.textDraft.fontPx,
+                    color: drawing.textDraft.color,
+                    background: drawing.textDraft.bg ?? 'transparent',
+                    border: '1px dashed var(--border)',
+                    padding: '2px 4px',
+                    minWidth: 80,
+                    resize: 'none'
+                  }}
+                />
+              </div>
+            ) : null}
+          </div>
+        )}
       </div>
-    );
-  },
-);
+      {compareRecording && compareRecording.kind !== 'image' ? (
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '10px 12px',
+            borderTop: '1px solid var(--border)'
+          }}
+        >
+          <button
+            className="btn btn-primary"
+            style={{ height: 34, padding: '0 14px' }}
+            onClick={togglePlay}
+            disabled={linked && isVideo}
+            title={linked && isVideo ? 'Unlink to control this pane directly' : undefined}
+          >
+            Play
+          </button>
+          <button
+            className="btn"
+            style={{ height: 34, padding: '0 10px' }}
+            onClick={() => step(-1)}
+            disabled={linked && isVideo}
+            title={linked && isVideo ? 'Unlink to control this pane directly' : 'Previous frame'}
+          >
+            −1
+          </button>
+          <button
+            className="btn"
+            style={{ height: 34, padding: '0 10px' }}
+            onClick={() => step(1)}
+            disabled={linked && isVideo}
+            title={linked && isVideo ? 'Unlink to control this pane directly' : 'Next frame'}
+          >
+            +1
+          </button>
+          <div
+            style={{
+              fontSize: 12,
+              color: 'var(--text-muted)',
+              fontVariantNumeric: 'tabular-nums'
+            }}
+          >
+            {formatTime(currentTime)}
+          </div>
+        </div>
+      ) : null}
+    </div>
+  )
+})
 
 /** The "Active" tag on the side your keys act on (guide §7). */
 export function ActiveTag(): JSX.Element {
@@ -369,23 +489,23 @@ export function ActiveTag(): JSX.Element {
     <div
       aria-hidden
       style={{
-        position: "absolute",
+        position: 'absolute',
         top: 8,
         left: 8,
         zIndex: 2,
-        padding: "2px 8px",
+        padding: '2px 8px',
         borderRadius: 4,
         fontSize: 11,
         fontWeight: 700,
-        letterSpacing: ".04em",
-        background: "var(--accent)",
-        color: "#fff",
-        pointerEvents: "none",
+        letterSpacing: '.04em',
+        background: 'var(--accent)',
+        color: '#fff',
+        pointerEvents: 'none'
       }}
     >
       Active
     </div>
-  );
+  )
 }
 
-export default ComparePanel;
+export default ComparePanel

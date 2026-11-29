@@ -274,6 +274,14 @@ interface AppState {
   chooseCompareRecording: (recording: Recording) => void
   /** Swap: the right recording moves to the left and vice versa (unsaved drawings may hold it). */
   swapCompare: () => void
+  /** Right side, reported by ComparePanel: unsaved drawings (incl. a typed label) and its time in seconds. */
+  compareRightUnsaved: number
+  compareRightTime: number
+  /** Seconds the next right-side recording should start at (Swap keeps each side where it was). */
+  compareStartTime: number | null
+  /** Asked before an action would drop the right side's unsaved drawings. */
+  compareDiscardPrompt: { proceed: () => void } | null
+  resolveCompareDiscard: (discard: boolean) => void
   toggleCompareLink: () => void
   setCompareActivePane: (pane: 0 | 1) => void
 
@@ -285,6 +293,13 @@ interface AppState {
   resumeSeekSeconds: number | null
   consumeResumeSeek: () => number | null
   saveResumePoint: (recordingId: number, positionSeconds: number) => void
+}
+
+/** Runs `proceed` now, or after the user agrees to drop the right side's unsaved drawings. */
+function guardRightDrawings(proceed: () => void): void {
+  const state = useAppStore.getState()
+  if (state.compareRightUnsaved > 0) useAppStore.setState({ compareDiscardPrompt: { proceed } })
+  else proceed()
 }
 
 export const useAppStore = create<AppState>((set, get) => ({
@@ -761,7 +776,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleCompare: () => {
     const state = get()
     if (state.compareOpen) {
-      set({ compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0, compareChooser: null })
+      guardRightDrawings(() =>
+        set({ compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0 })
+      )
       return
     }
     if (!state.selectedRecording) {
@@ -774,14 +791,34 @@ export const useAppStore = create<AppState>((set, get) => ({
   compareChooser: null,
   openCompareChooser: (target) => set({ compareChooser: { target } }),
   closeCompareChooser: () => set({ compareChooser: null }),
-  chooseCompareRecording: (recording) => set({ compareRecording: recording, compareOpen: true, compareChooser: null }),
+  chooseCompareRecording: (recording) => {
+    const current = get().compareRecording
+    const apply = (): void => set({ compareRecording: recording, compareOpen: true, compareChooser: null })
+    if (current && current.id !== recording.id) guardRightDrawings(apply)
+    else apply()
+  },
   swapCompare: () => {
     const left = get().selectedRecording
     const right = get().compareRecording
     if (!left || !right) return
-    get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
-      set({ compareRecording: left })
+    guardRightDrawings(() => {
+      // Each side keeps its place: the left frame becomes the right start time and vice versa.
+      const leftTime = left.fps ? get().currentFrame / left.fps : 0
+      const rightTime = get().compareRightTime
+      get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
+        set({ compareRecording: left, compareStartTime: leftTime })
+        if (right.fps && rightTime > 0) get().requestSeekToFrame(Math.round(rightTime * right.fps), right.id)
+      })
     })
+  },
+  compareRightUnsaved: 0,
+  compareRightTime: 0,
+  compareStartTime: null,
+  compareDiscardPrompt: null,
+  resolveCompareDiscard: (discard) => {
+    const prompt = get().compareDiscardPrompt
+    set({ compareDiscardPrompt: null })
+    if (discard && prompt) prompt.proceed()
   },
   toggleCompareLink: () => {
     set((state) => ({ compareLinked: !state.compareLinked }))

@@ -116,7 +116,8 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>ECM Player — Projector</span>
       </div>
-      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', minHeight: 0 }}>
+      <div style={{ flex: 1, overflow: 'hidden', display: 'flex', minHeight: 0 }}>
+      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
       {path ? (
         <div
           style={{
@@ -162,6 +163,70 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
         <div style={{ color: 'var(--text-muted)' }}>Loading…</div>
       )}
       </div>
+      {payload?.compare ? <CompareMirror key={payload.compare.recordingId} compare={payload.compare} imageVersion={payload.imageVersion} /> : null}
+      </div>
+    </div>
+  )
+}
+
+/**
+ * Guide §7 "Screen button: the projector shows both sides." The right side of
+ * a compare, mirrored like the main side: same recording, seeked to the
+ * Stage's time for it, with that side's own drawings on top.
+ */
+function CompareMirror({ compare, imageVersion }: { compare: NonNullable<ProjectorSyncPayload['compare']>; imageVersion?: number }): JSX.Element {
+  const [recording, setRecording] = useState<Recording | null>(null)
+  const [path, setPath] = useState<string | null>(null)
+  const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
+  const videoRef = useRef<HTMLVideoElement>(null)
+
+  useEffect(() => {
+    let cancelled = false
+    void Promise.all([window.api.library.getRecording(compare.recordingId), window.api.playback.ensurePlayable(compare.recordingId)])
+      .then(([rec, playable]) => {
+        if (cancelled) return
+        setRecording(rec)
+        setPath(rec?.kind === 'image' ? rec.filePath : playable.path)
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [compare.recordingId])
+
+  useEffect(() => {
+    const el = videoRef.current
+    if (!el || recording?.kind === 'image') return
+    const tolerance = recording?.fps ? 1 / recording.fps : 0.05
+    if (Math.abs(el.currentTime - compare.time) > tolerance) el.currentTime = compare.time
+  }, [compare.time, recording?.kind, recording?.fps])
+
+  return (
+    <div style={{ flex: 1, minWidth: 0, borderLeft: '2px solid #222', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+      {path ? (
+        <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+          {recording?.kind === 'image' ? (
+            <img
+              src={toFileUrl(path, imageVersion)}
+              alt=""
+              draggable={false}
+              onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+              style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+            />
+          ) : (
+            <video
+              ref={videoRef}
+              src={toFileUrl(path)}
+              muted
+              onLoadedMetadata={(e) => setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+              style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+            />
+          )}
+          {mediaSize ? <DrawingLayer shapes={compare.shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
+        </div>
+      ) : (
+        <div style={{ color: 'var(--text-muted)' }}>Loading…</div>
+      )}
     </div>
   )
 }

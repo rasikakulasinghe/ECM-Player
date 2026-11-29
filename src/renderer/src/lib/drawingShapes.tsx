@@ -12,7 +12,10 @@
 // pixel size.
 import type { Point, Shape } from '@shared/types'
 
-const LASER_FADE_MS = 1000
+/** How long a laser stroke takes to fade out (both sides, and the projector). */
+export const LASER_FADE_MS = 1000
+/** The laser pointer's colour. */
+export const LASER_COLOR = '#ff4d4d'
 
 /** 1 for anything permanent; fades to 0 over `LASER_FADE_MS` for a laser stroke. */
 export function shapeOpacity(shape: Shape, now: number): number {
