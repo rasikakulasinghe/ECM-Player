@@ -34,37 +34,48 @@ function insertMarkIfNew(db: Db, kind: 'file' | 'patient', refId: string, note: 
 
 /**
  * The playlist row for `recordingId` directly under `parentGroupId` (null = top level), or null.
- * With `maxId`, only rows whose id is at most `maxId` count (rows that existed before some point).
+ * With `maxId`, only rows whose id is at most `maxId` count (rows that existed before some point);
+ * rows in `exclude` are skipped (already paired with an earlier exported item).
  */
 export function findPlaylistRecording(
   db: Db,
   playlistId: number,
   parentGroupId: number | null,
   recordingId: number,
-  maxId: number = Number.MAX_SAFE_INTEGER
+  maxId: number = Number.MAX_SAFE_INTEGER,
+  exclude?: ReadonlySet<number>
 ): number | null {
-  const row = db
+  const rows = db
     .prepare(
-      "SELECT id FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ? AND kind = 'recording' AND recording_id = ? AND id <= ? ORDER BY position LIMIT 1"
+      "SELECT id FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ? AND kind = 'recording' AND recording_id = ? AND id <= ? ORDER BY position, id"
     )
-    .get(playlistId, parentGroupId, recordingId, maxId) as { id: number } | undefined
-  return row ? Number(row.id) : null
+    .all(playlistId, parentGroupId, recordingId, maxId) as { id: number }[]
+  return firstNotExcluded(rows, exclude)
 }
 
-/** The group named `name` directly under `parentGroupId` (null = top level), or null. `maxId` as in `findPlaylistRecording`. */
+function firstNotExcluded(rows: { id: number }[], exclude: ReadonlySet<number> | undefined): number | null {
+  for (const r of rows) {
+    const id = Number(r.id)
+    if (!exclude?.has(id)) return id
+  }
+  return null
+}
+
+/** The group named `name` directly under `parentGroupId` (null = top level), or null. `maxId`/`exclude` as in `findPlaylistRecording`. */
 export function findGroup(
   db: Db,
   playlistId: number,
   parentGroupId: number | null,
   name: string,
-  maxId: number = Number.MAX_SAFE_INTEGER
+  maxId: number = Number.MAX_SAFE_INTEGER,
+  exclude?: ReadonlySet<number>
 ): number | null {
-  const row = db
+  const rows = db
     .prepare(
-      "SELECT id FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ? AND kind = 'group' AND name = ? AND id <= ? ORDER BY position LIMIT 1"
+      "SELECT id FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ? AND kind = 'group' AND name = ? AND id <= ? ORDER BY position, id"
     )
-    .get(playlistId, parentGroupId, name, maxId) as { id: number } | undefined
-  return row ? Number(row.id) : null
+    .all(playlistId, parentGroupId, name, maxId) as { id: number }[]
+  return firstNotExcluded(rows, exclude)
 }
 
 /** An exported playlist item, as far as `mergeExportedItems` needs it. */
@@ -93,29 +104,41 @@ export interface MergeDeps {
  * Writes an exported playlist tree into `playlistId` (guide §15). When merging, it
  * dedupes only against rows that existed before this call: rows the call creates
  * itself are never reused, so duplicates inside the export (two sibling groups both
- * named "Group", the same recording twice) survive. linked_folder items aren't
+ * named "Group", the same recording twice) survive. Each pre-existing row is matched
+ * at most once, so the nth exported duplicate pairs with the nth local one, by position. linked_folder items aren't
  * recreated, because the source folder belongs to the exporter's machine.
  */
 export function mergeExportedItems(db: Db, playlistId: number, items: MergeItem[], deps: MergeDeps): void {
   // playlist_items.id is AUTOINCREMENT, so every row created from here on has a larger id.
   const maxRow = db.prepare('SELECT max(id) AS m FROM playlist_items').get() as { m: number | null } | undefined
   const existedUpTo = Number(maxRow?.m ?? 0)
+  const matched = new Set<number>()
 
   function walk(parentGroupId: number | null, list: MergeItem[]): void {
     for (const item of list) {
       if (item.kind === 'recording' && item.mediaPath) {
         const recordingId = deps.recordingIdFor(item.mediaPath)
         if (!recordingId) continue
-        if (deps.merge && findPlaylistRecording(db, playlistId, parentGroupId, recordingId, existedUpTo) !== null) continue
+        const existing = deps.merge ? findPlaylistRecording(db, playlistId, parentGroupId, recordingId, existedUpTo, matched) : null
+        if (existing !== null) {
+          matched.add(existing)
+          continue
+        }
         deps.addRecording(playlistId, recordingId, parentGroupId)
       } else if (item.kind === 'group') {
         const name = item.name ?? 'Group'
-        const reused = deps.merge ? findGroup(db, playlistId, parentGroupId, name, existedUpTo) : null
+        const reused = deps.merge ? findGroup(db, playlistId, parentGroupId, name, existedUpTo, matched) : null
+        if (reused !== null) matched.add(reused)
         walk(reused ?? deps.addGroup(playlistId, parentGroupId, name), item.children ?? [])
       }
     }
   }
   walk(null, items)
+}
+
+/** Whether `recordingId` already has a drawing; a re-import never overwrites one (local edits win). */
+export function hasAnnotation(db: Db, recordingId: number): boolean {
+  return !!db.prepare('SELECT 1 FROM annotations WHERE recording_id = ? LIMIT 1').get(recordingId)
 }
 
 /** Replaces the entry with `entry.id`, or appends it. Never mutates `list`. */

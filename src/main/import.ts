@@ -28,10 +28,11 @@ import type {
   PlaylistConflict,
   RelinkResult
 } from '@shared/types'
-import { createAnnotation, getAnnotation, newAnnotationBasePath } from './annotations'
+import { createAnnotation, newAnnotationBasePath } from './annotations'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, safeFolderName, safePackagePath } from './packagePaths'
 import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape } from './importShape'
 import {
+  hasAnnotation,
   insertFileMarkIfNew,
   insertNoteIfNew,
   insertPatientMarkIfNew,
@@ -581,7 +582,7 @@ export async function runImport(
       if (!recordingId) continue
       // Never overwrite a drawing already on this recording (e.g. edited locally since the
       // last import). The base copied for it is left unreferenced; the startup sweep removes it.
-      if (getAnnotation(recordingId)) continue
+      if (hasAnnotation(getDb(), recordingId)) continue
       try {
         // A rollback would restore a replaced annotation row, so its old base must survive until then.
         createAnnotation(recordingId, a.shapesJson, a.base, { keepReplacedBase: true })

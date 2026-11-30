@@ -5,6 +5,7 @@ import { wrap, type Db } from './dbWrap'
 import {
   findGroup,
   findPlaylistRecording,
+  hasAnnotation,
   insertFileMarkIfNew,
   insertNoteIfNew,
   insertPatientMarkIfNew,
@@ -33,6 +34,7 @@ beforeEach(() => {
     CREATE TABLE video_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_id INTEGER NOT NULL, frame INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE TABLE marks (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, ref_id TEXT NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
     CREATE TABLE playlist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, playlist_id INTEGER NOT NULL, parent_group_id INTEGER, position INTEGER NOT NULL, kind TEXT NOT NULL, recording_id INTEGER, name TEXT);
+    CREATE TABLE annotations (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_id INTEGER NOT NULL UNIQUE, base_path TEXT NOT NULL);
   `)
   db = wrap(raw, () => {})
 })
@@ -182,10 +184,44 @@ describe('mergeExportedItems', () => {
     expect(count('playlist_items')).toBe(4)
   })
 
+  it('re-merging two same-name sibling groups pairs them one to one', () => {
+    const groupsXY: MergeItem[] = [
+      { kind: 'group', name: 'Group', children: [{ kind: 'recording', mediaPath: 'a.mp4' }] },
+      { kind: 'group', name: 'Group', children: [{ kind: 'recording', mediaPath: 'b.mp4' }] }
+    ]
+    mergeExportedItems(db, 1, groupsXY, deps(false))
+    expect(count('playlist_items')).toBe(4)
+    mergeExportedItems(db, 1, groupsXY, deps(true))
+    expect(count('playlist_items')).toBe(4)
+    const groups = db.prepare("SELECT id FROM playlist_items WHERE kind = 'group' ORDER BY position").all() as { id: number }[]
+    const parentOf = (recordingId: number): number =>
+      Number((db.prepare('SELECT parent_group_id AS p FROM playlist_items WHERE recording_id = ?').get(recordingId) as { p: number }).p)
+    expect(parentOf(1)).toBe(Number(groups[0].id))
+    expect(parentOf(2)).toBe(Number(groups[1].id))
+  })
+
+  it('an export listing a recording twice adds one row to a playlist holding it once', () => {
+    deps(false).addRecording(1, 1, null)
+    const twice: MergeItem[] = [
+      { kind: 'recording', mediaPath: 'a.mp4' },
+      { kind: 'recording', mediaPath: 'a.mp4' }
+    ]
+    mergeExportedItems(db, 1, twice, deps(true))
+    expect(count('playlist_items')).toBe(2)
+  })
+
   it('does not dedupe against another playlist', () => {
     mergeExportedItems(db, 1, nested, deps(false))
     mergeExportedItems(db, 2, nested, deps(true))
     expect(count('playlist_items')).toBe(10)
+  })
+})
+
+describe('hasAnnotation', () => {
+  it('is true only for a recording that already has a drawing', () => {
+    db.prepare('INSERT INTO annotations (recording_id, base_path) VALUES (?, ?)').run(4, '/b.png')
+    expect(hasAnnotation(db, 4)).toBe(true)
+    expect(hasAnnotation(db, 5)).toBe(false)
   })
 })
 
