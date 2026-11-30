@@ -40,7 +40,13 @@ export function getAnnotation(recordingId: number): Annotation | null {
  * called by `saveAnnotatedFrame` for a recording id it has just inserted, so
  * no conflict handling is needed (AD-10: creation happens only there).
  */
-export function createAnnotation(recordingId: number, shapesJson: string, basePath: string): Annotation {
+export function createAnnotation(
+  recordingId: number,
+  shapesJson: string,
+  basePath: string,
+  /** Inside a transaction that may still roll back, keep the replaced base on disk (the startup sweep removes it once unreferenced). */
+  options: { keepReplacedBase?: boolean } = {}
+): Annotation {
   const now = new Date().toISOString()
   const previousBase = getAnnotation(recordingId)?.basePath ?? null
   // Upsert: `insertCaptureRecording` can reuse an existing recordings row
@@ -51,7 +57,7 @@ export function createAnnotation(recordingId: number, shapesJson: string, basePa
        ON CONFLICT(recording_id) DO UPDATE SET base_path = excluded.base_path, shapes_json = excluded.shapes_json, updated_at = excluded.updated_at`
     )
     .run(recordingId, basePath, shapesJson, now, now)
-  if (previousBase && previousBase !== basePath) {
+  if (previousBase && previousBase !== basePath && !options.keepReplacedBase) {
     try {
       // The replaced row's base is no longer referenced by anything.
       if (existsSync(previousBase)) unlinkSync(previousBase)

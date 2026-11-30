@@ -1,27 +1,24 @@
 import { app } from 'electron'
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import initSqlJs, { type Database as SqlJsDatabase } from 'sql.js'
+import { loadDbFile, writeDbFileAtomic, type DbRecovery } from './dbFile'
+import { rowsFromExec, wrap, type Db } from './dbWrap'
+
+export type { Db } from './dbWrap'
+export type { DbRecovery } from './dbFile'
 
 // better-sqlite3 needs a native (node-gyp) build, which this machine can't do
 // without Visual Studio's C++ build tools installed. sql.js is pure WASM — no
 // native compilation required — at the cost of being an in-memory database
-// that we persist to disk ourselves after every write.
-
-interface Stmt {
-  run: (...args: unknown[]) => { lastInsertRowid: number }
-  get: (...args: unknown[]) => unknown
-  all: (...args: unknown[]) => unknown[]
-}
-
-export interface Db {
-  exec: (sql: string) => void
-  prepare: (sql: string) => Stmt
-}
+// that we persist to disk ourselves after every write (atomically, with a
+// one-behind `.bak`; see dbFile.ts). Multi-statement work goes through
+// `getDb().transaction(fn)` so it persists all-or-nothing.
 
 let db: Db | null = null
 let rawDb: SqlJsDatabase | null = null
 let dbFilePath: string | null = null
+let startupRecovery: DbRecovery | null = null
 
 // Column definitions reused both when first creating a table (`CREATE TABLE
 // IF NOT EXISTS <name> ${...}`) and when rebuilding one during a migration
@@ -75,62 +72,14 @@ const PLAYLIST_ITEMS_COLUMNS = `(
     added_at        TEXT
   )`
 
-function rowsFromExec(result: ReturnType<SqlJsDatabase['exec']>): Record<string, unknown>[] {
-  if (result.length === 0) return []
-  const { columns, values } = result[0]
-  return values.map((row) => {
-    const obj: Record<string, unknown> = {}
-    columns.forEach((col, i) => {
-      obj[col] = row[i]
-    })
-    return obj
-  })
-}
-
 function persist(): void {
   if (!rawDb || !dbFilePath) return
-  const data = rawDb.export()
-  writeFileSync(dbFilePath, Buffer.from(data))
+  writeDbFileAtomic(dbFilePath, rawDb.export())
 }
 
-function wrap(sqlDb: SqlJsDatabase): Db {
-  return {
-    exec(sql: string): void {
-      sqlDb.run(sql)
-      persist()
-    },
-    prepare(sql: string): Stmt {
-      return {
-        run(...args: unknown[]) {
-          sqlDb.run(sql, args as never)
-          persist()
-          const idRows = rowsFromExec(sqlDb.exec('SELECT last_insert_rowid() AS id'))
-          const lastInsertRowid = Number(idRows[0]?.id ?? 0)
-          return { lastInsertRowid }
-        },
-        get(...args: unknown[]) {
-          const stmt = sqlDb.prepare(sql)
-          try {
-            stmt.bind(args as never)
-            return stmt.step() ? stmt.getAsObject() : undefined
-          } finally {
-            stmt.free()
-          }
-        },
-        all(...args: unknown[]) {
-          const stmt = sqlDb.prepare(sql)
-          try {
-            stmt.bind(args as never)
-            const rows: Record<string, unknown>[] = []
-            while (stmt.step()) rows.push(stmt.getAsObject())
-            return rows
-          } finally {
-            stmt.free()
-          }
-        }
-      }
-    }
-  }
+/** What load-time recovery did, if anything (shown to the user once the window is up). */
+export function getStartupRecovery(): DbRecovery | null {
+  return startupRecovery
 }
 
 export async function initDb(): Promise<void> {
@@ -144,7 +93,9 @@ export async function initDb(): Promise<void> {
   mkdirSync(dir, { recursive: true })
   dbFilePath = join(dir, 'ecm-player.sqlite')
 
-  rawDb = existsSync(dbFilePath) ? new SQL.Database(readFileSync(dbFilePath)) : new SQL.Database()
+  const loaded = loadDbFile(SQL, dbFilePath)
+  rawDb = loaded.db
+  startupRecovery = loaded.recovery
   rawDb.run('PRAGMA foreign_keys = ON;')
 
   rawDb.run(`
@@ -184,10 +135,9 @@ export async function initDb(): Promise<void> {
   rawDb.run(`CREATE TABLE IF NOT EXISTS video_notes ${VIDEO_NOTES_COLUMNS};`)
   rawDb.run(`CREATE TABLE IF NOT EXISTS playlist_items ${PLAYLIST_ITEMS_COLUMNS};`)
   rawDb.run(`CREATE TABLE IF NOT EXISTS annotations ${ANNOTATIONS_COLUMNS};`)
-  persist()
 
-  db = wrap(rawDb)
-  migrate()
+  db = wrap(rawDb, persist)
+  migrate() // persists once, after its transaction commits
 }
 
 function tableExists(name: string): boolean {
@@ -209,9 +159,21 @@ function rebuildTable(table: string, columnsSql: string): void {
   rawDb!.run(`DROP TABLE ${tmp};`)
 }
 
+/**
+ * Runs every migration step in one transaction, so a crash or error mid-way
+ * leaves the schema exactly as it was. `PRAGMA foreign_keys` is a no-op inside
+ * a transaction, so it is switched off before BEGIN and back on after COMMIT.
+ */
 function migrate(): void {
   rawDb!.run('PRAGMA foreign_keys = OFF;')
+  try {
+    db!.transaction(migrateSchema)
+  } finally {
+    rawDb!.run('PRAGMA foreign_keys = ON;')
+  }
+}
 
+function migrateSchema(): void {
   // Additive migration: nullable `added_at` on playlist_items, backing the
   // "NEW" badge for items inserted by a rescan of an already-linked folder.
   // A plain ADD COLUMN (nullable, no default) is enough -- no rebuild -- but
@@ -269,9 +231,6 @@ function migrate(): void {
   if (hasDanglingForeignKey('video_notes')) rebuildTable('video_notes', VIDEO_NOTES_COLUMNS)
   if (hasDanglingForeignKey('playlist_items')) rebuildTable('playlist_items', PLAYLIST_ITEMS_COLUMNS)
   if (hasDanglingForeignKey('annotations')) rebuildTable('annotations', ANNOTATIONS_COLUMNS)
-
-  rawDb!.run('PRAGMA foreign_keys = ON;')
-  persist()
 }
 
 export function getDb(): Db {

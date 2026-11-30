@@ -73,3 +73,23 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-import-path-traversal.md`
   summary: Import validates paths up front but not the shape of the rest of the package. A missing `exportedAt`, a non-string patient `name` or `id`, or a non-string playlist `name` throws partway through `runImport` after rows are already written.
   evidence: `manifest.exportedAt.slice`, `slug(p.name)` → `name.trim` and `readPatients` have no validation. This is the same root cause as E-31 (validate all JSON before writing, then run the writes in one transaction).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
+  summary: If `persist()` fails after a write or COMMIT (disk full, EPERM), the caller sees an error, but the in-memory DB keeps the rows and the next successful persist writes them to disk. A user who retries a "failed" import then gets duplicate notes, bookmarks and `imported_packages` entries.
+  evidence: `dbWrap.ts` `transaction`/`run` persist after the in-memory write; this was true before the change for single statements, and the spec chooses "error propagates, on-disk file stays last good". A fix needs a dirty flag with retry, or reloading from disk.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
+  summary: No tests show that `scanLibrary`, `runImport`, `migrate`, `moveItem` and `writeSettings` actually run their writes in one transaction, or that import validates before copying.
+  evidence: All of these modules import electron, and the repo allows only pure-logic tests. Covering them needs a "write plan" extracted and applied to an injected `Db`.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
+  summary: A stored `imported_packages` setting that isn't valid JSON makes every import throw at its last step. Under the new transaction the whole import now rolls back; before, it threw after the rows were written.
+  evidence: `JSON.parse(raw)` is unguarded in `runImport`, `relinkImportedPackage` and `markImportedPackagesMissing` (startup now catches that one). This predates the change.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
+  summary: Other multi-statement writes still persist per statement and are not atomic: playlist delete/duplicate, `moveItemToGroup`, recording-delete cascades, the renderer-driven playlist restore.
+  evidence: Only scan, import, `moveItem`, settings and migrations adopted `getDb().transaction` in this change.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
+  summary: The user guide doesn't yet describe the library-recovery notice, the `.bak` / `.corrupt-<ts>` files kept next to `ecm-player.sqlite` (they hold patient data and are never cleaned up), or Import's "damaged or incomplete" refusal.
+  evidence: `resource docs/ECM Player — User Introduction.md` is unchanged by this change.

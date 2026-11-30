@@ -1,5 +1,5 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
-import { getSetting, setSetting } from '../db'
+import { getDb, getSetting, setSetting } from '../db'
 import type { AppSettings, AppSettingsUpdate, ImportedPackageStatus } from '@shared/types'
 
 function parseJson<T>(raw: string | null, fallback: T): T {
@@ -56,19 +56,22 @@ const SETTABLE_KEYS: Record<keyof AppSettingsUpdate, string> = {
 }
 
 function writeSettings(partial: AppSettingsUpdate): void {
-  for (const [key, column] of Object.entries(SETTABLE_KEYS) as [keyof AppSettingsUpdate, string][]) {
-    if (!(key in partial)) continue
-    const value = partial[key]
-    if (typeof value === 'boolean') {
-      setSetting(column, value ? '1' : '0')
-    } else if (typeof value === 'number') {
-      setSetting(column, String(value))
-    } else if (typeof value === 'string') {
-      setSetting(column, value)
-    } else if (value !== undefined) {
-      setSetting(column, JSON.stringify(value))
+  // One transaction: one persist, and a multi-key update lands all-or-nothing.
+  getDb().transaction(() => {
+    for (const [key, column] of Object.entries(SETTABLE_KEYS) as [keyof AppSettingsUpdate, string][]) {
+      if (!(key in partial)) continue
+      const value = partial[key]
+      if (typeof value === 'boolean') {
+        setSetting(column, value ? '1' : '0')
+      } else if (typeof value === 'number') {
+        setSetting(column, String(value))
+      } else if (typeof value === 'string') {
+        setSetting(column, value)
+      } else if (value !== undefined) {
+        setSetting(column, JSON.stringify(value))
+      }
     }
-  }
+  })
 }
 
 export function registerSettingsHandlers(getWindow: () => BrowserWindow | null): void {
@@ -80,8 +83,10 @@ export function registerSettingsHandlers(getWindow: () => BrowserWindow | null):
   })
 
   ipcMain.handle('settings:setResume', (_event, recordingId: number | null, positionSeconds: number): void => {
-    setSetting('last_recording_id', recordingId ? String(recordingId) : '')
-    setSetting('last_position_seconds', recordingId ? String(positionSeconds) : '0')
+    getDb().transaction(() => {
+      setSetting('last_recording_id', recordingId ? String(recordingId) : '')
+      setSetting('last_position_seconds', recordingId ? String(positionSeconds) : '0')
+    })
   })
 
   ipcMain.handle('settings:selectRootFolder', async (): Promise<string | null> => {

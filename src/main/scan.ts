@@ -94,16 +94,6 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
     const folderPath = join(rootFolder, folderName)
 
-    if (!seenPatients.has(parsed.patientId)) {
-      upsertPatient.run(parsed.patientId, parsed.name)
-      seenPatients.add(parsed.patientId)
-      patientCount++
-    }
-
-    upsertAssessment.run(parsed.patientId, folderPath, folderName, parsed.date)
-    const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
-    assessmentCount++
-
     // The visit folder itself, plus its `images` subfolder (where saved pictures can go, guide §5).
     const fileEntries: { dir: string; file: Dirent }[] = []
     for (const dir of [folderPath, join(folderPath, 'images')]) {
@@ -113,6 +103,20 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
         // No images folder (or an unreadable visit folder) -- nothing to add.
       }
     }
+
+    // Probe every file first (async), then record the whole visit folder in one
+    // transaction, so a crash mid-scan leaves each folder fully recorded or not at all.
+    const probed: {
+      filePath: string
+      fileName: string
+      kind: 'video' | 'image'
+      capturedAt: string | null
+      fps: number | null
+      frameCount: number | null
+      duration: number | null
+      codec: string | null
+      thumbPath: string | null
+    }[] = []
 
     for (const { dir, file } of fileEntries) {
       if (!file.isFile()) continue
@@ -151,20 +155,39 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
         skipped.push(`${filePath} (probe failed: ${(err as Error).message})`)
       }
 
-      upsertRecording.run(
-        assessmentRow.id,
-        filePath,
-        fileName,
-        kind,
-        capturedAt,
-        fps,
-        frameCount,
-        duration,
-        codec,
-        thumbPath
-      )
-      recordingCount++
+      probed.push({ filePath, fileName, kind, capturedAt, fps, frameCount, duration, codec, thumbPath })
     }
+
+    db.transaction(() => {
+      if (!seenPatients.has(parsed.patientId)) {
+        upsertPatient.run(parsed.patientId, parsed.name)
+      }
+
+      upsertAssessment.run(parsed.patientId, folderPath, folderName, parsed.date)
+      const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
+
+      for (const r of probed) {
+        upsertRecording.run(
+          assessmentRow.id,
+          r.filePath,
+          r.fileName,
+          r.kind,
+          r.capturedAt,
+          r.fps,
+          r.frameCount,
+          r.duration,
+          r.codec,
+          r.thumbPath
+        )
+      }
+    })
+
+    if (!seenPatients.has(parsed.patientId)) {
+      seenPatients.add(parsed.patientId)
+      patientCount++
+    }
+    assessmentCount++
+    recordingCount += probed.length
   }
 
   return { patients: patientCount, assessments: assessmentCount, recordings: recordingCount, skipped }

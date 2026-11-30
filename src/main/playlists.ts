@@ -251,8 +251,10 @@ export function moveItem(itemId: number, direction: 'up' | 'down'): void {
   const a = siblings[index]
   const b = siblings[swapIndex]
   const update = getDb().prepare('UPDATE playlist_items SET position = ? WHERE id = ?')
-  update.run(b.position, a.id)
-  update.run(a.position, b.id)
+  getDb().transaction(() => {
+    update.run(b.position, a.id)
+    update.run(a.position, b.id)
+  })
 }
 
 export function moveItemToGroup(itemId: number, newParentGroupId: number): void {

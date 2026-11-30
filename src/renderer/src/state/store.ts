@@ -13,6 +13,7 @@ import type {
 } from '@shared/types'
 import { restorePlaylistItems } from './restorePlaylist'
 import { maskPatientNames } from '../lib/patientMask'
+import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
@@ -100,6 +101,8 @@ interface PlayQueue {
 // with identical wording (e.g. deleting two same-named playlists within the
 // 6s window) can't dismiss each other's timer early via string equality.
 let undoToastSeq = 0
+/** The resume point last sent to main, so an unchanged one (e.g. while paused) isn't re-written every 5 s. */
+let lastSavedResume: ResumePoint | null = null
 
 interface AppState {
   tab: Tab
@@ -837,6 +840,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   dismissResumePrompt: () => {
     set({ resumePrompt: null })
+    lastSavedResume = null
     void window.api.settings.setResume(null, 0)
   },
   applyResumePrompt: () => {
@@ -854,6 +858,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   saveResumePoint: (recordingId, positionSeconds) => {
     if (!get().settings.rememberPosition) return
+    const next = { recordingId, positionSeconds }
+    if (!shouldSaveResume(lastSavedResume, next)) return
+    lastSavedResume = next
     void window.api.settings.setResume(recordingId, positionSeconds)
   }
 }))

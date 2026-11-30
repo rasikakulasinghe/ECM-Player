@@ -1,7 +1,7 @@
-import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import { is } from './is-dev'
-import { initDb } from './db'
+import { getStartupRecovery, initDb, type DbRecovery } from './db'
 import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
@@ -97,17 +97,51 @@ ipcMain.on('window:maximize', () => {
 })
 ipcMain.on('window:close', () => mainWindow?.close())
 
-app.whenReady().then(async () => {
-  await initDb()
-  markImportedPackagesMissing()
-  try {
-    // Before any IPC handler runs, so no save can be mid-way through writing a new base.
-    sweepOrphanedAnnotationBases()
-  } catch {
-    // Housekeeping only -- never block startup on it.
+/** Tells the user, without blocking, that the library file was damaged and what was loaded instead. */
+function showRecoveryNotice(recovery: DbRecovery): void {
+  const kept = recovery.corruptPath ? `\n\nThe damaged file was kept at:\n${recovery.corruptPath}` : ''
+  const message =
+    recovery.kind === 'backup'
+      ? 'Your library was restored from backup.'
+      : 'Your library could not be read and has been reset to empty.'
+  const detail =
+    recovery.kind === 'backup'
+      ? `The library file was damaged or missing, so the previous saved copy was loaded. Recent changes may be lost.${kept}`
+      : `Neither the library file nor its backup could be read, so ECM Player started with an empty library. Rescanning your data folder brings back patients and recordings, but notes, bookmarks, playlists, drawings and settings can't be rebuilt that way. Damaged copies are kept next to the library file, named ecm-player.sqlite.corrupt-<date>.${kept}`
+  const win = mainWindow
+  const show = (): void => {
+    const options = { type: 'warning' as const, title: 'ECM Player', message, detail, buttons: ['OK'] }
+    void (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
   }
-  registerAllIpcHandlers(() => mainWindow)
-  createWindow()
+  if (win && win.webContents.isLoading()) win.webContents.once('did-finish-load', show)
+  else show()
+}
+
+app.whenReady().then(async () => {
+  try {
+    await initDb()
+    try {
+      markImportedPackagesMissing()
+    } catch {
+      // Status flags only -- a bad stored list must not stop the app opening.
+    }
+    try {
+      // Before any IPC handler runs, so no save can be mid-way through writing a new base.
+      sweepOrphanedAnnotationBases()
+    } catch {
+      // Housekeeping only -- never block startup on it.
+    }
+    registerAllIpcHandlers(() => mainWindow)
+    createWindow()
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    dialog.showErrorBox('ECM Player could not start', message)
+    app.quit()
+    return
+  }
+
+  const recovery = getStartupRecovery()
+  if (recovery) showRecoveryNotice(recovery)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()

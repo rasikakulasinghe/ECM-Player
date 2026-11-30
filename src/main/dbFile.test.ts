@@ -1,0 +1,188 @@
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import initSqlJs, { type SqlJsStatic } from 'sql.js'
+import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
+import { loadDbFile, nodeDbFileIo, writeDbFileAtomic } from './dbFile'
+
+let SQL: SqlJsStatic
+beforeAll(async () => {
+  SQL = await initSqlJs()
+})
+
+let dir: string
+let main: string
+let bak: string
+let tmp: string
+
+beforeEach(() => {
+  dir = mkdtempSync(join(tmpdir(), 'ecm-dbfile-'))
+  main = join(dir, 'ecm-player.sqlite')
+  bak = `${main}.bak`
+  tmp = `${main}.tmp`
+})
+afterEach(() => {
+  rmSync(dir, { recursive: true, force: true })
+})
+
+/** A valid database file holding one marker row. */
+function dbBytes(marker: string): Uint8Array {
+  const db = new SQL.Database()
+  db.run('CREATE TABLE m (v TEXT)')
+  db.run('INSERT INTO m (v) VALUES (?)', [marker])
+  const bytes = db.export()
+  db.close()
+  return bytes
+}
+
+function markerOf(db: { exec: (sql: string) => { values: unknown[][] }[] }): unknown {
+  return db.exec('SELECT v FROM m')[0]?.values[0]?.[0]
+}
+
+function corruptFiles(): string[] {
+  return readdirSync(dir).filter((f) => f.startsWith('ecm-player.sqlite.corrupt-'))
+}
+
+describe('writeDbFileAtomic', () => {
+  it('normal persist: main = new bytes, .bak = previous bytes, no .tmp left', () => {
+    const first = dbBytes('one')
+    const second = dbBytes('two')
+    writeDbFileAtomic(main, first)
+    expect(existsSync(bak)).toBe(false)
+    writeDbFileAtomic(main, second)
+    expect(readFileSync(main).equals(Buffer.from(second))).toBe(true)
+    expect(readFileSync(bak).equals(Buffer.from(first))).toBe(true)
+    expect(existsSync(tmp)).toBe(false)
+  })
+
+  it('persist failing mid-write leaves main unchanged, removes .tmp, and propagates', () => {
+    const good = dbBytes('good')
+    writeDbFileAtomic(main, good)
+    const failingIo = {
+      writeAndSync(path: string, bytes: Uint8Array) {
+        writeFileSync(path, bytes.subarray(0, 10)) // partial write…
+        throw new Error('ENOSPC: no space left on device') // …then the disk fills up
+      }
+    }
+    expect(() => writeDbFileAtomic(main, dbBytes('new'), { ...nodeDbFileIo, ...failingIo })).toThrow('ENOSPC')
+    expect(readFileSync(main).equals(Buffer.from(good))).toBe(true)
+    expect(existsSync(tmp)).toBe(false)
+  })
+
+  it('a failed final rename puts the previous file back as main', () => {
+    const good = dbBytes('good')
+    writeDbFileAtomic(main, good)
+    const io = {
+      ...nodeDbFileIo,
+      rename(from: string, to: string) {
+        if (from === tmp) throw new Error('EPERM: operation not permitted')
+        renameSync(from, to)
+      }
+    }
+    expect(() => writeDbFileAtomic(main, dbBytes('new'), io)).toThrow('EPERM')
+    expect(readFileSync(main).equals(Buffer.from(good))).toBe(true)
+  })
+
+  it('a failed rotation to .bak leaves main unchanged and removes .tmp', () => {
+    const good = dbBytes('good')
+    writeDbFileAtomic(main, good)
+    const io = {
+      ...nodeDbFileIo,
+      rename(from: string, to: string) {
+        if (from === main) throw new Error('EBUSY: resource busy')
+        renameSync(from, to)
+      }
+    }
+    expect(() => writeDbFileAtomic(main, dbBytes('new'), io)).toThrow('EBUSY')
+    expect(readFileSync(main).equals(Buffer.from(good))).toBe(true)
+    expect(existsSync(tmp)).toBe(false)
+  })
+})
+
+describe('loadDbFile', () => {
+  it('first run (no main, no .bak): fresh DB, no recovery', () => {
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery).toBeNull()
+    expect(db.exec("SELECT name FROM sqlite_master WHERE type = 'table'")).toEqual([])
+    expect(corruptFiles()).toEqual([])
+  })
+
+  it('valid main: loads it, no recovery', () => {
+    writeFileSync(main, dbBytes('main'))
+    writeFileSync(bak, dbBytes('bak'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery).toBeNull()
+    expect(markerOf(db)).toBe('main')
+  })
+
+  it('crash between rotations (main missing, .bak valid): loads .bak', () => {
+    writeFileSync(bak, dbBytes('bak'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery).toEqual({ kind: 'backup', corruptPath: null })
+    expect(markerOf(db)).toBe('bak')
+  })
+
+  it('corrupt main with a valid .bak: main set aside as .corrupt-<ts>, .bak loaded', () => {
+    const garbage = Buffer.from('this is definitely not a sqlite database file '.repeat(200))
+    writeFileSync(main, garbage)
+    writeFileSync(bak, dbBytes('bak'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery?.kind).toBe('backup')
+    expect(markerOf(db)).toBe('bak')
+    expect(existsSync(main)).toBe(false)
+    expect(recovery?.corruptPath).toMatch(/ecm-player\.sqlite\.corrupt-/)
+    expect(readFileSync(recovery!.corruptPath!).equals(garbage)).toBe(true)
+  })
+
+  it('truncated main (valid header, missing pages) is treated as damaged', () => {
+    const big = new SQL.Database()
+    big.run('CREATE TABLE m (v TEXT)')
+    for (let i = 0; i < 500; i++) big.run('INSERT INTO m (v) VALUES (?)', ['x'.repeat(200)])
+    const bytes = big.export()
+    writeFileSync(main, bytes.subarray(0, Math.floor(bytes.length / 2)))
+    writeFileSync(bak, dbBytes('bak'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery?.kind).toBe('backup')
+    expect(markerOf(db)).toBe('bak')
+    expect(corruptFiles()).toHaveLength(1)
+  })
+
+  it('zero-byte main is treated as damaged', () => {
+    writeFileSync(main, '')
+    writeFileSync(bak, dbBytes('bak'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery?.kind).toBe('backup')
+    expect(recovery?.corruptPath).toBeTruthy()
+    expect(markerOf(db)).toBe('bak')
+    expect(corruptFiles()).toHaveLength(1)
+  })
+
+  it('both damaged: each set aside, fresh DB, notice names a kept file', () => {
+    writeFileSync(main, Buffer.from('garbage main '.repeat(100)))
+    writeFileSync(bak, '')
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery?.kind).toBe('fresh')
+    expect(recovery?.corruptPath && existsSync(recovery.corruptPath)).toBe(true)
+    expect(corruptFiles()).toHaveLength(2)
+    expect(existsSync(main)).toBe(false)
+    expect(existsSync(bak)).toBe(false)
+    expect(db.exec("SELECT name FROM sqlite_master WHERE type = 'table'")).toEqual([])
+  })
+
+  it('damaged main and no .bak: set aside, fresh DB', () => {
+    writeFileSync(main, Buffer.from('garbage '.repeat(100)))
+    const { recovery } = loadDbFile(SQL, main)
+    expect(recovery?.kind).toBe('fresh')
+    expect(recovery?.corruptPath).toMatch(/ecm-player\.sqlite\.corrupt-/)
+    expect(corruptFiles()).toHaveLength(1)
+  })
+
+  it('a leftover .tmp from an interrupted persist is ignored and removed', () => {
+    writeFileSync(main, dbBytes('main'))
+    writeFileSync(tmp, Buffer.from('half written'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery).toBeNull()
+    expect(markerOf(db)).toBe('main')
+    expect(existsSync(tmp)).toBe(false)
+  })
+})
