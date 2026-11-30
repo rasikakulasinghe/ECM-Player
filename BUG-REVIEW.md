@@ -97,7 +97,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 | A-13 / E-27 | `import.ts:315-327, 369-374` | v3 maps media by patient id. The assessment folder is still `slug(p.name)` with `ON CONFLICT … SET patient_id`, so patients with the same name collapse into one. Key the folders by patient id. |
 | A-22 | `dicom.ts:30-38, 147, 216-256` | The series map is merged for the session but lost on restart (E-14). The uncompressed path still does `Buffer.concat` of the whole series. Stream it to ffmpeg's stdin or to a temp file. |
 | E-13 | `Converter/index.tsx:92-95, 196-212, 430-440` | Running sources are no longer queued again. On mount, fetch the live queue, and hide the resume banner while jobs run. |
-| E-16 | `store.ts:418-433` | `playbackPath` is guarded. Add a `.catch` that sets `playbackError`, and guard `playbackLoading` in the `finally` with the selected id (V-13). |
+| E-16 | `store.ts:418-433` | **FIXED (fb4d5c1)** `playbackPath` is guarded. Add a `.catch` that sets `playbackError`, and guard `playbackLoading` in the `finally` with the selected id (V-13). |
 
 ### Still open
 
@@ -121,7 +121,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 | A-21 / E-18 | `recordings.ts:95-109` | `INSERT … ON CONFLICT(file_path) DO NOTHING`, then select the row. |
 | E-14 | `dicom.ts:181-185`; `converter.ts:141-150` | Store the series root with the queue item, and call `readDicomDir` again on a cache miss. |
 | E-15 | `ProjectorWindow.tsx:47-61` | **FIXED (7c843ab)** For `kind==='image'`, use the original file; add a catch. Also see E-46. |
-| E-17 | `store.ts:487-490` | `loadVideoNotes`: check that the selected id still matches before calling `set`. |
+| E-17 | `store.ts:487-490` | **FIXED (fb4d5c1)** `loadVideoNotes`: check that the selected id still matches before calling `set`. |
 | E-24 | `playlists.ts:386-412` | `relinkFolder`: rewrite the descendants' `folder_path` prefixes before rescanning. |
 | E-29 | `import.ts:390-402` | Import `linked_folder` items, which export writes with their children at `export.ts:225`, as a group plus children. |
 | E-31 | `import.ts:281-497` | Validate all JSON before writing anything, and run the writes in one transaction (see A-5). |
@@ -445,7 +445,7 @@ The repo now has Vitest: `vitest.config.ts` runs `src/**/*.test.ts` in a `node` 
 - **Fix:** After the join, require that `relative(dicomDirFolder, joined)` does not start with `..` and is not absolute. Also reject parts that contain `/` or `:`. Test the inputs `..`, `a/../..` and `C:`.
 - **Consequence:** A crafted disc can make the Converter read files from outside the disc.
 
-**V-13 — `loadPlayback` loading flag and its rejection, `store.ts:400, 420-432`**
+**V-13 — `loadPlayback` loading flag and its rejection, `store.ts:400, 420-432`** — **FIXED (fb4d5c1)**
 - **Gap:** The `finally` clears `playbackLoading` for whichever recording is current, and `void get().loadPlayback()` has no `catch`.
 - **Fix:** Clear the flag only when `selectedRecording?.id === recordingId`. Catch the error and show it.
 - **Consequence:** The spinner disappears while B is still transcoding, and a transcode failure becomes an unhandled rejection with no message.
