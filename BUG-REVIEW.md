@@ -91,7 +91,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 
 | ID | Location now | What remains |
 |---|---|---|
-| A-7 / E-8 | `ffmpeg.ts:110-124, 243, 263, 290, 316` | Converter jobs can be aborted. No `execFile` call has `maxBuffer` (default 1 MB), a `timeout` or `-nostats -loglevel error`. Add all three, and an AbortSignal to `ensurePlayable` and the thumbnail calls. |
+| A-7 / E-8 | `ffmpeg.ts:110-124, 243, 263, 290, 316` | **FIXED (1cbdacc)** Converter jobs can be aborted. No `execFile` call has `maxBuffer` (default 1 MB), a `timeout` or `-nostats -loglevel error`. Add all three, and an AbortSignal to `ensurePlayable` and the thumbnail calls. |
 | A-9 / E-12 | `converter.ts:49-50, 204-205, 363, 394-395` | `destinationFolder` and `activeOptions` are still module globals that each `enqueue` replaces. Store `destination` and `options` **on each job**. |
 | A-11 | `export.ts:157-167, 201-225` | **Names part FIXED (99df64d); the free-text notes warning is still open.** Patient folders and `patients.json` use the labels. Media file names `${id}_${slug(fileName)}`, the playlist JSON `name` and the group names still carry real names, and there is no warning that free-text notes go out as written. See V-11 and E-40. |
 | A-13 / E-27 | `import.ts:315-327, 369-374` | v3 maps media by patient id. The assessment folder is still `slug(p.name)` with `ON CONFLICT … SET patient_id`, so patients with the same name collapse into one. Key the folders by patient id. |
@@ -110,8 +110,8 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 | E-3 | `index.ts:100-115` | Wrap startup in try/catch, then `dialog.showErrorBox` and `app.quit()`. |
 | A-4 | `index.ts` | `if (!app.requestSingleInstanceLock()) app.quit()`, and focus the existing window on `second-instance`. |
 | A-5 / E-22 / E-4 | `db.ts:96-110`; `scan.ts:84-167` | Add a `db.transaction(fn)` (BEGIN/COMMIT, one persist, ROLLBACK when persisting fails). Use it in scan, import, `moveItem`, restore and migration. Alternatively debounce `persist()`. |
-| A-6 / E-5 / E-6 / E-7 | `ffmpeg.ts:27-29, 99-127` | Add size and mtime to the cache key. Write `.part` and rename. Keep an in-flight `Map<string, Promise>`. |
-| E-9 | `ffmpeg.ts:311-333` | Videos shorter than 1 s: retry without `-ss`, and return `null` if the output doesn't exist. |
+| A-6 / E-5 / E-6 / E-7 | `ffmpeg.ts:27-29, 99-127` | **FIXED (3fc8b45)** Add size and mtime to the cache key. Write `.part` and rename. Keep an in-flight `Map<string, Promise>`. |
+| E-9 | `ffmpeg.ts:311-333` | **FIXED (1cbdacc)** Videos shorter than 1 s: retry without `-ss`, and return `null` if the output doesn't exist. |
 | A-12 / E-26 | `import.ts:176-198, 298-313` | Anonymised packages always get namespaced patient ids, for example `${exportId.slice(0,8)}-P01`. |
 | A-14 / E-30 / V-8 | `import.ts:433-492` | Skip, or ask, when the `exportId` was already imported. Dedupe notes, bookmarks and `imported_packages`. |
 | A-15 | `import.ts:79-85`; `export.ts:10-16` | Hash with a stream: `createReadStream(p).pipe(createHash('sha1'))`. |
