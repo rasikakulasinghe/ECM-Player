@@ -113,7 +113,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 | A-6 / E-5 / E-6 / E-7 | `ffmpeg.ts:27-29, 99-127` | **FIXED (3fc8b45)** Add size and mtime to the cache key. Write `.part` and rename. Keep an in-flight `Map<string, Promise>`. |
 | E-9 | `ffmpeg.ts:311-333` | **FIXED (1cbdacc)** Videos shorter than 1 s: retry without `-ss`, and return `null` if the output doesn't exist. |
 | A-12 / E-26 | `import.ts:176-198, 298-313` | Anonymised packages always get namespaced patient ids, for example `${exportId.slice(0,8)}-P01`. |
-| A-14 / E-30 / V-8 | `import.ts:433-492` | Skip, or ask, when the `exportId` was already imported. Dedupe notes, bookmarks and `imported_packages`. |
+| A-14 / E-30 / V-8 | `import.ts:433-492` | **FIXED (ba5041b)** Skip, or ask, when the `exportId` was already imported. Dedupe notes, bookmarks and `imported_packages`. |
 | A-15 | `import.ts:79-85`; `export.ts:10-16` | Hash with a stream: `createReadStream(p).pipe(createHash('sha1'))`. |
 | A-16 | `index.ts:22, 80-83`; `ipc/projector.ts:54`; `renderer/index.html:5-9` | Allow only `https:` and `mailto:` in `openExternal`. Add a `will-navigate` guard to both windows, a CSP, `sandbox: true`, and validate renderer-supplied paths. See A-43 and A-44. |
 | A-19 / E-23 | `playlists.ts:258-274`; `PlaylistTree.tsx:182` | Walk up the parent chain and refuse a move into itself or a descendant. Validate the drop payload type. |
@@ -303,7 +303,7 @@ The numbering continues from the earlier review's E-1..E-33. Their status is in 
 - **Fix:** When `destPath` exists, compare its SHA-1 with the manifest's checksum, and copy the file again if they differ.
 - **Consequence:** The truncated earlier copy is reused and linked as the patient's recording.
 
-**E-44 — `Import/index.tsx:121-128`**
+**E-44 — `Import/index.tsx:121-128`** — **FIXED (ba5041b)**
 - **Problem:** `import.run` succeeds, but `loadPatients`, `loadPlaylists`, `loadMarks` or `loadSettings` rejects.
 - **Fix:** Call `setRunResult` and `setStep('done')` first, then `await Promise.allSettled([...])`.
 - **Consequence:** A successful import shows as failed, and a retry duplicates playlists, notes and bookmarks.
@@ -419,7 +419,7 @@ The repo now has Vitest: `vitest.config.ts` runs `src/**/*.test.ts` in a `node` 
 - **Missing test:** A failure partway through an operation leaves the persisted bytes unchanged.
 - **Overlap:** A-3, A-5, E-1.
 
-**V-8 — Re-import duplicates, `import.ts:438-440, 475-477, 482-490`** (*still open*)
+**V-8 — Re-import duplicates, `import.ts:438-440, 475-477, 482-490`** — **FIXED (ba5041b)**
 - **Gap:** `video_notes` and `marks` use a plain `INSERT`, and the `imported_packages` entry is appended again.
 - **Missing test:** Import the same notes twice into an in-memory DB, and assert that the counts are unchanged.
 - **Overlap:** A-14, E-30.
