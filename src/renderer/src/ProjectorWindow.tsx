@@ -5,7 +5,7 @@ import { badgeFor } from './lib/badge'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
-import { maskedPatientName, maskText } from './lib/patientMask'
+import { maskedPatientName, maskText } from '@shared/patientMask'
 
 function findPatient(patients: PatientTreeNode[], recordingId: number): PatientTreeNode | null {
   for (const p of patients) {

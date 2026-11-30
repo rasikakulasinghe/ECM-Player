@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PatientTreeNode, Recording } from '@shared/types'
+import { maskText, maskedPatientName } from '@shared/patientMask'
 import { buildCandidates, differenceWarnings, filterCandidates, suggestedCandidates } from './compareChooser'
 
 const rec = (id: number, assessmentId: number, over: Partial<Recording> = {}): Recording => ({
@@ -53,6 +54,40 @@ describe('compare chooser', () => {
     expect(ids(filterCandidates(all, '', 'ECHO', 'video'))).toEqual([1, 2])
     expect(ids(filterCandidates(all, '', 'all', 'image'))).toEqual([4])
     expect(ids(filterCandidates(all, 'leaflet', 'all', 'all', new Map([[2, 'MV leaflet tip']])))).toEqual([2])
+  })
+
+  it('with names hidden, searches only what is shown: not the real name in name, file or folder (E-51)', () => {
+    const raw: PatientTreeNode[] = [
+      {
+        id: '05996',
+        name: 'BONAKA',
+        bookmarked: false,
+        assessments: [
+          {
+            id: 30,
+            patientId: '05996',
+            folderPath: 'd',
+            rawFolderName: '05996_26_BONAKA_20261031',
+            date: '2026-10-31',
+            recordings: [rec(9, 30, { fileName: '05996_26_BONAKA_20261031120551887.mp4' })],
+            otherFiles: []
+          }
+        ]
+      }
+    ]
+    const mask = (text: string): string => maskText(text, raw)
+    const shown = buildCandidates(raw.map((p) => ({ ...p, name: maskedPatientName(p.id) })))
+    const ids = (l: ReturnType<typeof filterCandidates>): number[] => l.map((c) => c.recording.id)
+    expect(ids(filterCandidates(shown, 'bonaka', 'all', 'all', undefined, mask))).toEqual([])
+    // Even if the raw name reached the candidate, the mask hides it.
+    expect(ids(filterCandidates(buildCandidates(raw), 'bonaka', 'all', 'all', undefined, mask))).toEqual([])
+    expect(ids(filterCandidates(shown, 'patient #05996', 'all', 'all', undefined, mask))).toEqual([9])
+    // A real name in a note doesn't find the hidden patient either; other note text still does.
+    const notes = new Map([[9, 'Bonaka: MV leaflet tip']])
+    expect(ids(filterCandidates(shown, 'bonaka', 'all', 'all', notes, mask))).toEqual([])
+    expect(ids(filterCandidates(shown, 'leaflet', 'all', 'all', notes, mask))).toEqual([9])
+    // Names shown: unchanged.
+    expect(ids(filterCandidates(buildCandidates(raw), 'bonaka', 'all', 'all'))).toEqual([9])
   })
 
   it('warns about a different frame rate, kind or study type', () => {

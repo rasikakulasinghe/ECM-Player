@@ -1,0 +1,16 @@
+import { extname } from 'node:path'
+
+/**
+ * The output file stem (before any `_2`, `_3`… and the extension) for a
+ * converter job. With "De-identify copies" on, the source name -- a file name
+ * such as `05996_26_BONAKA_…` or a DICOM label `<patient> — <series>` -- is
+ * never used: the stem is `converted_<first 8 of the job id>` (A-25).
+ */
+export function outputStem(label: string, jobId: string, deIdentify: boolean): string {
+  if (deIdentify) return `converted_${jobId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'file'}`
+  return slug(label.replace(extname(label), ''))
+}
+
+function slug(name: string): string {
+  return name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_') || 'file'
+}

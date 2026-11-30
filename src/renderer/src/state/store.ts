@@ -12,7 +12,7 @@ import type {
   VideoNote
 } from '@shared/types'
 import { restorePlaylistItems } from './restorePlaylist'
-import { maskPatientNames } from '../lib/patientMask'
+import { maskPatientNames } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 
 export type Tab = 'player' | 'playlists' | 'converter'

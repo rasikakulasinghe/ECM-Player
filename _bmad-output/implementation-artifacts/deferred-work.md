@@ -19,10 +19,6 @@
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; the import path traversal hotspot was built first.
 
 - source_spec: none
-  summary: BUG-REVIEW.md PHI-leak hotspot — export file/folder/group/playlist names, converter output names under de-identify, chooser search and short surnames while names are hidden (A-11, V-11, E-40, A-25, E-51, A-36).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
   summary: BUG-REVIEW.md export-correctness hotspot — empty-note bookmarks/notes and patient marks dropped, missing source files, partial export folder cleanup, size estimate across playlists, async copy (A-26, E-36, A-42, E-39, E-38, E-37, E-32).
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
@@ -93,3 +89,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
   summary: The user guide doesn't yet describe the library-recovery notice, the `.bak` / `.corrupt-<ts>` files kept next to `ecm-player.sqlite` (they hold patient data and are never cleaned up), or Import's "damaged or incomplete" refusal.
   evidence: `resource docs/ECM Player — User Introduction.md` is unchanged by this change.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-phi-leak-hotspot.md`
+  summary: Export dialog should warn that free-text notes and bookmark text go out as written even with "Hide patient names" on (remaining part of A-11).
+  evidence: ExportModal.tsx has no such warning; notesOut/bookmarksOut copy `note` text unmasked (export.ts), and masking notes was out of scope for the PHI-leak spec.

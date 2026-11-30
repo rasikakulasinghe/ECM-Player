@@ -1,0 +1,124 @@
+import { describe, expect, it } from 'vitest'
+import { exportMasker, maskPatientNames, maskText, maskedPatientName, segmentHasName } from './patientMask'
+
+const patients = [
+  { id: '1042', name: 'Jane Doe' },
+  { id: '77', name: 'Smith, Alan' },
+  { id: '5', name: 'Ann' },
+  { id: '9', name: 'José Peña' }
+]
+
+describe('segmentHasName', () => {
+  it('matches the full name in either order, ignoring case, spacing and punctuation', () => {
+    expect(segmentHasName('JANE_DOE 2024-03', 'Jane Doe')).toBe(true)
+    expect(segmentHasName('Doe Jane echo', 'Jane Doe')).toBe(true)
+    expect(segmentHasName('Alan Smith', 'Smith, Alan')).toBe(true)
+  })
+
+  it('matches a distinctive word on its own (surname-only folders) as a whole word', () => {
+    expect(segmentHasName('SMITH_2024', 'Smith, Alan')).toBe(true)
+    expect(segmentHasName('Smithson', 'Smith, Alan')).toBe(false)
+  })
+
+  it('matches a one-word name only as a whole word', () => {
+    expect(segmentHasName('Ann 2024', 'Ann')).toBe(true)
+    expect(segmentHasName('Annotations', 'Ann')).toBe(false)
+  })
+
+  it('folds accents', () => {
+    expect(segmentHasName('Jose Pena echo', 'José Peña')).toBe(true)
+  })
+
+  it('leaves ordinary folder names alone', () => {
+    expect(segmentHasName('echo', 'Jane Doe')).toBe(false)
+    expect(segmentHasName('images', 'Jane Doe')).toBe(false)
+    expect(segmentHasName('anything', '')).toBe(false)
+  })
+})
+
+describe('maskText', () => {
+  it('replaces only the name, keeping separators, dates and extensions', () => {
+    expect(maskText('D:\\Patients\\Jane Doe 2024\\echo\\Jane_Doe_clip_f12.png', patients)).toBe(
+      'D:\\Patients\\Patient #1042 2024\\echo\\Patient #1042_clip_f12.png'
+    )
+    expect(maskText('/data/Alan_Smith/images', patients)).toBe('/data/Patient #77/images')
+  })
+
+  it('handles UNC paths and leaves non-matching text alone', () => {
+    expect(maskText('\\\\server\\share\\Jane Doe', patients)).toBe('\\\\server\\share\\Patient #1042')
+    expect(maskText('D:\\Teaching\\echo', patients)).toBe('D:\\Teaching\\echo')
+    expect(maskText('D:\\Jane Doe', [])).toBe('D:\\Jane Doe')
+  })
+
+  it('masks accented names, falling back to the whole segment if offsets differ', () => {
+    expect(maskText('José Peña echo', patients)).not.toContain('Jos')
+  })
+})
+
+describe('maskPatientNames', () => {
+  it('replaces names with Patient #<id> and keeps everything else', () => {
+    const tree = [{ id: '1042', name: 'Jane Doe', assessments: ['x'] }]
+    expect(maskPatientNames(tree)).toEqual([{ id: '1042', name: maskedPatientName('1042'), assessments: ['x'] }])
+    expect(tree[0].name).toBe('Jane Doe')
+  })
+})
+
+describe('conventional id_code_NAME_date names (A-36)', () => {
+  const lib = [{ id: '05001', name: 'YU LI' }]
+
+  it('hides the whole NAME group, however short, keeping id, code, date and extension', () => {
+    expect(maskText('05001_26_YU LI_20260101.mp4', lib)).toBe('05001_26_Patient #05001_20260101.mp4')
+    expect(maskText('D:\\lib\\05001_26_YU LI_20260101\\05001_26_YU LI_20261031120551887_f12.png', lib)).toBe(
+      'D:\\lib\\05001_26_Patient #05001_20260101\\05001_26_Patient #05001_20261031120551887_f12.png'
+    )
+  })
+
+  it('hides the NAME group even for a patient not in the list (fails closed)', () => {
+    expect(maskText('07777_26_NG BO_20260101.mp4', [])).toBe('07777_26_Patient #07777_20260101.mp4')
+  })
+
+  it('leaves names without the pattern alone', () => {
+    expect(maskText('echo_20260101.mp4', lib)).toBe('echo_20260101.mp4')
+  })
+})
+
+describe('exportMasker', () => {
+  const lib = [
+    { id: '05996', name: 'BONAKA' },
+    { id: '1042', name: 'Jane Doe' },
+    { id: '05074', name: 'YUHAS SULAKSHANA' }
+  ]
+  const mask = exportMasker(lib)
+
+  it('masks names, conventional name prefixes and ids with "Patient", keeping other text', () => {
+    expect(mask('Bonaka review')).toBe('Patient review')
+    expect(mask('Jane Doe')).toBe('Patient')
+    expect(mask('05074_26_YUHAS SULAKSHANA_20260817')).toBe('Patient_20260817')
+    expect(mask('05996 follow-up')).toBe('Patient follow-up')
+    expect(mask('Teaching cases')).toBe('Teaching cases')
+    expect(mask('')).toBe('')
+  })
+
+  it('never leaves an id, even of a conventional name of an unknown patient', () => {
+    expect(mask('09999_26_SOMEONE_20260101')).toBe('Patient_20260101')
+    expect(mask('case 1042b')).toBe('case 1042b')
+    expect(mask('case 1042')).toBe('case Patient')
+  })
+
+  it('hides short words of a name on their own, and short one-word names (export only)', () => {
+    const m = exportMasker([
+      { id: '05001', name: 'YU LI' },
+      { id: '7', name: 'Bo' }
+    ])
+    expect(m('YU follow-up')).toBe('Patient follow-up')
+    expect(m('LI')).toBe('Patient')
+    expect(m('Bo review')).toBe('Patient review')
+    expect(m('Bottle review')).toBe('Bottle review')
+    // The in-app rule is unchanged: a short word alone stays.
+    expect(maskText('YU follow-up', [{ id: '05001', name: 'YU LI' }])).toBe('YU follow-up')
+  })
+
+  it('with no patients, only the conventional rule applies', () => {
+    expect(exportMasker([])('Jane Doe 05996_26_X_20260101')).toBe('Jane Doe Patient_20260101')
+  })
+})

@@ -5,6 +5,7 @@ import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import { normalizeFolderPath } from '../../lib/folderPath'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult, PlaylistItemNode } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
+import { exportMasker } from '@shared/patientMask'
 import Masked from '../Masked'
 
 function formatBytes(bytes: number): string {
@@ -17,6 +18,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const rememberLastExportFolder = useAppStore((s) => s.settings.rememberLastExportFolder)
   const recentExportFolders = useAppStore((s) => s.settings.recentExportFolders)
   const updateSettings = useAppStore((s) => s.updateSettings)
+  const rawPatients = useAppStore((s) => s.rawPatients)
   const [options, setOptions] = useState<ExportPlaylistOption[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set(initialPlaylistId !== null ? [initialPlaylistId] : []))
   const [hidePatientNames, setHidePatientNames] = useState(defaultHidePatientNames)
@@ -129,9 +131,12 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const totalBytes = chosen.reduce((sum, o) => sum + o.estimatedBytes, 0)
   const totalFiles = chosen.reduce((sum, o) => sum + o.itemCount, 0)
 
+  // With Hide patient names on, the suggestion has patient names/IDs masked the same way the export
+  // masks them (E-40); toggling the switch re-suggests unless the user has typed their own name.
+  const exportMask = useMemo(() => (hidePatientNames ? exportMasker(rawPatients) : (text: string) => text), [hidePatientNames, rawPatients])
   useEffect(() => {
-    if (!folderNameEdited) setFolderName(suggestedFolderName(chosen.map((o) => o.name)))
-  }, [chosen, folderNameEdited])
+    if (!folderNameEdited) setFolderName(exportMask(suggestedFolderName(chosen.map((o) => exportMask(o.name)))))
+  }, [chosen, folderNameEdited, exportMask])
   const nameErrorId = useId()
 
   // Free space and patient count for the checks below (re-run when the choice or folder changes).
@@ -161,6 +166,8 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const shareLeft = excluded.size > 0 && totalFiles > 0 ? Math.min(1, tickedFileCount / totalFiles) : 1
   const neededBytes = Math.ceil(totalBytes * shareLeft * 1.05)
   const nameProblem = folderNameProblem(folderName)
+  // The export masks a typed folder name too (names hidden); say so when that changes it.
+  const maskedFolderName = hidePatientNames && exportMask(folderName.trim()) !== folderName.trim() ? exportMask(folderName.trim()) : null
   const blockedReason =
     selected.size === 0 || (selected.size > 0 && [...selected].every((id) => trees[id]) && tickedFileCount === 0)
       ? 'Nothing ticked to export'
@@ -373,7 +380,10 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                     />
                   </label>
                   <div id={nameErrorId} style={{ fontSize: 11.5, color: nameProblem ? 'var(--danger-text)' : 'var(--text-faint)', marginTop: 4 }}>
-                    {nameProblem ?? 'If a folder with this name is already there, “(2)” is added so nothing is overwritten.'}
+                    {nameProblem ??
+                      (maskedFolderName !== null
+                        ? `Will be saved as “${maskedFolderName}” — patient details are hidden.`
+                        : 'If a folder with this name is already there, “(2)” is added so nothing is overwritten.')}
                   </div>
                 </div>
                 {needsSafety ? (

@@ -2,7 +2,8 @@
 title: 'Hide patient names / De-identify: stop name and ID leaks (BUG-REVIEW PHI hotspot)'
 type: 'bugfix'
 created: '2026-11-30'
-status: 'ready-for-dev'
+status: 'done'
+baseline_commit: '72b8bd54da76f63bae39c566caa317bf7fedca71'
 route: 'dispatch'
 review_loop_iteration: 0
 context: []
@@ -49,12 +50,12 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/shared/patientMask.ts` (+ test) -- move module, add conventional-name rule; add an export-mode masker (label "Patient", also hides library patient IDs as whole tokens and the `id_code_NAME` prefix) -- main needs it; fixes A-36.
-- [ ] `src/main/export.ts` -- when `hidePatientNames`: neutral media file names and recording item names; playlist/group/linked-folder names, media playlist folders, `playlistManifests`, summary.txt and fallback folder name pass through the export masker (built from `SELECT id, name FROM patients`); naming in a pure tested helper -- A-11, V-11, E-40.
-- [ ] `src/renderer/src/components/Playlists/ExportModal.tsx` -- suggested folder name masked with the export masker while the switch is on (re-suggest on toggle unless edited); needs raw patients from the store -- E-40.
-- [ ] `src/main/converter.ts` -- de-identified neutral stem via a small exported pure function with a test -- A-25.
-- [ ] `src/renderer/src/lib/compareChooser.ts` (+ test), `CompareChooser.tsx` -- `filterCandidates` takes an optional `mask` applied to file name, patient name and folder name -- E-51.
-- [ ] `BUG-REVIEW.md` -- mark A-11, V-11, E-40, A-25, E-51, A-36 **FIXED (commit)**; remove the PHI ledger entry from `deferred-work.md`.
+- [x] `src/shared/patientMask.ts` (+ test) -- move module, add conventional-name rule; add an export-mode masker (label "Patient", also hides library patient IDs as whole tokens and the `id_code_NAME` prefix) -- main needs it; fixes A-36.
+- [x] `src/main/export.ts` -- when `hidePatientNames`: neutral media file names and recording item names; playlist/group/linked-folder names, media playlist folders, `playlistManifests`, summary.txt and fallback folder name pass through the export masker (built from `SELECT id, name FROM patients`); naming in a pure tested helper -- A-11, V-11, E-40.
+- [x] `src/renderer/src/components/Playlists/ExportModal.tsx` -- suggested folder name masked with the export masker while the switch is on (re-suggest on toggle unless edited); needs raw patients from the store -- E-40.
+- [x] `src/main/converter.ts` -- de-identified neutral stem via a small exported pure function with a test -- A-25.
+- [x] `src/renderer/src/lib/compareChooser.ts` (+ test), `CompareChooser.tsx` -- `filterCandidates` takes an optional `mask` applied to file name, patient name and folder name -- E-51.
+- [x] `BUG-REVIEW.md` -- mark A-11, V-11, E-40, A-25, E-51, A-36 **FIXED (commit)**; remove the PHI ledger entry from `deferred-work.md`.
 
 **Acceptance Criteria:**
 - Given an export with names hidden, when its folder is searched for any exported patient's name or real ID, then nothing matches in file/folder names, JSON or summary.txt (notes text excepted).
@@ -65,6 +66,25 @@ context: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+| # | Source | Finding | Verdict | Evidence | Route |
+|---|--------|---------|---------|----------|-------|
+| 1 | verification-gap, blind | `runExport` naming wiring (item `name`, masked-name de-dup, summary labels) untested; spec asked for a pure tested helper | medium | No test reaches `runExport`; reverting any of those lines passes all tests | patch |
+| 2 | edge-case | Export masker leaves short words of multi-word names ("YU follow-up" for patient YU LI) and 2-letter one-word names | medium | `namePatterns` only adds single words of 4+ letters (3+ for one-word names); `exportMasker` adds nothing else outside conventional names | patch |
+| 3 | blind, edge-case | Chooser search still matches a real name through note text | low | `filterCandidates` hay uses raw `noteTextByRecordingId` | patch |
+| 4 | blind, edge-case | Chooser now runs `maskText` 3x per candidate per keystroke, recompiling every patient's regexes each call | medium | `maskText` calls `compile(patients, …)` on every call; new call sites in `filterCandidates` | patch |
+| 5 | blind, edge-case | Typed folder name masked by main without the dialog saying so | low | `ExportModal` validates/shows the raw typed name; `runExport` masks it; only the done screen shows the real path | patch |
+| 6 | blind | A-11 marked FIXED but its "no warning that notes go out as written" part is not done | medium | `ExportModal.tsx` has no such warning | patch (marker) + defer (warning) |
+| 7 | blind | Stale `src/renderer/src/lib/patientMask.ts` paths in BUG-REVIEW A-35/A-36/V-11; double blank line in `converter.ts` | low | Module moved to `src/shared`; blank lines at old `slug` spot | patch |
+| 8 | blind, edge-case | `safeExtension` keeps a name-like suffix (`scan.BONAKA`) | false | Recordings only exist for `classify(ext)` media extensions (`scan.ts:127`, `diskImport.ts:63`); 'other' is skipped | reject |
+| 9 | blind, edge-case, verification-gap | Short numeric library IDs ("2", "30") over-mask "Playlist 2" / the date | low | Real IDs are 5-digit (`05996`); nothing leaks; guard adds complexity | reject |
+| 10 | edge-case | Masking growth pushes suggested name past 120 chars | low | Needs 6+ short-name replacements in an 80-char base; unlikely | reject |
+| 11 | blind | De-identified copy sits in the patient's own visit folder | low | Intent covers output file names (A-25); destination is the original's folder | reject |
+| 12 | blind | `CONVENTIONAL` over-matches non-patient `d_d_text_date` names; underscore NAME untested | false | Over-masking is the fail-closed rule; `.+?` with `_(?=\d{8})` lookahead handles `A_B` | reject |
+| 13 | blind | Converter `slug` not Windows-reserved-name safe | low | Pre-existing code moved unchanged; `CON` stems unlikely | reject |
+| 14 | verification-gap | `maskText` no longer returns early with no patients | false | Intended fail-closed, tested ("not in the list") | reject |
+| 15 | edge-case | A-36 still leaks with 14-digit dates / non-conventional names | false | `scan.ts:11` only treats 8 or 17-digit dates as conventional; other names use the documented word rule | reject |
+| 16 | blind | Bookkeeping: "FIXED (uncommitted)" marker, ticked tasks while in-progress, ledger entry removed early | low | Markers get the hash at commit; status flow is the workflow's | reject |
 
 ## Verification
 

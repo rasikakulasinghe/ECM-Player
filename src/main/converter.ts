@@ -11,6 +11,7 @@ import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import type { ConverterFormat, ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
+import { outputStem } from './converterName'
 import { availableParallelism } from 'node:os'
 
 /** Recursively lists the video/image files under `folderPath` as Converter source items. */
@@ -134,10 +135,6 @@ function outputExtensionFor(format: ConverterJobOptions['format']): string {
   return '.mp4'
 }
 
-function slug(name: string): string {
-  return name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_') || 'file'
-}
-
 async function materializeSource(item: ConverterSourceItem, job: ConverterJobState, destination: string): Promise<string> {
   if (!item.isDicom) {
     if (!item.filePath) throw new Error('No source file.')
@@ -253,7 +250,7 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
     return
   }
 
-  const baseName = slug(item.label.replace(extname(item.label), ''))
+  const baseName = outputStem(item.label, job.id, opts.deIdentify)
   const ext = outputExtensionFor(opts.format)
   // Same-named sources in the queue must not share an output (AD-11 runs them
   // concurrently): suffix _2, _3, ... against paths in use by running jobs or

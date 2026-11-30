@@ -6,6 +6,7 @@ import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { folderNameProblem, suggestedFolderName, uniqueFolderName } from '@shared/exportName'
 import { pruneExcluded } from '@shared/exportContents'
+import { createExportNamer, slug } from './exportNaming'
 
 function sha1File(filePath: string): string {
   try {
@@ -60,17 +61,6 @@ export function getExportOptions(): ExportPlaylistOption[] {
     const estimatedBytes = recordings.reduce((sum, r) => sum + fileSize(r.filePath), 0)
     return { id: playlist.id, name: playlist.name, itemCount: recordings.length, estimatedBytes }
   })
-}
-
-function slug(name: string): string {
-  const cleaned = name
-    .trim()
-    .replace(/[\u0000-\u001f\\/:*?"<>|]/g, '')
-    .replace(/\s+/g, ' ')
-    // Windows: no trailing dots/spaces, no dot-only names (".." would escape the folder).
-    .replace(/[. ]+$/, '')
-  if (!cleaned) return 'untitled'
-  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned
 }
 
 /** Guide §14 checks before Export: free space at the destination, and how many patients are involved. */
@@ -130,7 +120,13 @@ export async function runExport(
   // Same rule as the dialog: at least one real file left after unticking.
   if (playlists.every((p) => flattenRecordings(p.items).length === 0)) throw new Error('Nothing ticked to export.')
 
-  const wanted = request.folderName?.trim() || suggestedFolderName(playlists.map((p) => p.name))
+  // With names hidden, every name written to disk goes through this (A-11, V-11, E-40): playlist,
+  // group and folder names keep their text with patient names/IDs masked, media get neutral names.
+  const libraryPatients = hidePatientNames ? (getDb().prepare('SELECT id, name FROM patients').all() as PatientRow[]) : []
+  const namer = createExportNamer(hidePatientNames, libraryPatients)
+
+  // Fails closed: a typed folder name is masked too while names are hidden.
+  const wanted = namer.text(request.folderName?.trim() || suggestedFolderName(playlists.map((p) => namer.text(p.name)))).trim()
   const problem = folderNameProblem(wanted)
   if (problem) throw new Error(problem)
   // Never merge into or overwrite an earlier export: "(2)", "(3)"… if the name is taken.
@@ -177,9 +173,12 @@ export async function runExport(
   const checksums: Record<string, string> = {}
   const mediaPatients: Record<string, string> = {}
 
+  // Playlist names as written to the package (masked and kept distinct while names are hidden).
+  const playlistNamesOut = namer.playlistNames(playlists.map((p) => p.name))
+
   const playlistFolders: string[] = []
-  for (const p of playlists) {
-    const base = slug(p.name)
+  for (const name of playlistNamesOut) {
+    const base = slug(name)
     let folderName = base
     // Case-insensitive: "Cases" and "cases" are the same folder on Windows.
     for (let n = 2; playlistFolders.some((x) => x.toLowerCase() === folderName.toLowerCase()); n++) folderName = `${base} (${n})`
@@ -198,7 +197,7 @@ export async function runExport(
     const folder = join(root, 'media', playlistFolder, patientFolder, recording.kind)
     mkdirSync(folder, { recursive: true })
 
-    const destPath = join(folder, `${recording.id}_${slug(recording.fileName)}`)
+    const destPath = join(folder, namer.mediaFileName(recording, identity.id))
     if (existsSync(recording.filePath)) {
       copyFileSync(recording.filePath, destPath)
       fileCount++
@@ -213,16 +212,17 @@ export async function runExport(
     copiesByRecordingId.set(recording.id, [...(copiesByRecordingId.get(recording.id) ?? []), relative])
     exportedRecordingIds.add(recording.id)
     copiedSoFar++
-    emit({ phase: 'copying', current: copiedSoFar, total: totalToCopy, label: recording.fileName })
+    emit({ phase: 'copying', current: copiedSoFar, total: totalToCopy, label: hidePatientNames ? relative.slice(relative.lastIndexOf('/') + 1) : recording.fileName })
     return relative
   }
 
   function serializeItems(items: PlaylistItemNode[], playlistFolder: string): unknown[] {
     return items.map((item) => {
       if (item.kind === 'recording' && item.recording) {
-        return { kind: 'recording', name: item.recording.fileName, mediaPath: copyRecording(item.recording, playlistFolder) }
+        const mediaPath = copyRecording(item.recording, playlistFolder)
+        return { kind: 'recording', name: namer.recordingItemName(item.recording.fileName, mediaPath), mediaPath }
       }
-      return { kind: item.kind, name: item.name, children: serializeItems(item.children, playlistFolder) }
+      return { kind: item.kind, name: namer.itemName(item.name), children: serializeItems(item.children, playlistFolder) }
     })
   }
 
@@ -231,9 +231,9 @@ export async function runExport(
     const fileName = `${playlistFolders[index]}.json`
     writeFileSync(
       join(root, 'playlists', fileName),
-      JSON.stringify({ name: playlist.name, items: serializeItems(playlist.items, playlistFolders[index]) }, null, 2)
+      JSON.stringify({ name: playlistNamesOut[index], items: serializeItems(playlist.items, playlistFolders[index]) }, null, 2)
     )
-    playlistManifests.push({ name: playlist.name, fileName: `playlists/${fileName}` })
+    playlistManifests.push({ name: playlistNamesOut[index], fileName: `playlists/${fileName}` })
   }
 
   const patientsOut = Array.from(patientLabel.keys()).map((realId) => ({
@@ -329,7 +329,7 @@ export async function runExport(
     `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'} · Annotations: ${includeAnnotations ? `${annotationsOut.length}${annotationsSkipped ? ` (${annotationsSkipped} left out: original picture missing)` : ''}` : 'not included'}`,
     ''
   ]
-  // With names hidden, file/folder/group names (often patient names) are left out of this readable file.
+  // With names hidden, file names are left out of this readable file and group/folder names are masked.
   let counter = 0
   const describe = (items: PlaylistItemNode[], depth: number): void => {
     for (const item of items) {
@@ -339,14 +339,14 @@ export async function runExport(
         const who = labelFor(patientForRecording(item.recording)).name
         lines.push(hidePatientNames ? `${pad}- ${item.recording.kind === 'image' ? 'Picture' : 'Video'} ${counter} (${who})` : `${pad}- ${item.recording.fileName}`)
       } else {
-        const label = hidePatientNames ? (item.kind === 'group' ? 'Group' : 'Folder') : (item.name ?? (item.kind === 'group' ? 'Group' : 'Folder'))
+        const label = namer.summaryLabel(item.kind, item.name)
         lines.push(`${pad}+ ${label}${item.kind === 'linked_folder' ? ' (folder)' : ''}`)
         describe(item.children, depth + 1)
       }
     }
   }
-  for (const p of playlists) {
-    lines.push(`Playlist: ${p.name}`)
+  for (const [index, p] of playlists.entries()) {
+    lines.push(`Playlist: ${playlistNamesOut[index]}`)
     describe(p.items, 1)
     lines.push('')
   }

@@ -1,6 +1,6 @@
 import { useCallback } from 'react'
 import { useAppStore } from '../state/store'
-import { maskText } from './patientMask'
+import { maskText } from '@shared/patientMask'
 
 /** Returns `(text) => text` with patient-name folders/segments hidden while Hide patient names is on. */
 export function usePatientMask(): (text: string) => string {

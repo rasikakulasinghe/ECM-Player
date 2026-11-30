@@ -53,13 +53,18 @@ export function suggestedCandidates(
   return out
 }
 
-/** Search (names, IDs, dates, folder names, optional note text) plus the Echo/Cath and Images/Videos buttons. */
+/**
+ * Search (names, IDs, dates, folder names, optional note text) plus the Echo/Cath and Images/Videos buttons.
+ * `mask` (Hide patient names on) is applied to the file, patient and folder names and note text first, so the search
+ * only finds what is shown -- typing a hidden patient's real name finds nothing (E-51).
+ */
 export function filterCandidates(
   list: readonly CompareCandidate[],
   query: string,
   study: StudyFilter,
   media: MediaFilter,
-  noteTextByRecordingId?: ReadonlyMap<number, string>
+  noteTextByRecordingId?: ReadonlyMap<number, string>,
+  mask: (text: string) => string = (text) => text
 ): CompareCandidate[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return list.filter((c) => {
@@ -67,7 +72,7 @@ export function filterCandidates(
     if (media === 'image' && c.recording.kind !== 'image') return false
     if (media === 'video' && c.recording.kind !== 'video') return false
     if (words.length === 0) return true
-    const hay = [c.recording.fileName, c.patientName, c.patientId, c.assessmentDate ?? '', c.folderName, noteTextByRecordingId?.get(c.recording.id) ?? '']
+    const hay = [mask(c.recording.fileName), mask(c.patientName), c.patientId, c.assessmentDate ?? '', mask(c.folderName), mask(noteTextByRecordingId?.get(c.recording.id) ?? '')]
       .join(' ')
       .toLowerCase()
     return words.every((w) => hay.includes(w))

@@ -93,7 +93,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 |---|---|---|
 | A-7 / E-8 | `ffmpeg.ts:110-124, 243, 263, 290, 316` | Converter jobs can be aborted. No `execFile` call has `maxBuffer` (default 1 MB), a `timeout` or `-nostats -loglevel error`. Add all three, and an AbortSignal to `ensurePlayable` and the thumbnail calls. |
 | A-9 / E-12 | `converter.ts:49-50, 204-205, 363, 394-395` | `destinationFolder` and `activeOptions` are still module globals that each `enqueue` replaces. Store `destination` and `options` **on each job**. |
-| A-11 | `export.ts:157-167, 201-225` | Patient folders and `patients.json` use the labels. Media file names `${id}_${slug(fileName)}`, the playlist JSON `name` and the group names still carry real names, and there is no warning that free-text notes go out as written. See V-11 and E-40. |
+| A-11 | `export.ts:157-167, 201-225` | **Names part FIXED (uncommitted, spec-phi-leak-hotspot); the free-text notes warning is still open.** Patient folders and `patients.json` use the labels. Media file names `${id}_${slug(fileName)}`, the playlist JSON `name` and the group names still carry real names, and there is no warning that free-text notes go out as written. See V-11 and E-40. |
 | A-13 / E-27 | `import.ts:315-327, 369-374` | v3 maps media by patient id. The assessment folder is still `slug(p.name)` with `ON CONFLICT … SET patient_id`, so patients with the same name collapse into one. Key the folders by patient id. |
 | A-22 | `dicom.ts:30-38, 147, 216-256` | The series map is merged for the session but lost on restart (E-14). The uncompressed path still does `Buffer.concat` of the whole series. Stream it to ffmpeg's stdin or to a temp file. |
 | E-13 | `Converter/index.tsx:92-95, 196-212, 430-440` | Running sources are no longer queued again. On mount, fetch the live queue, and hide the resume banner while jobs run. |
@@ -138,7 +138,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 - **Fix:** Wrap the whole `runJob` body after `status='running'` in one try/finally that clears `unwinding`, `pausedJobIds` and `canceledJobIds`, resets the STOPPING message, and moves a `resumeWhenStopped` job back to `queued`. Don't overwrite a `paused` status with `error`.
 - **Consequence:** The job shows "Pausing…" for good, and every Resume or Retry says "Resumes as soon as it has stopped…" and never runs until the app restarts. This overlaps with E-34.
 
-**A-25 — `converter.ts:256`; `Converter/DicomPickerModal.tsx:88`; `Converter/index.tsx:396-400`** *(checked by hand)*
+**A-25 — `converter.ts:256`; `Converter/DicomPickerModal.tsx:88`; `Converter/index.tsx:396-400`** *(checked by hand)* — **FIXED (uncommitted, spec-phi-leak-hotspot)**
 - **Problem:** "De-identify copies" promises "Strips file names and metadata", but `baseName = slug(item.label…)` ignores `deIdentify`. A DICOM label is `${patientName} — ${seriesDescription}`, and a file label is the original name, such as `05996_26_BONAKA_…`.
 - **Fix:** When `deIdentify` is on, use a neutral base name such as `converted_<job id prefix>`, and build DICOM labels from series and date only. Alternatively, reword the UI text.
 - **Consequence:** De-identified copies still carry the patient's name and ID in the file name. This is a PHI leak that contradicts the on-screen promise.
@@ -192,14 +192,14 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 - **Fix:** Skip the call when `|pos − lastSaved| < 1 s`. Write both keys in one statement, or save only on pause, recording switch and `beforeunload`.
 - **Consequence:** The main thread stalls about every 2.5 s on a large DB, the disk is rewritten constantly, and the A-3 corruption window keeps widening.
 
-**A-35 — `src/renderer/src/lib/patientMask.ts:32-44, 70-96`; `Masked.tsx`; `FileListPanel.tsx:404`** *(performance)*
+**A-35 — `src/shared/patientMask.ts`; `Masked.tsx`; `FileListPanel.tsx:404`** *(performance)*
 - **Problem:** With Hide patient names on, `maskSegment` compiles 1 to 4 new `RegExp` objects per patient, per path segment, per rendered row, and does it again on every `rawPatients` replacement, which happens after every save.
 - **Fix:** Memoise the compiled patterns per patient list (`WeakMap<readonly NamedPatient[], RegExp[][]>`), and memoise the `maskText` results.
 - **Consequence:** On a library of hundreds of patients, scrolling or saving freezes the renderer.
 
-**A-36 — `src/renderer/src/lib/patientMask.ts:42`**
+**A-36 — `src/shared/patientMask.ts`** — **FIXED (uncommitted, spec-phi-leak-hotspot)**
 - **Problem:** In a multi-word name, words shorter than 4 letters are masked only as part of the full name, so "YU LI" or "NG BO" leak when a file or folder contains one word alone. The module says it "fails closed".
-- **Fix:** Also mask short words that sit next to an ID or date token, or mask the whole NAME group from `parseName` for conventional file names. Add test cases to `patientMask.test.ts`.
+- **Fix:** Also mask short words that sit next to an ID or date token, or mask the whole NAME group from `parseName` for conventional file names. Add test cases to `src/shared/patientMask.test.ts`.
 - **Consequence:** Short surnames show on the screen or projector with Hide patient names on.
 
 **A-37 — `converter.ts:263-279` with `ffmpeg.ts:243`; close guard `App.tsx:63-68`**
@@ -283,7 +283,7 @@ The numbering continues from the earlier review's E-1..E-33. Their status is in 
 - **Fix:** Skip the item and its notes, list it in the result and in `summary.txt`, and tell the user.
 - **Consequence:** The package has entries with an empty checksum. Import reports them as "damaged", and the exporter was never told.
 
-**E-40 — `export.ts:182-186, 223-225, 348-350`**
+**E-40 — `export.ts:182-186, 223-225, 348-350`** — **FIXED (uncommitted, spec-phi-leak-hotspot)**
 - **Problem:** "Hide patient names" is on, and a playlist or group is named after a patient.
 - **Fix:** When names are hidden, use the folder name `Playlist N` and the group name "Group", and print the label in `summary.txt`.
 - **Consequence:** Names leak through folder names, the playlist JSON and `summary.txt`. This overlaps with A-11 and V-11.
@@ -338,7 +338,7 @@ The numbering continues from the earlier review's E-1..E-33. Their status is in 
 - **Fix:** Preview from `thumbPath`, or pass an abort token so main kills the transcode.
 - **Consequence:** A full transcode that can't be stopped starts for each row, and they pile up on the CPU.
 
-**E-51 — `lib/compareChooser.ts:70`, `CompareChooser.tsx:130`**
+**E-51 — `lib/compareChooser.ts:70`, `CompareChooser.tsx:130`** — **FIXED (uncommitted, spec-phi-leak-hotspot)**
 - **Problem:** "Hide patient names" is on, and the user types a patient's real name.
 - **Fix:** Leave `patientName` and `patientId` out of the search text while names are hidden.
 - **Consequence:** The search finds masked patients by their real names, which confirms who they are.
@@ -434,8 +434,8 @@ The repo now has Vitest: `vitest.config.ts` runs `src/**/*.test.ts` in a `node` 
 - **Fix:** Add a pure `safePackagePath(root, rel)` with a colocated test. It rejects `..`, absolute paths and drive prefixes, and checks `relative(root, joined)` after the join.
 - **Overlap:** A-1, A-2, E-25.
 
-**V-11 — An export with "Hide patient names" leaks names in file names, `export.ts:202, 215, 225`** (*missing-adoption-gap*)
-- **Gap:** The masking rule in `patientMask.ts` (tested at `patientMask.test.ts:401-418`) is never applied in `src/main`. Media are named `${id}_${slug(fileName)}`, and the playlist JSON uses `name: fileName`.
+**V-11 — An export with "Hide patient names" leaks names in file names, `export.ts:202, 215, 225`** (*missing-adoption-gap*) — **FIXED (uncommitted, spec-phi-leak-hotspot)**
+- **Gap:** The masking rule in `src/shared/patientMask.ts` (tested in `src/shared/patientMask.test.ts`) is never applied in `src/main`. Media are named `${id}_${slug(fileName)}`, and the playlist JSON uses `name: fileName`.
 - **Fix:** Move `maskText` / `segmentHasName` into `src/shared`, apply them to the exported file names and item names, and test this.
 - **Consequence:** This breaks the guide (§13–14). Patient names reach the export the user believes is anonymised.
 - **Overlap:** A-11.

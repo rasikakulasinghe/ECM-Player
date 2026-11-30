@@ -1,0 +1,69 @@
+import { describe, expect, it } from 'vitest'
+import { suggestedFolderName } from '@shared/exportName'
+import { createExportNamer, slug } from './exportNaming'
+
+const library = [
+  { id: '05996', name: 'BONAKA' },
+  { id: '1042', name: 'Jane Doe' },
+  { id: '05074', name: 'YUHAS SULAKSHANA' }
+]
+const video = { id: 17, fileName: '05996_26_BONAKA_20261031120551887.mp4', kind: 'video' }
+
+describe('export naming, names hidden', () => {
+  const namer = createExportNamer(true, library)
+
+  it('gives media neutral names from the anonymised label', () => {
+    expect(namer.mediaFileName(video, 'P01')).toBe('17_P01_video.mp4')
+    expect(namer.mediaFileName({ id: 3, fileName: 'Jane Doe still.PNG', kind: 'image' }, 'P02')).toBe('3_P02_image.PNG')
+    expect(namer.mediaFileName({ id: 4, fileName: 'report.Jane Doe', kind: 'other' }, 'unlinked')).toBe('4_unlinked_file')
+  })
+
+  it('masks playlist, group and linked-folder names, keeping other text', () => {
+    expect(namer.text('Bonaka review')).toBe('Patient review')
+    expect(namer.text('Jane Doe')).toBe('Patient')
+    expect(namer.text('05074_26_YUHAS SULAKSHANA_20260817')).toBe('Patient_20260817')
+    expect(namer.text('05996 follow-up')).toBe('Patient follow-up')
+    expect(namer.text('Teaching cases')).toBe('Teaching cases')
+  })
+
+  it('keeps masked playlist names distinct', () => {
+    expect(namer.playlistNames(['Bonaka review', 'Jane review', 'Teaching cases'])).toEqual(['Patient review', 'Patient review (2)', 'Teaching cases'])
+    expect(namer.playlistNames(['Bonaka review', 'Jane review', 'Doe review'])).toEqual(['Patient review', 'Patient review (2)', 'Patient review (3)'])
+  })
+
+  it('names recording items after their neutral copy, and masks group/folder names in JSON and summary.txt', () => {
+    expect(namer.recordingItemName(video.fileName, 'media/Patient review/P01/video/17_P01_video.mp4')).toBe('17_P01_video.mp4')
+    expect(namer.itemName('Jane Doe')).toBe('Patient')
+    expect(namer.itemName('05074_26_YUHAS SULAKSHANA_20260817')).toBe('Patient_20260817')
+    expect(namer.itemName(null)).toBeNull()
+    expect(namer.summaryLabel('group', '05996 follow-up')).toBe('Patient follow-up')
+    expect(namer.summaryLabel('linked_folder', null)).toBe('Folder')
+  })
+
+  it('suggests an export folder name with nothing identifying in it', () => {
+    const name = suggestedFolderName(['Bonaka review', 'Teaching cases'].map(namer.text), new Date(2026, 10, 30))
+    expect(name).toBe('Patient review + Teaching cases 2026-11-30')
+  })
+
+  it('leaves no library name or id in anything it produces', () => {
+    const outputs = [
+      namer.mediaFileName(video, 'P01'),
+      ...['Bonaka review', 'Jane Doe', '05074_26_YUHAS SULAKSHANA_20260817', '05996 follow-up', 'DOE, JANE'].map(namer.text)
+    ].join(' ').toLowerCase()
+    for (const word of ['bonaka', 'jane', 'doe', 'yuhas', 'sulakshana', '05996', '1042', '05074']) expect(outputs).not.toContain(word)
+  })
+})
+
+describe('export naming, names shown', () => {
+  const namer = createExportNamer(false, library)
+
+  it('is unchanged from before', () => {
+    expect(namer.mediaFileName(video, 'P01')).toBe(`17_${slug(video.fileName)}`)
+    expect(namer.text('Bonaka review')).toBe('Bonaka review')
+    expect(namer.playlistNames(['Cases', 'Cases'])).toEqual(['Cases', 'Cases'])
+    expect(namer.recordingItemName(video.fileName, 'media/x/1042/video/17_x.mp4')).toBe(video.fileName)
+    expect(namer.itemName('Jane Doe')).toBe('Jane Doe')
+    expect(namer.summaryLabel('group', 'Jane Doe')).toBe('Jane Doe')
+    expect(namer.summaryLabel('group', null)).toBe('Group')
+  })
+})
