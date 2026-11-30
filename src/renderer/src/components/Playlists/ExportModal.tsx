@@ -3,6 +3,7 @@ import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import { normalizeFolderPath } from '../../lib/folderPath'
+import { exportSize } from '../../lib/exportSize'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult, PlaylistItemNode } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportMasker } from '@shared/patientMask'
@@ -152,7 +153,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
       })
       .catch(() => {
         // Couldn't measure: no free-space figure; the safety rule is still enforced when exporting.
-        if (!cancelled) setPreflight({ freeBytes: null, patientCount: 0 })
+        if (!cancelled) setPreflight({ freeBytes: null, patientCount: 0, neededBytes: null })
       })
     return () => {
       cancelled = true
@@ -161,10 +162,9 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
 
   // Guide §14: for three or more named patients, confirm the drive is kept safe (or hide names).
   const needsSafety = !hidePatientNames && (preflight?.patientCount ?? 0) >= 3
-  // Media size plus ~5% headroom for the JSON files, summary and filesystem overhead. With items
-  // unticked, scaled by the share of files left (no per-file sizes are known here).
-  const shareLeft = excluded.size > 0 && totalFiles > 0 ? Math.min(1, tickedFileCount / totalFiles) : 1
-  const neededBytes = Math.ceil(totalBytes * shareLeft * 1.05)
+  // Main's exact figure once preflight answers (E-37), a scaled guess until then; ~5% headroom.
+  const size = exportSize({ measuredBytes: preflight?.neededBytes ?? null, totalBytes, tickedFileCount, totalFiles, anyExcluded: excluded.size > 0 })
+  const neededBytes = size.neededBytes
   const nameProblem = folderNameProblem(folderName)
   // The export masks a typed folder name too (names hidden); say so when that changes it.
   const maskedFolderName = hidePatientNames && exportMask(folderName.trim()) !== folderName.trim() ? exportMask(folderName.trim()) : null
@@ -256,6 +256,20 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
               {result.fileCount} file{result.fileCount === 1 ? '' : 's'} &middot; {formatBytes(result.totalBytes)}
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-muted)', wordBreak: 'break-all' }}>{result.destinationPath}</div>
+            {result.missingFiles.length > 0 ? (
+              <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: 13 }}>
+                <div style={{ fontWeight: 600, marginBottom: 4 }}>
+                  {result.missingFiles.length} file{result.missingFiles.length === 1 ? '' : 's'} left out (missing on this computer)
+                </div>
+                <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 140, overflow: 'auto' }}>
+                  {result.missingFiles.map((name, i) => (
+                    <li key={i}>
+                      <Masked text={name} />
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            ) : null}
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button className="btn btn-primary" onClick={onClose}>
                 Done
@@ -440,8 +454,8 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
 
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: 14, borderTop: '1px solid var(--border)' }}>
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-                {selected.size} playlist{selected.size === 1 ? '' : 's'} &middot; {excluded.size > 0 ? tickedFileCount : totalFiles} file{(excluded.size > 0 ? tickedFileCount : totalFiles) === 1 ? '' : 's'} &middot; {excluded.size > 0 ? 'up to ' : ''}
-                {formatBytes(totalBytes)}
+                {selected.size} playlist{selected.size === 1 ? '' : 's'} &middot; {excluded.size > 0 ? tickedFileCount : totalFiles} file{(excluded.size > 0 ? tickedFileCount : totalFiles) === 1 ? '' : 's'} &middot; {size.upTo ? 'up to ' : ''}
+                {formatBytes(size.footerBytes)}
                 {preflight?.freeBytes != null ? <> &middot; {formatBytes(preflight.freeBytes)} free</> : null}
               </div>
               {blockedReason && !exporting ? (

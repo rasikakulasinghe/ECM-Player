@@ -74,8 +74,10 @@ interface ExportedNote {
   note: string
 }
 
+/** A file bookmark (`mediaPath`) or, from newer packages, a patient bookmark (`patientId`, an id in patients.json). */
 interface ExportedBookmark {
-  mediaPath: string | null
+  mediaPath?: string | null
+  patientId?: string
   note: string
 }
 
@@ -461,6 +463,7 @@ export async function runImport(
     // existing local patient (merge) or a freshly inserted one (no conflict,
     // or keep-separate with an id suffix).
     const assessmentIdByImportedPatientId = new Map<string, number>()
+    const localPatientIdByImportedPatientId = new Map<string, string>()
     let patientCount = 0
     for (const p of importedPatients) {
       const localExists = !!getDb().prepare('SELECT 1 FROM patients WHERE id = ?').get(p.id)
@@ -476,6 +479,7 @@ export async function runImport(
         patientCount++
       }
       // else: merge -- reuse the existing local patient as-is.
+      localPatientIdByImportedPatientId.set(p.id, localPatientId)
 
       const assessmentFolder = assessmentFolderByImportedPatientId.get(p.id)!
       const info = getDb()
@@ -581,6 +585,21 @@ export async function runImport(
 
     let bookmarkCount = 0
     for (const bookmark of bookmarks) {
+      if (bookmark.patientId !== undefined) {
+        // Patient bookmark: attach to the resolved local patient (merge, keep-separate or new).
+        const localPatientId = localPatientIdByImportedPatientId.get(bookmark.patientId)
+        if (!localPatientId) continue
+        // Merging into a patient that already has this very bookmark doesn't add a second copy.
+        const duplicate = getDb()
+          .prepare("SELECT 1 FROM marks WHERE kind = 'patient' AND ref_id = ? AND note = ? LIMIT 1")
+          .get(localPatientId, bookmark.note)
+        if (duplicate) continue
+        getDb()
+          .prepare("INSERT INTO marks (kind, ref_id, note, created_at) VALUES ('patient', ?, ?, ?)")
+          .run(localPatientId, bookmark.note, new Date().toISOString())
+        bookmarkCount++
+        continue
+      }
       if (!bookmark.mediaPath) continue
       const recordingId = recordingIdByMediaPath.get(bookmark.mediaPath)
       if (!recordingId) continue

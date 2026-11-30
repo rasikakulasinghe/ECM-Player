@@ -299,12 +299,16 @@ export interface ExportPreflight {
   /** Null when it couldn't be measured. */
   freeBytes: number | null
   patientCount: number
+  /** Bytes the export will copy (each file on disk once per playlist, as it copies them; no headroom). Null when it couldn't be measured. */
+  neededBytes: number | null
 }
 
 export interface ExportResult {
   destinationPath: string
   fileCount: number
   totalBytes: number
+  /** Ticked files left out because they're missing on this computer, named as in summary.txt (masked with names hidden). */
+  missingFiles: string[]
 }
 
 /** Pushed from the main process during `export:run` via `export:progress`. */

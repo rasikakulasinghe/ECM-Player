@@ -74,8 +74,13 @@ export function findInvalidPackageShape({ manifest, patients, playlists, notes, 
   }
 
   if (!Array.isArray(bookmarks)) return 'bookmarks.json is not a list'
+  // A file bookmark has a `mediaPath`; a patient bookmark has a `patientId` naming a patient in patients.json.
+  const patientIds = new Set((patients as { id: string }[]).map((p) => p.id))
   for (const b of bookmarks) {
     if (!isObject(b) || !isOptionalMediaPath(b.mediaPath) || typeof b.note !== 'string') return 'bookmarks.json has a malformed bookmark'
+    if (b.patientId !== undefined && (typeof b.patientId !== 'string' || !patientIds.has(b.patientId))) {
+      return 'bookmarks.json has a patient bookmark for a patient not in patients.json'
+    }
   }
 
   return null

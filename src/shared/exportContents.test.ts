@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import type { PlaylistItemNode } from './types'
-import { pruneExcluded } from './exportContents'
+import type { PlaylistItemNode, Recording } from './types'
+import { exportCopyPlan, hasFilesToCopy, neededBytes, pruneExcluded, runOrUndo } from './exportContents'
 
 const node = (id: number, kind: PlaylistItemNode['kind'], children: PlaylistItemNode[] = []): PlaylistItemNode =>
   ({ id, kind, position: id, recording: null, name: `n${id}`, folderPath: null, linkedAt: null, missing: false, children }) as PlaylistItemNode
@@ -23,5 +23,59 @@ describe('pruneExcluded', () => {
     const ids = (items: PlaylistItemNode[]): number[] => items.flatMap((i) => [i.id, ...ids(i.children)])
     expect(ids(pruneExcluded(deep, new Set([12])))).toEqual([10, 11, 13])
     expect(ids(pruneExcluded(deep, new Set([11])))).toEqual([10])
+  })
+})
+
+describe('exportCopyPlan / neededBytes', () => {
+  const rec = (id: number): Recording => ({ id, filePath: `C:/m/${id}.mp4`, fileName: `${id}.mp4` }) as Recording
+  const file = (itemId: number, recordingId: number): PlaylistItemNode => ({ ...node(itemId, 'recording'), recording: rec(recordingId) })
+  const ids = (rs: Recording[]): number[] => rs.map((r) => r.id)
+
+  it('dedupes a recording within a playlist (including inside groups), but not across playlists', () => {
+    const a = [file(1, 100), node(2, 'group', [file(3, 100), file(4, 200)])]
+    const b = [file(5, 100)]
+    const plans = exportCopyPlan([a, b], () => true)
+    expect(plans.map((p) => ids(p.present))).toEqual([[100, 200], [100]])
+    expect(plans.every((p) => p.missing.length === 0)).toBe(true)
+  })
+
+  it('splits files missing from disk out of the copy list', () => {
+    const plans = exportCopyPlan([[file(1, 1), file(2, 2), file(3, 3)]], (r) => r.id !== 2)
+    expect(ids(plans[0].present)).toEqual([1, 3])
+    expect(ids(plans[0].missing)).toEqual([2])
+  })
+
+  it('counts a file shared by two playlists twice, and missing files not at all', () => {
+    const size = 100 * 1024 * 1024
+    const plans = exportCopyPlan([[file(1, 1), file(2, 9)], [file(3, 1)]], (r) => r.id !== 9)
+    expect(neededBytes(plans, () => size)).toBe(2 * size)
+  })
+
+  it('has nothing to copy when every ticked file is missing', () => {
+    expect(hasFilesToCopy(exportCopyPlan([[file(1, 1)], [file(2, 2)]], () => false))).toBe(false)
+    expect(hasFilesToCopy(exportCopyPlan([[file(1, 1)], [file(2, 2)]], (r) => r.id === 2))).toBe(true)
+  })
+})
+
+describe('runOrUndo', () => {
+  it('returns the result and never undoes on success', async () => {
+    let undone = false
+    await expect(runOrUndo(async () => 7, async () => { undone = true })).resolves.toBe(7)
+    expect(undone).toBe(false)
+  })
+
+  it('undoes on failure and rethrows the original error unchanged', async () => {
+    let undone = false
+    const boom = new Error('ENOSPC')
+    await expect(runOrUndo(async () => { throw boom }, async () => { undone = true })).rejects.toBe(boom)
+    expect(undone).toBe(true)
+  })
+
+  it('says the partial folder is still there when the undo fails, keeping the original as cause', async () => {
+    const boom = new Error('ENOSPC')
+    const err = await runOrUndo(async () => { throw boom }, async () => { throw new Error('rm failed') }).catch((e: unknown) => e as Error)
+    expect(err).not.toBe(boom)
+    expect(err.message).toBe('ENOSPC The partly written export folder could not be removed; delete it by hand.')
+    expect(err.cause).toBe(boom)
   })
 })

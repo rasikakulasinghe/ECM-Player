@@ -93,3 +93,15 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-phi-leak-hotspot.md`
   summary: Export dialog should warn that free-text notes and bookmark text go out as written even with "Hide patient names" on (remaining part of A-11).
   evidence: ExportModal.tsx has no such warning; notesOut/bookmarksOut copy `note` text unmasked (export.ts), and masking notes was out of scope for the PHI-leak spec.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
+  summary: Export still hashes each copied file with a synchronous whole-file `readFileSync` (`sha1File` in export.ts), so the main process stalls per large video, and a file over about 2 GB gets an empty checksum, which import reports as damaged.
+  evidence: Review of the export-correctness hotspot. Copies are async now, but hashing isn't; the streaming-hash rewrite belongs to the A-15 performance hotspot.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
+  summary: Quitting the app or closing the window during an export (copies are async now) can leave a partly written export folder; the close guard should ask, or before-quit should undo the active export root (see A-37).
+  evidence: Edge-case review. runOrUndo cleans up only on a thrown error, not on app exit.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
+  summary: runExport's missing-file exclusion (playlist items, checksums, mediaPatients, missingFiles), its runOrUndo wiring, and dropping the `note != ''` filters have no automated test; only the pure helpers do.
+  evidence: Verification-gap review. runExport is fs/DB-bound and the pure-logic-only test policy excludes it; covering it needs per-item serialization extracted into a pure module, or a DB test harness.

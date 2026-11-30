@@ -24,6 +24,8 @@
   --danger-text: #f08a7e;
   --mark-green: #7fe0a8;
   --mark-pink: #ff6b81;
+  /* Yellow warnings (e.g. export files left out); AA on the panel background. */
+  --warning: #e8c547;
   --badge-echo: #2fa3bf;
   --badge-cath: #8b5fd1;
   --badge-img: #b9842f;

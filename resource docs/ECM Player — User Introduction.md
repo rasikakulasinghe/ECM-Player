@@ -509,6 +509,12 @@ Export saves the playlists you choose into **one folder** that you can copy to a
 
 **A file in two playlists** is copied into each playlist's folder, so every folder is complete on its own. When the export is done, copy the **whole folder** to the other computer.
 
+**Bookmarks** on patients are exported too, not only bookmarks on files. With Hide patient names on, patient names in their reminders are hidden as well.
+
+**A ticked file that is missing on this computer** (moved, renamed or on an unplugged drive) is left out. The finished screen lists it in yellow, and summary.txt lists it under "Left out". The rest of the export imports normally.
+
+**If the export fails** (for example, the drive is full), its unfinished folder is removed, so nothing half-written is left on the drive.
+
 &#91;image: Picture 32\]
 
 *Picture 32 — Export finished.*
@@ -721,6 +727,7 @@ You never need these, but they save time. The playing and picture keys work on t
 | "Imported folder not found" appeared | The imported files were moved or are on an unplugged drive. See section 16 |
 | The projector window does not open | Allow pop-up windows for ECM Player, then press U again |
 | Export is greyed out | Read the yellow line beside the button; it says what is missing |
+| "None of the ticked files were found on this computer" | The ticked files were moved, renamed or are on an unplugged drive. Plug the drive in or find the files, then export again |
 | I want bigger text | Settings › General › Text size |
 | I deleted a playlist by mistake | Click **Undo** straight away. The recordings were never deleted |
 | Who do I contact? | Dr Rasika Kulasinghe, rasikakulasinghe@gmail.com |
