@@ -12,6 +12,7 @@ import type { ConverterFormat, ConverterJobOptions, ConverterJobState, Converter
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
+import { PAUSED_NOTE, RESUME_PENDING, STOPPING, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 
 /** Recursively lists the video/image files under `folderPath` as Converter source items. */
@@ -68,15 +69,17 @@ export function configureScheduler(deps: { isProjectorOpen: () => boolean }): vo
 export function kickQueue(): void {
   processQueue()
 }
+// Stop requests for in-flight runs (a run may outlive its abort: a DICOM decode
+// can't be aborted, ffmpeg takes a moment to exit). `runJob` clears all three
+// for its job when it settles, whichever way the run ended.
+// Canceled while running (or while still stopping after a pause).
 const canceledJobIds = new Set<string>()
-// Jobs the user paused while running: their abort means "back to paused", not "canceled".
+// Paused while running: the run is still stopping until `runJob` settles it.
 const pausedJobIds = new Set<string>()
+// Resumed while still stopping: requeue once the old run has actually stopped.
+const resumeWhenStopped = new Set<string>()
 // AbortControllers of running jobs, so cancel / pause can stop ffmpeg mid-transcode.
 const runningAborts = new Map<string, AbortController>()
-// Jobs whose run is still unwinding (abort sent, ffmpeg/decoder not yet exited).
-const unwinding = new Set<string>()
-// Resumed while still unwinding: requeue once the old run has actually stopped.
-const resumeWhenStopped = new Set<string>()
 
 /** The live queue (Open copy / Show in folder check paths against it). */
 export function currentJobs(): readonly ConverterJobState[] {
@@ -187,16 +190,61 @@ function scratchDir(): string {
   return dir
 }
 
+/** Per-run paths the settle step must clean up, filled in as `convertJob` gets to them. */
+interface RunFiles {
+  outputPath: string | null
+  intermediatePath: string | null
+}
+
+function removeQuietly(path: string, recursive = false): void {
+  try {
+    rmSync(path, { force: true, recursive })
+  } catch {
+    // Best effort.
+  }
+}
+
+/**
+ * Runs one job, then always settles it (BUG-REVIEW A-24/E-34/E-35): whatever
+ * path the run took -- skipped, failed, stopped while a DICOM decode that
+ * can't be aborted was running, or finished just as Pause/Cancel landed --
+ * this run's stop flags are cleared, the user's stop wins over the run's own
+ * outcome (its output is then discarded, never linked), and a job resumed
+ * while it was stopping goes back to `queued`.
+ */
 async function runJob(item: ConverterSourceItem, job: ConverterJobState, requested: ConverterJobOptions): Promise<void> {
+  const files: RunFiles = { outputPath: null, intermediatePath: null }
+  try {
+    await convertJob(item, job, requested, files)
+  } catch (err) {
+    job.status = 'error'
+    job.message = (err as Error)?.message ?? 'Conversion failed.'
+  } finally {
+    runningAborts.delete(job.id)
+    if (files.intermediatePath) removeQuietly(files.intermediatePath)
+    if (files.outputPath) outputsInUse.delete(files.outputPath.toLowerCase())
+    const stop = { pause: pausedJobIds.delete(job.id), cancel: canceledJobIds.delete(job.id), resumeWhenStopped: resumeWhenStopped.delete(job.id) }
+    // A stopped run's copy is half-written, or finished but unwanted: drop it.
+    // (The path was free when chosen -- see the `taken` loop -- so it is this run's own.)
+    if (settleStoppedRun(job, stop) && files.outputPath) {
+      removeQuietly(files.outputPath, true)
+      job.outputPath = null
+    }
+  }
+  emitProgress()
+}
+
+/** The steps of one run. Throws on failure; `runJob` settles the outcome. */
+async function convertJob(item: ConverterSourceItem, job: ConverterJobState, requested: ConverterJobOptions, files: RunFiles): Promise<void> {
+  const stopRequested = (): boolean => pausedJobIds.has(job.id) || canceledJobIds.has(job.id)
   const opts = { ...requested, format: await resolveFormat(requested.format, item) }
   if (opts.format === 'dicom-jpegls' && !item.isDicom) {
     job.status = 'skipped'
     job.message = 'Lossless archive (DICOM JPEG-LS) only applies to DICOM sources -- skipped.'
-    emitProgress()
     return
   }
+  if (stopRequested()) return
 
-  job.status = 'running'
   job.progressPct = 5
   // Captured now: a later batch may change the module-level destination while this job runs.
   const destination = destinationForJob(item, destinationFolder)
@@ -204,51 +252,16 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
   try {
     mkdirSync(destination, { recursive: true })
   } catch (err) {
-    job.status = 'error'
-    job.message = `Could not use the output folder: ${(err as Error).message}`
-    emitProgress()
-    return
+    throw new Error(`Could not use the output folder: ${(err as Error).message}`)
   }
   emitProgress()
 
-  // Only set for a DICOM source -- `materializeSource` writes this
-  // intermediate into the destination folder for `convert()` to read, and it
-  // must not linger there afterwards, whatever happens next.
-  const dicomIntermediatePath = item.isDicom ? join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`) : null
-  function cleanupIntermediate(): void {
-    if (!dicomIntermediatePath) return
-    try {
-      rmSync(dicomIntermediatePath, { force: true })
-    } catch {
-      // best-effort cleanup
-    }
-  }
-
-  let sourcePath: string
-  try {
-    sourcePath = await materializeSource(item, job, destination)
-  } catch (err) {
-    job.status = 'error'
-    job.message = (err as Error).message
-    cleanupIntermediate()
-    emitProgress()
-    return
-  }
-
-  if (canceledJobIds.has(job.id)) {
-    job.status = 'canceled'
-    cleanupIntermediate()
-    emitProgress()
-    return
-  }
-  // Paused while the source was being prepared (e.g. a DICOM decode, which can't be aborted).
-  if (pausedJobIds.delete(job.id)) {
-    job.status = 'paused'
-    job.progressPct = 0
-    cleanupIntermediate()
-    emitProgress()
-    return
-  }
+  // A DICOM source is first decoded to an intermediate in scratch space for
+  // `convert()` to read; `runJob` removes it whatever happens next.
+  if (item.isDicom) files.intermediatePath = join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`)
+  const sourcePath = await materializeSource(item, job, destination)
+  // Paused or canceled while the source was being prepared (a DICOM decode can't be aborted).
+  if (stopRequested()) return
 
   const baseName = outputStem(item.label, job.id, opts.deIdentify)
   const ext = outputExtensionFor(opts.format)
@@ -267,73 +280,44 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
     n++
   } while (taken.has(outputPath.toLowerCase()) || existsSync(outputPath))
   outputsInUse.add(outputPath.toLowerCase())
+  files.outputPath = outputPath
 
-  try {
-    job.progressPct = 40
-    emitProgress()
-    const abort = new AbortController()
-    runningAborts.set(job.id, abort)
-    const result = await convert(sourcePath, outputPath, {
-      signal: abort.signal,
-      format: opts.format,
-      quality: opts.quality,
-      scalePercent: opts.scalePercent,
-      stripAudio: opts.stripAudio,
-      stripMetadata: opts.deIdentify
-    })
-    job.status = 'done'
-    job.progressPct = 100
-    job.outputPath = result.outputPath
-    if (usedFallback) job.message = 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
+  job.progressPct = 40
+  emitProgress()
+  const abort = new AbortController()
+  runningAborts.set(job.id, abort)
+  const result = await convert(sourcePath, outputPath, {
+    signal: abort.signal,
+    format: opts.format,
+    quality: opts.quality,
+    scalePercent: opts.scalePercent,
+    stripAudio: opts.stripAudio,
+    stripMetadata: opts.deIdentify
+  })
+  // E-35: ffmpeg exited before the abort reached it. The user still asked to
+  // stop, so this copy is discarded by `runJob` and never linked or marked done.
+  if (stopRequested()) return
+  job.status = 'done'
+  job.progressPct = 100
+  job.outputPath = result.outputPath
+  if (usedFallback) job.message = 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
 
-    // Re-link the converted copy into the library next to its source, when
-    // the source came from a known patient (Patient/Playlist pick) and the
-    // format produced one playable file -- a PNG sequence is a folder of many
-    // frames, not a single recording, so it's left on disk only.
-    if (item.assessmentId !== null && opts.format !== 'png-sequence') {
-      try {
-        const kind = opts.format === 'png-still' ? 'image' : 'video'
-        const recording = await insertRecordingForAssessment(item.assessmentId, result.outputPath, basenameOf(result.outputPath), kind, 'converted')
-        job.outputRecordingId = recording.id
-      } catch (err) {
-        // Conversion itself succeeded -- a library-link failure shouldn't flip the job to 'error'.
-        job.message = `Converted, but could not be linked into the library: ${(err as Error).message}`
-      }
-    }
-  } catch (err) {
-    if (pausedJobIds.delete(job.id) || canceledJobIds.has(job.id)) {
-      // Stopped by the user: drop the half-written copy.
-      try {
-        rmSync(outputPath, { force: true, recursive: true })
-      } catch {
-        // Best effort.
-      }
-      job.status = canceledJobIds.has(job.id) ? 'canceled' : 'paused'
-      job.progressPct = 0
-      job.message = null
-    } else {
-      job.status = 'error'
-      job.message = (err as Error).message
-    }
-  } finally {
-    runningAborts.delete(job.id)
-    outputsInUse.delete(outputPath.toLowerCase())
-    cleanupIntermediate()
-    // Whatever happened (incl. finishing just before an abort landed), this run's flags are spent.
-    pausedJobIds.delete(job.id)
-    canceledJobIds.delete(job.id)
-    unwinding.delete(job.id)
-    if (job.status === 'paused' && job.message === STOPPING) job.message = PAUSED_NOTE
-    if (resumeWhenStopped.delete(job.id) && job.status === 'paused') {
-      job.status = 'queued'
-      job.message = null
+  // Re-link the converted copy into the library next to its source, when
+  // the source came from a known patient (Patient/Playlist pick) and the
+  // format produced one playable file -- a PNG sequence is a folder of many
+  // frames, not a single recording, so it's left on disk only.
+  // From here on the job is 'done', so Pause and Cancel no longer apply to it.
+  if (item.assessmentId !== null && opts.format !== 'png-sequence') {
+    try {
+      const kind = opts.format === 'png-still' ? 'image' : 'video'
+      const recording = await insertRecordingForAssessment(item.assessmentId, result.outputPath, basenameOf(result.outputPath), kind, 'converted')
+      job.outputRecordingId = recording.id
+    } catch (err) {
+      // Conversion itself succeeded -- a library-link failure shouldn't flip the job to 'error'.
+      job.message = `Converted, but could not be linked into the library: ${(err as Error).message}`
     }
   }
-  emitProgress()
 }
-
-const STOPPING = 'Pausing…'
-const PAUSED_NOTE = 'Paused — resuming starts this file from the beginning.'
 
 /**
  * AD-11 scheduler: starts queued jobs while fewer than `maxConcurrentJobs`
@@ -359,7 +343,7 @@ function processQueue(): void {
     inFlight++
     void runJob(source, next, activeOptions)
       .catch((err: unknown) => {
-        // runJob handles its own errors; this is e.g. a progress emit failing.
+        // runJob settles the job itself; this is its final progress emit failing (job already settled).
         if (next.status === 'running') {
           next.status = 'error'
           next.message = (err as Error)?.message ?? 'Conversion failed.'
@@ -421,17 +405,16 @@ export function enqueue(
 }
 
 export function cancelJob(jobId: string): void {
-  canceledJobIds.add(jobId)
   const job = queue.find((j) => j.id === jobId)
   if (!job) return
-  if (job.status === 'queued' || job.status === 'paused') {
-    job.status = 'canceled'
-    emitProgress()
-  } else if (job.status === 'running') {
-    job.status = 'canceled'
-    runningAborts.get(jobId)?.abort()
-    emitProgress()
-  }
+  if (job.status !== 'queued' && job.status !== 'paused' && job.status !== 'running') return
+  // A run in flight (running, or paused but still stopping) must end canceled too.
+  if (job.status === 'running' || pausedJobIds.has(jobId)) canceledJobIds.add(jobId)
+  resumeWhenStopped.delete(jobId)
+  job.status = 'canceled'
+  job.message = null
+  runningAborts.get(jobId)?.abort()
+  emitProgress()
 }
 
 /** Guide §17: pause one line. A running job is stopped and starts over when resumed. */
@@ -444,7 +427,6 @@ export function pauseJob(jobId: string): void {
     emitProgress()
   } else if (job.status === 'running') {
     pausedJobIds.add(jobId)
-    unwinding.add(jobId)
     job.status = 'paused'
     job.message = STOPPING
     runningAborts.get(jobId)?.abort()
@@ -456,14 +438,12 @@ export function pauseJob(jobId: string): void {
 export function resumeJob(jobId: string): void {
   const job = queue.find((j) => j.id === jobId)
   if (!job || (job.status !== 'paused' && job.status !== 'error')) return
-  if (unwinding.has(jobId)) {
+  if (pausedJobIds.has(jobId)) {
     resumeWhenStopped.add(jobId)
-    job.message = 'Resumes as soon as it has stopped…'
+    job.message = RESUME_PENDING
     emitProgress()
     return
   }
-  canceledJobIds.delete(jobId)
-  pausedJobIds.delete(jobId)
   job.status = 'queued'
   job.progressPct = 0
   job.message = null
