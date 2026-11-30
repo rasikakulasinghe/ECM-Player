@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
-import { cacheDir, hashFor } from './ffmpeg'
+import { thumbCachePath } from './ffmpeg'
 import { probeAndThumbnail } from './recordings'
 import type { Annotation } from '@shared/types'
 import { findOrphanedBaseNames } from './annotationBases'
@@ -81,12 +81,12 @@ export function updateAnnotationShapes(recordingId: number, shapesJson: string):
 
 /**
  * Regenerates a picture's thumbnail after its file was overwritten in place.
- * `ffmpeg.ts`'s thumbnail cache is keyed on path alone and short-circuits on
- * `existsSync`, so the stale cached file must be deleted first or the old
- * thumbnail would simply be returned again.
+ * `ffmpeg.ts`'s thumbnail cache is keyed on path + size + mtime, so a rewrite
+ * normally gets a fresh key; the cached file for the current key is still
+ * deleted first in case size and mtime came out unchanged.
  */
 export async function refreshThumbnail(recordingId: number, filePath: string): Promise<void> {
-  const cached = join(cacheDir(), `${hashFor(filePath)}.thumb.jpg`)
+  const cached = thumbCachePath(filePath)
   try {
     if (existsSync(cached)) unlinkSync(cached)
   } catch {

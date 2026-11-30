@@ -1,9 +1,9 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
-import { createHash } from 'node:crypto'
 import { existsSync, mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
+import { cacheKeyFor, createCachedWriter, partContainerArgs, sweepPartsIn } from './cacheWrite'
 
 // ffmpeg-static / ffprobe-static export the absolute path to the bundled binary.
 // electron-vite's externalizeDepsPlugin keeps these as real `require()`s at runtime.
@@ -24,9 +24,30 @@ export function cacheDir(): string {
   return dir
 }
 
-export function hashFor(filePath: string): string {
-  return createHash('sha1').update(filePath).digest('hex')
+/** Cache key for a source file's proxy / thumbnail: path + size + mtime (see `cacheKeyFor`). */
+export function cacheKey(filePath: string): string {
+  return cacheKeyFor(filePath)
 }
+
+/** Where `thumbnail()` caches `filePath`'s thumbnail, and the `.part` name it is written under first. */
+function thumbCachePaths(filePath: string): { outPath: string; partPath: string } {
+  const base = join(cacheDir(), cacheKey(filePath))
+  return { outPath: `${base}.thumb.jpg`, partPath: `${base}.part.thumb.jpg` }
+}
+
+/** Where `thumbnail()` caches `filePath`'s thumbnail. */
+export function thumbCachePath(filePath: string): string {
+  return thumbCachePaths(filePath).outPath
+}
+
+/** Removes `*.part.*` leftovers of cache writes a crash or quit interrupted (startup housekeeping). */
+export function sweepCacheParts(): void {
+  sweepPartsIn(cacheDir())
+}
+
+// Cache writes in flight: a second caller for the same file shares the first
+// one's ffmpeg run instead of starting another (see `createCachedWriter`).
+const cachedWrite = createCachedWriter()
 
 export interface ProbeResult {
   fps: number | null
@@ -94,7 +115,7 @@ export async function probe(filePath: string): Promise<ProbeResult> {
  * Chromium's <video> element can't decode most real-world .avi codecs
  * (Xvid/MJPEG/etc. commonly produced by cardiac imaging equipment), so every
  * non-MP4 source is transcoded once to an H.264 MP4 proxy and cached by
- * content hash. MP4 sources are returned as-is.
+ * path + size + mtime (`cacheKey`). MP4 sources are returned as-is.
  */
 export async function ensurePlayable(filePath: string): Promise<{ path: string; transcoded: boolean }> {
   const lower = filePath.toLowerCase()
@@ -102,26 +123,24 @@ export async function ensurePlayable(filePath: string): Promise<{ path: string; 
     return { path: filePath, transcoded: false }
   }
 
-  const outPath = join(cacheDir(), `${hashFor(filePath)}.mp4`)
-  if (existsSync(outPath)) {
-    return { path: outPath, transcoded: true }
-  }
-
-  await execFileAsync(ffmpegPath, [
-    '-y',
-    '-i',
-    filePath,
-    '-c:v',
-    'libx264',
-    '-preset',
-    'veryfast',
-    '-crf',
-    '18',
-    '-pix_fmt',
-    'yuv420p',
-    '-an',
-    outPath
-  ])
+  const key = cacheKey(filePath)
+  const outPath = await cachedWrite(join(cacheDir(), `${key}.mp4`), join(cacheDir(), `${key}.part.mp4`), (partPath) =>
+    execFileAsync(ffmpegPath, [
+      '-y',
+      '-i',
+      filePath,
+      '-c:v',
+      'libx264',
+      '-preset',
+      'veryfast',
+      '-crf',
+      '18',
+      '-pix_fmt',
+      'yuv420p',
+      '-an',
+      partPath
+    ])
+  )
 
   return { path: outPath, transcoded: true }
 }
@@ -191,9 +210,10 @@ export interface ConvertResult {
 
 /**
  * General-purpose transcode used by the Converter engine. `outputPath` is a
- * file path for h264/h265/dicom-jpegls/png-still, or a directory (already
- * created by the caller) for png-sequence, into which `frame_%05d.png` files
- * are written.
+ * file path for h264/h265/dicom-jpegls/png-still, or a directory for
+ * png-sequence (created here if missing), into which `frame_%05d.png` files
+ * are written. A file path may end `.part` (written, then renamed by the
+ * caller); the container is then given explicitly.
  */
 export async function convert(inputPath: string, outputPath: string, options: ConvertOptions): Promise<ConvertResult> {
   const args: string[] = ['-y']
@@ -238,6 +258,9 @@ export async function convert(inputPath: string, outputPath: string, options: Co
   }
   if (vf.length > 0) args.push('-vf', vf.join(','))
   if (options.stripMetadata) args.push('-map_metadata', '-1')
+  // A `.part` output name (the Converter's write-then-rename) hides the real
+  // extension, so name the container explicitly.
+  args.push(...partContainerArgs(finalOutput, options.format))
 
   args.push(finalOutput)
   await execFileAsync(ffmpegPath, args, { signal: options.signal })
@@ -309,25 +332,12 @@ export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, out
 }
 
 export async function thumbnail(filePath: string, isImage: boolean): Promise<string> {
-  const outPath = join(cacheDir(), `${hashFor(filePath)}.thumb.jpg`)
-  if (existsSync(outPath)) return outPath
-
-  if (isImage) {
-    await execFileAsync(ffmpegPath, ['-y', '-i', filePath, '-vf', 'scale=320:-1', outPath])
-  } else {
-    await execFileAsync(ffmpegPath, [
-      '-y',
-      '-ss',
-      '00:00:01',
-      '-i',
-      filePath,
-      '-frames:v',
-      '1',
-      '-vf',
-      'scale=320:-1',
-      outPath
-    ])
-  }
-
-  return outPath
+  const { outPath, partPath: thumbPart } = thumbCachePaths(filePath)
+  return cachedWrite(outPath, thumbPart, async (partPath) => {
+    if (isImage) {
+      await execFileAsync(ffmpegPath, ['-y', '-i', filePath, '-vf', 'scale=320:-1', partPath])
+    } else {
+      await execFileAsync(ffmpegPath, ['-y', '-ss', '00:00:01', '-i', filePath, '-frames:v', '1', '-vf', 'scale=320:-1', partPath])
+    }
+  })
 }

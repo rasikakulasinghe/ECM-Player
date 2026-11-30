@@ -5,8 +5,9 @@ import { getDb } from './db'
 import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { folderNameProblem, suggestedFolderName, uniqueFolderName } from '@shared/exportName'
-import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded, runOrUndo } from '@shared/exportContents'
+import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded } from '@shared/exportContents'
 import { createExportNamer, slug } from './exportNaming'
+import { withRegisteredPartial } from './partials'
 
 function sha1File(filePath: string): string {
   try {
@@ -163,7 +164,8 @@ export async function runExport(
   if (!root) throw new Error('Could not create the export folder.')
 
   // From here on, any failure removes the folder this run created (E-38) -- never a half-written package.
-  return runOrUndo(writePackage, () => fsp.rm(root, { recursive: true, force: true }))
+  // Registered as a partial too, so a quit or crash mid-export removes it (on quit, or at next startup).
+  return withRegisteredPartial(root, writePackage, () => fsp.rm(root, { recursive: true, force: true }))
 
   async function writePackage(): Promise<ExportResult> {
     mkdirSync(join(root, 'media'), { recursive: true })

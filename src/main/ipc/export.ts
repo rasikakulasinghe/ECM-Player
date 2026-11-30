@@ -12,6 +12,23 @@ import type {
   ImportVerifyResult
 } from '@shared/types'
 
+// Export / import runs in progress -- closing the app asks first while any is.
+let activeTransfers = 0
+
+/** True while an export or import run is in progress. */
+export function isTransferActive(): boolean {
+  return activeTransfers > 0
+}
+
+async function tracked<T>(work: () => Promise<T>): Promise<T> {
+  activeTransfers++
+  try {
+    return await work()
+  } finally {
+    activeTransfers--
+  }
+}
+
 export function registerExportHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('export:estimate', (): ExportPlaylistOption[] => getExportOptions())
 
@@ -27,7 +44,7 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     exportPreflight(destinationFolder, playlistIds, excludedItemIds)
   )
   ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> =>
-    runExport(request, (progress) => getWindow()?.webContents.send('export:progress', progress))
+    tracked(() => runExport(request, (progress) => getWindow()?.webContents.send('export:progress', progress)))
   )
 
   // Import --------------------------------------------------------------
@@ -58,7 +75,7 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
   ipcMain.handle(
     'import:run',
     async (_event, folderPath: string, resolutions: ImportResolutions): Promise<ImportRunResult> =>
-      runImport(folderPath, resolutions, (progress) => getWindow()?.webContents.send('import:progress', progress))
+      tracked(() => runImport(folderPath, resolutions, (progress) => getWindow()?.webContents.send('import:progress', progress)))
   )
 
   ipcMain.handle('import:relink', async (_event, packageId: string, newFolderPath: string): Promise<void> =>

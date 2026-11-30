@@ -1,0 +1,151 @@
+import { describe, expect, it } from 'vitest'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import {
+  configurePartials,
+  discardPartial,
+  parsePartials,
+  registerPartial,
+  registeredPartials,
+  sweepList,
+  sweepPartials,
+  unregisterPartial,
+  withRegisteredPartial,
+  withPartial,
+  withoutPartial
+} from './partials'
+
+describe('partial-output list helpers', () => {
+  it('adds a path once, case-insensitively', () => {
+    let list = withPartial([], 'C:\\P\\a.mp4.part')
+    list = withPartial(list, 'c:\\p\\A.MP4.PART')
+    expect(list).toEqual(['C:\\P\\a.mp4.part'])
+  })
+
+  it('removes a path case-insensitively and leaves others', () => {
+    expect(withoutPartial(['C:\\a.part', 'C:\\b.part'], 'c:\\A.PART')).toEqual(['C:\\b.part'])
+  })
+
+  it('parses a stored list, tolerating garbage', () => {
+    expect(parsePartials(null)).toEqual([])
+    expect(parsePartials('not json')).toEqual([])
+    expect(parsePartials('{"a":1}')).toEqual([])
+    expect(parsePartials('["x", 3, "", "X", "y"]')).toEqual(['x', 'y'])
+  })
+
+  it('keeps only the entries whose removal failed', () => {
+    const removed: string[] = []
+    const kept = sweepList(['a', 'locked', 'b'], (p) => {
+      if (p === 'locked') throw new Error('EBUSY')
+      removed.push(p)
+    })
+    expect(removed).toEqual(['a', 'b'])
+    expect(kept).toEqual(['locked'])
+  })
+})
+
+describe('partial-output registry', () => {
+  it('persists, survives a restart and sweeps only registered paths', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'ecm-partials-'))
+    const visit = mkdtempSync(join(tmpdir(), 'ecm-visit-'))
+    configurePartials(userData)
+    sweepPartials()
+
+    const part = join(visit, 'clip.mp4.part')
+    const seqPart = join(visit, 'clip.part')
+    const finished = join(visit, 'done.mp4.part')
+    const unrelated = join(visit, 'source.avi')
+    writeFileSync(part, 'half')
+    mkdirSync(seqPart)
+    writeFileSync(join(seqPart, 'frame_00001.png'), 'x')
+    writeFileSync(finished, 'whole')
+    writeFileSync(unrelated, 'src')
+
+    registerPartial(part)
+    registerPartial(seqPart)
+    registerPartial(finished)
+    unregisterPartial(finished)
+
+    const stored = JSON.parse(readFileSync(join(userData, 'partial-outputs.json'), 'utf8'))
+    expect(stored).toEqual([part, seqPart])
+
+    // A "restart": reload from disk, then the startup sweep.
+    configurePartials(userData)
+    sweepPartials()
+    expect(existsSync(part)).toBe(false)
+    expect(existsSync(seqPart)).toBe(false)
+    expect(existsSync(finished)).toBe(true)
+    expect(existsSync(unrelated)).toBe(true)
+    expect(registeredPartials()).toEqual([])
+  })
+
+  it('discards one partial and forgets it', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'ecm-partials-'))
+    const dir = mkdtempSync(join(tmpdir(), 'ecm-out-'))
+    configurePartials(userData)
+    sweepPartials()
+    const part = join(dir, 'x.png.part')
+    writeFileSync(part, 'x')
+    registerPartial(part)
+    discardPartial(part)
+    expect(existsSync(part)).toBe(false)
+    expect(registeredPartials()).toEqual([])
+  })
+})
+
+describe('withRegisteredPartial', () => {
+  const setup = (): string => {
+    configurePartials(mkdtempSync(join(tmpdir(), 'ecm-partials-')))
+    sweepPartials()
+    return join(mkdtempSync(join(tmpdir(), 'ecm-export-')), 'Export')
+  }
+
+  it('registers while working and unregisters on success', async () => {
+    const root = setup()
+    const result = await withRegisteredPartial(
+      root,
+      async () => {
+        expect(registeredPartials()).toEqual([root])
+        return 'ok'
+      },
+      async () => undefined
+    )
+    expect(result).toBe('ok')
+    expect(registeredPartials()).toEqual([])
+  })
+
+  it('on failure runs undo, unregisters and rethrows', async () => {
+    const root = setup()
+    let undone = false
+    await expect(
+      withRegisteredPartial(
+        root,
+        async () => {
+          throw new Error('disk full')
+        },
+        async () => {
+          undone = true
+        }
+      )
+    ).rejects.toThrow('disk full')
+    expect(undone).toBe(true)
+    expect(registeredPartials()).toEqual([])
+  })
+
+  it('stays registered when undo fails, so the next startup removes it', async () => {
+    const root = setup()
+    await expect(
+      withRegisteredPartial(
+        root,
+        async () => {
+          throw new Error('disk full')
+        },
+        async () => {
+          throw new Error('EBUSY')
+        }
+      )
+    ).rejects.toThrow(/disk full.*could not be removed/)
+    expect(registeredPartials()).toEqual([root])
+  })
+})

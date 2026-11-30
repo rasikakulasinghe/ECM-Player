@@ -114,3 +114,21 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
   summary: A job persisted mid-stop (status `paused`, message "Pausing…") is restored after an app restart still showing "Pausing…" (unverified, medium).
   evidence: `persistQueueState` saves the live job including the `STOPPING` message; quitting during a long DICOM decode leaves it so. To verify: pause during a DICOM decode, quit, reopen Converter and check the restored row; fix by normalising `STOPPING` to `PAUSED_NOTE` in `getQueueState`.
+- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
+  summary: Converter run lifecycle (rename into place, discard partial, `settleAll`/`hasActiveWork`, quit cancel) has no automated test.
+  evidence: Verification-gap review. converter.ts imports electron; covering it needs the in-flight counter and waiters extracted into a pure module like converterStop.ts.
+- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
+  summary: The proxy/thumbnail cache is never evicted: old path-only keys and proxies of edited sources stay forever.
+  evidence: No pruning of cacheDir() exists besides the `.part.` sweep; full-length proxies make this grow without bound. Pre-existing lack of eviction, now with more orphans after the key change.
+- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
+  summary: Crash/quit leftovers of DICOM decoding (`dicom-<uid>-<ts>` work folders in cacheDir, `.dicom-intermediate-*.mp4` in converter scratch) are not swept at startup.
+  evidence: Pre-existing; same crash cases as this hotspot; they hold decoded patient images.
+- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
+  summary: Converter/cache final `renameSync` has no retry on transient Windows EPERM/EBUSY, so a finished conversion can be thrown away (unverified, medium).
+  evidence: To verify: rename a large PNG-sequence folder while Defender/indexer scans it; fix with a short retry loop.
+- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
+  summary: If saving `partial-outputs.json` fails while unregistering a finished export, the next startup deletes the completed export (unverified, high).
+  evidence: `persist()` swallows errors. To verify: make the registry file read-only and run an export; fix by keeping a completion marker or retrying the persist.
+- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
+  summary: No single-instance lock: a second app instance's startup sweep deletes the first instance's in-progress partials (and sql.js DB writes already clobber each other).
+  evidence: src/main/index.ts has no `app.requestSingleInstanceLock()`; pre-existing, made more harmful by the startup sweep.

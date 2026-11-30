@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { basename as basenameOf, dirname, extname, join } from 'node:path'
-import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, rmSync, type Dirent } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Dirent } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert, listEncoders } from './ffmpeg'
 import { decodeSeriesToMp4 } from './dicom'
@@ -14,6 +14,7 @@ import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
+import { discardPartial, registerPartial, unregisterPartial } from './partials'
 
 /** Recursively lists the video/image files under `folderPath` as Converter source items. */
 export function listFolderMedia(folderPath: string): ConverterSourceItem[] {
@@ -80,6 +81,34 @@ const pausedJobIds = new Set<string>()
 const resumeWhenStopped = new Set<string>()
 // AbortControllers of running jobs, so cancel / pause can stop ffmpeg mid-transcode.
 const runningAborts = new Map<string, AbortController>()
+// Resolvers waiting for every in-flight run to settle (see `settleAll`).
+let settleWaiters: Array<() => void> = []
+
+function notifyIfSettled(): void {
+  if (inFlight > 0) return
+  const waiters = settleWaiters
+  settleWaiters = []
+  for (const resolve of waiters) resolve()
+}
+
+/** True while jobs are queued, running or still stopping -- closing the app would interrupt them. */
+export function hasActiveWork(): boolean {
+  return inFlight > 0 || pausedJobIds.size > 0 || canceledJobIds.size > 0 || queue.some((j) => j.status === 'queued' || j.status === 'running')
+}
+
+/** Resolves once no run is in flight (each has settled and cleaned up its partial), or after `timeoutMs`. */
+export function settleAll(timeoutMs: number): Promise<void> {
+  if (inFlight === 0) return Promise.resolve()
+  return new Promise((resolve) => {
+    const timer = setTimeout(done, timeoutMs)
+    function done(): void {
+      clearTimeout(timer)
+      settleWaiters = settleWaiters.filter((w) => w !== done)
+      resolve()
+    }
+    settleWaiters.push(done)
+  })
+}
 
 /** The live queue (Open copy / Show in folder check paths against it). */
 export function currentJobs(): readonly ConverterJobState[] {
@@ -193,6 +222,8 @@ function scratchDir(): string {
 /** Per-run paths the settle step must clean up, filled in as `convertJob` gets to them. */
 interface RunFiles {
   outputPath: string | null
+  /** The `.part` file (or PNG-sequence folder) ffmpeg writes into; null once renamed to `outputPath`. */
+  partialPath: string | null
   intermediatePath: string | null
 }
 
@@ -213,7 +244,7 @@ function removeQuietly(path: string, recursive = false): void {
  * while it was stopping goes back to `queued`.
  */
 async function runJob(item: ConverterSourceItem, job: ConverterJobState, requested: ConverterJobOptions): Promise<void> {
-  const files: RunFiles = { outputPath: null, intermediatePath: null }
+  const files: RunFiles = { outputPath: null, partialPath: null, intermediatePath: null }
   try {
     await convertJob(item, job, requested, files)
   } catch (err) {
@@ -222,6 +253,9 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
   } finally {
     runningAborts.delete(job.id)
     if (files.intermediatePath) removeQuietly(files.intermediatePath)
+    // Never renamed into place (stopped, failed, or the rename itself failed):
+    // remove it now, or -- if it is still locked -- at the next startup.
+    if (files.partialPath) discardPartial(files.partialPath)
     if (files.outputPath) outputsInUse.delete(files.outputPath.toLowerCase())
     const stop = { pause: pausedJobIds.delete(job.id), cancel: canceledJobIds.delete(job.id), resumeWhenStopped: resumeWhenStopped.delete(job.id) }
     // A stopped run's copy is half-written, or finished but unwanted: drop it.
@@ -278,15 +312,20 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
     const stem = n === 1 ? baseName : `${baseName}_${n}`
     outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
     n++
-  } while (taken.has(outputPath.toLowerCase()) || existsSync(outputPath))
+  } while (taken.has(outputPath.toLowerCase()) || existsSync(outputPath) || existsSync(`${outputPath}.part`))
   outputsInUse.add(outputPath.toLowerCase())
   files.outputPath = outputPath
+  // ffmpeg writes `<name>.mp4.part` (or a `<stem>.part` folder), which a scan
+  // never imports; it is renamed to the real name only once complete.
+  const partialPath = `${outputPath}.part`
+  registerPartial(partialPath)
+  files.partialPath = partialPath
 
   job.progressPct = 40
   emitProgress()
   const abort = new AbortController()
   runningAborts.set(job.id, abort)
-  const result = await convert(sourcePath, outputPath, {
+  await convert(sourcePath, partialPath, {
     signal: abort.signal,
     format: opts.format,
     quality: opts.quality,
@@ -297,6 +336,14 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // E-35: ffmpeg exited before the abort reached it. The user still asked to
   // stop, so this copy is discarded by `runJob` and never linked or marked done.
   if (stopRequested()) return
+  try {
+    renameSync(partialPath, outputPath)
+  } catch (err) {
+    throw new Error(`Could not save the converted copy: ${(err as Error).message}`)
+  }
+  files.partialPath = null
+  unregisterPartial(partialPath)
+  const result = { outputPath }
   job.status = 'done'
   job.progressPct = 100
   job.outputPath = result.outputPath
@@ -356,6 +403,7 @@ function processQueue(): void {
       })
       .finally(() => {
         inFlight--
+        notifyIfSettled()
         try {
           processQueue()
         } catch {

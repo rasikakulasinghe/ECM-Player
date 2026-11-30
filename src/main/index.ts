@@ -5,6 +5,10 @@ import { getStartupRecovery, initDb, type DbRecovery } from './db'
 import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
+import { isTransferActive } from './ipc/export'
+import { cancelAll, hasActiveWork, settleAll } from './converter'
+import { sweepCacheParts } from './ffmpeg'
+import { configurePartials, sweepPartials } from './partials'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -68,9 +72,37 @@ function createWindow(): void {
     if (ackTimer) clearTimeout(ackTimer)
     ackTimer = null
   })
+  // After the renderer's drawings prompt (if any): while conversion, import or
+  // export work is running, ask before closing. The no-ack fallback,
+  // `unresponsive` and `session-end` paths still close without asking.
+  let busyPromptOpen = false
   ipcMain.removeAllListeners('window:confirmClose')
   ipcMain.on('window:confirmClose', (event) => {
-    if (fromThisWindow(event)) forceClose()
+    if (!fromThisWindow(event)) return
+    if (!isWorkRunning()) {
+      forceClose()
+      return
+    }
+    if (busyPromptOpen) return
+    busyPromptOpen = true
+    void dialog
+      .showMessageBox(win, {
+        type: 'warning',
+        title: 'ECM Player',
+        message: 'Work is still running',
+        detail: 'Conversion, import or export work is still in progress. Quitting now stops it.',
+        buttons: ['Quit anyway', 'Keep working'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true
+      })
+      .then(({ response }) => {
+        if (response === 0) forceClose()
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        busyPromptOpen = false
+      })
   })
   mainWindow.on('closed', () => {
     if (ackTimer) clearTimeout(ackTimer)
@@ -86,6 +118,14 @@ function createWindow(): void {
     mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
   } else {
     mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  }
+}
+
+function isWorkRunning(): boolean {
+  try {
+    return hasActiveWork() || isTransferActive()
+  } catch {
+    return false
   }
 }
 
@@ -131,6 +171,15 @@ app.whenReady().then(async () => {
     } catch {
       // Housekeeping only -- never block startup on it.
     }
+    try {
+      // Partly written converter copies / export folders and cache writes a
+      // crash or quit interrupted -- before any IPC handler can start new ones.
+      configurePartials(app.getPath('userData'))
+      sweepPartials()
+      sweepCacheParts()
+    } catch {
+      // Housekeeping only -- never block startup on it.
+    }
     registerAllIpcHandlers(() => mainWindow)
     createWindow()
   } catch (err) {
@@ -146,6 +195,49 @@ app.whenReady().then(async () => {
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+// Quit cleanup (every path, including the no-ack fallback and session end):
+// stop converter jobs and give them up to 10 s to settle -- each run removes
+// its own partial copy -- then remove any partial still registered (e.g. an
+// export folder mid-copy). Anything still locked is removed at next startup.
+let quitCleanupStarted = false
+let quitCleanupDone = false
+app.on('before-quit', (e) => {
+  if (quitCleanupDone) return
+  let converterBusy = false
+  try {
+    converterBusy = hasActiveWork()
+  } catch {
+    converterBusy = false
+  }
+  if (!converterBusy) {
+    quitCleanupDone = true
+    try {
+      sweepPartials()
+    } catch {
+      // Retried at next startup.
+    }
+    return
+  }
+  e.preventDefault()
+  if (quitCleanupStarted) return
+  quitCleanupStarted = true
+  void (async () => {
+    try {
+      cancelAll()
+    } catch {
+      // Window gone / persist failed -- the runs are still aborted.
+    }
+    await settleAll(10000)
+    try {
+      sweepPartials()
+    } catch {
+      // Retried at next startup.
+    }
+    quitCleanupDone = true
+    app.quit()
+  })()
 })
 
 app.on('window-all-closed', () => {

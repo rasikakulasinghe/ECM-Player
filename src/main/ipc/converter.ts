@@ -6,6 +6,7 @@ import * as converter from '../converter'
 import { isProjectorOpen, onProjectorClosed } from './projector'
 import { listEncoders, probe } from '../ffmpeg'
 import { readDicomDir } from '../dicom'
+import { copyOrDiscard } from '../cacheWrite'
 import type {
   ConverterEncoderSupport,
   ConverterJobOptions,
@@ -113,7 +114,11 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
     // Only a DICOM root (one with a DICOMDIR), never an arbitrary folder.
     if (!existsSync(join(rootPath, 'DICOMDIR')) && !existsSync(join(rootPath, 'dicomdir'))) throw new Error('This folder has no DICOMDIR.')
     const dest = join(discCopies, `${Date.now()}`)
-    await cp(rootPath, dest, { recursive: true })
+    // E-59: never leave a partial copy of patient images behind.
+    await copyOrDiscard(
+      () => cp(rootPath, dest, { recursive: true }),
+      () => rm(dest, { recursive: true, force: true })
+    )
     return dest
   })
 
