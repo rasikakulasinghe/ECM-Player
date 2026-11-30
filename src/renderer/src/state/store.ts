@@ -14,6 +14,8 @@ import type {
 import { restorePlaylistItems } from './restorePlaylist'
 import { maskPatientNames } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
+import { createLatestRequest } from '../lib/latestRequest'
+import { cleanIpcError } from '../lib/ipcError'
 import { reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 
 export type Tab = 'player' | 'playlists' | 'converter'
@@ -177,6 +179,8 @@ interface AppState {
 
   playbackPath: string | null
   playbackLoading: boolean
+  /** Why the selected video couldn't be made playable (transcode failed). Reset by each loadPlayback; pictures never set it. */
+  playbackError: string | null
   loadPlayback: (recordingId: number) => Promise<void>
 
   /** Saved drawing annotation for the selected picture (null for videos or un-annotated pictures). */
@@ -341,6 +345,12 @@ function swapSides(then?: () => void): void {
   })
 }
 
+/** Newest-request trackers for the per-recording loads (see loadPlayback / loadVideoNotes). */
+const playbackRequests = createLatestRequest()
+const videoNoteRequests = createLatestRequest()
+/** Recording the current `videoNotes` list belongs to, so a failed reload of it keeps the list. */
+let videoNotesRecordingId: number | null = null
+
 export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
   setTab: (tab) => {
@@ -464,19 +474,24 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   playbackPath: null,
   playbackLoading: false,
+  playbackError: null,
   loadPlayback: async (recordingId) => {
-    set({ playbackLoading: true, playbackPath: null })
+    // Only the newest request may touch playback state: an older one finishing (or failing) late
+    // must not clear the spinner, or show its path/error, while a newer recording is still preparing.
+    const token = playbackRequests.begin()
+    const stillWanted = (): boolean => playbackRequests.isLatest(token) && get().selectedRecording?.id === recordingId
+    set({ playbackLoading: true, playbackPath: null, playbackError: null })
     try {
       if (get().selectedRecording?.kind === 'image') {
         set({ playbackPath: get().selectedRecording!.filePath })
         return
       }
       const result = await window.api.playback.ensurePlayable(recordingId)
-      if (get().selectedRecording?.id === recordingId) {
-        set({ playbackPath: result.path })
-      }
+      if (stillWanted()) set({ playbackPath: result.path })
+    } catch (err) {
+      if (stillWanted()) set({ playbackError: cleanIpcError(err) || 'Unknown error.' })
     } finally {
-      set({ playbackLoading: false })
+      if (playbackRequests.isLatest(token)) set({ playbackLoading: false })
     }
   },
 
@@ -534,8 +549,24 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   videoNotes: [],
   loadVideoNotes: async (recordingId) => {
-    const videoNotes = await window.api.videoNotes.list(recordingId)
-    set({ videoNotes })
+    // A late list for a recording that's no longer selected (or overtaken by a newer load) is dropped.
+    const token = videoNoteRequests.begin()
+    let videoNotes: VideoNote[] | null = null
+    try {
+      videoNotes = await window.api.videoNotes.list(recordingId)
+    } catch (err) {
+      console.error('Could not load video notes', err)
+    }
+    if (!videoNoteRequests.isLatest(token) || get().selectedRecording?.id !== recordingId) return
+    if (videoNotes) {
+      videoNotesRecordingId = recordingId
+      set({ videoNotes })
+    } else if (videoNotesRecordingId !== recordingId) {
+      // A failed reload of the same recording keeps its list (the notes weren't deleted);
+      // a failed load of another recording shows none rather than the previous recording's.
+      videoNotesRecordingId = recordingId
+      set({ videoNotes: [] })
+    }
   },
   addVideoNote: async (recordingId, frame, note) => {
     await window.api.videoNotes.add(recordingId, frame, note)

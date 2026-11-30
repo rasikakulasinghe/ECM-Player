@@ -78,6 +78,7 @@ export default function Stage(): JSX.Element {
   const patients = useAppStore((s) => s.patients)
   const playbackPath = useAppStore((s) => s.playbackPath)
   const playbackLoading = useAppStore((s) => s.playbackLoading)
+  const playbackError = useAppStore((s) => s.playbackError)
   const annotation = useAppStore((s) => s.annotation)
   const videoNotes = useAppStore((s) => s.videoNotes)
   const setCurrentFrame = useAppStore((s) => s.setCurrentFrame)
@@ -2003,6 +2004,13 @@ export default function Stage(): JSX.Element {
                     if (playQueue) playQueueNext()
                   }}
                 />
+              ) : playbackError ? (
+                <div role="alert" style={{ color: 'var(--text-muted)', maxWidth: 480, textAlign: 'center', overflowWrap: 'anywhere' }}>
+                  <div>Couldn't prepare this recording: {playbackError}</div>
+                  <button type="button" style={{ marginTop: 10 }} onClick={() => void useAppStore.getState().loadPlayback(selectedRecording.id)}>
+                    Try again
+                  </button>
+                </div>
               ) : (
                 <div style={{ color: 'var(--text-muted)' }}>Preparing video…</div>
               )}
