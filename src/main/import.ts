@@ -28,15 +28,14 @@ import type {
   PlaylistConflict,
   RelinkResult
 } from '@shared/types'
-import { createAnnotation, newAnnotationBasePath } from './annotations'
+import { createAnnotation, getAnnotation, newAnnotationBasePath } from './annotations'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, safeFolderName, safePackagePath } from './packagePaths'
 import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape } from './importShape'
 import {
-  findGroup,
-  findPlaylistRecording,
   insertFileMarkIfNew,
   insertNoteIfNew,
   insertPatientMarkIfNew,
+  mergeExportedItems,
   parseImportedPackages,
   upsertImportedPackage
 } from './importDedupe'
@@ -536,25 +535,6 @@ export async function runImport(
     }
 
     // Playlists -------------------------------------------------------------
-    // Merge adds only the new items (guide §15): a recording already under the
-    // same parent is skipped, and a same-name group is reused and filled in.
-    function createItemsFromExport(playlistId: number, parentGroupId: number | null, items: ExportedPlaylistItem[]): void {
-      for (const item of items) {
-        if (item.kind === 'recording' && item.mediaPath) {
-          const recordingId = recordingIdByMediaPath.get(item.mediaPath)
-          if (recordingId && findPlaylistRecording(getDb(), playlistId, parentGroupId, recordingId) === null) {
-            playlists.addRecordingToPlaylist(playlistId, recordingId, parentGroupId)
-          }
-        } else if (item.kind === 'group') {
-          const name = item.name ?? 'Group'
-          const groupId = findGroup(getDb(), playlistId, parentGroupId, name) ?? playlists.addGroup(playlistId, parentGroupId, name).id
-          createItemsFromExport(playlistId, groupId, item.children ?? [])
-        }
-        // linked_folder items aren't recreated on import -- the source folder
-        // belongs to the exporter's machine, not this one.
-      }
-    }
-
     let playlistCount = 0
     const importedPlaylistIds: number[] = []
     manifest.playlists.forEach((ref, i) => {
@@ -566,7 +546,8 @@ export async function runImport(
         | undefined
 
       let targetPlaylistId: number
-      if (localExisting && resolution === 'merge') {
+      const merging = !!localExisting && resolution === 'merge'
+      if (merging && localExisting) {
         targetPlaylistId = localExisting.id
       } else if (localExisting) {
         targetPlaylistId = playlists.createPlaylist(uniquePlaylistName(ref.name)).id
@@ -576,7 +557,13 @@ export async function runImport(
         playlistCount++
       }
       if (!importedPlaylistIds.includes(targetPlaylistId)) importedPlaylistIds.push(targetPlaylistId)
-      createItemsFromExport(targetPlaylistId, null, exported.items)
+      // Merge adds only the new items (guide §15); a new or Keep-both playlist gets the export as-is.
+      mergeExportedItems(getDb(), targetPlaylistId, exported.items, {
+        recordingIdFor: (mediaPath) => recordingIdByMediaPath.get(mediaPath),
+        addRecording: playlists.addRecordingToPlaylist,
+        addGroup: (playlistId, parentGroupId, name) => playlists.addGroup(playlistId, parentGroupId, name).id,
+        merge: merging
+      })
     })
 
     // Notes, annotations & bookmarks ---------------------------------------------
@@ -592,6 +579,9 @@ export async function runImport(
     for (const a of annotationCopies) {
       const recordingId = recordingIdByMediaPath.get(a.mediaPath)
       if (!recordingId) continue
+      // Never overwrite a drawing already on this recording (e.g. edited locally since the
+      // last import). The base copied for it is left unreferenced; the startup sweep removes it.
+      if (getAnnotation(recordingId)) continue
       try {
         // A rollback would restore a replaced annotation row, so its old base must survive until then.
         createAnnotation(recordingId, a.shapesJson, a.base, { keepReplacedBase: true })

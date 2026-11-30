@@ -8,7 +8,10 @@ import {
   insertFileMarkIfNew,
   insertNoteIfNew,
   insertPatientMarkIfNew,
+  mergeExportedItems,
   parseImportedPackages,
+  type MergeDeps,
+  type MergeItem,
   upsertImportedPackage
 } from './importDedupe'
 
@@ -99,6 +102,90 @@ describe('playlist lookups', () => {
     expect(findGroup(db, 1, null, 'Sub')).toBeNull()
     expect(findGroup(db, 1, null, 'g')).toBeNull()
     expect(findGroup(db, 2, null, 'G')).toBeNull()
+  })
+})
+
+describe('mergeExportedItems', () => {
+  const recordingIds: Record<string, number> = { 'a.mp4': 1, 'b.mp4': 2, 'c.mp4': 3 }
+
+  function deps(merge: boolean): MergeDeps {
+    const nextPos = (playlistId: number, parent: number | null): number =>
+      Number((db.prepare('SELECT count(*) AS n FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ?').get(playlistId, parent) as { n: number }).n)
+    return {
+      recordingIdFor: (mediaPath) => recordingIds[mediaPath],
+      addRecording: (playlistId, recordingId, parent) => {
+        db.prepare("INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id) VALUES (?, ?, ?, 'recording', ?)").run(
+          playlistId,
+          parent,
+          nextPos(playlistId, parent),
+          recordingId
+        )
+      },
+      addGroup: (playlistId, parent, name) =>
+        db
+          .prepare("INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, name) VALUES (?, ?, ?, 'group', ?)")
+          .run(playlistId, parent, nextPos(playlistId, parent), name).lastInsertRowid,
+      merge
+    }
+  }
+
+  const nested: MergeItem[] = [
+    { kind: 'recording', mediaPath: 'a.mp4' },
+    {
+      kind: 'group',
+      name: 'Outer',
+      children: [{ kind: 'recording', mediaPath: 'b.mp4' }, { kind: 'group', name: 'Inner', children: [{ kind: 'recording', mediaPath: 'c.mp4' }] }]
+    },
+    { kind: 'linked_folder', name: 'Ignored' },
+    { kind: 'recording', mediaPath: 'missing.mp4' }
+  ]
+
+  const twoGroups: MergeItem[] = [
+    { kind: 'group', name: null, children: [{ kind: 'recording', mediaPath: 'a.mp4' }] },
+    { kind: 'group', name: 'Group', children: [{ kind: 'recording', mediaPath: 'a.mp4' }] }
+  ]
+
+  it('creates the nested tree, then merging it again adds nothing', () => {
+    mergeExportedItems(db, 1, nested, deps(false))
+    expect(count('playlist_items')).toBe(5)
+    mergeExportedItems(db, 1, nested, deps(true))
+    expect(count('playlist_items')).toBe(5)
+  })
+
+  it('merging fills in only what is missing from an existing group', () => {
+    deps(false).addGroup(1, null, 'Outer')
+    mergeExportedItems(db, 1, nested, deps(true))
+    expect(count('playlist_items')).toBe(5)
+    expect(Number((db.prepare("SELECT count(*) AS n FROM playlist_items WHERE kind = 'group' AND name = 'Outer'").get() as { n: number }).n)).toBe(1)
+  })
+
+  it('keeps two sibling groups named "Group" on a fresh playlist', () => {
+    mergeExportedItems(db, 1, twoGroups, deps(false))
+    expect(count('playlist_items')).toBe(4)
+  })
+
+  it('keeps two sibling groups named "Group" on the first merge into an empty playlist', () => {
+    mergeExportedItems(db, 1, twoGroups, deps(true))
+    expect(count('playlist_items')).toBe(4)
+    mergeExportedItems(db, 1, twoGroups, deps(true))
+    expect(count('playlist_items')).toBe(4)
+  })
+
+  it('keeps the same recording twice under one parent on a fresh playlist and a first merge', () => {
+    const twice: MergeItem[] = [
+      { kind: 'recording', mediaPath: 'a.mp4' },
+      { kind: 'recording', mediaPath: 'a.mp4' }
+    ]
+    mergeExportedItems(db, 1, twice, deps(false))
+    expect(count('playlist_items')).toBe(2)
+    mergeExportedItems(db, 2, twice, deps(true))
+    expect(count('playlist_items')).toBe(4)
+  })
+
+  it('does not dedupe against another playlist', () => {
+    mergeExportedItems(db, 1, nested, deps(false))
+    mergeExportedItems(db, 2, nested, deps(true))
+    expect(count('playlist_items')).toBe(10)
   })
 })
 
