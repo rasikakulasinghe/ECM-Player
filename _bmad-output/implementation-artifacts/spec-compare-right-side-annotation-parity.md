@@ -36,8 +36,8 @@ context: []
   - `withDraft()` replaces `peekShapes`, and `savedIds` is exposed (`unsavedCount` moved to the panel).
 - `components/ComparePanel.tsx`:
   - Loads the right picture's annotation (stale responses are ignored) and seeds from it.
-  - `showingBase` = draw mode + annotation: the img shows `basePath` with every shape. Otherwise only shapes not burned in are shown.
-  - The unsaved count includes `countPendingSavedEdits`, and a pending edit counts only when its text changed.
+  - `showingBase` = draw mode + right side active + annotation: the img shows `basePath` with every shape. Otherwise only shapes not burned in are shown.
+  - The unsaved count includes `countPendingSavedEdits`, and a pending edit counts when its text changed or was emptied.
   - The Both capture (`peekShapes`) draws over what's shown.
   - New handle methods: `getAnnotation` / `reloadAnnotation`. The mirror carries `baseImagePath`.
 - `components/Stage.tsx` `saveRightAnnotated`: for an annotated picture, it loads the base fresh, composites all shapes and saves with `compositedFromBase=true`, then reloads the annotation (unless `shapes-not-recorded`) and busts caches.
