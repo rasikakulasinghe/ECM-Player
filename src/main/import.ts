@@ -8,10 +8,11 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
+  realpathSync,
   statSync,
   writeFileSync
 } from 'node:fs'
-import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path'
+import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
 import { probeAndThumbnail } from './recordings'
@@ -28,6 +29,7 @@ import type {
   RelinkResult
 } from '@shared/types'
 import { createAnnotation, newAnnotationBasePath } from './annotations'
+import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, safeFolderName, safePackagePath } from './packagePaths'
 
 interface ExportManifest {
   packageId?: string
@@ -95,6 +97,12 @@ function readManifest(folderPath: string): ExportManifest {
   if ((manifest.manifestVersion ?? 1) > SUPPORTED_MANIFEST_VERSION) {
     throw new Error('This export was made by a newer ECM Player. Update the app to import it.')
   }
+  // Every path the package names is untrusted -- refuse the whole package before touching any file.
+  const unsafe = findUnsafeManifestEntry(manifest)
+  if (unsafe) {
+    console.warn(`[import] refusing a package: unsafe ${unsafe}`)
+    throw new Error(UNSAFE_PACKAGE_MESSAGE)
+  }
   return manifest
 }
 
@@ -107,9 +115,29 @@ function readPatients(folderPath: string): ExportedPatient[] {
   return JSON.parse(readFileSync(path, 'utf8')) as ExportedPatient[]
 }
 
+/**
+ * A file inside the package: `safePackagePath`, plus a check that a symlink or junction inside the
+ * package doesn't lead outside it. A path that doesn't exist is returned as-is; callers check existsSync.
+ */
+function packageFile(folderPath: string, rel: string): string | null {
+  const full = safePackagePath(folderPath, rel)
+  if (!full) return null
+  let realFull: string
+  try {
+    realFull = realpathSync(full)
+  } catch {
+    return full
+  }
+  try {
+    return isOutside(realpathSync(folderPath), realFull) ? null : full
+  } catch {
+    return null
+  }
+}
+
 function readPlaylist(folderPath: string, fileName: string): ExportedPlaylist | null {
-  const path = join(folderPath, fileName)
-  if (!existsSync(path)) return null
+  const path = packageFile(folderPath, fileName)
+  if (!path || !existsSync(path)) return null
   return JSON.parse(readFileSync(path, 'utf8')) as ExportedPlaylist
 }
 
@@ -153,7 +181,9 @@ export function verifyImportPackage(folderPath: string, onProgress?: (p: ImportP
     // against -- that must never read as "ok".
     const expected = manifest.checksums?.[relativePath]
     if (!expected) return { relativePath, status: 'missing' as const }
-    const fullPath = join(folderPath, relativePath)
+    // Unsafe keys were refused in readManifest; null here means a link inside the package leads outside it.
+    const fullPath = packageFile(folderPath, relativePath)
+    if (!fullPath) return { relativePath, status: 'mismatch' as const }
     if (!existsSync(fullPath)) return { relativePath, status: 'missing' as const }
     const actual = sha1File(fullPath)
     if (actual !== expected) return { relativePath, status: 'mismatch' as const }
@@ -202,8 +232,7 @@ function importDestRoot(exportId: string, copyTo: string | null | undefined, pac
   if (copyTo) {
     if (!existsSync(copyTo)) throw new Error('The "Copy files to" folder no longer exists.')
     // Never inside the package being imported (its files would be read again on a later re-import).
-    const rel = relative(resolve(packageFolder), resolve(copyTo))
-    if (rel === '' || (!rel.startsWith('..') && !isAbsolute(rel))) throw new Error('Choose a "Copy files to" folder outside the export folder.')
+    if (!isOutside(packageFolder, copyTo)) throw new Error('Choose a "Copy files to" folder outside the export folder.')
     try {
       accessSync(copyTo, fsConstants.W_OK)
     } catch {
@@ -312,7 +341,7 @@ export async function runImport(
     }
     // else: merge -- reuse the existing local patient as-is.
 
-    const assessmentFolder = join(destRoot, slug(p.name))
+    const assessmentFolder = join(destRoot, safeFolderName(p.name))
     mkdirSync(assessmentFolder, { recursive: true })
     const info = getDb()
       .prepare(
@@ -356,8 +385,8 @@ export async function runImport(
   for (let i = 0; i < allMediaPaths.length; i++) {
     const relativePath = allMediaPaths[i]
     emit({ phase: 'importing', current: i + 1, total: allMediaPaths.length, label: relativePath })
-    const sourcePath = join(folderPath, relativePath)
-    if (!existsSync(sourcePath)) continue
+    const sourcePath = packageFile(folderPath, relativePath)
+    if (!sourcePath || !existsSync(sourcePath)) continue
 
     // relativePath looks like media/<patient-folder>/<kind>/<id>_<file>, where
     // <patient-folder> is slug(patient.id) when the export hid patient names
@@ -375,7 +404,8 @@ export async function runImport(
     const assessmentId = (matchedPatient && assessmentIdByImportedPatientId.get(matchedPatient.id)) ?? unlinkedAssessmentId
     if (!assessmentId) continue
 
-    const destPath = join(destRoot, '_media', relativePath.replace(/^media[\\/]/, ''))
+    const destPath = safePackagePath(join(destRoot, '_media'), relativePath.replace(/^media[\\/]/, ''))
+    if (!destPath) continue
     mkdirSync(dirname(destPath), { recursive: true })
     if (!existsSync(destPath)) copyFileSync(sourcePath, destPath)
 
@@ -445,9 +475,9 @@ export async function runImport(
   let annotationCount = 0
   for (const a of readAnnotations(folderPath)) {
     const recordingId = recordingIdByMediaPath.get(a.mediaPath)
-    const source = join(folderPath, a.basePath)
+    const source = packageFile(folderPath, a.basePath)
     // Only bases the package itself lists (and checksums), and only well-formed shape lists.
-    if (!recordingId || !manifest.checksums?.[a.basePath] || !existsSync(source)) continue
+    if (!recordingId || !source || !manifest.checksums?.[a.basePath] || !existsSync(source)) continue
     if (manifest.checksums[a.basePath] !== sha1File(source)) continue
     let shapesOk = false
     try {

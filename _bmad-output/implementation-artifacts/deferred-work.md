@@ -13,3 +13,63 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-right-side-magnifier-brightness.md`
   summary: The projector mirrors zoom pan as raw CSS px measured in the app's pane, so on a projector pane of a different size (main stage and compare right side alike) a zoomed view shows a different region than the app.
   evidence: Stage/ComparePanel store `pan` in surface px; ProjectorWindow applies `translate(pan)` unchanged to its own, differently sized pane.
+
+- source_spec: none
+  summary: BUG-REVIEW.md DB durability hotspot — atomic DB write (.tmp/fsync/rename/.bak), corrupt-DB recovery, startup error box, transactions, throttled resume saves (A-3, E-1, E-2, E-3, A-5, E-22, E-4, V-7, A-34, E-31).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; the import path traversal hotspot was built first.
+
+- source_spec: none
+  summary: BUG-REVIEW.md PHI-leak hotspot — export file/folder/group/playlist names, converter output names under de-identify, chooser search and short surnames while names are hidden (A-11, V-11, E-40, A-25, E-51, A-36).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md export-correctness hotspot — empty-note bookmarks/notes and patient marks dropped, missing source files, partial export folder cleanup, size estimate across playlists, async copy (A-26, E-36, A-42, E-39, E-38, E-37, E-32).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md converter hotspot — pause/cancel races and stuck `unwinding`, per-job destination/options, .part outputs and quit cleanup, odd dimensions, temp disc copies, enqueue errors, Lossless fallback, destination fallback (A-24, E-34, E-35, A-9, A-37, A-28, A-40, E-59, E-56, E-57, E-58, E-13, A-41).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md ffmpeg cache/robustness — cache key with size+mtime, .part + rename, in-flight map, maxBuffer/timeout/loglevel, short-video thumbnails (A-6, E-5, E-6, E-7, A-7, E-8, E-9).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md compare/projector hotspot — stale ensurePlayable on the right side, pictures sent through transcode, same recording on both sides, swap side-effects, unsaved right drawings on tab switch, chooser preview transcodes, laser re-render, projector outliving the main window (A-30, E-45, E-46, E-15, A-31, E-47, E-48, E-49, E-50, E-52, A-27).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md import-correctness leftovers (non-security) — re-import duplicates, namespaced anonymised patient ids, same-name patients collapsing, linked_folder items, truncated reused copies, post-import reload failures (A-12, E-26, A-13, E-27, A-14, E-30, V-8, E-29, E-43, E-44).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; only the path-traversal subset was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md Electron hardening — single-instance lock, openExternal allow-list, will-navigate guard, CSP, sandbox, IPC sender checks, reduced projector preload, frame/pngData validation (A-4, A-16, A-43, A-44).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md DICOM robustness — DICOMDIR forward-slash `..` guard, series map lost on restart, whole-series Buffer.concat, pixel format handling (V-12, E-14, A-22, A-29).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md library/state leftovers — scan COALESCE, getOrCreate race, playlist move cycles, relink descendants, Windows path case-folding, renderer staleness (loadPlayback, loadVideoNotes), bookmarks for linked-folder files, orphan marks on capture undo, bookmark/video-note input drafts, CompareChooser thumbVersion (A-19, E-23, A-20, E-19, E-20, A-21, E-18, E-24, E-33, E-16, V-13, E-17, A-32, A-33, E-54, E-55, V-6).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md performance — synchronous hashing, N+1 patient tree with readdirSync, unbounded folder walks, per-row RegExp in patient masking (A-15, A-38, A-39, A-35).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md verification gaps — migration test, planAnnotatedSave, refreshThumbnail, mergeSavedShapes, annotation export/import round-trip (V-1, V-2, V-3, V-4, V-9).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md dead-code cleanup (D-1, D-2, D-3).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
+
+- source_spec: none
+  summary: BUG-REVIEW.md UI alignment with the user guide — two-row top bar, patient header, hover overlay tools, B/C popover, on-video text and zoom pill, one-row play bar, draw toolbar details, status bar text (UI-1…UI-9).
+  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; design work for its own branch.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-import-path-traversal.md`
+  summary: Import validates paths up front but not the shape of the rest of the package. A missing `exportedAt`, a non-string patient `name` or `id`, or a non-string playlist `name` throws partway through `runImport` after rows are already written.
+  evidence: `manifest.exportedAt.slice`, `slug(p.name)` → `name.trim` and `readPatients` have no validation. This is the same root cause as E-31 (validate all JSON before writing, then run the writes in one transaction).
