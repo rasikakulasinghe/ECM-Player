@@ -84,6 +84,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   const setCompareActivePane = useAppStore((s) => s.setCompareActivePane)
 
   const [playbackPath, setPlaybackPath] = useState<string | null>(null)
+  const [loadError, setLoadError] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const [currentTime, setCurrentTime] = useState(0)
@@ -140,7 +141,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   useEffect(() => {
     startTimeRef.current = useAppStore.getState().compareStartTime
     if (startTimeRef.current !== null) useAppStore.setState({ compareStartTime: null })
-  }, [compareRecording?.id])
+  }, [compareRecording])
 
   // Leaving draw mode abandons a stroke or label in progress (like the main stage).
   useEffect(() => {
@@ -180,18 +181,28 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
 
   useEffect(() => {
     setPlaybackPath(null)
+    setLoadError(false)
     setCurrentTime(0)
     setDuration(0)
     setMediaSize(null)
     if (!compareRecording) return
-    void (async () => {
-      if (compareRecording.kind === 'image') {
-        setPlaybackPath(compareRecording.filePath)
-        return
-      }
-      const result = await window.api.playback.ensurePlayable(compareRecording.id)
-      setPlaybackPath(result.path)
-    })()
+    if (compareRecording.kind === 'image') {
+      setPlaybackPath(compareRecording.filePath)
+      return
+    }
+    // A fast switch must not show the previous recording's video under the new id.
+    let cancelled = false
+    window.api.playback
+      .ensurePlayable(compareRecording.id)
+      .then((result) => {
+        if (!cancelled) setPlaybackPath(result.path)
+      })
+      .catch(() => {
+        if (!cancelled) setLoadError(true)
+      })
+    return () => {
+      cancelled = true
+    }
   }, [compareRecording])
 
   function step(delta: number): void {
@@ -491,7 +502,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             Choose a recording…
           </button>
         ) : !playbackPath ? (
-          <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Preparing…</div>
+          <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{loadError ? "Couldn't prepare this recording." : 'Preparing…'}</div>
         ) : (
           // The media fills this box "contain"-style, so the drawing overlay (same fit) lines up exactly.
           <div

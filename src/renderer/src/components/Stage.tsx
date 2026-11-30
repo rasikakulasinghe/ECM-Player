@@ -29,6 +29,7 @@ import type { DrawTool, Point, ProjectorSyncPayload, SaveResult, SaveWarning, Sh
 import { maskForDisplay } from '../lib/usePatientMask'
 import Masked from './Masked'
 import LeaveDrawingsDialog from './LeaveDrawingsDialog'
+import { projectorClosesOnChange } from '../lib/compareRules'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
@@ -1327,13 +1328,17 @@ export default function Stage(): JSX.Element {
   // The projector has no way to know the selected recording changed on its
   // own -- it would otherwise keep mirroring frame/zoom/shape data computed
   // for the new recording onto a window still showing the old one's video.
-  // Close it instead of trying to re-point it at the new recording.
+  // Close it instead of trying to re-point it at the new recording -- except
+  // for Swap, where the projector follows the sync payload's `recordingId`.
   const prevRecordingIdRef = useRef<number | null>(selectedRecording?.id ?? null)
   useEffect(() => {
     const prevId = prevRecordingIdRef.current
     const currentId = selectedRecording?.id ?? null
     prevRecordingIdRef.current = currentId
-    if (prevId === currentId || !projectorOpen) return
+    if (prevId === currentId) return
+    const swapTo = useAppStore.getState().compareSwapTo
+    if (swapTo !== null) useAppStore.setState({ compareSwapTo: null })
+    if (!projectorClosesOnChange(prevId, currentId, projectorOpen, swapTo)) return
     window.api.projector.toggle(prevId ?? currentId ?? 0)
     setProjectorOpen(false)
     setProjectorBlank(false)
@@ -1346,6 +1351,7 @@ export default function Stage(): JSX.Element {
   useEffect(() => {
     if (!projectorOpen || !selectedRecording) return
     syncStateRef.current = {
+      recordingId: selectedRecording.id,
       frame: currentFrame,
       zoom,
       pan,

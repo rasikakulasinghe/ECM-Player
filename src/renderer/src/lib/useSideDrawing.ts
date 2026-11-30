@@ -14,6 +14,7 @@ import {
   type InProgressDraw
 } from './drawingEngine'
 import { LASER_FADE_MS } from './drawingShapes'
+import { expireLaser } from './compareRules'
 
 /** The toolbar choices the main stage owns and shares with the compare pane. */
 export interface SideDrawingSettings {
@@ -92,12 +93,16 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
 
   // Laser strokes fade, then disappear (never undoable, never saved).
   // Ticks every animation frame while any are on screen, so DrawingLayer animates the fade (like the main stage).
+  // `laser` keeps its identity until a stroke actually expires, so consumers keyed on it (the
+  // projector mirror nudge, hence Stage) don't re-render every frame; `fadeFrame` re-renders only this side.
+  const [, setFadeFrame] = useState(0)
   useEffect(() => {
     if (!laser.length) return
     let raf = 0
     const tick = (): void => {
       const now = Date.now()
-      setLaser((prev) => prev.filter((s) => s.kind === 'laser' && now - s.createdAt < LASER_FADE_MS))
+      setLaser((prev) => expireLaser(prev, now, LASER_FADE_MS))
+      setFadeFrame((n) => (n + 1) % 1_000_000)
       raf = requestAnimationFrame(tick)
     }
     raf = requestAnimationFrame(tick)

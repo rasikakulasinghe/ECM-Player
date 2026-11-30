@@ -361,20 +361,28 @@ function Preview({ recording }: { recording: Recording | null }): JSX.Element {
       return
     }
     // Wait until the user settles on a row: preparing a video can mean a full transcode.
+    // Leaving the row (or closing the chooser) cancels it, so its ffmpeg run stops
+    // unless something else (e.g. the Stage) is waiting on the same file.
     let cancelled = false
+    let token: string | null = null
     const timer = window.setTimeout(() => {
+      token = crypto.randomUUID()
       window.api.playback
-        .ensurePlayable(recording.id)
+        .preview(recording.id, token)
         .then((r) => {
           if (!cancelled) setPath(r.path)
         })
         .catch(() => {
+          // An aborted preview rejects too -- only a real failure (still current) shows as one.
           if (!cancelled) setFailed(true)
         })
     }, 450)
     return () => {
       cancelled = true
       window.clearTimeout(timer)
+      // Choosing this row closes the chooser: the compare panel is about to join this same
+      // run, so don't kill a nearly finished transcode only to restart it.
+      if (token && useAppStore.getState().compareRecording?.id !== recording.id) window.api.playback.cancelPreview(token)
     }
   }, [recording?.id, recording?.kind, recording?.filePath])
   const box: CSSProperties = { width: '100%', height: 180, background: '#000', borderRadius: 8, display: 'flex', alignItems: 'center', justifyContent: 'center', overflow: 'hidden' }

@@ -31,7 +31,11 @@ function findPatient(patients: PatientTreeNode[], recordingId: number): PatientT
  * (`baseImagePath`) the Stage is showing, and `imageVersion` cache-busts the
  * file after an in-place re-save.
  */
-export default function ProjectorWindow({ recordingId }: { recordingId: number }): JSX.Element {
+export default function ProjectorWindow({ recordingId: openedWithId }: { recordingId: number }): JSX.Element {
+  // The recording shown: the one the window opened with, then whatever the
+  // Stage's sync names (Swap moves the right side's recording here).
+  const [recordingId, setRecordingId] = useState(openedWithId)
+  const [loadFailed, setLoadFailed] = useState(false)
   const [recording, setRecording] = useState<Recording | null>(null)
   const [patient, setPatient] = useState<PatientTreeNode | null>(null)
   const [allPatients, setAllPatients] = useState<PatientTreeNode[]>([])
@@ -45,26 +49,47 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
   const videoRef = useRef<HTMLVideoElement>(null)
 
   useEffect(() => {
+    // Swap: don't leave the old recording's patient header over "Loading…".
+    setRecording(null)
+    setPatient(null)
+    setPath(null)
+    setLoadFailed(false)
+    setMediaSize(null)
+    // A newer recording (Swap) must not be overwritten by this one's late result.
+    let cancelled = false
     void (async () => {
-      const [rec, patients, playable, settings] = await Promise.all([
+      const [rec, patients, settings] = await Promise.all([
         window.api.library.getRecording(recordingId),
         window.api.library.getPatientTree(),
-        window.api.playback.ensurePlayable(recordingId),
         // Separate renderer: read Hide patient names directly (the audience must not see names either).
         window.api.settings.get()
       ])
+      // Pictures are shown as they are -- never sent through the video transcode.
+      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await window.api.playback.ensurePlayable(recordingId)).path
+      if (cancelled) return
       setRecording(rec)
       setPatient(findPatient(patients, recordingId))
       setAllPatients(patients)
       setHideNamesAtOpen(settings.hidePatientNames)
-      setPath(playable.path)
-    })()
+      setPath(playablePath)
+      if (!playablePath) setLoadFailed(true)
+    })().catch(() => {
+      if (!cancelled) setLoadFailed(true)
+    })
+    return () => {
+      cancelled = true
+    }
   }, [recordingId])
 
   useEffect(() => {
     const off = window.api.projector.onSync(setPayload)
     return off
   }, [])
+
+  const syncedRecordingId = payload?.recordingId
+  useEffect(() => {
+    if (syncedRecordingId !== undefined && syncedRecordingId !== recordingId) setRecordingId(syncedRecordingId)
+  }, [syncedRecordingId, recordingId])
 
   // Follow the mirrored frame by seeking the local <video> -- this window has
   // no transport controls of its own, it just tracks the Stage's position.
@@ -75,7 +100,7 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
     if (Math.abs(el.currentTime - target) > 1 / recording.fps) {
       el.currentTime = target
     }
-  }, [payload?.frame, recording?.fps])
+  }, [payload?.frame, recording?.fps, path])
 
   if (payload?.blank) {
     return <div style={{ width: '100vw', height: '100vh', background: '#000' }} />
@@ -161,7 +186,7 @@ export default function ProjectorWindow({ recordingId }: { recordingId: number }
           {mediaSize ? <DrawingLayer shapes={shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
         </div>
       ) : (
-        <div style={{ color: 'var(--text-muted)' }}>Loading…</div>
+        <div style={{ color: 'var(--text-muted)' }}>{loadFailed ? "Couldn't load this recording." : 'Loading…'}</div>
       )}
       </div>
       {payload?.compare ? <CompareMirror key={payload.compare.recordingId} compare={payload.compare} imageVersion={payload.imageVersion} /> : null}
@@ -179,9 +204,26 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
   const [recording, setRecording] = useState<Recording | null>(null)
   const [path, setPath] = useState<string | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
+  const [failed, setFailed] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
 
+  // The laser fades between syncs (its array no longer changes every frame), so
+  // re-render locally every frame while a laser stroke is on screen.
+  const [, setFadeFrame] = useState(0)
+  const hasLaser = compare.shapes.some((sh) => sh.kind === 'laser')
   useEffect(() => {
+    if (!hasLaser) return
+    let raf = 0
+    const tick = (): void => {
+      setFadeFrame((n) => (n + 1) % 1_000_000)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [hasLaser])
+
+  useEffect(() => {
+    setFailed(false)
     let cancelled = false
     void Promise.all([window.api.library.getRecording(compare.recordingId), window.api.playback.ensurePlayable(compare.recordingId)])
       .then(([rec, playable]) => {
@@ -189,7 +231,9 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
         setRecording(rec)
         setPath(rec?.kind === 'image' ? rec.filePath : playable.path)
       })
-      .catch(() => undefined)
+      .catch(() => {
+        if (!cancelled) setFailed(true)
+      })
     return () => {
       cancelled = true
     }
@@ -237,7 +281,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
           {mediaSize ? <DrawingLayer shapes={compare.shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
         </div>
       ) : (
-        <div style={{ color: 'var(--text-muted)' }}>Loading…</div>
+        <div style={{ color: 'var(--text-muted)' }}>{failed ? "Couldn't load this recording." : 'Loading…'}</div>
       )}
     </div>
   )

@@ -6,6 +6,7 @@ import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
 import { isTransferActive } from './ipc/export'
+import { closeProjector } from './ipc/projector'
 import { cancelAll, hasActiveWork, settleAll } from './converter'
 import { sweepCacheParts } from './ffmpeg'
 import { configurePartials, sweepPartials } from './partials'
@@ -107,6 +108,9 @@ function createWindow(): void {
   mainWindow.on('closed', () => {
     if (ackTimer) clearTimeout(ackTimer)
     mainWindow = null
+    // The projector alone must not keep the app (and patient media on screen) running.
+    closeProjector()
+    app.quit()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {

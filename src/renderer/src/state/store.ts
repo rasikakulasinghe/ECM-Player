@@ -14,6 +14,7 @@ import type {
 import { restorePlaylistItems } from './restorePlaylist'
 import { maskPatientNames } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
+import { reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
@@ -282,6 +283,8 @@ interface AppState {
   compareRightTime: number
   /** Seconds the next right-side recording should start at (Swap keeps each side where it was). */
   compareStartTime: number | null
+  /** Set by Swap to the id moving to the left: Stage keeps the projector open for that change (and clears it). */
+  compareSwapTo: number | null
   /** Asked before an action would drop the right side's unsaved drawings. */
   compareDiscardPrompt: { proceed: () => void } | null
   resolveCompareDiscard: (discard: boolean) => void
@@ -305,9 +308,46 @@ function guardRightDrawings(proceed: () => void): void {
   else proceed()
 }
 
+/** True while Swap itself selects the right recording, so `selectRecording` doesn't turn that back into a swap. */
+let swapping = false
+
+/**
+ * Swap: the right recording moves to the left and vice versa, each keeping its
+ * place (unsaved right drawings prompt first). `then` runs after the swap's own
+ * selection callback (e.g. a caller's seek request).
+ */
+function swapSides(then?: () => void): void {
+  const { getState: get, setState: set } = useAppStore
+  const left = get().selectedRecording
+  const right = get().compareRecording
+  if (!left || !right) return
+  guardRightDrawings(() => {
+    // Each side keeps its place: the left frame becomes the right start time and vice versa.
+    const plan = swapPlan(left, right, get().currentFrame, get().compareRightTime)
+    swapping = true
+    try {
+      get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
+        set({
+          compareRecording: left,
+          ...(plan.compareSwapTo !== undefined ? { compareSwapTo: plan.compareSwapTo } : {}),
+          ...(plan.compareStartTime !== undefined ? { compareStartTime: plan.compareStartTime } : {})
+        })
+        if (plan.seekFrame !== undefined) get().requestSeekToFrame(plan.seekFrame, right.id)
+        then?.()
+      })
+    } finally {
+      swapping = false
+    }
+  })
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
-  setTab: (tab) => set({ tab }),
+  setTab: (tab) => {
+    // Leaving the Player unmounts the compare panel, dropping its right-side drawings.
+    if (tabChangeNeedsRightGuard(get().tab, tab, get().compareOpen)) guardRightDrawings(() => set({ tab }))
+    else set({ tab })
+  },
 
   settings: DEFAULT_SETTINGS,
   settingsOpen: false,
@@ -394,6 +434,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectedPatientId: null,
   selectedRecording: null,
   selectRecording: (recording, patientId, onSelected) => {
+    // Guide §7 (A-31): opening the recording already on the compare right side swaps the sides.
+    const { compareOpen, compareRecording, selectedRecording } = get()
+    if (reopensRightSide({ compareOpen, compareRecordingId: compareRecording?.id ?? null, selectedRecordingId: selectedRecording?.id ?? null }, recording.id, swapping)) {
+      swapSides(onSelected)
+      return
+    }
     const doSelect = (): void => {
       onSelected?.()
       // A jump queued for some other recording must not fire later, out of the blue.
@@ -800,23 +846,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (current && current.id !== recording.id) guardRightDrawings(apply)
     else apply()
   },
-  swapCompare: () => {
-    const left = get().selectedRecording
-    const right = get().compareRecording
-    if (!left || !right) return
-    guardRightDrawings(() => {
-      // Each side keeps its place: the left frame becomes the right start time and vice versa.
-      const leftTime = left.fps ? get().currentFrame / left.fps : 0
-      const rightTime = get().compareRightTime
-      get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
-        set({ compareRecording: left, compareStartTime: leftTime })
-        if (right.fps && rightTime > 0) get().requestSeekToFrame(Math.round(rightTime * right.fps), right.id)
-      })
-    })
-  },
+  swapCompare: () => swapSides(),
   compareRightUnsaved: 0,
   compareRightTime: 0,
   compareStartTime: null,
+  compareSwapTo: null,
   compareDiscardPrompt: null,
   resolveCompareDiscard: (discard) => {
     const prompt = get().compareDiscardPrompt

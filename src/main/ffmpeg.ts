@@ -116,30 +116,26 @@ export async function probe(filePath: string): Promise<ProbeResult> {
  * (Xvid/MJPEG/etc. commonly produced by cardiac imaging equipment), so every
  * non-MP4 source is transcoded once to an H.264 MP4 proxy and cached by
  * path + size + mtime (`cacheKey`). MP4 sources are returned as-is.
+ * A caller's `signal` stops waiting at once; the ffmpeg run itself is killed
+ * only once every caller waiting on it has aborted (see `createCachedWriter`).
  */
-export async function ensurePlayable(filePath: string): Promise<{ path: string; transcoded: boolean }> {
+export async function ensurePlayable(filePath: string, signal?: AbortSignal): Promise<{ path: string; transcoded: boolean }> {
   const lower = filePath.toLowerCase()
   if (lower.endsWith('.mp4') || lower.endsWith('.webm')) {
     return { path: filePath, transcoded: false }
   }
 
   const key = cacheKey(filePath)
-  const outPath = await cachedWrite(join(cacheDir(), `${key}.mp4`), join(cacheDir(), `${key}.part.mp4`), (partPath) =>
-    execFileAsync(ffmpegPath, [
-      '-y',
-      '-i',
-      filePath,
-      '-c:v',
-      'libx264',
-      '-preset',
-      'veryfast',
-      '-crf',
-      '18',
-      '-pix_fmt',
-      'yuv420p',
-      '-an',
-      partPath
-    ])
+  const outPath = await cachedWrite(
+    join(cacheDir(), `${key}.mp4`),
+    join(cacheDir(), `${key}.part.mp4`),
+    (partPath, runSignal) =>
+      execFileAsync(
+        ffmpegPath,
+        ['-y', '-i', filePath, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-an', partPath],
+        { signal: runSignal }
+      ),
+    signal
   )
 
   return { path: outPath, transcoded: true }

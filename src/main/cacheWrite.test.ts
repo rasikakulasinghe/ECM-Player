@@ -94,6 +94,119 @@ describe('createCachedWriter', () => {
   })
 })
 
+describe('createCachedWriter abort', () => {
+  /** A write that runs until its signal aborts (like ffmpeg under execFile's `signal`), or finishes on `release()`. */
+  function controllable(): { job: (p: string, signal: AbortSignal) => Promise<void>; runs: () => number; killed: () => boolean; release: () => void } {
+    let runs = 0
+    let killed = false
+    let release = (): void => undefined
+    const job = (p: string, signal: AbortSignal): Promise<void> => {
+      runs++
+      writeFileSync(p, 'half')
+      return new Promise<void>((resolve, reject) => {
+        release = () => {
+          writeFileSync(p, 'whole')
+          resolve()
+        }
+        signal.addEventListener('abort', () => {
+          killed = true
+          reject(Object.assign(new Error('killed'), { name: 'AbortError' }))
+        })
+      })
+    }
+    return { job, runs: () => runs, killed: () => killed, release: () => release() }
+  }
+
+  it('shares one run between callers that pass signals', async () => {
+    const dir = tmp()
+    const write = createCachedWriter()
+    const out = join(dir, 'k.mp4')
+    const part = join(dir, 'k.part.mp4')
+    const c = controllable()
+    const a = write(out, part, c.job, new AbortController().signal)
+    const b = write(out, part, c.job, new AbortController().signal)
+    c.release()
+    await expect(Promise.all([a, b])).resolves.toEqual([out, out])
+    expect(c.runs()).toBe(1)
+  })
+
+  it('kills the run when its only caller aborts, removes the partial, and lets a later call retry', async () => {
+    const dir = tmp()
+    const write = createCachedWriter()
+    const out = join(dir, 'k.mp4')
+    const part = join(dir, 'k.part.mp4')
+    const c = controllable()
+    const ac = new AbortController()
+    const p = write(out, part, c.job, ac.signal)
+    ac.abort()
+    await expect(p).rejects.toMatchObject({ name: 'AbortError' })
+    expect(c.killed()).toBe(true)
+    await new Promise((r) => setTimeout(r, 0))
+    expect(existsSync(part)).toBe(false)
+    expect(existsSync(out)).toBe(false)
+    await expect(write(out, part, async (q) => writeFileSync(q, 'ok'))).resolves.toBe(out)
+  })
+
+  it('keeps the run going while another signal-carrying caller still waits, and kills it when the last one aborts', async () => {
+    const dir = tmp()
+    const write = createCachedWriter()
+    const out = join(dir, 'k.mp4')
+    const part = join(dir, 'k.part.mp4')
+    const c = controllable()
+    const a = new AbortController()
+    const b = new AbortController()
+    const pa = write(out, part, c.job, a.signal)
+    const pb = write(out, part, c.job, b.signal)
+    a.abort()
+    await expect(pa).rejects.toMatchObject({ name: 'AbortError' })
+    expect(c.killed()).toBe(false)
+    b.abort()
+    await expect(pb).rejects.toMatchObject({ name: 'AbortError' })
+    expect(c.killed()).toBe(true)
+  })
+
+  it('never kills a run a signal-less caller waits on', async () => {
+    const dir = tmp()
+    const write = createCachedWriter()
+    const out = join(dir, 'k.mp4')
+    const part = join(dir, 'k.part.mp4')
+    const c = controllable()
+    const ac = new AbortController()
+    const preview = write(out, part, c.job, ac.signal)
+    const stage = write(out, part, c.job)
+    ac.abort()
+    await expect(preview).rejects.toMatchObject({ name: 'AbortError' })
+    expect(c.killed()).toBe(false)
+    c.release()
+    await expect(stage).resolves.toBe(out)
+    expect(readFileSync(out, 'utf8')).toBe('whole')
+  })
+
+  it('treats an abort after the run finished as a no-op', async () => {
+    const dir = tmp()
+    const write = createCachedWriter()
+    const out = join(dir, 'k.mp4')
+    const part = join(dir, 'k.part.mp4')
+    const c = controllable()
+    const ac = new AbortController()
+    const p = write(out, part, c.job, ac.signal)
+    c.release()
+    await expect(p).resolves.toBe(out)
+    ac.abort()
+    expect(c.killed()).toBe(false)
+    expect(readFileSync(out, 'utf8')).toBe('whole')
+  })
+
+  it('rejects at once for an already-aborted signal without running', async () => {
+    const dir = tmp()
+    const c = controllable()
+    const ac = new AbortController()
+    ac.abort()
+    await expect(createCachedWriter()(join(dir, 'k.mp4'), join(dir, 'k.part.mp4'), c.job, ac.signal)).rejects.toMatchObject({ name: 'AbortError' })
+    expect(c.runs()).toBe(0)
+  })
+})
+
 describe('sweepPartsIn', () => {
   it('removes interrupted cache writes and keeps finished ones', () => {
     const dir = tmp()

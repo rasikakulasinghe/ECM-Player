@@ -120,7 +120,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 | A-20 / E-19 / E-20 | `scan.ts:62-73` | Use `COALESCE(excluded.x, recordings.x)` for the probe fields, and `assessment_id = COALESCE(recordings.assessment_id, excluded.assessment_id)`. |
 | A-21 / E-18 | `recordings.ts:95-109` | `INSERT … ON CONFLICT(file_path) DO NOTHING`, then select the row. |
 | E-14 | `dicom.ts:181-185`; `converter.ts:141-150` | Store the series root with the queue item, and call `readDicomDir` again on a cache miss. |
-| E-15 | `ProjectorWindow.tsx:47-61` | For `kind==='image'`, use the original file; add a catch. Also see E-46. |
+| E-15 | `ProjectorWindow.tsx:47-61` | **FIXED (pending commit)** For `kind==='image'`, use the original file; add a catch. Also see E-46. |
 | E-17 | `store.ts:487-490` | `loadVideoNotes`: check that the selected id still matches before calling `set`. |
 | E-24 | `playlists.ts:386-412` | `relinkFolder`: rewrite the descendants' `folder_path` prefixes before rescanning. |
 | E-29 | `import.ts:390-402` | Import `linked_folder` items, which export writes with their children at `export.ts:225`, as a group plus children. |
@@ -148,7 +148,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 - **Fix:** Drop the filters. Export patient marks, or say in the UI and `summary.txt` that they are left out.
 - **Consequence:** "Bookmarks" and "Notes" silently drop the common case, and `summary.txt` reports the reduced count as complete. This overlaps with E-36.
 
-**A-27 — `src/main/index.ts:75-78, 117-119`; `ipc/projector.ts:176-188`** *(checked by hand)*
+**A-27 — `src/main/index.ts:75-78, 117-119`; `ipc/projector.ts:176-188`** *(checked by hand)* — **FIXED (pending commit)**
 - **Problem:** The main window is closed while the projector is open. `mainWindow.on('closed')` only nulls the reference, and `window-all-closed` never fires.
 - **Fix:** In `closed`, close every other `BrowserWindow` (for example an exported `closeProjector()`), then call `app.quit()`.
 - **Consequence:** The process keeps running with only the projector showing a patient image, possibly with the name, on the external display. There is no main UI, and converter jobs keep running.
@@ -167,12 +167,12 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 - **Fix:** Read tags 0028,0004 / 0006 / 0101 / 0103 / 0008. Slice each chunk to exactly `rows*cols*spp*bytes*frames`. Reject or convert unsupported combinations, and window or shift 12-bit data.
 - **Consequence:** Converted clinical studies come out inverted, nearly black, colour-scrambled or drifting diagonally, with no warning. A clinician may review the wrong picture.
 
-**A-30 — `src/renderer/src/components/ComparePanel.tsx:181-195`**
+**A-30 — `src/renderer/src/components/ComparePanel.tsx:181-195`** — **FIXED (pending commit)**
 - **Problem:** The right-side recording changes while the previous `ensurePlayable` is pending, or that call rejects. There is no cancellation, no staleness check and no `.catch`.
 - **Fix:** Add a `cancelled` flag in the effect, plus a `.catch` that sets a load error unless cancelled.
 - **Consequence:** The right side plays A's video while `compareRecording` is B. Captures, Ctrl+S drawings and the projector mirror are then saved against B's id. A failure leaves "Loading…" forever. This overlaps with E-45.
 
-**A-31 — `src/renderer/src/state/store.ts:385-405` (`selectRecording`) with `ComparePanel`**
+**A-31 — `src/renderer/src/state/store.ts:385-405` (`selectRecording`) with `ComparePanel`** — **FIXED (pending commit)**
 - **Problem:** With compare open (A | B), the user opens B from the file list, search or a bookmark, so both sides show the same recording.
 - **Fix:** If `compareOpen && compareRecording?.id === recording.id`, swap the sides, or refuse with a toast.
 - **Consequence:** Two independent drawing states exist for one annotated picture. Each in-place Ctrl+S overwrites the other side's `shapes_json` and composite, so drawings disappear.
@@ -308,32 +308,32 @@ The numbering continues from the earlier review's E-1..E-33. Their status is in 
 - **Fix:** Call `setRunResult` and `setStep('done')` first, then `await Promise.allSettled([...])`.
 - **Consequence:** A successful import shows as failed, and a retry duplicates playlists, notes and bookmarks.
 
-**E-45 — `ComparePanel.tsx:181-195`**
+**E-45 — `ComparePanel.tsx:181-195`** — **FIXED (pending commit)**
 - **Problem:** The right-side recording changes quickly, or `ensurePlayable` rejects.
 - **Fix:** Add a cancelled flag and a `.catch` that shows a load error.
 - **Consequence:** A stale video plays under the newer recording's drawings, or "Preparing…" shows forever and the rejection is unhandled.
 
-**E-46 — `ProjectorWindow.tsx:184-196`**
+**E-46 — `ProjectorWindow.tsx:184-196`** — **FIXED (pending commit)**
 - **Problem:** The compare right side is a picture, and it always calls `ensurePlayable`.
 - **Fix:** For `kind==='image'`, use `filePath`.
 - **Consequence:** A pointless transcode, or the projector's right side is stuck on "Loading…". This is the compare twin of E-15.
 
-**E-47 — `Stage.tsx:1331-1341`, `store.ts:800-812`**
+**E-47 — `Stage.tsx:1331-1341`, `store.ts:800-812`** — **FIXED (pending commit)**
 - **Problem:** Swap is pressed while the projector is open.
 - **Fix:** Set a `swapInProgress` flag, and skip the "recording changed" auto-close.
 - **Consequence:** Swap closes the projector when both sides should stay up.
 
-**E-48 — `ComparePanel.tsx:139-143`, `store.ts:800-812`**
+**E-48 — `ComparePanel.tsx:139-143`, `store.ts:800-812`** — **FIXED (pending commit)**
 - **Problem:** Swap is pressed when the left and right show the same recording.
 - **Fix:** Use up `compareStartTime` in an effect keyed on the `compareRecording` object, or don't set it when the ids are equal.
 - **Consequence:** The stale `compareStartTime` makes the next right-side recording open at an unrelated time.
 
-**E-49 — `App.tsx:141-159`**
+**E-49 — `App.tsx:141-159`** — **FIXED (pending commit)**
 - **Problem:** The user switches tab or the file-list layout while there are unsaved right-side compare drawings.
 - **Fix:** Guard `setTab` and the layout toggle with `guardRightDrawings`, or lift the side drawing state into the store.
 - **Consequence:** `ComparePanel` unmounts, and the right-side drawings are lost without the discard prompt.
 
-**E-50 — `CompareChooser.tsx:363-378`**
+**E-50 — `CompareChooser.tsx:363-378`** — **FIXED (pending commit)**
 - **Problem:** The user arrows through the chooser, stopping for more than 450 ms on several non-MP4 videos.
 - **Fix:** Preview from `thumbPath`, or pass an abort token so main kills the transcode.
 - **Consequence:** A full transcode that can't be stopped starts for each row, and they pile up on the CPU.
@@ -343,7 +343,7 @@ The numbering continues from the earlier review's E-1..E-33. Their status is in 
 - **Fix:** Leave `patientName` and `patientId` out of the search text while names are hidden.
 - **Consequence:** The search finds masked patients by their real names, which confirms who they are.
 
-**E-52 — `useSideDrawing.ts:95-105`, `ComparePanel.tsx:173-176`, `Stage.tsx:2248-2250`**
+**E-52 — `useSideDrawing.ts:95-105`, `ComparePanel.tsx:173-176`, `Stage.tsx:2248-2250`** — **FIXED (pending commit)**
 - **Problem:** The laser is used on the right side while the projector is open.
 - **Fix:** In the laser tick, return `prev` when nothing has expired.
 - **Consequence:** A new array each frame bumps `compareMirrorTick`. The whole Stage re-renders and pushes a projector sync on every frame.

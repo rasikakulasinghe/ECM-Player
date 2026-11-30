@@ -18,6 +18,11 @@ export function isProjectorOpen(): boolean {
   return projectorWindow !== null && !projectorWindow.isDestroyed()
 }
 
+/** Closes the projector window if it is open (e.g. when the main window goes away). */
+export function closeProjector(): void {
+  if (projectorWindow && !projectorWindow.isDestroyed()) projectorWindow.close()
+}
+
 const closedListeners: (() => void)[] = []
 /** Called after the projector window closes (e.g. so the converter can fill a freed slot). */
 export function onProjectorClosed(listener: () => void): void {

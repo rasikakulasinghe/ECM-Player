@@ -140,18 +140,20 @@ export default function App(): JSX.Element {
       <div role="tabpanel" id={MAIN_TABPANEL_ID} aria-labelledby={mainTabId(tab)} style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {tab === 'player' ? (
           settings.fileListPosition === 'left' ? (
+            // Keyed so switching the layout reorders these instead of remounting them
+            // (a remount would drop the Stage's state, e.g. unsaved compare drawings).
             <>
-              <SideRail />
-              <FileListPanel />
-              <SidePanel />
-              <Stage />
+              <SideRail key="rail" />
+              <FileListPanel key="files" />
+              <SidePanel key="side" />
+              <Stage key="stage" />
             </>
           ) : (
             <>
-              <SideRail />
-              <SidePanel />
-              <Stage />
-              <FileListPanel />
+              <SideRail key="rail" />
+              <SidePanel key="side" />
+              <Stage key="stage" />
+              <FileListPanel key="files" />
             </>
           )
         ) : null}

@@ -31,10 +31,6 @@
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
 - source_spec: none
-  summary: BUG-REVIEW.md compare/projector hotspot — stale ensurePlayable on the right side, pictures sent through transcode, same recording on both sides, swap side-effects, unsaved right drawings on tab switch, chooser preview transcodes, laser re-render, projector outliving the main window (A-30, E-45, E-46, E-15, A-31, E-47, E-48, E-49, E-50, E-52, A-27).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
   summary: BUG-REVIEW.md import-correctness leftovers (non-security) — re-import duplicates, namespaced anonymised patient ids, same-name patients collapsing, linked_folder items, truncated reused copies, post-import reload failures (A-12, E-26, A-13, E-27, A-14, E-30, V-8, E-29, E-43, E-44).
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; only the path-traversal subset was built.
 
@@ -132,3 +128,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: No single-instance lock: a second app instance's startup sweep deletes the first instance's in-progress partials (and sql.js DB writes already clobber each other).
   evidence: src/main/index.ts has no `app.requestSingleInstanceLock()`; pre-existing, made more harmful by the startup sweep.
+- source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
+  summary: The compare right side and the projector still call `ensurePlayable` without a signal, so quickly changing the right-side recording (or a projector Swap) starts transcodes that can't be stopped.
+  evidence: Review of the compare/projector hotspot. Only the chooser preview uses the abortable `playback.preview`; the cached writer already supports per-caller signals.
+- source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
+  summary: The chooser-preview abort wiring (`playback:preview`/`cancelPreview` token map → `ensurePlayable` signal → ffmpeg `execFile` signal) and the projector following `ProjectorSyncPayload.recordingId` after Swap have no automated test.
+  evidence: Verification-gap review. Both ends are Electron/React-bound; covering them needs the token registry and the projector's "which recording to show" decision extracted into pure modules.

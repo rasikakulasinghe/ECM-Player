@@ -95,7 +95,10 @@ const api: PreloadApi = {
   },
   playback: {
     ensurePlayable: (recordingId: number) =>
-      ipcRenderer.invoke('playback:ensurePlayable', recordingId) as Promise<PlayableResult>
+      ipcRenderer.invoke('playback:ensurePlayable', recordingId) as Promise<PlayableResult>,
+    preview: (recordingId: number, token: string) =>
+      ipcRenderer.invoke('playback:preview', recordingId, token) as Promise<PlayableResult>,
+    cancelPreview: (token: string) => ipcRenderer.send('playback:cancelPreview', token)
   },
   marks: {
     list: () => ipcRenderer.invoke('marks:list') as Promise<Mark[]>,
