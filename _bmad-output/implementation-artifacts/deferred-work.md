@@ -15,23 +15,7 @@
   evidence: Stage/ComparePanel store `pan` in surface px; ProjectorWindow applies `translate(pan)` unchanged to its own, differently sized pane.
 
 - source_spec: none
-  summary: BUG-REVIEW.md DB durability hotspot — atomic DB write (.tmp/fsync/rename/.bak), corrupt-DB recovery, startup error box, transactions, throttled resume saves (A-3, E-1, E-2, E-3, A-5, E-22, E-4, V-7, A-34, E-31).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; the import path traversal hotspot was built first.
-
-- source_spec: none
-  summary: BUG-REVIEW.md export-correctness hotspot — empty-note bookmarks/notes and patient marks dropped, missing source files, partial export folder cleanup, size estimate across playlists, async copy (A-26, E-36, A-42, E-39, E-38, E-37, E-32).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
-  summary: BUG-REVIEW.md converter hotspot — pause/cancel races and stuck `unwinding`, per-job destination/options, .part outputs and quit cleanup, odd dimensions, temp disc copies, enqueue errors, Lossless fallback, destination fallback (A-24, E-34, E-35, A-9, A-37, A-28, A-40, E-59, E-56, E-57, E-58, E-13, A-41).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
-  summary: BUG-REVIEW.md ffmpeg cache/robustness — cache key with size+mtime, .part + rename, in-flight map, maxBuffer/timeout/loglevel, short-video thumbnails (A-6, E-5, E-6, E-7, A-7, E-8, E-9).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
-  summary: BUG-REVIEW.md import-correctness leftovers (non-security) — re-import duplicates, namespaced anonymised patient ids, same-name patients collapsing, linked_folder items, truncated reused copies, post-import reload failures (A-12, E-26, A-13, E-27, A-14, E-30, V-8, E-29, E-43, E-44).
+  summary: BUG-REVIEW.md import-correctness leftovers (non-security) — namespaced anonymised patient ids, same-name patients collapsing, linked_folder items, truncated reused copies (A-12, E-26, A-13, E-27, E-29, E-43). Re-import duplicates and post-import reload failures (A-14, E-30, V-8, E-44) were fixed in spec-reimport-duplicates-hotspot.md.
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; only the path-traversal subset was built.
 
 - source_spec: none
@@ -101,42 +85,71 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
   summary: runExport's missing-file exclusion (playlist items, checksums, mediaPatients, missingFiles), its runOrUndo wiring, and dropping the `note != ''` filters have no automated test; only the pure helpers do.
   evidence: Verification-gap review. runExport is fs/DB-bound and the pure-logic-only test policy excludes it; covering it needs per-item serialization extracted into a pure module, or a DB test harness.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
   summary: Re-enqueueing a source whose run is still stopping (paused/canceled but decode or ffmpeg not yet exited) replaces its row and starts a second concurrent run.
   evidence: `enqueue` in `src/main/converter.ts` builds `runningKeys` from `status === 'running'` only; a paused/canceled job still in flight is in `pausedJobIds`/`canceledJobIds`/`runningAborts` but not protected. Pre-existing (old `pauseJob` also set `paused` while unwinding).
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
   summary: A converter run that fails (not stopped by the user) leaves its half-written output in the destination, possibly the patient's folder.
   evidence: `runJob` finally only removes `files.outputPath` when a stop was applied; the error path keeps it. Same root as the "partial output files" hotspot (A-37/E-5).
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
   summary: A job persisted mid-stop (status `paused`, message "Pausing…") is restored after an app restart still showing "Pausing…" (unverified, medium).
   evidence: `persistQueueState` saves the live job including the `STOPPING` message; quitting during a long DICOM decode leaves it so. To verify: pause during a DICOM decode, quit, reopen Converter and check the restored row; fix by normalising `STOPPING` to `PAUSED_NOTE` in `getQueueState`.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: Converter run lifecycle (rename into place, discard partial, `settleAll`/`hasActiveWork`, quit cancel) has no automated test.
   evidence: Verification-gap review. converter.ts imports electron; covering it needs the in-flight counter and waiters extracted into a pure module like converterStop.ts.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: The proxy/thumbnail cache is never evicted: old path-only keys and proxies of edited sources stay forever.
   evidence: No pruning of cacheDir() exists besides the `.part.` sweep; full-length proxies make this grow without bound. Pre-existing lack of eviction, now with more orphans after the key change.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: Crash/quit leftovers of DICOM decoding (`dicom-<uid>-<ts>` work folders in cacheDir, `.dicom-intermediate-*.mp4` in converter scratch) are not swept at startup.
   evidence: Pre-existing; same crash cases as this hotspot; they hold decoded patient images.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: Converter/cache final `renameSync` has no retry on transient Windows EPERM/EBUSY, so a finished conversion can be thrown away (unverified, medium).
   evidence: To verify: rename a large PNG-sequence folder while Defender/indexer scans it; fix with a short retry loop.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: If saving `partial-outputs.json` fails while unregistering a finished export, the next startup deletes the completed export (unverified, high).
   evidence: `persist()` swallows errors. To verify: make the registry file read-only and run an export; fix by keeping a completion marker or retrying the persist.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: No single-instance lock: a second app instance's startup sweep deletes the first instance's in-progress partials (and sql.js DB writes already clobber each other).
   evidence: src/main/index.ts has no `app.requestSingleInstanceLock()`; pre-existing, made more harmful by the startup sweep.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
   summary: The compare right side and the projector still call `ensurePlayable` without a signal, so quickly changing the right-side recording (or a projector Swap) starts transcodes that can't be stopped.
   evidence: Review of the compare/projector hotspot. Only the chooser preview uses the abortable `playback.preview`; the cached writer already supports per-caller signals.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
   summary: The chooser-preview abort wiring (`playback:preview`/`cancelPreview` token map → `ensurePlayable` signal → ffmpeg `execFile` signal) and the projector following `ProjectorSyncPayload.recordingId` after Swap have no automated test.
   evidence: Verification-gap review. Both ends are Electron/React-bound; covering them needs the token registry and the projector's "which recording to show" decision extracted into pure modules.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-ffmpeg-robustness-hotspot.md`
   summary: The DICOM intermediate encodes (`encodeRawVideoToMp4`, `encodeJpegSequenceToMp4`) take no AbortSignal and have no timeout, so a hung ffmpeg during a DICOM decode runs until the app quits, and converter pause/cancel can't stop it.
   evidence: Both use `execOptions('encode')` without a signal; their callers in `src/main/dicom.ts` (~257, ~294) have none to pass. This predates the change, which only added maxBuffer and quiet logging there.
+
 - source_spec: `_bmad-output/implementation-artifacts/spec-ffmpeg-robustness-hotspot.md`
   summary: A file that makes ffmpeg hang costs the full probe (60 s) and thumbnail (120 s) timeouts again on every rescan or folder visit, because failures are not remembered.
   evidence: `probeAndThumbnail` in `src/main/recordings.ts` swallows thumbnail errors and keeps no failure list keyed by `cacheKey`. Before this change such a file hung forever.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
+  summary: Importing a fresh export of a teaching set that was already imported (new exportId) copies every file again into `_Imported/<new exportId>`, creating duplicate recordings, and attaches the notes and bookmarks to them. Reuse an earlier imported recording whose SHA-1 matches the manifest checksum instead.
+  evidence: User decision on 2026-11-30 to narrow the re-import fix; `importDestRoot` keys the copy folder by exportId, and export.ts gives every export a `randomUUID()`.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
+  summary: `relinkImportedPackage` and `markImportedPackagesMissing` still read `imported_packages` with a bare `JSON.parse`; switch them to `parseImportedPackages`.
+  evidence: Implementation report for the re-import fix; these were outside its scope.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
+  summary: The re-import paths still untested: `insertImportedRecording`'s `added` flag (recordings count) and `detectConflicts.alreadyImportedAt` (id match against `imported_packages`).
+  evidence: Verification-gap review. import.ts imports electron; extract a pure `findPreviousImport(list, exportId)` and the recording upsert taking a `Db`.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
+  summary: Re-importing a package whose patient was first imported as "different patient" (keep separate) creates another suffixed patient and moves the shared assessment folder to it through `ON CONFLICT(folder_path) DO UPDATE SET patient_id`.
+  evidence: Edge-case review. Pre-existing patient-conflict logic in runImport; same area as A-13/E-27 (key assessment folders by patient id).
