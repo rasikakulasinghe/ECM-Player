@@ -125,7 +125,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 | E-24 | `playlists.ts:386-412` | `relinkFolder`: rewrite the descendants' `folder_path` prefixes before rescanning. |
 | E-29 | `import.ts:390-402` | Import `linked_folder` items, which export writes with their children at `export.ts:225`, as a group plus children. |
 | E-31 | `import.ts:281-497` | Validate all JSON before writing anything, and run the writes in one transaction (see A-5). |
-| E-32 | `export.ts:203, 290` | Replace `copyFileSync` with `await fs.promises.copyFile`. |
+| E-32 | `export.ts:203, 290` | **FIXED (bc8ffe0)** Replace `copyFileSync` with `await fs.promises.copyFile`. |
 | E-33 | `db.ts:32`; `playlists.ts:312-315` | Normalise and case-fold Windows paths before storing and looking them up, or use `COLLATE NOCASE`, with a migration. |
 | V-1…V-4 | — | See the verification-gap section below. |
 
@@ -143,7 +143,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 - **Fix:** When `deIdentify` is on, use a neutral base name such as `converted_<job id prefix>`, and build DICOM labels from series and date only. Alternatively, reword the UI text.
 - **Consequence:** De-identified copies still carry the patient's name and ID in the file name. This is a PHI leak that contradicts the on-screen promise.
 
-**A-26 — `src/main/export.ts:258, 266`** *(checked by hand)*
+**A-26 — `src/main/export.ts:258, 266`** *(checked by hand)* — **FIXED (bc8ffe0)**
 - **Problem:** Bookmarks and N-key video notes are created with `note = ''` (`Bookmarks.tsx:177,185`, `Search.tsx:49`, `VideoNotes.tsx:271`, `Stage.tsx:1505`), but the export queries filter on `AND note != ''`. Patient bookmarks (`kind='patient'`) are never exported.
 - **Fix:** Drop the filters. Export patient marks, or say in the UI and `summary.txt` that they are left out.
 - **Consequence:** "Bookmarks" and "Notes" silently drop the common case, and `summary.txt` reports the reduced count as complete. This overlaps with E-36.
@@ -227,7 +227,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 - **Fix:** Exempt `images`, `converted` and `_imported`, compared case-insensitively.
 - **Consequence:** Every rescan lists the app's own folders as "skipped / not recognised".
 
-**A-42 — `export.ts:201-211`**
+**A-42 — `export.ts:201-211`** — **FIXED (bc8ffe0)**
 - **Problem:** A playlist recording's file is missing. The copy is skipped, but an empty checksum is still written, and the playlist JSON and `mediaPatients` still reference it.
 - **Fix:** Collect the missing files, leave them out of the checksums and playlist, and show them in `ExportResult` and `summary.txt`.
 - **Consequence:** The export reports success, and the recipient's import flags the package as corrupt. This overlaps with E-39.
@@ -263,22 +263,22 @@ The numbering continues from the earlier review's E-1..E-33. Their status is in 
 - **Fix:** After `await convert(...)`, if the job is in `canceledJobIds`, delete the output with `rmSync(outputPath, {force: true})`, mark the job `canceled` and return.
 - **Consequence:** The cancelled job becomes "done", and the output, possibly with patient metadata, is linked into the library.
 
-**E-36 — `export.ts:256-269`**
+**E-36 — `export.ts:256-269`** — **FIXED (bc8ffe0)**
 - **Problem:** Bookmarks and notes with an empty note, which is the default (`Bookmarks.tsx:185`, `Stage.tsx:1505`), are filtered out by `AND note != ''`. Patient bookmarks are never exported.
 - **Fix:** Drop the filter, and export `kind='patient'` marks too, or tell the user they are left out.
 - **Consequence:** "Your data: bookmarks" silently drops most bookmarks.
 
-**E-37 — `ExportModal.tsx:98-108, 161-162`**
+**E-37 — `ExportModal.tsx:98-108, 161-162`** — **FIXED (bc8ffe0)**
 - **Problem:** The size estimate dedupes files across playlists, but v3 copies a file once per playlist folder.
 - **Fix:** Dedupe within each playlist only, and sum the playlists.
 - **Consequence:** The free-space check under-counts, and the export fails on a drive that is too small.
 
-**E-38 — `export.ts:138-353`**
+**E-38 — `export.ts:138-353`** — **FIXED (bc8ffe0)**
 - **Problem:** Any error after the root folder is created (ENOSPC, a copy error, an unreadable file).
 - **Fix:** Wrap the work in `try { … } catch (e) { rmSync(root, {recursive: true, force: true}); throw e }`.
 - **Consequence:** A half-written folder of patient media, with no `export.json`, is left on the USB stick.
 
-**E-39 — `export.ts:201-216`**
+**E-39 — `export.ts:201-216`** — **FIXED (bc8ffe0)**
 - **Problem:** A playlist recording's source file is missing.
 - **Fix:** Skip the item and its notes, list it in the result and in `summary.txt`, and tell the user.
 - **Consequence:** The package has entries with an empty checksum. Import reports them as "damaged", and the exporter was never told.
