@@ -134,3 +134,9 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
   summary: The chooser-preview abort wiring (`playback:preview`/`cancelPreview` token map → `ensurePlayable` signal → ffmpeg `execFile` signal) and the projector following `ProjectorSyncPayload.recordingId` after Swap have no automated test.
   evidence: Verification-gap review. Both ends are Electron/React-bound; covering them needs the token registry and the projector's "which recording to show" decision extracted into pure modules.
+- source_spec: `_bmad-output/implementation-artifacts/spec-ffmpeg-robustness-hotspot.md`
+  summary: The DICOM intermediate encodes (`encodeRawVideoToMp4`, `encodeJpegSequenceToMp4`) take no AbortSignal and have no timeout, so a hung ffmpeg during a DICOM decode runs until the app quits, and converter pause/cancel can't stop it.
+  evidence: Both use `execOptions('encode')` without a signal; their callers in `src/main/dicom.ts` (~257, ~294) have none to pass. This predates the change, which only added maxBuffer and quiet logging there.
+- source_spec: `_bmad-output/implementation-artifacts/spec-ffmpeg-robustness-hotspot.md`
+  summary: A file that makes ffmpeg hang costs the full probe (60 s) and thumbnail (120 s) timeouts again on every rescan or folder visit, because failures are not remembered.
+  evidence: `probeAndThumbnail` in `src/main/recordings.ts` swallows thumbnail errors and keeps no failure list keyed by `cacheKey`. Before this change such a file hung forever.

@@ -1,9 +1,10 @@
 import { app } from 'electron'
 import { execFile } from 'node:child_process'
-import { existsSync, mkdirSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { cacheKeyFor, createCachedWriter, partContainerArgs, sweepPartsIn } from './cacheWrite'
+import { execOptions, imageThumbnailArgs, quiet, runAttempts, videoThumbnailAttempts } from './ffmpegExec'
 
 // ffmpeg-static / ffprobe-static export the absolute path to the bundled binary.
 // electron-vite's externalizeDepsPlugin keeps these as real `require()`s at runtime.
@@ -90,7 +91,7 @@ export async function probe(filePath: string): Promise<ProbeResult> {
     '-show_format',
     '-show_streams',
     filePath
-  ])
+  ], execOptions('probe'))
   const parsed = JSON.parse(stdout) as FfprobeOutput
   const videoStream = parsed.streams?.find((s) => s.codec_type === 'video')
 
@@ -132,8 +133,8 @@ export async function ensurePlayable(filePath: string, signal?: AbortSignal): Pr
     (partPath, runSignal) =>
       execFileAsync(
         ffmpegPath,
-        ['-y', '-i', filePath, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-an', partPath],
-        { signal: runSignal }
+        quiet(['-y', '-i', filePath, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-an', partPath]),
+        execOptions('encode', runSignal)
       ),
     signal
   )
@@ -153,7 +154,7 @@ let encoderProbe: Promise<Set<string>> | null = null
 
 async function probeEncoders(): Promise<Set<string>> {
   if (!encoderProbe) {
-    encoderProbe = execFileAsync(ffmpegPath, ['-hide_banner', '-encoders'])
+    encoderProbe = execFileAsync(ffmpegPath, ['-hide_banner', '-encoders'], execOptions('encoders'))
       .then(({ stdout }) => {
         const names = new Set<string>()
         for (const line of stdout.split('\n')) {
@@ -212,7 +213,7 @@ export interface ConvertResult {
  * caller); the container is then given explicitly.
  */
 export async function convert(inputPath: string, outputPath: string, options: ConvertOptions): Promise<ConvertResult> {
-  const args: string[] = ['-y']
+  const args: string[] = quiet(['-y'])
   if (options.frameRate) args.push('-r', String(options.frameRate))
   args.push('-i', inputPath)
 
@@ -259,7 +260,7 @@ export async function convert(inputPath: string, outputPath: string, options: Co
   args.push(...partContainerArgs(finalOutput, options.format))
 
   args.push(finalOutput)
-  await execFileAsync(ffmpegPath, args, { signal: options.signal })
+  await execFileAsync(ffmpegPath, args, execOptions('encode', options.signal))
   return { outputPath: options.format === 'png-sequence' ? outputPath : finalOutput }
 }
 
@@ -279,7 +280,7 @@ export async function encodeRawVideoToMp4(
   fps: number,
   outPath: string
 ): Promise<void> {
-  await execFileAsync(ffmpegPath, [
+  await execFileAsync(ffmpegPath, quiet([
     '-y',
     '-f',
     'rawvideo',
@@ -301,12 +302,12 @@ export async function encodeRawVideoToMp4(
     'yuv420p',
     '-an',
     outPath
-  ])
+  ]), execOptions('encode'))
 }
 
 /** Encodes a numbered sequence of baseline JPEG frame files (`frame_%05d.jpg` in `frameDir`) into a playable H.264 MP4. */
 export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, outPath: string): Promise<void> {
-  await execFileAsync(ffmpegPath, [
+  await execFileAsync(ffmpegPath, quiet([
     '-y',
     '-f',
     'image2',
@@ -324,16 +325,25 @@ export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, out
     'yuv420p',
     '-an',
     outPath
-  ])
+  ]), execOptions('encode'))
 }
 
+/**
+ * Cached 320 px thumbnail. A video's frame is taken 1 s in, or from the start
+ * when that seek gives nothing (a video shorter than 1 s). A hung ffmpeg is
+ * killed by the thumbnail timeout (see `execOptions`).
+ */
 export async function thumbnail(filePath: string, isImage: boolean): Promise<string> {
   const { outPath, partPath: thumbPart } = thumbCachePaths(filePath)
-  return cachedWrite(outPath, thumbPart, async (partPath) => {
-    if (isImage) {
-      await execFileAsync(ffmpegPath, ['-y', '-i', filePath, '-vf', 'scale=320:-1', partPath])
-    } else {
-      await execFileAsync(ffmpegPath, ['-y', '-ss', '00:00:01', '-i', filePath, '-frames:v', '1', '-vf', 'scale=320:-1', partPath])
-    }
+  return cachedWrite(outPath, thumbPart, (partPath, signal) => {
+    // A seek that finds no frame never opens the output, so a stale part file would pass as output.
+    rmSync(partPath, { force: true })
+    const attempts = isImage ? [imageThumbnailArgs(filePath, partPath)] : videoThumbnailAttempts(filePath, partPath)
+    return runAttempts(
+      attempts,
+      (args) => execFileAsync(ffmpegPath, [...args], execOptions('thumbnail', signal)),
+      () => existsSync(partPath) && statSync(partPath).size > 0,
+      signal
+    )
   })
 }
