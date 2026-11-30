@@ -78,7 +78,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 | ID | Evidence |
 |---|---|
 | A-8 / E-10 | `converter.ts:256-272`: The output name gets `_2`, `_3`… and is checked against other jobs' outputs, the source and the disk. |
-| A-10 / E-11 | `converter.ts:274-320, 426-438`: There is an AbortController per job, and the partial output is deleted on cancel. *A narrow race remains (E-35).* |
+| A-10 / E-11 | `converter.ts:274-320, 426-438`: There is an AbortController per job, and the partial output is deleted on cancel. The remaining race (E-35) is **FIXED (b2465a0)**. |
 | A-17 | `lib/fileUrl.ts:9`: `?` and `#` are encoded, and `fileUrl.test.ts` covers it. |
 | A-18 | `ipc/library.ts:265, 278-284`: Main refuses a re-save when `compositedFromBase` is false. |
 | A-23 | `export.ts:133-148`, `shared/exportName.ts:28-35`: `uniqueFolderName` adds " (2)"… |
@@ -133,7 +133,7 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 
 ## Adversarial lens: new findings (22)
 
-**A-24 — `src/main/converter.ts:230-254` (early returns) and `:321-334` (`finally`), `resumeJob` at `:459-467`**
+**A-24 — `src/main/converter.ts:230-254` (early returns) and `:321-334` (`finally`), `resumeJob` at `:459-467`** — **FIXED (b2465a0)**
 - **Problem:** The user pauses or cancels a DICOM job while `materializeSource` is decoding, which takes minutes and can't be aborted. The materialize-error, canceled and paused early returns all sit outside the `try/finally` that clears `unwinding`, `canceledJobIds` and the "Pausing…" message.
 - **Fix:** Wrap the whole `runJob` body after `status='running'` in one try/finally that clears `unwinding`, `pausedJobIds` and `canceledJobIds`, resets the STOPPING message, and moves a `resumeWhenStopped` job back to `queued`. Don't overwrite a `paused` status with `error`.
 - **Consequence:** The job shows "Pausing…" for good, and every Resume or Retry says "Resumes as soon as it has stopped…" and never runs until the app restarts. This overlaps with E-34.
@@ -253,12 +253,12 @@ Each finding was re-checked against `a7a7cd4`. The "Remaining fix" column is all
 
 The numbering continues from the earlier review's E-1..E-33. Their status is in the status table above.
 
-**E-34 — `src/main/converter.ts:230-254`**
+**E-34 — `src/main/converter.ts:230-254`** — **FIXED (b2465a0)**
 - **Problem:** Pause is pressed during a DICOM decode (`materializeSource`), or the decode then fails. The early returns never clear `unwinding`.
 - **Fix:** On every early return in `runJob`, delete the job from `unwinding`, `pausedJobIds` and `canceledJobIds`. If it was in `resumeWhenStopped`, set it back to `queued`.
 - **Consequence:** Resume shows "Resumes as soon as it has stopped…" for good, and the job never restarts.
 
-**E-35 — `converter.ts:279-305`**
+**E-35 — `converter.ts:279-305`** — **FIXED (b2465a0)**
 - **Problem:** Cancel arrives after ffmpeg has exited, or during the library insert.
 - **Fix:** After `await convert(...)`, if the job is in `canceledJobIds`, delete the output with `rmSync(outputPath, {force: true})`, mark the job `canceled` and return.
 - **Consequence:** The cancelled job becomes "done", and the output, possibly with patient metadata, is linked into the library.
