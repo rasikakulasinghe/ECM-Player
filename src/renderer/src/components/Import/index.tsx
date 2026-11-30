@@ -14,6 +14,12 @@ import { usePatientMask } from '../../lib/usePatientMask'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
 
+/** An ISO timestamp as a date in the user's locale (the raw value if it doesn't parse). */
+function localDate(iso: string): string {
+  const d = new Date(iso)
+  return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString()
+}
+
 export default function ImportModal(): JSX.Element | null {
   const open = useAppStore((s) => s.importOpen)
   const initialFolder = useAppStore((s) => s.importInitialFolder)
@@ -116,18 +122,21 @@ export default function ImportModal(): JSX.Element | null {
     setStep('run')
     setBusy(true)
     setError(null)
+    let result: ImportRunResult
     try {
       const resolutions: ImportResolutions = { patients: patientChoices, playlists: playlistChoices, copyTo }
-      const result = await window.api.import.run(folder, resolutions)
-      setRunResult(result)
-      setStep('done')
-      await Promise.all([loadPatients(), loadPlaylists(), loadMarks(), loadSettings()])
+      result = await window.api.import.run(folder, resolutions)
     } catch (err) {
       setError((err as Error).message)
       setStep('resolve')
-    } finally {
       setBusy(false)
+      return
     }
+    setRunResult(result)
+    setStep('done')
+    setBusy(false)
+    // The import has committed: a failed reload must not read as a failed import (E-44).
+    void Promise.allSettled([loadPatients(), loadPlaylists(), loadMarks(), loadSettings()])
   }
 
   function finish(): void {
@@ -209,6 +218,11 @@ export default function ImportModal(): JSX.Element | null {
 
           {step === 'resolve' ? (
             <>
+              {conflicts?.alreadyImportedAt ? (
+                <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13.5 }}>
+                  This package was imported on {localDate(conflicts.alreadyImportedAt)}. Importing it again adds only what is missing.
+                </div>
+              ) : null}
               {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
               <div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Copy files to</div>

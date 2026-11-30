@@ -31,6 +31,15 @@ import type {
 import { createAnnotation, newAnnotationBasePath } from './annotations'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, safeFolderName, safePackagePath } from './packagePaths'
 import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape } from './importShape'
+import {
+  findGroup,
+  findPlaylistRecording,
+  insertFileMarkIfNew,
+  insertNoteIfNew,
+  insertPatientMarkIfNew,
+  parseImportedPackages,
+  upsertImportedPackage
+} from './importDedupe'
 
 interface ExportManifest {
   packageId?: string
@@ -263,7 +272,11 @@ export function detectConflicts(folderPath: string): ImportConflicts {
     .filter((p) => localPlaylistNames.has(p.name))
     .map((p) => ({ importedName: p.name }))
 
-  return { patientConflicts, playlistConflicts }
+  // Not a conflict -- a re-import is allowed and adds only what is missing; the dialog just says so.
+  const previous = parseImportedPackages(getSetting('imported_packages')).find((p) => p.id === manifest.exportId)
+  const alreadyImportedAt = previous && typeof previous.importedAt === 'string' ? previous.importedAt : null
+
+  return { patientConflicts, playlistConflicts, alreadyImportedAt }
 }
 
 /** Where an import's files are kept: the chosen "Copy files to" folder, else `<data folder>/_Imported`; one subfolder per export. */
@@ -352,7 +365,9 @@ async function probeImportedFile(destPath: string): Promise<Omit<ProbedImportFil
   return { destPath, fileName: basename(destPath), kind, fps, frameCount, duration, codec, thumbPath }
 }
 
-function insertImportedRecording(destAssessmentId: number, f: ProbedImportFile): number {
+/** Upserts the recording row for `f.destPath`; `added` is false when that file was already in the library (a re-import). */
+function insertImportedRecording(destAssessmentId: number, f: ProbedImportFile): { id: number; added: boolean } {
+  const before = getDb().prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined
   const info = getDb()
     .prepare(
       `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
@@ -361,7 +376,7 @@ function insertImportedRecording(destAssessmentId: number, f: ProbedImportFile):
     )
     .run(destAssessmentId, f.destPath, f.fileName, f.kind, f.fps, f.frameCount, f.duration, f.codec, f.thumbPath)
   const row = getDb().prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined
-  return row?.id ?? Number(info.lastInsertRowid)
+  return { id: row?.id ?? Number(info.lastInsertRowid), added: !before }
 }
 
 /**
@@ -515,19 +530,25 @@ export async function runImport(
     for (const f of probedFiles) {
       const assessmentId = (f.importedPatientId !== null && assessmentIdByImportedPatientId.get(f.importedPatientId)) || unlinkedAssessmentId
       if (!assessmentId) continue
-      recordingIdByMediaPath.set(f.relativePath, insertImportedRecording(assessmentId, f))
-      recordingCount++
+      const { id, added } = insertImportedRecording(assessmentId, f)
+      recordingIdByMediaPath.set(f.relativePath, id)
+      if (added) recordingCount++
     }
 
     // Playlists -------------------------------------------------------------
+    // Merge adds only the new items (guide §15): a recording already under the
+    // same parent is skipped, and a same-name group is reused and filled in.
     function createItemsFromExport(playlistId: number, parentGroupId: number | null, items: ExportedPlaylistItem[]): void {
       for (const item of items) {
         if (item.kind === 'recording' && item.mediaPath) {
           const recordingId = recordingIdByMediaPath.get(item.mediaPath)
-          if (recordingId) playlists.addRecordingToPlaylist(playlistId, recordingId, parentGroupId)
+          if (recordingId && findPlaylistRecording(getDb(), playlistId, parentGroupId, recordingId) === null) {
+            playlists.addRecordingToPlaylist(playlistId, recordingId, parentGroupId)
+          }
         } else if (item.kind === 'group') {
-          const group = playlists.addGroup(playlistId, parentGroupId, item.name ?? 'Group')
-          createItemsFromExport(playlistId, group.id, item.children ?? [])
+          const name = item.name ?? 'Group'
+          const groupId = findGroup(getDb(), playlistId, parentGroupId, name) ?? playlists.addGroup(playlistId, parentGroupId, name).id
+          createItemsFromExport(playlistId, groupId, item.children ?? [])
         }
         // linked_folder items aren't recreated on import -- the source folder
         // belongs to the exporter's machine, not this one.
@@ -564,10 +585,7 @@ export async function runImport(
       if (!note.mediaPath) continue
       const recordingId = recordingIdByMediaPath.get(note.mediaPath)
       if (!recordingId) continue
-      getDb()
-        .prepare('INSERT INTO video_notes (recording_id, frame, note, created_at) VALUES (?, ?, ?, ?)')
-        .run(recordingId, note.frame, note.note, new Date().toISOString())
-      noteCount++
+      if (insertNoteIfNew(getDb(), recordingId, note.frame, note.note, new Date().toISOString())) noteCount++
     }
 
     let annotationCount = 0
@@ -590,37 +608,26 @@ export async function runImport(
         const localPatientId = localPatientIdByImportedPatientId.get(bookmark.patientId)
         if (!localPatientId) continue
         // Merging into a patient that already has this very bookmark doesn't add a second copy.
-        const duplicate = getDb()
-          .prepare("SELECT 1 FROM marks WHERE kind = 'patient' AND ref_id = ? AND note = ? LIMIT 1")
-          .get(localPatientId, bookmark.note)
-        if (duplicate) continue
-        getDb()
-          .prepare("INSERT INTO marks (kind, ref_id, note, created_at) VALUES ('patient', ?, ?, ?)")
-          .run(localPatientId, bookmark.note, new Date().toISOString())
-        bookmarkCount++
+        if (insertPatientMarkIfNew(getDb(), localPatientId, bookmark.note, new Date().toISOString())) bookmarkCount++
         continue
       }
       if (!bookmark.mediaPath) continue
       const recordingId = recordingIdByMediaPath.get(bookmark.mediaPath)
       if (!recordingId) continue
-      getDb()
-        .prepare("INSERT INTO marks (kind, ref_id, note, created_at) VALUES ('file', ?, ?, ?)")
-        .run(String(recordingId), bookmark.note, new Date().toISOString())
-      bookmarkCount++
+      if (insertFileMarkIfNew(getDb(), recordingId, bookmark.note, new Date().toISOString())) bookmarkCount++
     }
 
     // Track this package so Settings' Import & Export tab can show its status
     // and offer "Locate…" if `folderPath` later disappears (e.g. a removable drive).
-    const raw = getSetting('imported_packages')
-    const existingList: ImportedPackageStatus[] = raw ? (JSON.parse(raw) as ImportedPackageStatus[]) : []
-    existingList.push({
+    // A re-import replaces the package's entry rather than listing it twice.
+    const packageList = upsertImportedPackage(parseImportedPackages(getSetting('imported_packages')), {
       id: manifest.exportId,
       name: basename(folderPath),
       folderPath,
       importedAt: new Date().toISOString(),
       missing: false
     })
-    setSetting('imported_packages', JSON.stringify(existingList))
+    setSetting('imported_packages', JSON.stringify(packageList))
 
     return { annotations: annotationCount, playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount }
   })

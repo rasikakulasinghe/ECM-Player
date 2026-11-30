@@ -356,6 +356,8 @@ export interface PlaylistConflict {
 export interface ImportConflicts {
   patientConflicts: PatientConflict[]
   playlistConflicts: PlaylistConflict[]
+  /** When this package (by exportId) was last imported, or null if never; a re-import adds only what is missing. */
+  alreadyImportedAt: string | null
 }
 
 export type PatientConflictResolution = 'merge' | 'keep-separate'
