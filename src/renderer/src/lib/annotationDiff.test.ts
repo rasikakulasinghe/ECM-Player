@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { countPendingSavedEdits } from './annotationDiff'
+import { countPendingSavedEdits, parseSavedShapes } from './annotationDiff'
 
 const line = (id: string, x = 0): Shape => ({ id, kind: 'line', color: '#f00', width: 2, from: { x, y: 0 }, to: { x: 10, y: 10 } })
 const text = (id: string, value: string): Shape => ({ id, kind: 'text', color: '#fff', width: 20, at: { x: 1, y: 1 }, text: value, fontSize: 20, bg: null })
@@ -34,5 +34,20 @@ describe('countPendingSavedEdits', () => {
     const s = saved(text('t', 'hi'))
     expect(countPendingSavedEdits(s, [text('t', 'changed')])).toBe(1)
     expect(countPendingSavedEdits(s, [text('t', 'hi')])).toBe(0)
+  })
+})
+
+describe('parseSavedShapes', () => {
+  it('maps saved shapes by id', () => {
+    const m = parseSavedShapes(JSON.stringify([line('a'), text('t', 'hi')]))
+    expect([...m.keys()]).toEqual(['a', 't'])
+  })
+  it('treats missing, corrupt or non-array JSON as nothing saved', () => {
+    expect(parseSavedShapes(null).size).toBe(0)
+    expect(parseSavedShapes('{oops').size).toBe(0)
+    expect(parseSavedShapes('{"a":1}').size).toBe(0)
+  })
+  it('skips entries without a string id', () => {
+    expect(parseSavedShapes(JSON.stringify([null, { kind: 'line' }, line('a')])).size).toBe(1)
   })
 })

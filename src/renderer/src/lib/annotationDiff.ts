@@ -17,3 +17,18 @@ export function countPendingSavedEdits(savedById: ReadonlyMap<string, Shape>, sh
   }
   return n
 }
+
+/** The shapes burned into an annotated file, by id (`shapesJson` from its annotation); corrupt JSON counts as none. */
+export function parseSavedShapes(shapesJson: string | null | undefined): Map<string, Shape> {
+  const byId = new Map<string, Shape>()
+  if (!shapesJson) return byId
+  try {
+    const parsed: unknown = JSON.parse(shapesJson)
+    if (Array.isArray(parsed)) {
+      for (const s of parsed as Shape[]) if (s && typeof s.id === 'string') byId.set(s.id, s)
+    }
+  } catch {
+    // Corrupt shapesJson -- treat as nothing burned in.
+  }
+  return byId
+}

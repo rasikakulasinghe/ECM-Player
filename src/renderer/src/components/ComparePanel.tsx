@@ -1,10 +1,11 @@
-import { forwardRef, useEffect, useImperativeHandle, useRef, useState } from 'react'
-import type { Shape } from '@shared/types'
+import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import type { Annotation, Shape } from '@shared/types'
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer } from '../lib/drawingShapes'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
+import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
 
 function formatTime(t: number): string {
   if (!Number.isFinite(t)) return '00:00.00'
@@ -29,7 +30,11 @@ export interface ComparePanelHandle {
   /** The same, read-only (a label being typed is included but not committed) -- for the Both capture. */
   peekShapes(): Shape[]
   /** Time and live drawings for the projector mirror (read on demand, not kept in Stage state). */
-  getMirror(): { time: number; shapes: Shape[] }
+  getMirror(): { time: number; shapes: Shape[]; baseImagePath: string | null }
+  /** The saved annotation of the picture on this side (null for videos and un-annotated pictures). */
+  getAnnotation(): Annotation | null
+  /** After an in-place save: takes `savedShapesJson` as burned in straight away, then re-reads the annotation. */
+  reloadAnnotation(savedShapesJson: string): void
   undo(): void
   redo(): void
   /** False when there was nothing to clear. */
@@ -84,6 +89,42 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   const drawing = useSideDrawing(compareRecording?.id ?? null)
   const canDraw = drawMode && activePane === 1 && !!mediaSize
 
+  // An annotated picture re-opens its saved drawings (like the main stage, AD-10).
+  const [annotation, setAnnotation] = useState<Annotation | null>(null)
+  const annotationReqRef = useRef(0)
+  const loadAnnotation = useCallback((rec: { id: number; kind: string } | null) => {
+    const req = ++annotationReqRef.current
+    if (!rec || rec.kind !== 'image') {
+      setAnnotation(null)
+      return
+    }
+    void window.api.annotations
+      .get(rec.id)
+      .catch(() => null)
+      .then((a) => {
+        if (req === annotationReqRef.current) setAnnotation(a && a.recordingId === rec.id ? a : null)
+      })
+  }, [])
+  useEffect(() => {
+    setAnnotation(null)
+    loadAnnotation(compareRecording)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compareRecording?.id, compareRecording?.kind, loadAnnotation])
+  // Ids/content of the shapes burned into the annotated file on disk.
+  const savedById = useMemo(() => parseSavedShapes(annotation?.shapesJson), [annotation])
+  useEffect(() => {
+    if (annotation && annotation.recordingId === compareRecording?.id) drawing.seed([...savedById.values()])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [annotation])
+  // While drawing on an annotated picture: its pristine base with every shape;
+  // otherwise the annotated file with only the shapes not yet burned into it.
+  const showingBase = drawMode && activePane === 1 && !!annotation
+  const shownShapes = showingBase ? drawing.shapes : drawing.shapes.filter((sh) => !savedById.has(sh.id))
+  const unsavedCount = useMemo(
+    () => drawing.shapes.filter((sh) => !drawing.savedIds.has(sh.id) && !savedById.has(sh.id)).length + countPendingSavedEdits(savedById, drawing.shapes),
+    [drawing.shapes, drawing.savedIds, savedById]
+  )
+
   // Swap hands this side a start time (guide §7: each side stays where it was).
   const startTimeRef = useRef<number | null>(null)
   useEffect(() => {
@@ -97,26 +138,32 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawMode])
 
-  const liveShapes = drawing.inProgress ? [...drawing.shapes, ...drawing.laser, drawing.inProgress] : [...drawing.shapes, ...drawing.laser]
+  // A label being edited is hidden under its editor (like the main stage).
+  const editingId = drawing.textDraft?.editing?.id ?? null
+  const visibleShapes = editingId ? shownShapes.filter((sh) => sh.id !== editingId) : shownShapes
+  const liveShapes = drawing.inProgress ? [...visibleShapes, ...drawing.laser, drawing.inProgress] : [...visibleShapes, ...drawing.laser]
   // Toolbar state: only when it actually changes (Stage re-renders on it).
   useEffect(() => {
-    onStateChange({ canUndo: drawing.canUndo, canRedo: drawing.canRedo, unsavedCount: drawing.unsavedCount })
+    onStateChange({ canUndo: drawing.canUndo, canRedo: drawing.canRedo, unsavedCount })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [drawing.canUndo, drawing.canRedo, drawing.unsavedCount])
-  const pendingLabel = drawing.textDraft?.value.trim() ? 1 : 0
+  }, [drawing.canUndo, drawing.canRedo, unsavedCount])
+  const draft = drawing.textDraft
+  // A new label with text, or an edit that changes (or empties) a label.
+  const pendingLabel = draft && (draft.editing ? draft.value.trim() !== draft.editing.text : !!draft.value.trim()) ? 1 : 0
   useEffect(() => {
-    useAppStore.setState({ compareRightUnsaved: drawing.unsavedCount + pendingLabel })
-  }, [drawing.unsavedCount, pendingLabel])
+    useAppStore.setState({ compareRightUnsaved: unsavedCount + pendingLabel })
+  }, [unsavedCount, pendingLabel])
   // Time (for Swap) and the projector mirror: no Stage state, just a nudge.
-  const mirrorRef = useRef({ time: 0, shapes: [] as Shape[] })
-  mirrorRef.current = { time: currentTime, shapes: liveShapes }
+  const baseImagePath = showingBase && annotation ? annotation.basePath : null
+  const mirrorRef = useRef({ time: 0, shapes: [] as Shape[], baseImagePath: null as string | null })
+  mirrorRef.current = { time: currentTime, shapes: liveShapes, baseImagePath }
   useEffect(() => {
     useAppStore.setState({ compareRightTime: currentTime })
   }, [currentTime])
   useEffect(() => {
     onMirrorChange()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress])
+  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, editingId, savedById])
   useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareRightTime: 0 }), [])
 
   const isVideo = !!compareRecording && compareRecording.kind !== 'image'
@@ -197,37 +244,27 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         }
       },
       takeShapes() {
-        const draft = drawing.textDraft
-        const value = draft?.value.trim()
-        if (!draft || !value) return drawing.shapes
-        drawing.commitText()
-        return [
-          ...drawing.shapes,
-          {
-            id: draft.id,
-            kind: 'text',
-            at: draft.mediaPoint,
-            text: value,
-            color: draft.color,
-            width: draft.fontSizeNative,
-            fontSize: draft.fontSizeNative,
-            bg: draft.bg
-          }
-        ]
+        // Every shape (Ctrl+S re-composites onto the clean base), with a label being typed committed.
+        const all = drawing.withDraft(drawing.shapes)
+        if (drawing.textDraft) drawing.commitText()
+        return all
       },
-      peekShapes: drawing.peekShapes,
+      // The Both capture draws over what this side shows: shapes already burned into it are left out.
+      peekShapes: () => drawing.withDraft(shownShapes),
       getMirror: () => mirrorRef.current,
+      getAnnotation: () => annotation,
+      reloadAnnotation(savedShapesJson) {
+        // Right away, so the busted image doesn't show the just-saved shapes twice until the re-read lands.
+        setAnnotation((a) => (a ? { ...a, shapesJson: savedShapesJson } : a))
+        loadAnnotation(compareRecording)
+      },
       undo: drawing.undo,
       redo: drawing.redo,
       clear: drawing.clear,
       markSaved: drawing.markSaved,
-      cancelText() {
-        if (!drawing.textDraft) return false
-        drawing.setTextDraft(null)
-        return true
-      }
+      cancelText: drawing.cancelText
     }),
-    [compareRecording, playbackPath, drawing]
+    [compareRecording, playbackPath, drawing, shownShapes, annotation, loadAnnotation]
   )
 
   function surfaceRect(): DOMRect | null {
@@ -333,7 +370,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           if (rect && mediaSize && drawing.isDrawing()) drawing.move(e, rect, mediaSize)
         }}
         onMouseUp={() => drawing.end()}
-        onMouseLeave={() => drawing.end()}
+        onMouseLeave={() => drawing.leave()}
       >
         {isActivePane ? <ActiveTag /> : null}
         {compareRecording ? (
@@ -371,7 +408,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             {compareRecording.kind === 'image' ? (
               <img
                 ref={imgRef}
-                src={toFileUrl(playbackPath, thumbVersion)}
+                src={baseImagePath ? toFileUrl(baseImagePath) : toFileUrl(playbackPath, thumbVersion)}
                 alt={compareRecording.fileName}
                 draggable={false}
                 onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}

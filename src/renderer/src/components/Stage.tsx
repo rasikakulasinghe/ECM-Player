@@ -4,7 +4,7 @@ import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
-import { countPendingSavedEdits } from '../lib/annotationDiff'
+import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
@@ -263,19 +263,7 @@ export default function Stage(): JSX.Element {
   // Ids of the shapes already burned into the annotated file on disk. Where
   // that file is what's shown (the stage outside draw mode, and the projector
   // always), overlaying those shapes again would draw them twice.
-  const savedShapesById = useMemo(() => {
-    const byId = new Map<string, Shape>()
-    if (!annotation) return byId
-    try {
-      const parsed: unknown = JSON.parse(annotation.shapesJson)
-      if (Array.isArray(parsed)) {
-        for (const s of parsed as Shape[]) if (s && typeof s.id === 'string') byId.set(s.id, s)
-      }
-    } catch {
-      // Corrupt shapesJson -- treat as nothing burned in.
-    }
-    return byId
-  }, [annotation])
+  const savedShapesById = useMemo(() => parseSavedShapes(annotation?.shapesJson), [annotation])
   const savedShapeIds = useMemo(() => new Set(savedShapesById.keys()), [savedShapesById])
   const showingBase = drawMode && !!annotation
   const unsavedShapes = useMemo(() => shapes.filter((s) => !savedShapeIds.has(s.id)), [shapes, savedShapeIds])
@@ -712,7 +700,8 @@ export default function Stage(): JSX.Element {
       return
     }
     const shapesSnapshot = panel.takeShapes()
-    if (shapesSnapshot.length === 0) {
+    // An annotated picture may be re-saved with nothing on it (everything erased: back to its clean base).
+    if (shapesSnapshot.length === 0 && !(target.kind === 'image' && panel.getAnnotation())) {
       showToast('Nothing drawn on the right side yet.')
       return
     }
@@ -721,6 +710,35 @@ export default function Stage(): JSX.Element {
     const frame = !isPicture && target.fps ? Math.round(capture.currentTime * target.fps) : 0
     const toPng = (c: HTMLCanvasElement): Promise<ArrayBuffer> =>
       new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b.arrayBuffer()) : reject(new Error('Could not create the image.'))), 'image/png'))
+    // An annotated picture: re-composite every shape onto its pristine base and overwrite it in place (like the main stage).
+    const annotation = isPicture ? panel.getAnnotation() : null
+    if (annotation && annotation.recordingId === target.id) {
+      const baseImg = new Image()
+      baseImg.onerror = () => showToast('Could not load the original picture for this annotation.')
+      baseImg.onload = () => {
+        try {
+          const canvas = document.createElement('canvas')
+          canvas.width = baseImg.naturalWidth
+          canvas.height = baseImg.naturalHeight
+          const ctx = canvas.getContext('2d')
+          if (!ctx) throw new Error('Could not prepare the capture.')
+          ctx.drawImage(baseImg, 0, 0)
+          drawShapesToCanvas(ctx, shapesSnapshot)
+          void toPng(canvas)
+            .then((png) => window.api.library.saveAnnotatedFrame(target.id, 0, png, JSON.stringify(shapesSnapshot), null, true))
+            .then(({ path, warnings = [] }) => {
+              // If the drawings weren't recorded, keep the old saved set: the next save re-sends them all anyway.
+              if (!warnings.includes('shapes-not-recorded')) comparePanelRef.current?.reloadAnnotation(JSON.stringify(shapesSnapshot))
+              onLibrarySaved(`Saved right side to ${path}`, true, warnings)
+            })
+            .catch((err) => showToast(`Could not save the right side: ${(err as Error).message}`))
+        } catch (err) {
+          showToast(`Could not capture the right side: ${(err as Error).message}`)
+        }
+      }
+      baseImg.src = toFileUrl(annotation.basePath)
+      return
+    }
     try {
       const canvas = document.createElement('canvas')
       canvas.width = width

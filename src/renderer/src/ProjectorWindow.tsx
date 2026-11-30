@@ -207,7 +207,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
         <div style={{ position: 'relative', width: '100%', height: '100%' }}>
           {recording?.kind === 'image' ? (
             <img
-              src={toFileUrl(path, imageVersion)}
+              src={compare.baseImagePath ? toFileUrl(compare.baseImagePath) : toFileUrl(path, imageVersion)}
               alt=""
               draggable={false}
               onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
