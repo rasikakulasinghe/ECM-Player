@@ -6,6 +6,7 @@ import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer } from '../lib/drawingShapes'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
+import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 
 function formatTime(t: number): string {
   if (!Number.isFinite(t)) return '00:00.00'
@@ -30,7 +31,7 @@ export interface ComparePanelHandle {
   /** The same, read-only (a label being typed is included but not committed) -- for the Both capture. */
   peekShapes(): Shape[]
   /** Time and live drawings for the projector mirror (read on demand, not kept in Stage state). */
-  getMirror(): { time: number; shapes: Shape[]; baseImagePath: string | null }
+  getMirror(): { time: number; shapes: Shape[]; baseImagePath: string | null; view: SideView }
   /** The saved annotation of the picture on this side (null for videos and un-annotated pictures). */
   getAnnotation(): Annotation | null
   /** After an in-place save: takes `savedShapesJson` as burned in straight away, then re-reads the annotation. */
@@ -63,12 +64,15 @@ interface ComparePanelProps {
   drawMode: boolean
   drawSettings: SideDrawingSettings
   onStateChange: (state: CompareSideState) => void
+  /** This side's magnifier and sun (owned by the main stage, which routes Z / Esc / the Brightness popover here while this side is active). */
+  view: SideView
+  onViewChange: (update: (v: SideView) => SideView) => void
   /** Called when the projector mirror (time or live drawings) needs a refresh; read the values with `getMirror()`. */
   onMirrorChange: () => void
 }
 
 const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function ComparePanel(
-  { linked, activePane, mainCurrentTime, mainPlaying, mainDuration, drawMode, drawSettings, onStateChange, onMirrorChange },
+  { linked, activePane, mainCurrentTime, mainPlaying, mainDuration, drawMode, drawSettings, onStateChange, view, onViewChange, onMirrorChange },
   ref
 ) {
   const compareRecording = useAppStore((s) => s.compareRecording)
@@ -86,7 +90,13 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   const [duration, setDuration] = useState(0)
   const surfaceRef = useRef<HTMLDivElement>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
-  const drawing = useSideDrawing(compareRecording?.id ?? null)
+  const viewRef = useRef(view)
+  viewRef.current = view
+  const drawing = useSideDrawing(compareRecording?.id ?? null, () => viewRef.current)
+  // Pan (outside draw mode, while zoomed): pointer start and the pan it started from.
+  const panDragRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
+  const onViewChangeRef = useRef(onViewChange)
+  onViewChangeRef.current = onViewChange
   const canDraw = drawMode && activePane === 1 && !!mediaSize
 
   // An annotated picture re-opens its saved drawings (like the main stage, AD-10).
@@ -155,15 +165,15 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   }, [unsavedCount, pendingLabel])
   // Time (for Swap) and the projector mirror: no Stage state, just a nudge.
   const baseImagePath = showingBase && annotation ? annotation.basePath : null
-  const mirrorRef = useRef({ time: 0, shapes: [] as Shape[], baseImagePath: null as string | null })
-  mirrorRef.current = { time: currentTime, shapes: liveShapes, baseImagePath }
+  const mirrorRef = useRef({ time: 0, shapes: [] as Shape[], baseImagePath: null as string | null, view })
+  mirrorRef.current = { time: currentTime, shapes: liveShapes, baseImagePath, view }
   useEffect(() => {
     useAppStore.setState({ compareRightTime: currentTime })
   }, [currentTime])
   useEffect(() => {
     onMirrorChange()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, editingId, savedById])
+  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, editingId, savedById, view])
   useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareRightTime: 0 }), [])
 
   const isVideo = !!compareRecording && compareRecording.kind !== 'image'
@@ -267,6 +277,36 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     [compareRecording, playbackPath, drawing, shownShapes, annotation, loadAnnotation]
   )
 
+  // The label editor is placed for the view it opened in: a zoom or pan commits it (like clicking elsewhere).
+  useEffect(() => {
+    if (drawing.textDraft) drawing.commitText()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [view.zoom, view.pan.x, view.pan.y])
+
+  // Ctrl+wheel zooms this side at the pointer (like the main stage).
+  const hasSurface = !!playbackPath && !!compareRecording
+  useEffect(() => {
+    const el = surfaceRef.current
+    if (!el) return
+    const surface = el
+    function onWheel(e: WheelEvent): void {
+      if (!e.ctrlKey || e.deltaY === 0) return
+      e.preventDefault()
+      // Zooming a side makes it the active one (Z, Esc and the Brightness popover then act on it too).
+      useAppStore.getState().setCompareActivePane(1)
+      const rect = surface.getBoundingClientRect()
+      const qx = e.clientX - rect.left - rect.width / 2
+      const qy = e.clientY - rect.top - rect.height / 2
+      onViewChangeRef.current((v) => zoomAt(v, v.zoom + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP), qx, qy))
+    }
+    surface.addEventListener('wheel', onWheel, { passive: false })
+    return () => surface.removeEventListener('wheel', onWheel)
+  }, [hasSurface])
+
+  function zoomButton(delta: number): void {
+    onViewChange((v) => zoomAt(v, v.zoom + delta, 0, 0))
+  }
+
   function surfaceRect(): DOMRect | null {
     return surfaceRef.current?.getBoundingClientRect() ?? null
   }
@@ -363,14 +403,36 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           if (drawMode && mediaSize && rect && e.button === 0 && surfaceRef.current?.contains(e.target as Node)) {
             e.preventDefault()
             drawing.begin(e, rect, mediaSize, drawSettings)
+            return
+          }
+          // Zoomed, outside draw mode: a primary-button drag pans this side.
+          if (!drawMode && view.zoom > ZOOM_MIN && e.button === 0 && surfaceRef.current?.contains(e.target as Node)) {
+            e.preventDefault()
+            panDragRef.current = { x: e.clientX, y: e.clientY, panX: view.pan.x, panY: view.pan.y }
           }
         }}
         onMouseMove={(e) => {
+          const drag = panDragRef.current
+          if (drag) {
+            if ((e.buttons & 1) === 0) {
+              panDragRef.current = null
+              return
+            }
+            const pan = { x: drag.panX + e.clientX - drag.x, y: drag.panY + e.clientY - drag.y }
+            onViewChange((v) => (v.zoom > ZOOM_MIN ? { ...v, pan } : v))
+            return
+          }
           const rect = surfaceRect()
           if (rect && mediaSize && drawing.isDrawing()) drawing.move(e, rect, mediaSize)
         }}
-        onMouseUp={() => drawing.end()}
-        onMouseLeave={() => drawing.leave()}
+        onMouseUp={() => {
+          panDragRef.current = null
+          drawing.end()
+        }}
+        onMouseLeave={() => {
+          panDragRef.current = null
+          drawing.leave()
+        }}
       >
         {isActivePane ? <ActiveTag /> : null}
         {compareRecording ? (
@@ -396,6 +458,34 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             ⇆
           </button>
         ) : null}
+        {compareRecording && playbackPath ? (
+          <div
+            onMouseDown={(e) => {
+              e.stopPropagation()
+              setCompareActivePane(1)
+            }}
+            style={{ position: 'absolute', bottom: 8, left: 8, zIndex: 2, display: 'flex', alignItems: 'center', gap: 4, background: 'rgba(0,0,0,.55)', borderRadius: 6, padding: 2 }}
+          >
+            <button className="icon-btn" style={{ width: 24, height: 24, color: '#fff' }} onClick={() => zoomButton(-ZOOM_STEP)} disabled={view.zoom <= ZOOM_MIN} title="Zoom out (right side)" aria-label="Zoom out (right side)">
+              −
+            </button>
+            <span style={{ fontSize: 11, color: '#ddd', width: 40, textAlign: 'center' }}>{Math.round(view.zoom * 100)}%</span>
+            <button className="icon-btn" style={{ width: 24, height: 24, color: '#fff' }} onClick={() => zoomButton(ZOOM_STEP)} disabled={view.zoom >= ZOOM_MAX} title="Zoom in (right side)" aria-label="Zoom in (right side)">
+              +
+            </button>
+            {view.zoom > ZOOM_MIN ? (
+              <button
+                className="icon-btn"
+                style={{ width: 24, height: 24, fontSize: 10, color: '#fff' }}
+                onClick={() => onViewChange((v) => ({ ...v, zoom: ZOOM_MIN, pan: { x: 0, y: 0 } }))}
+                title="Reset zoom (right side)"
+                aria-label="Reset zoom (right side)"
+              >
+                1:1
+              </button>
+            ) : null}
+          </div>
+        ) : null}
         {!compareRecording ? (
           <button type="button" className="btn btn-primary" onClick={() => openCompareChooser('right')}>
             Choose a recording…
@@ -404,7 +494,25 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Preparing…</div>
         ) : (
           // The media fills this box "contain"-style, so the drawing overlay (same fit) lines up exactly.
-          <div ref={surfaceRef} style={{ position: 'relative', width: '100%', height: '100%', cursor: canDraw ? 'crosshair' : undefined }}>
+          <div
+            ref={surfaceRef}
+            style={{
+              position: 'relative',
+              width: '100%',
+              height: '100%',
+              overflow: 'hidden',
+              cursor: canDraw ? 'crosshair' : !drawMode && view.zoom > ZOOM_MIN ? 'grab' : undefined
+            }}
+          >
+            {/* This side's magnifier: media and drawings zoom/pan together; the sun filters the media only. */}
+            <div
+              style={{
+                position: 'absolute',
+                inset: 0,
+                transform: `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})`,
+                transformOrigin: 'center center'
+              }}
+            >
             {compareRecording.kind === 'image' ? (
               <img
                 ref={imgRef}
@@ -412,13 +520,13 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
                 alt={compareRecording.fileName}
                 draggable={false}
                 onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}
               />
             ) : (
               <video
                 ref={videoRef}
                 src={toFileUrl(playbackPath)}
-                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget
                   setDuration(el.duration)
@@ -432,6 +540,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
               />
             )}
             {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
+            </div>
             {drawing.textDraft ? (
               <div style={{ position: 'absolute', left: drawing.textDraft.screenX, top: drawing.textDraft.screenY, transform: 'translate(-2px, -100%)', zIndex: 3 }}>
                 <textarea

@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { viewFilterCss } from './lib/sideView'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
 import { DrawingLayer } from './lib/drawingShapes'
@@ -201,17 +202,28 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
     if (Math.abs(el.currentTime - compare.time) > tolerance) el.currentTime = compare.time
   }, [compare.time, recording?.kind, recording?.fps])
 
+  const view = compare.view
+  const mediaFilter = view ? viewFilterCss(view) : undefined
   return (
     <div style={{ flex: 1, minWidth: 0, borderLeft: '2px solid #222', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {path ? (
-        <div style={{ position: 'relative', width: '100%', height: '100%' }}>
+        // That side's magnifier: media and drawings zoom/pan together; its sun filters the media only.
+        <div
+          style={{
+            position: 'relative',
+            width: '100%',
+            height: '100%',
+            transform: view ? `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})` : undefined,
+            transformOrigin: 'center center'
+          }}
+        >
           {recording?.kind === 'image' ? (
             <img
               src={compare.baseImagePath ? toFileUrl(compare.baseImagePath) : toFileUrl(path, imageVersion)}
               alt=""
               draggable={false}
               onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-              style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+              style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: mediaFilter }}
             />
           ) : (
             <video
@@ -219,7 +231,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
               src={toFileUrl(path)}
               muted
               onLoadedMetadata={(e) => setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
-              style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block' }}
+              style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: mediaFilter }}
             />
           )}
           {mediaSize ? <DrawingLayer shapes={compare.shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}

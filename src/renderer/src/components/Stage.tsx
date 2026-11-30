@@ -5,6 +5,7 @@ import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
+import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
@@ -36,13 +37,6 @@ const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'saved-elsewhere': 'the usual folder couldn’t be written to, so it was saved in the folder shown'
 }
 
-const ZOOM_MIN = 1
-const ZOOM_MAX = 4
-const ZOOM_STEP = 0.25
-const ZOOM_TOGGLE = 2
-
-const BRIGHTNESS_DEFAULT = 100
-const CONTRAST_DEFAULT = 100
 const BRIGHTNESS_MIN = 50
 const BRIGHTNESS_MAX = 150
 const CONTRAST_MIN = 50
@@ -192,6 +186,9 @@ export default function Stage(): JSX.Element {
 
   // The compare pane's own drawing state (guide §7 "Each side keeps its own drawings").
   const [compareSide, setCompareSide] = useState<CompareSideState | null>(null)
+  // The right side's magnifier and sun (guide §7 "Magnifier, sun and Draw work on the active side"); fresh per recording.
+  const [rightView, setRightView] = useState<SideView>(DEFAULT_SIDE_VIEW)
+  useEffect(() => setRightView(DEFAULT_SIDE_VIEW), [compareRecording?.id, compareOpen])
   // Bumped when the right side's time/drawings change -- only while the projector shows it.
   const [compareMirrorTick, setCompareMirrorTick] = useState(0)
   const projectorOpenRef = useRef(false)
@@ -450,6 +447,7 @@ export default function Stage(): JSX.Element {
     if (!ctx) return false
 
     try {
+      ctx.filter = viewFilterCss(rightView)
       ctx.drawImage(capture.el, 0, 0, capture.width, capture.height)
     } catch {
       return false
@@ -512,7 +510,9 @@ export default function Stage(): JSX.Element {
       ctx.scale(mainDrawWidth / mainWidth, targetHeight / mainHeight)
       drawShapesToCanvas(ctx, stageShapes)
       ctx.restore()
+      ctx.filter = viewFilterCss(rightView)
       ctx.drawImage(compareCapture.el, mainDrawWidth, 0, compareDrawWidth, targetHeight)
+      ctx.filter = 'none'
       const rightShapes = comparePanelRef.current?.peekShapes() ?? []
       if (rightShapes.length) {
         ctx.save()
@@ -666,6 +666,8 @@ export default function Stage(): JSX.Element {
   // Guide §7: "Magnifier, sun and Draw work on the active side. Each side keeps its own drawings."
   // The toolbar and Ctrl+Z / Ctrl+Y / Ctrl+S act on the right side while it's active.
   const rightDrawActive = compareOpen && compareActivePane === 1 && !!compareRecording
+  // The Brightness popover shows and changes the active side's sun.
+  const bcValues = rightDrawActive ? rightView : { brightness, contrast }
 
   function activeUndo(): void {
     if (rightDrawActive) comparePanelRef.current?.undo()
@@ -722,7 +724,9 @@ export default function Stage(): JSX.Element {
           canvas.height = baseImg.naturalHeight
           const ctx = canvas.getContext('2d')
           if (!ctx) throw new Error('Could not prepare the capture.')
+          ctx.filter = viewFilterCss(rightView)
           ctx.drawImage(baseImg, 0, 0)
+          ctx.filter = 'none'
           drawShapesToCanvas(ctx, shapesSnapshot)
           void toPng(canvas)
             .then((png) => window.api.library.saveAnnotatedFrame(target.id, 0, png, JSON.stringify(shapesSnapshot), null, true))
@@ -748,6 +752,11 @@ export default function Stage(): JSX.Element {
       ctx.drawImage(capture.el, 0, 0, width, height)
       // A video frame keeps a clean copy (so its drawings stay re-editable); a picture is its own base.
       const basePromise = isPicture ? Promise.resolve(null) : toPng(canvas).catch(() => null)
+      // toBlob has already copied the clean pixels; the annotated picture bakes in this side's brightness/contrast.
+      ctx.clearRect(0, 0, width, height)
+      ctx.filter = viewFilterCss(rightView)
+      ctx.drawImage(capture.el, 0, 0, width, height)
+      ctx.filter = 'none'
       drawShapesToCanvas(ctx, shapesSnapshot)
       void Promise.all([toPng(canvas), basePromise])
         .then(([png, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, png, JSON.stringify(shapesSnapshot), base, false))
@@ -1452,7 +1461,8 @@ export default function Stage(): JSX.Element {
           break
         case 'z':
         case 'Z':
-          toggleZoom()
+          if (rightDrawActive) setRightView((v) => ({ ...v, zoom: v.zoom > ZOOM_MIN ? ZOOM_MIN : ZOOM_TOGGLE, pan: { x: 0, y: 0 } }))
+          else toggleZoom()
           break
         case 'f':
         case 'F':
@@ -1687,6 +1697,11 @@ export default function Stage(): JSX.Element {
         e.stopImmediatePropagation()
         return
       }
+      if (rightDrawActive && rightView.zoom > ZOOM_MIN) {
+        setRightView((v) => ({ ...v, zoom: ZOOM_MIN, pan: { x: 0, y: 0 } }))
+        e.stopImmediatePropagation()
+        return
+      }
       if (zoom > ZOOM_MIN) {
         resetZoom()
         e.stopImmediatePropagation()
@@ -1695,7 +1710,7 @@ export default function Stage(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDownCapture, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDownCapture, { capture: true })
-  }, [bcOpen, zoom, drawMode, drawMenu, textEditor])
+  }, [bcOpen, zoom, drawMode, drawMenu, textEditor, rightDrawActive, rightView.zoom])
 
   const marks = fps ? videoNotes.map((n) => n.frame / fps) : []
 
@@ -1783,27 +1798,43 @@ export default function Stage(): JSX.Element {
                 gap: 10
               }}
             >
+              {compareOpen ? <div style={{ fontSize: 12.5, fontWeight: 600 }}>{rightDrawActive ? 'Right side' : 'Left side'}</div> : null}
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                Brightness {brightness}%
+                Brightness {bcValues.brightness}%
                 <input
                   type="range"
                   min={BRIGHTNESS_MIN}
                   max={BRIGHTNESS_MAX}
-                  value={brightness}
-                  onChange={(e) => setBrightness(Number(e.target.value))}
+                  value={bcValues.brightness}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    if (rightDrawActive) setRightView((r) => ({ ...r, brightness: v }))
+                    else setBrightness(v)
+                  }}
                 />
               </label>
               <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                Contrast {contrast}%
+                Contrast {bcValues.contrast}%
                 <input
                   type="range"
                   min={CONTRAST_MIN}
                   max={CONTRAST_MAX}
-                  value={contrast}
-                  onChange={(e) => setContrast(Number(e.target.value))}
+                  value={bcValues.contrast}
+                  onChange={(e) => {
+                    const v = Number(e.target.value)
+                    if (rightDrawActive) setRightView((r) => ({ ...r, contrast: v }))
+                    else setContrast(v)
+                  }}
                 />
               </label>
-              <button className="btn" onClick={resetBrightnessContrast} style={{ alignSelf: 'flex-start' }}>
+              <button
+                className="btn"
+                onClick={() => {
+                  if (rightDrawActive) setRightView((r) => ({ ...r, brightness: BRIGHTNESS_DEFAULT, contrast: CONTRAST_DEFAULT }))
+                  else resetBrightnessContrast()
+                }}
+                style={{ alignSelf: 'flex-start' }}
+              >
                 Reset
               </button>
             </div>
@@ -2212,6 +2243,8 @@ export default function Stage(): JSX.Element {
             drawMode={drawMode}
             drawSettings={{ tool, color, strokeWidthPx, textSizePx, textBg: textBgOn }}
             onStateChange={setCompareSide}
+            view={rightView}
+            onViewChange={setRightView}
             onMirrorChange={() => {
               if (projectorOpenRef.current) setCompareMirrorTick((n) => n + 1)
             }}

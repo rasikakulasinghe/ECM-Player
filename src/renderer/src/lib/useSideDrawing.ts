@@ -59,8 +59,10 @@ interface SideTextDrag {
  * laser strokes and a label draft (new, or editing an existing label; a
  * label can also be dragged). Cleared whenever `resetKey` changes (a
  * different recording). `savedIds` marks shapes already saved into a new file.
+ * `getView` gives this side's current magnifier (zoom, and pan in CSS px from
+ * the surface centre), which pointer positions and the label editor map through.
  */
-export function useSideDrawing(resetKey: number | null) {
+export function useSideDrawing(resetKey: number | null, getView: () => { zoom: number; pan: Point }) {
   const [shapes, setShapes] = useState<Shape[]>([])
   const [laser, setLaser] = useState<Shape[]>([])
   const [undoStack, setUndoStack] = useState<HistoryAction[]>([])
@@ -109,7 +111,8 @@ export function useSideDrawing(resetKey: number | null) {
 
   function toPoint(e: ReactMouseEvent, rect: DOMRect, media: { w: number; h: number }): { point: Point; scale: number } {
     const scale = computeFitScale(rect, media.w, media.h)
-    return { point: clientToMediaPoint(e.clientX, e.clientY, rect, { x: 0, y: 0 }, 1, scale, media.w, media.h), scale }
+    const { zoom, pan } = getView()
+    return { point: clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, media.w, media.h), scale }
   }
 
   function eraseAt(p: Point, radius: number): void {
@@ -148,7 +151,8 @@ export function useSideDrawing(resetKey: number | null) {
         screenY: e.clientY - rect.top,
         mediaPoint: point,
         value: '',
-        fontPx: settings.textSizePx,
+        // Shown at its final on-screen size (zoom included); the stored native size matches an unzoomed label.
+        fontPx: settings.textSizePx * getView().zoom,
         fontSizeNative: settings.textSizePx / scale,
         color: settings.color,
         bg: settings.textBg ? 'rgba(0,0,0,0.6)' : null,
@@ -206,9 +210,10 @@ export function useSideDrawing(resetKey: number | null) {
 
   function openEditorFor(shape: TextShape, rect: DOMRect, media: Media): void {
     const scale = computeFitScale(rect, media.w, media.h)
-    // Inverse of clientToMediaPoint (no zoom/pan here), relative to the surface.
-    const screenX = rect.width / 2 + (shape.at.x - media.w / 2) * scale
-    const screenY = rect.height / 2 + (shape.at.y - media.h / 2) * scale
+    const { zoom, pan } = getView()
+    // Inverse of clientToMediaPoint, relative to the surface.
+    const screenX = rect.width / 2 + pan.x + (shape.at.x - media.w / 2) * scale * zoom
+    const screenY = rect.height / 2 + pan.y + (shape.at.y - media.h / 2) * scale * zoom
     // The draft reuses the label's id, which an earlier Esc may have marked as cancelled.
     cancelledTextIdRef.current = null
     setTextDraft({
@@ -217,7 +222,7 @@ export function useSideDrawing(resetKey: number | null) {
       screenY,
       mediaPoint: shape.at,
       value: shape.text,
-      fontPx: shape.fontSize * scale,
+      fontPx: shape.fontSize * scale * zoom,
       fontSizeNative: shape.fontSize,
       color: shape.color,
       bg: shape.bg,

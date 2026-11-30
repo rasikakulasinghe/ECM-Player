@@ -453,7 +453,7 @@ export interface ProjectorSyncPayload {
   /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */
   blank?: boolean
   /** Compare is open: the projector shows the right side too, at this time, with its own drawings (guide §7). */
-  compare?: { recordingId: number; time: number; shapes: Shape[]; /** Set while drawing on an annotated picture: show its pristine base. */ baseImagePath?: string | null } | null
+  compare?: { recordingId: number; time: number; shapes: Shape[]; /** Set while drawing on an annotated picture: show its pristine base. */ baseImagePath?: string | null; /** That side's magnifier and sun. */ view?: { zoom: number; pan: Point; brightness: number; contrast: number } } | null
 }
 
 // The API surface exposed on `window.api` by the preload script.
