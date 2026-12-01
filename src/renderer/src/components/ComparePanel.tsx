@@ -9,6 +9,7 @@ import { registerDrawingSide } from '../lib/drawingHandoff'
 import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
 import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
+import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 
 function formatTime(t: number): string {
   if (!Number.isFinite(t)) return '00:00.00'
@@ -203,8 +204,18 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   useEffect(() => {
     onMirrorChange()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, editingId, savedById, view])
+  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, editingId, savedById, view, mediaSize])
   useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareRightTime: 0 }), [])
+  // The mirrored pan (media px) depends on this surface's size: re-push when it resizes on its own.
+  const hasMirrorSurface = !!playbackPath && !!compareRecording
+  useEffect(() => {
+    const el = surfaceRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => onMirrorChange())
+    observer.observe(el)
+    return () => observer.disconnect()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hasMirrorSurface])
 
   const isVideo = !!compareRecording && compareRecording.kind !== 'image'
 
@@ -301,7 +312,12 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       },
       // The Both capture draws over what this side shows: shapes already burned into it are left out.
       peekShapes: () => drawing.withDraft(shownShapes),
-      getMirror: () => mirrorRef.current,
+      getMirror() {
+        // The pan goes to the projector in media px, so its differently sized pane shows the same region (see projectorPan.ts).
+        const m = mirrorRef.current
+        const scale = mediaDisplayScale(surfaceRef.current?.getBoundingClientRect(), mediaSize?.w, mediaSize?.h, true)
+        return { ...m, view: { ...m.view, pan: panToMedia(m.view.pan, scale) } }
+      },
       getAnnotation: () => annotation,
       getToken: (recordingId) => tokenFor(tokenRef.current, recordingId),
       reloadAnnotation(savedShapesJson, updatedAt) {
@@ -336,7 +352,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       markSaved: drawing.markSaved,
       cancelText: drawing.cancelText
     }),
-    [compareRecording, playbackPath, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, pendingLabel]
+    [compareRecording, playbackPath, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, pendingLabel, mediaSize]
   )
 
   // The label editor is placed for the view it opened in: a zoom or pan commits it (like clicking elsewhere).

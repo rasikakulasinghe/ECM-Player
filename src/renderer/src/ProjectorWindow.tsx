@@ -1,11 +1,33 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { viewFilterCss } from './lib/sideView'
+import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
 import { maskedPatientName, maskText } from '@shared/patientMask'
+
+/** The element's current size, kept up to date with a ResizeObserver (null until measured). */
+function usePaneSize(): [(el: HTMLDivElement | null) => void, { width: number; height: number } | null] {
+  const [el, setEl] = useState<HTMLDivElement | null>(null)
+  const [size, setSize] = useState<{ width: number; height: number } | null>(null)
+  // Before paint, so the first frame doesn't show the pan at the wrong scale.
+  useLayoutEffect(() => {
+    if (!el) return
+    const measure = (): void => {
+      // The content box: the compare pane's left border isn't room for the media.
+      const width = el.clientWidth
+      const height = el.clientHeight
+      setSize((prev) => (prev && prev.width === width && prev.height === height ? prev : { width, height }))
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [el])
+  return [setEl, size]
+}
 
 function findPatient(patients: PatientTreeNode[], recordingId: number): PatientTreeNode | null {
   for (const p of patients) {
@@ -47,6 +69,7 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
   const [failedBaseSrc, setFailedBaseSrc] = useState<string | null>(null)
   const shownShapesRef = useRef<Shape[]>([])
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [paneRef, paneSize] = usePaneSize()
 
   useEffect(() => {
     // Swap: don't leave the old recording's patient header over "Loading…".
@@ -130,6 +153,8 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
   if (imageReady) shownShapesRef.current = syncedShapes
   const shapes = imageReady ? syncedShapes : shownShapesRef.current
   const badge = recording ? badgeFor(recording) : null
+  // The pan arrives in media px: show it at this pane's own scale (media here, as on the Stage, never grows past natural size).
+  const pan = payload ? panFromMedia(payload.pan, mediaDisplayScale(paneSize, mediaSize?.w, mediaSize?.h, false)) : { x: 0, y: 0 }
 
   return (
     <div style={{ height: '100vh', width: '100vw', background: '#000', display: 'flex', flexDirection: 'column', color: 'var(--text)' }}>
@@ -143,7 +168,7 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
         <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>ECM Player — Projector</span>
       </div>
       <div style={{ flex: 1, overflow: 'hidden', display: 'flex', minHeight: 0 }}>
-      <div style={{ flex: 1, minWidth: 0, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
+      <div ref={paneRef} style={{ flex: 1, minWidth: 0, overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center', position: 'relative' }}>
       {path ? (
         <div
           style={{
@@ -153,7 +178,7 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
             alignItems: 'center',
             justifyContent: 'center',
             position: 'relative',
-            transform: `translate(${payload?.pan.x ?? 0}px, ${payload?.pan.y ?? 0}px) scale(${payload?.zoom ?? 1})`,
+            transform: `translate(${pan.x}px, ${pan.y}px) scale(${payload?.zoom ?? 1})`,
             transformOrigin: 'center center',
             filter: filterCss
           }}
@@ -206,6 +231,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   const [failed, setFailed] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
+  const [paneRef, paneSize] = usePaneSize()
 
   // The laser fades between syncs (its array no longer changes every frame), so
   // re-render locally every frame while a laser stroke is on screen.
@@ -248,8 +274,10 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
 
   const view = compare.view
   const mediaFilter = view ? viewFilterCss(view) : undefined
+  // The pan arrives in media px: show it at this pane's own "contain" scale.
+  const pan = view ? panFromMedia(view.pan, mediaDisplayScale(paneSize, mediaSize?.w, mediaSize?.h, true)) : null
   return (
-    <div style={{ flex: 1, minWidth: 0, borderLeft: '2px solid #222', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
+    <div ref={paneRef} style={{ flex: 1, minWidth: 0, borderLeft: '2px solid #222', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
       {path ? (
         // That side's magnifier: media and drawings zoom/pan together; its sun filters the media only.
         <div
@@ -257,7 +285,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
             position: 'relative',
             width: '100%',
             height: '100%',
-            transform: view ? `translate(${view.pan.x}px, ${view.pan.y}px) scale(${view.zoom})` : undefined,
+            transform: view && pan ? `translate(${pan.x}px, ${pan.y}px) scale(${view.zoom})` : undefined,
             transformOrigin: 'center center'
           }}
         >

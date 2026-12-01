@@ -6,6 +6,7 @@ import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
+import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
@@ -217,6 +218,8 @@ export default function Stage(): JSX.Element {
   const [projectorBlank, setProjectorBlank] = useState(false)
   const syncStateRef = useRef<ProjectorSyncPayload | null>(null)
   const syncScheduledRef = useRef(false)
+  // Bumped when the stage pane resizes while projecting: the pan sent over (media px) depends on its size.
+  const [stagePaneTick, setStagePaneTick] = useState(0)
 
   projectorOpenRef.current = projectorOpen
   const fps = selectedRecording?.fps ?? null
@@ -1526,7 +1529,8 @@ export default function Stage(): JSX.Element {
       recordingId: selectedRecording.id,
       frame: currentFrame,
       zoom,
-      pan,
+      // In media px, so the projector's differently sized pane shows the same region (see projectorPan.ts).
+      pan: panToMedia(pan, mediaDisplayScale(stageContainerRef.current?.getBoundingClientRect(), mediaSize?.w, mediaSize?.h, false)),
       brightness,
       contrast,
       // Mirror exactly what the Stage shows: while drawing on an annotated
@@ -1550,7 +1554,15 @@ export default function Stage(): JSX.Element {
       syncScheduledRef.current = false
       if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
     })
-  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick])
+  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick])
+
+  useEffect(() => {
+    const el = stageContainerRef.current
+    if (!projectorOpen || !el) return
+    const observer = new ResizeObserver(() => setStagePaneTick((n) => (n + 1) % 1_000_000))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [projectorOpen])
 
   // Laser strokes fade over ~1s, then disappear entirely -- they never enter
   // the undo stack or a Ctrl+S save.

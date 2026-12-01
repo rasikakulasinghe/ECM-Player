@@ -2,10 +2,6 @@
   summary: Guide §14 "3 · Your data" still can't offer tags or player view settings: the app has neither per-recording tags nor saved per-recording view settings, so there is nothing to export (and Import's "Apply view settings" stays disabled). Build those features first, then add them to the v3 package (annotations, notes, bookmarks and per-playlist self-contained copies have shipped).
   evidence: Narrowed on 2026-11-30 after export v3.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-compare-right-side-magnifier-brightness.md`
-  summary: The projector mirrors zoom pan as raw CSS px measured in the app's pane, so on a projector pane of a different size (main stage and compare right side alike) a zoomed view shows a different region than the app.
-  evidence: Stage/ComparePanel store `pan` in surface px; ProjectorWindow applies `translate(pan)` unchanged to its own, differently sized pane.
-
 - source_spec: none
   summary: BUG-REVIEW.md import-correctness leftovers (non-security) — namespaced anonymised patient ids, same-name patients collapsing, linked_folder items, truncated reused copies (A-12, E-26, A-13, E-27, E-29, E-43). Re-import duplicates and post-import reload failures (A-14, E-30, V-8, E-44) were fixed in spec-reimport-duplicates-hotspot.md.
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; only the path-traversal subset was built.
@@ -157,3 +153,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-same-picture-save-conflict.md`
   summary: After Cancel in the "saved meanwhile" dialog that side can't save the picture in place again (every Ctrl+S re-opens the dialog) until the picture is reopened; consider a "Discard mine and load the saved version" choice.
   evidence: Cancel keeps the old version token and adoption only happens right after the other side saves while this side is clean; needs a UX decision beyond the frozen Save as new / Cancel dialog.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-projector-pan-pane-size.md`
+  summary: Main Stage drawing/pointer maths uses `computeFitScale` (always "contain"-enlarged), but the Stage's `<video>`/`<img>` use `max-width/max-height: 100%` and never grow past natural size, so on media smaller than the pane drawings may not line up with the picture (unverified, medium).
+  evidence: drawingEngine.ts `computeFitScale` has no cap at 1; Stage.tsx media styles have no width/height 100%. To verify: open a small (e.g. 320x240) recording on a large stage, draw a rect around a feature, and check that it lines up and stays put on zoom.

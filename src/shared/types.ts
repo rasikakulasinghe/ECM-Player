@@ -480,6 +480,7 @@ export const ANNOTATION_STALE_PREFIX = 'ANNOTATION_STALE:'
 export interface ProjectorSyncPayload {
   frame: number
   zoom: number
+  /** Zoom pan in the recording's native media px (not the Stage's CSS px), so a differently sized projector pane shows the same region. */
   pan: Point
   brightness: number
   contrast: number
@@ -502,7 +503,7 @@ export interface ProjectorSyncPayload {
   /** The recording on the main (left) side; the projector switches to it when it differs from the one it shows (Swap keeps it open). */
   recordingId?: number
   /** Compare is open: the projector shows the right side too, at this time, with its own drawings (guide §7). */
-  compare?: { recordingId: number; time: number; shapes: Shape[]; /** Set while drawing on an annotated picture: show its pristine base. */ baseImagePath?: string | null; /** That side's magnifier and sun. */ view?: { zoom: number; pan: Point; brightness: number; contrast: number } } | null
+  compare?: { recordingId: number; time: number; shapes: Shape[]; /** Set while drawing on an annotated picture: show its pristine base. */ baseImagePath?: string | null; /** That side's magnifier and sun; `pan` in native media px, like the main side's. */ view?: { zoom: number; pan: Point; brightness: number; contrast: number } } | null
 }
 
 // The API surface exposed on `window.api` by the preload script.
