@@ -1,0 +1,146 @@
+import type { Point, Shape } from '@shared/types'
+import type { HistoryAction } from './drawingEngine'
+
+// Guide §7 "Swap … Each side keeps its own drawings": Swap hands each side's
+// unsaved drawing layer to the side that receives its recording. In memory only.
+
+type TextShape = Extract<Shape, { kind: 'text' }>
+
+/** One side's drawing layer, as handed to the other side by Swap. */
+export interface DrawingSnapshot {
+  shapes: Shape[]
+  undoStack: HistoryAction[]
+  redoStack: HistoryAction[]
+  /** The saved annotation was already merged in: the receiving side must not seed it again. */
+  seeded: boolean
+  /** Ids already saved into a new file (right side only; the left side ignores them). */
+  savedIds: string[]
+}
+
+/** A label being typed (new) or edited -- the fields both sides' editors share. */
+export interface LabelDraft {
+  id: string
+  mediaPoint: Point
+  value: string
+  fontSizeNative: number
+  color: string
+  bg: string | null
+  editing: TextShape | null
+}
+
+function pushed(snap: DrawingSnapshot, shapes: Shape[], action: HistoryAction): DrawingSnapshot {
+  return { ...snap, shapes, undoStack: [...snap.undoStack, action], redoStack: [] }
+}
+
+/**
+ * `snap` with `draft` committed, by the same rules as each side's `commitText`:
+ * a new label with text is added, an edit that changes the text replaces the
+ * label, an edit that empties it erases it, anything else changes nothing.
+ * A pushed step clears redo.
+ */
+export function commitLabelDraft(snap: DrawingSnapshot, draft: LabelDraft | null): DrawingSnapshot {
+  if (!draft) return snap
+  const value = draft.value.trim()
+  if (draft.editing) {
+    const before = draft.editing
+    if (value === before.text) return snap
+    if (!value) return pushed(snap, snap.shapes.filter((s) => s.id !== before.id), { type: 'erase', removed: [before] })
+    const after: Shape = { ...before, text: value }
+    return pushed(snap, snap.shapes.map((s) => (s.id === before.id ? after : s)), { type: 'replace', before, after })
+  }
+  if (!value) return snap
+  const shape: Shape = { id: draft.id, kind: 'text', at: draft.mediaPoint, text: value, color: draft.color, width: draft.fontSizeNative, fontSize: draft.fontSizeNative, bg: draft.bg }
+  return pushed(snap, [...snap.shapes, shape], { type: 'add', shape })
+}
+
+/** What a side passes to `captureSnapshot`: its live layer plus any gesture in progress. */
+export interface SideLayerState {
+  shapes: Shape[]
+  undoStack: HistoryAction[]
+  redoStack: HistoryAction[]
+  seeded: boolean
+  savedIds?: Iterable<string>
+  /** The label being typed or edited (null when none, or when it was cancelled). */
+  draft: LabelDraft | null
+  /** A label drag in progress: the label as it was before the drag. */
+  dragOrigin?: TextShape | null
+  /** Shapes an eraser stroke in progress has removed (not yet an undo step). */
+  erasing?: Shape[] | null
+}
+
+/** A snapshot of a side's layer: a drag or eraser stroke in progress is undone, a label draft is committed. */
+export function captureSnapshot(side: SideLayerState): DrawingSnapshot {
+  let shapes = side.shapes
+  const origin = side.dragOrigin
+  if (origin) shapes = shapes.map((s) => (s.id === origin.id ? origin : s))
+  if (side.erasing?.length) shapes = [...shapes, ...side.erasing]
+  const base: DrawingSnapshot = {
+    shapes,
+    undoStack: side.undoStack,
+    redoStack: side.redoStack,
+    seeded: side.seeded,
+    savedIds: side.savedIds ? [...side.savedIds] : []
+  }
+  return commitLabelDraft(base, side.draft)
+}
+
+// Handoff registry ------------------------------------------------------------
+
+export type DrawingSide = 'left' | 'right'
+
+const getters: Record<DrawingSide, (() => DrawingSnapshot) | null> = { left: null, right: null }
+let handoff = new Map<number, DrawingSnapshot>()
+
+/** A side registers how to snapshot its layer (null unregisters). */
+export function registerDrawingSide(side: DrawingSide, getter: (() => DrawingSnapshot) | null): void {
+  getters[side] = getter
+}
+
+/** The side's current snapshot, or null when no layer is registered for it. */
+export function snapshotSide(side: DrawingSide): DrawingSnapshot | null {
+  return getters[side]?.() ?? null
+}
+
+/** Files snapshots under their recording ids, replacing any left from an earlier Swap. */
+export function setHandoff(entries: ReadonlyArray<{ recordingId: number; snapshot: DrawingSnapshot }>): void {
+  handoff = new Map(entries.map((e) => [e.recordingId, e.snapshot]))
+}
+
+/**
+ * What Swap files: each side's snapshot under the recording it showed, so the
+ * side receiving that recording gets it. Same recording on both sides: nothing
+ * moves, so nothing is filed (each layer stays where it is).
+ */
+export function swapHandoffEntries(
+  leftId: number,
+  rightId: number,
+  leftSnap: DrawingSnapshot | null,
+  rightSnap: DrawingSnapshot | null
+): { recordingId: number; snapshot: DrawingSnapshot }[] {
+  if (leftId === rightId) return []
+  const entries: { recordingId: number; snapshot: DrawingSnapshot }[] = []
+  if (leftSnap) entries.push({ recordingId: leftId, snapshot: leftSnap })
+  if (rightSnap) entries.push({ recordingId: rightId, snapshot: rightSnap })
+  return entries
+}
+
+/** What a side's layer resets to: the handed-over snapshot, or empty. `seededKey` is `key` only when that snapshot was already seeded. */
+export function restoreFromHandoff(
+  handed: DrawingSnapshot | null,
+  key: number | null
+): { shapes: Shape[]; undoStack: HistoryAction[]; redoStack: HistoryAction[]; savedIds: string[]; seededKey: number | null } {
+  return {
+    shapes: handed?.shapes ?? [],
+    undoStack: handed?.undoStack ?? [],
+    redoStack: handed?.redoStack ?? [],
+    savedIds: handed?.savedIds ?? [],
+    seededKey: handed?.seeded && key !== null ? key : null
+  }
+}
+
+/** The snapshot handed to `recordingId`, once (it is removed). */
+export function takeHandoff(recordingId: number): DrawingSnapshot | null {
+  const snap = handoff.get(recordingId) ?? null
+  handoff.delete(recordingId)
+  return snap
+}

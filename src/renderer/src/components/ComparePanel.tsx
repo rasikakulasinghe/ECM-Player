@@ -5,6 +5,7 @@ import { toFileUrl } from '../lib/fileUrl'
 import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer } from '../lib/drawingShapes'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
+import { registerDrawingSide } from '../lib/drawingHandoff'
 import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 
@@ -94,6 +95,13 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   const viewRef = useRef(view)
   viewRef.current = view
   const drawing = useSideDrawing(compareRecording?.id ?? null, () => viewRef.current)
+  // Swap snapshots this side's layer to hand it to the left (guide §7); the ref keeps the getter current.
+  const snapshotRef = useRef(drawing.snapshot)
+  snapshotRef.current = drawing.snapshot
+  useEffect(() => {
+    registerDrawingSide('right', () => snapshotRef.current())
+    return () => registerDrawingSide('right', null)
+  }, [])
   // Pan (outside draw mode, while zoomed): pointer start and the pan it started from.
   const panDragRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
   const onViewChangeRef = useRef(onViewChange)

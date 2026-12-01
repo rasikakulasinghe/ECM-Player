@@ -1,6 +1,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-right-side-annotation-parity.md`
-  summary: Guide §7 Compare leftovers (per-side drawing, Both with drawings, projector both sides, Swap positions, right-side label edit/drag, re-opening saved drawings, and magnifier/brightness on the active side shipped): Swap keeps positions but each side's unsaved drawings don't travel with their recording (and two prompts can appear in a row); This PC drag-drop from Explorer, the "add to a patient/playlist?" prompt on closing compare (picked files join the library on pick today), and "Choose folders…" for search.
-  evidence: Narrowed on 2026-11-30 after spec-compare-right-side-annotation-parity.md.
+  summary: Guide §7 Compare leftovers (per-side drawing, Both with drawings, projector both sides, Swap positions, right-side label edit/drag, re-opening saved drawings, and magnifier/brightness on the active side, and drawings travelling with their recording on Swap shipped): This PC drag-drop from Explorer, the "add to a patient/playlist?" prompt on closing compare (picked files join the library on pick today), and "Choose folders…" for search.
+  evidence: Narrowed on 2026-12-01 after spec-compare-swap-drawings-travel.md.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-export-v3-per-playlist-annotations.md`
   summary: Guide §14 "3 · Your data" still can't offer tags or player view settings: the app has neither per-recording tags nor saved per-recording view settings, so there is nothing to export (and Import's "Apply view settings" stays disabled). Build those features first, then add them to the v3 package (annotations, notes, bookmarks and per-playlist self-contained copies have shipped).
@@ -153,3 +153,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
   summary: Re-importing a package whose patient was first imported as "different patient" (keep separate) creates another suffixed patient and moves the shared assessment folder to it through `ON CONFLICT(folder_path) DO UPDATE SET patient_id`.
   evidence: Edge-case review. Pre-existing patient-conflict logic in runImport; same area as A-13/E-27 (key assessment folders by patient id).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-compare-swap-drawings-travel.md`
+  summary: The store's Swap wiring has no test. Nothing checks that `swapSides` skips `guardRightDrawings` or that `selectRecording` skips the navigation guard while `swapping` is set. Nothing checks that `snapshotSide('left'/'right')` are filed under left.id/right.id either.
+  evidence: Verification-gap review. store.ts uses `window.api` and zustand; only the pure `swapHandoffEntries` and `restoreFromHandoff` are tested. Covering it needs the swap decision extracted into a pure "swap plan" (entries + skip guard) or a store test harness.

@@ -17,6 +17,7 @@ import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
@@ -280,7 +281,7 @@ interface AppState {
   closeCompareChooser: () => void
   /** Puts `recording` on the right side and shows compare. */
   chooseCompareRecording: (recording: Recording) => void
-  /** Swap: the right recording moves to the left and vice versa (unsaved drawings may hold it). */
+  /** Swap: the right recording moves to the left and vice versa, each side's unsaved drawings travelling with its recording (no prompt). */
   swapCompare: () => void
   /** Right side, reported by ComparePanel: unsaved drawings (incl. a typed label) and its time in seconds. */
   compareRightUnsaved: number
@@ -312,37 +313,41 @@ function guardRightDrawings(proceed: () => void): void {
   else proceed()
 }
 
-/** True while Swap itself selects the right recording, so `selectRecording` doesn't turn that back into a swap. */
+/**
+ * True while Swap itself selects the right recording, so `selectRecording` doesn't turn that
+ * back into a swap and skips the navigation guard (Swap carries both sides' drawings over).
+ */
 let swapping = false
 
 /**
  * Swap: the right recording moves to the left and vice versa, each keeping its
- * place (unsaved right drawings prompt first). `then` runs after the swap's own
- * selection callback (e.g. a caller's seek request).
+ * place and its own drawings (guide §7) -- no discard or leave prompt. When the
+ * recordings differ, each side's layer is snapshotted and handed to the side that
+ * receives its recording. `then` runs after the swap's own selection callback
+ * (e.g. a caller's seek request).
  */
 function swapSides(then?: () => void): void {
   const { getState: get, setState: set } = useAppStore
   const left = get().selectedRecording
   const right = get().compareRecording
   if (!left || !right) return
-  guardRightDrawings(() => {
-    // Each side keeps its place: the left frame becomes the right start time and vice versa.
-    const plan = swapPlan(left, right, get().currentFrame, get().compareRightTime)
-    swapping = true
-    try {
-      get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
-        set({
-          compareRecording: left,
-          ...(plan.compareSwapTo !== undefined ? { compareSwapTo: plan.compareSwapTo } : {}),
-          ...(plan.compareStartTime !== undefined ? { compareStartTime: plan.compareStartTime } : {})
-        })
-        if (plan.seekFrame !== undefined) get().requestSeekToFrame(plan.seekFrame, right.id)
-        then?.()
+  setHandoff(swapHandoffEntries(left.id, right.id, snapshotSide('left'), snapshotSide('right')))
+  // Each side keeps its place: the left frame becomes the right start time and vice versa.
+  const plan = swapPlan(left, right, get().currentFrame, get().compareRightTime)
+  swapping = true
+  try {
+    get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
+      set({
+        compareRecording: left,
+        ...(plan.compareSwapTo !== undefined ? { compareSwapTo: plan.compareSwapTo } : {}),
+        ...(plan.compareStartTime !== undefined ? { compareStartTime: plan.compareStartTime } : {})
       })
-    } finally {
-      swapping = false
-    }
-  })
+      if (plan.seekFrame !== undefined) get().requestSeekToFrame(plan.seekFrame, right.id)
+      then?.()
+    })
+  } finally {
+    swapping = false
+  }
 }
 
 /** Newest-request trackers for the per-recording loads (see loadPlayback / loadVideoNotes). */
@@ -465,7 +470,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     const current = get().selectedRecording
     const guard = get().navigationGuard
-    if (guard && current && current.id !== recording.id && guard(doSelect)) return
+    // Swap carries both sides' drawings over, so it never asks to leave them.
+    if (!swapping && guard && current && current.id !== recording.id && guard(doSelect)) return
     doSelect()
   },
   navigationGuard: null,

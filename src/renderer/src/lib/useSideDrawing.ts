@@ -15,6 +15,7 @@ import {
 } from './drawingEngine'
 import { LASER_FADE_MS } from './drawingShapes'
 import { expireLaser } from './compareRules'
+import { captureSnapshot, restoreFromHandoff, takeHandoff, type DrawingSnapshot } from './drawingHandoff'
 
 /** The toolbar choices the main stage owns and shares with the compare pane. */
 export interface SideDrawingSettings {
@@ -59,7 +60,8 @@ interface SideTextDrag {
  * for a surface with no zoom/pan: shapes, undo/redo, the stroke in progress,
  * laser strokes and a label draft (new, or editing an existing label; a
  * label can also be dragged). Cleared whenever `resetKey` changes (a
- * different recording). `savedIds` marks shapes already saved into a new file.
+ * different recording) -- unless Swap handed that recording's layer over, which
+ * is restored instead. `savedIds` marks shapes already saved into a new file.
  * `getView` gives this side's current magnifier (zoom, and pan in CSS px from
  * the surface centre), which pointer positions and the label editor map through.
  */
@@ -79,16 +81,22 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   const colorRef = useRef('#fff')
 
   useEffect(() => {
-    setShapes([])
+    // Swap may have handed this recording's layer over from the other side (guide §7).
+    const restored = restoreFromHandoff(resetKey !== null ? takeHandoff(resetKey) : null, resetKey)
+    setShapes(restored.shapes)
     setLaser([])
-    setUndoStack([])
-    setRedoStack([])
+    setUndoStack(restored.undoStack)
+    setRedoStack(restored.redoStack)
     setInProgress(null)
+    // A draft still open belongs to the previous recording: its unmount blur must not commit it here.
+    if (textDraft) cancelledTextIdRef.current = textDraft.id
     setTextDraft(null)
-    setSavedIds(new Set())
+    setSavedIds(new Set(restored.savedIds))
     drawingRef.current = null
     textDragRef.current = null
-    seededKeyRef.current = null
+    // Already merged on the other side: don't bring back saved shapes the user erased.
+    seededKeyRef.current = restored.seededKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [resetKey])
 
   // Laser strokes fade, then disappear (never undoable, never saved).
@@ -365,9 +373,26 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     return [...base.filter((s) => s.id !== textDraft.id), draftShape]
   }
 
+  /** This layer for Swap to hand over: a label draft is committed, a stroke or label drag in progress and laser are left out. */
+  function snapshot(): DrawingSnapshot {
+    const d = drawingRef.current
+    const drag = textDragRef.current
+    return captureSnapshot({
+      shapes,
+      undoStack,
+      redoStack,
+      seeded: resetKey !== null && seededKeyRef.current === resetKey,
+      savedIds,
+      draft: textDraft && cancelledTextIdRef.current !== textDraft.id ? textDraft : null,
+      dragOrigin: drag?.moved ? drag.shape : null,
+      erasing: d?.tool === 'eraser' ? d.erased : null
+    })
+  }
+
   return {
     shapes,
     withDraft,
+    snapshot,
     laser,
     inProgress,
     textDraft,

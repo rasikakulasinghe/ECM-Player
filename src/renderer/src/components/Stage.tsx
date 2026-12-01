@@ -30,6 +30,7 @@ import { maskForDisplay } from '../lib/usePatientMask'
 import Masked from './Masked'
 import LeaveDrawingsDialog from './LeaveDrawingsDialog'
 import { projectorClosesOnChange } from '../lib/compareRules'
+import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, type DrawingSnapshot } from '../lib/drawingHandoff'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
@@ -185,6 +186,8 @@ export default function Stage(): JSX.Element {
   const hidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
   // Recording id whose saved annotation has already been merged into `shapes`.
   const seededForRecordingRef = useRef<number | null>(null)
+  // Saved-to-new-file ids the right side handed over with this recording (Swap), passed back on the next Swap.
+  const handedSavedIdsRef = useRef<string[]>([])
 
   // The compare pane's own drawing state (guide §7 "Each side keeps its own drawings").
   const [compareSide, setCompareSide] = useState<CompareSideState | null>(null)
@@ -215,11 +218,15 @@ export default function Stage(): JSX.Element {
 
   // Drawing layers are per-recording and in-memory only -- clear them (but
   // not drawMode/tool/color, which are toolbar preferences) whenever the
-  // selected recording changes.
+  // selected recording changes. Swap hands over the layer the right side had
+  // for this recording (guide §7 "Each side keeps its own drawings"): restore that instead.
   useEffect(() => {
-    setShapes([])
-    setUndoStack([])
-    setRedoStack([])
+    const key = selectedRecording?.id ?? null
+    const restored = restoreFromHandoff(key !== null ? takeHandoff(key) : null, key)
+    setShapes(restored.shapes)
+    setUndoStack(restored.undoStack)
+    setRedoStack(restored.redoStack)
+    handedSavedIdsRef.current = restored.savedIds
     setLaserStrokes([])
     setInProgress(null)
     // The selection can change while focus stays in an open label editor
@@ -233,7 +240,9 @@ export default function Stage(): JSX.Element {
     setMediaSize(null)
     drawingRef.current = null
     textDragRef.current = null
-    seededForRecordingRef.current = null
+    // Already merged on the right side: don't bring back saved shapes the user erased there.
+    seededForRecordingRef.current = restored.seededKey
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRecording?.id])
 
   // Seed the drawing layer from a saved annotation (AD-10) once the store's
@@ -258,6 +267,30 @@ export default function Stage(): JSX.Element {
       // Corrupt shapesJson -- leave shapes as they are.
     }
   }, [annotation])
+
+  // Swap snapshots this side's layer to hand it to the right (guide §7). The
+  // ref is refreshed every render, so the registered getter always sees current state.
+  // The left has no saved-to-new-file set of its own: ids the right side handed over are kept
+  // only to pass back on the next Swap (they don't change the left's unsaved count).
+  const leftSnapshotRef = useRef<() => DrawingSnapshot>(() => ({ shapes: [], undoStack: [], redoStack: [], seeded: false, savedIds: [] }))
+  leftSnapshotRef.current = () => {
+    const d = drawingRef.current
+    const drag = textDragRef.current
+    return captureSnapshot({
+      shapes,
+      undoStack,
+      redoStack,
+      seeded: !!selectedRecording && seededForRecordingRef.current === selectedRecording.id,
+      savedIds: handedSavedIdsRef.current,
+      draft: textEditor && cancelledTextIdRef.current !== textEditor.id ? textEditor : null,
+      dragOrigin: drag?.moved ? drag.shape : null,
+      erasing: d?.tool === 'eraser' ? d.erased : null
+    })
+  }
+  useEffect(() => {
+    registerDrawingSide('left', () => leftSnapshotRef.current())
+    return () => registerDrawingSide('left', null)
+  }, [])
 
   // Ids of the shapes already burned into the annotated file on disk. Where
   // that file is what's shown (the stage outside draw mode, and the projector
