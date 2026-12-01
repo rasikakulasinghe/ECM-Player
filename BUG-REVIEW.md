@@ -70,7 +70,7 @@ Findings are **not ranked**, because the review method does not rank them. When 
 
 ## WP-1: Partial files and atomic writes
 
-**A-46: A completed export folder is deleted at the next startup** (`src/main/partials.ts:63-121`, `src/main/export.ts:168`) *(adversarial; checked by hand)*
+**A-46: A completed export folder is deleted at the next startup** **FIXED (a51ec3c)** (`src/main/partials.ts:63-121`, `src/main/export.ts:168`) *(adversarial; checked by hand)*
 - **Problem:** Export registers its *final* root folder as a partial. When the export finishes, `unregisterPartial` calls `persist()`, which swallows any write error (for example when AV or an indexer holds `partial-outputs.json`). If nothing else changes the registry before quit, `sweepPartials()` returns early because `entries.length === 0`, so the stale JSON on disk is never rewritten. At the next start, `configurePartials` loads the stale entry and the sweep runs `rmSync(recursive)` on the user's finished export.
 - **Fix:**
   - The best fix is for export to write into `<root>.part` and rename it at the end, so the registry only ever lists a `.part` path.
@@ -79,17 +79,17 @@ Findings are **not ranked**, because the review method does not rank them. When 
 - **Test:** Pure registry logic in `partials.ts`: an unregister whose persist failed must not lead to a later sweep removing the path.
 - **Consequence:** A finished patient package on a USB stick is silently deleted.
 
-**A-47: Captures and annotated pictures are written straight to their final name** (`src/main/ipc/library.ts:104-119`, `writeNewPicture`) *(adversarial + edge-case)*
+**A-47: Captures and annotated pictures are written straight to their final name** **FIXED (a51ec3c)** (`src/main/ipc/library.ts:104-119`, `writeNewPicture`) *(adversarial + edge-case)*
 - **Problem:** `writeFile` writes directly to `<stem>_f<frame>.png` in the patient folder, with no `.part` file and no partials registration.
 - **Fix:** `registerPartial(part)`, write `${out}.part`, rename it, then `unregisterPartial`. Alternatively use `withRegisteredPartial`.
 - **Consequence:** A crash or power loss leaves a truncated PNG, and the next scan imports it as a broken recording.
 
-**A-48: The in-place re-save temp file is not registered** (`src/main/ipc/library.ts:453-462`) *(adversarial + edge-case)*
+**A-48: The in-place re-save temp file is not registered** **FIXED (a51ec3c)** (`src/main/ipc/library.ts:453-462`) *(adversarial + edge-case)*
 - **Problem:** `.<name>.<uuid>.tmp` is written beside the target in the patient folder, and it is removed only when an error is thrown.
 - **Fix:** `registerPartial(tmpPath)` before the write, and `unregisterPartial` after the rename.
 - **Consequence:** After a crash, hidden full-size patient pictures stay in the visit folder for good. They travel with any copy of the folder and are listed as "other files".
 
-**E-43: Import copies with `copyFileSync` straight to the final path, and reuses truncated files** (`src/main/import.ts:441-447`) *(adversarial + edge-case; carried over and extended)*
+**E-43: Import copies with `copyFileSync` straight to the final path, and reuses truncated files** **FIXED (a51ec3c)** (`src/main/import.ts:441-447`) *(adversarial + edge-case; carried over and extended)*
 - **Problem:**
   - There is no `.part` file and no partials registration.
   - `if (!existsSync(destPath))` reuses whatever is already at the destination, even if a previous copy was cut off.
@@ -101,22 +101,22 @@ Findings are **not ranked**, because the review method does not rank them. When 
   - A truncated video is linked as the patient's recording.
   - Large imports freeze every IPC call and the UI while they run.
 
-**E-60: DICOM decode work folders are never swept** (`src/main/dicom.ts:187-188, 256, 290`, `src/main/cacheWrite.ts:169-178`) *(adversarial + edge-case)*
+**E-60: DICOM decode work folders are never swept** **FIXED (a51ec3c)** (`src/main/dicom.ts:187-188, 256, 290`, `src/main/cacheWrite.ts:169-178`) *(adversarial + edge-case)*
 - **Problem:** Raw and JPEG frames go to `userData/cache/dicom-<uid>-<ts>`, and only the `finally` removes them. The startup sweep deletes only names that contain `.part.`.
 - **Fix:** Register `workDir` with `partials.ts`, or make the startup sweep also remove `dicom-*` folders.
 - **Consequence:** Decoded patient studies stay in the cache indefinitely after a crash or kill, and disk use grows without limit.
 
-**E-61: Converter DICOM intermediates stay in `%TEMP%`** (`src/main/converter.ts:216-220`)
+**E-61: Converter DICOM intermediates stay in `%TEMP%`** **FIXED (a51ec3c)** (`src/main/converter.ts:216-220`)
 - **Problem:** After a crash, or a quit while a DICOM decode outlasts `settleAll(10000)` (`index.ts:333`), the intermediate MP4 is left in `%TEMP%\ecm-player-converter`.
 - **Fix:** `registerPartial(intermediatePath)`, or clear that folder at startup.
 - **Consequence:** Patient video sits in the shared temp folder.
 
-**A-40: "Copy the disc to this PC first" copies pile up in `%TEMP%`** (`src/main/ipc/converter.ts:111-143`) *(carried over)*
+**A-40: "Copy the disc to this PC first" copies pile up in `%TEMP%`** **FIXED (a51ec3c)** (`src/main/ipc/converter.ts:111-143`) *(carried over)*
 - **Problem:** Whole DICOM discs are copied into `%TEMP%\ecm-player-dicom-disc` and deleted only at the next start. The DICOMDIR check looks only at the root, but `findDicomDir` accepts one level down.
 - **Fix:** Delete each copy once its jobs finish, and on `before-quit`. Reuse `findDicomDir` for the check.
 - **Consequence:** Many GB of patient studies sit in temp, and nested-layout discs are refused.
 
-**E-62: A crash between the two renames makes load delete the newest DB** (`src/main/dbFile.ts:50-63, 136-140`)
+**E-62: A crash between the two renames makes load delete the newest DB** **FIXED (a51ec3c)** (`src/main/dbFile.ts:50-63, 136-140`)
 - **Problem:** `writeDbFileAtomic` renames main→`.bak` and then `.tmp`→main. A crash between the two leaves no main file, and at load the complete, fsynced `.tmp` is deleted before the app falls back to `.bak`.
 - **Fix:** When the main file is missing and `.tmp` passes `openChecked`, promote `.tmp` to main.
 - **Test:** `dbFile.test.ts` already covers this module. Add the "missing main + valid tmp" case.
