@@ -14,7 +14,7 @@ Cardiac video review desktop app: browse patient folders, play/transcode recordi
 - Main process: `src/main/` — `db.ts` (SQLite), `ffmpeg.ts` (probe/transcode/thumbnail), `scan.ts` (library import), `ipc/*.ts` (one file per IPC domain, registered in `ipc/index.ts`).
 - Renderer: `src/renderer/src/` — components in `components/`, state in `state/store.ts`.
 - Shared contract: `src/shared/types.ts` — also where the renderer-to-main API surface (`PreloadApi`) is declared.
-- Bug IDs (A-N, E-N, V-N) are in `BUG-REVIEW.md`; its line numbers are as of `a7a7cd4`, so re-check them. After fixing one, mark the item `**FIXED (<sha>)**` there in a separate `docs:` commit.
+- Bug IDs (A-N, E-N, V-N) are in `BUG-REVIEW.md`; it lists only open items, grouped into work packages (WP-n) to fix one per session. Its line numbers are as of `2262c71` (carried-over items may be older), so re-check them. After fixing one, mark the item `**FIXED (<sha>)**` there in a separate `docs:` commit.
 
 ## Running and verifying
 
