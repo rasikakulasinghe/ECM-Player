@@ -59,15 +59,22 @@ export function sweepList(list: readonly string[], remove: (path: string) => voi
 
 let registryFile: string | null = null
 let entries: string[] = []
+/** The file on disk may not match `entries` (a persist failed); retried on the next change or sweep. */
+let dirty = false
 
-function persist(): void {
-  if (!registryFile) return
+/** Writes `entries` to disk; returns whether it worked. A failure sets `dirty` so the next change or sweep retries. */
+function persist(): boolean {
+  if (!registryFile) return false
   try {
     const tmp = `${registryFile}.tmp`
     writeFileSync(tmp, JSON.stringify(entries))
     renameSync(tmp, registryFile)
+    dirty = false
+    return true
   } catch {
-    // Best effort: the in-memory list still drives the on-quit sweep.
+    // The in-memory list still drives the on-quit sweep; the disk copy is retried later.
+    dirty = true
+    return false
   }
 }
 
@@ -84,9 +91,12 @@ export function configurePartials(dir: string): void {
   } catch {
     raw = null
   }
-  let merged = parsePartials(raw)
+  const stored = parsePartials(raw)
+  let merged = stored
   for (const p of entries) merged = withPartial(merged, p)
   entries = merged
+  // Entries registered before configuration are not on disk yet.
+  dirty = merged.length !== stored.length
 }
 
 /** Records a partial output before anything is written to it. */
@@ -98,7 +108,10 @@ export function registerPartial(path: string): void {
 /** Forgets a partial that became final, or was removed by its writer. */
 export function unregisterPartial(path: string): void {
   const next = withoutPartial(entries, path)
-  if (next.length === entries.length) return
+  if (next.length === entries.length) {
+    if (dirty) persist()
+    return
+  }
   entries = next
   persist()
 }
@@ -113,9 +126,13 @@ export function discardPartial(path: string): void {
   unregisterPartial(path)
 }
 
-/** Removes every registered partial (startup, quit); entries that can't be removed are kept for next time. */
+/**
+ * Removes every registered partial (startup, quit); entries that can't be
+ * removed are kept for next time. Persists even with an empty list when an
+ * earlier persist failed, so a stale file can't name a path that became final.
+ */
 export function sweepPartials(): void {
-  if (entries.length === 0) return
+  if (entries.length === 0 && !dirty) return
   entries = sweepList(entries, removePath)
   persist()
 }

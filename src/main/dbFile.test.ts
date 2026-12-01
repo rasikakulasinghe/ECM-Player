@@ -185,4 +185,23 @@ describe('loadDbFile', () => {
     expect(markerOf(db)).toBe('main')
     expect(existsSync(tmp)).toBe(false)
   })
+
+  it('crash between the two renames (main missing, valid .tmp): .tmp promoted to main, no recovery', () => {
+    writeFileSync(bak, dbBytes('bak'))
+    writeFileSync(tmp, dbBytes('newest'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery).toBeNull()
+    expect(markerOf(db)).toBe('newest')
+    expect(existsSync(tmp)).toBe(false)
+    expect(markerOf(loadDbFile(SQL, main).db)).toBe('newest')
+  })
+
+  it('main missing with a garbage .tmp: .tmp removed, .bak used', () => {
+    writeFileSync(bak, dbBytes('bak'))
+    writeFileSync(tmp, Buffer.from('half written '.repeat(100)))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery).toEqual({ kind: 'backup', corruptPath: null })
+    expect(markerOf(db)).toBe('bak')
+    expect(existsSync(tmp)).toBe(false)
+  })
 })

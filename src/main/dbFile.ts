@@ -4,7 +4,7 @@ import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js'
 // Electron-free so it can be unit-tested in node.
 //
 // Layout next to the library file `<path>`:
-//   <path>.tmp              -- a persist in progress; never read back
+//   <path>.tmp              -- a persist in progress; read back only when <path> is missing (E-62)
 //   <path>.bak              -- the previous persist (always exactly one behind)
 //   <path>.corrupt-<ts>     -- a damaged file set aside at load; never deleted
 
@@ -134,8 +134,22 @@ function setAside(file: string, mainPath: string): string {
  */
 export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
   const bak = `${path}.bak`
+  const tmp = `${path}.tmp`
+  // E-62: a crash between persist's two renames (main -> .bak, then .tmp -> main) leaves no main
+  // file but a complete, fsynced .tmp holding the newest write. Promote it rather than lose it.
+  if (!existsSync(path) && existsSync(tmp)) {
+    const pending = openChecked(SQL, tmp)
+    if (pending.state === 'ok') {
+      try {
+        renameSync(tmp, path)
+      } catch {
+        // Loaded anyway; the next persist writes the main file.
+      }
+      return { db: pending.db, recovery: null }
+    }
+  }
   try {
-    rmSync(`${path}.tmp`, { force: true })
+    rmSync(tmp, { force: true })
   } catch {
     // A leftover from an interrupted persist; harmless if it stays.
   }

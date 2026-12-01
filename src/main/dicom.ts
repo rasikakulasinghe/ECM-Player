@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequenceToMp4, encodeRawVideoToMp4 } from './ffmpeg'
+import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
 
 // Reading files off an OS-mounted CD/DVD/USB (or a plain folder containing a
@@ -37,7 +38,13 @@ interface SeriesAccumulator {
 // re-reading a disc copy points the same series at the copied files.
 const seriesInstanceFiles = new Map<string, string[]>()
 
-function findDicomDir(rootPath: string): string | null {
+/** The instance files last read for `seriesUid` (empty if it was never read). */
+export function seriesFiles(seriesUid: string): readonly string[] {
+  return seriesInstanceFiles.get(seriesUid) ?? []
+}
+
+/** The DICOMDIR at `rootPath`, or one folder down (some media nest everything under a vendor folder); null if none. */
+export function findDicomDir(rootPath: string): string | null {
   const direct = join(rootPath, 'DICOMDIR')
   if (existsSync(direct)) return direct
 
@@ -185,6 +192,8 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string): Pr
   }
 
   const workDir = join(cacheDir(), `dicom-${seriesUid.replace(/[^a-zA-Z0-9.-]/g, '_')}-${Date.now()}`)
+  // Registered before it exists, so a crash or kill mid-decode leaves no decoded frames in the cache (E-60).
+  registerPartial(workDir)
   mkdirSync(workDir, { recursive: true })
 
   try {
@@ -297,11 +306,8 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string): Pr
 
     return { error: `Unsupported transfer syntax: ${transferSyntax}` }
   } finally {
-    try {
-      rmSync(workDir, { recursive: true, force: true })
-    } catch {
-      // best-effort cleanup
-    }
+    // Removes it and forgets it; a folder still locked stays registered for the next sweep.
+    discardPartial(workDir)
   }
 }
 

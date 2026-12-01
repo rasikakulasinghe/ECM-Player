@@ -3,7 +3,8 @@ import { basename as basenameOf, dirname, extname, join } from 'node:path'
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Dirent } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert, listEncoders } from './ffmpeg'
-import { decodeSeriesToMp4 } from './dicom'
+import { decodeSeriesToMp4, seriesFiles } from './dicom'
+import { jobsReadUnder } from './discCopies'
 import { classify } from './mediaTypes'
 import { getDb, getSetting, setSetting } from './db'
 import { insertRecordingForAssessment } from './recordings'
@@ -96,6 +97,23 @@ export function hasActiveWork(): boolean {
   return inFlight > 0 || pausedJobIds.size > 0 || canceledJobIds.size > 0 || queue.some((j) => j.status === 'queued' || j.status === 'running')
 }
 
+/**
+ * True when a job that is queued, running, or still has a run in flight (a paused or canceled run
+ * may still be unwinding and reading its source) reads a file under `folder` (A-40): a DICOM job
+ * reads its series' instance files, any other job its source file. Used before removing a "copy the
+ * disc to this PC" folder.
+ */
+export function isFolderInUse(folder: string): boolean {
+  return jobsReadUnder(
+    folder,
+    queue.map((job) => {
+      const item = sourcesByKey.get(job.sourceKey)
+      const paths = !item ? [] : item.isDicom ? seriesFiles(item.key) : item.filePath ? [item.filePath] : []
+      return { status: job.status, inFlight: runningAborts.has(job.id) || pausedJobIds.has(job.id), paths }
+    })
+  )
+}
+
 /** Resolves once no run is in flight (each has settled and cleaned up its partial), or after `timeoutMs`. */
 export function settleAll(timeoutMs: number): Promise<void> {
   if (inFlight === 0) return Promise.resolve()
@@ -167,13 +185,14 @@ function outputExtensionFor(format: ConverterJobOptions['format']): string {
   return '.mp4'
 }
 
-async function materializeSource(item: ConverterSourceItem, job: ConverterJobState, destination: string): Promise<string> {
+/** The file `convert()` reads: the source itself, or -- for a DICOM series -- its decode into `intermediatePath`. */
+async function materializeSource(item: ConverterSourceItem, intermediatePath: string | null): Promise<string> {
   if (!item.isDicom) {
     if (!item.filePath) throw new Error('No source file.')
     return item.filePath
   }
-  const tmpPath = join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`)
-  const result = await decodeSeriesToMp4(item.key, tmpPath)
+  if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
+  const result = await decodeSeriesToMp4(item.key, intermediatePath)
   if ('error' in result) throw new Error(result.error)
   return result.path
 }
@@ -252,7 +271,8 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
     job.message = (err as Error)?.message ?? 'Conversion failed.'
   } finally {
     runningAborts.delete(job.id)
-    if (files.intermediatePath) removeQuietly(files.intermediatePath)
+    // Removed and forgotten; one still locked stays registered and goes at the next startup (E-61).
+    if (files.intermediatePath) discardPartial(files.intermediatePath)
     // Never renamed into place (stopped, failed, or the rename itself failed):
     // remove it now, or -- if it is still locked -- at the next startup.
     if (files.partialPath) discardPartial(files.partialPath)
@@ -292,8 +312,13 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
 
   // A DICOM source is first decoded to an intermediate in scratch space for
   // `convert()` to read; `runJob` removes it whatever happens next.
-  if (item.isDicom) files.intermediatePath = join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`)
-  const sourcePath = await materializeSource(item, job, destination)
+  // Registered as a partial, so a crash or a quit that outlasts the settle wait leaves no patient
+  // video in the shared temp folder (E-61).
+  if (item.isDicom) {
+    files.intermediatePath = join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`)
+    registerPartial(files.intermediatePath)
+  }
+  const sourcePath = await materializeSource(item, files.intermediatePath)
   // Paused or canceled while the source was being prepared (a DICOM decode can't be aborted).
   if (stopRequested()) return
 

@@ -11,6 +11,7 @@ import { closeProjector } from './ipc/projector'
 import { cancelAll, hasActiveWork, settleAll } from './converter'
 import { sweepCacheParts } from './ffmpeg'
 import { configurePartials, sweepPartials } from './partials'
+import { removeDiscCopies } from './ipc/converter'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -234,6 +235,8 @@ app.on('before-quit', (e) => {
     } catch {
       // Retried at next startup.
     }
+    // A-40: "copy the disc to this PC" copies hold patient images -- none outlives the session.
+    removeDiscCopies()
     return
   }
   e.preventDefault()
@@ -251,6 +254,7 @@ app.on('before-quit', (e) => {
     } catch {
       // Retried at next startup.
     }
+    removeDiscCopies()
     quitCleanupDone = true
     app.quit()
   })()

@@ -133,3 +133,55 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-projector-pan-pane-size.md`
   summary: Main Stage drawing/pointer maths uses `computeFitScale` (always "contain"-enlarged), but the Stage's `<video>`/`<img>` use `max-width/max-height: 100%` and never grow past natural size, so on media smaller than the pane drawings may not line up with the picture (unverified, medium).
   evidence: drawingEngine.ts `computeFitScale` has no cap at 1; Stage.tsx media styles have no width/height 100%. To verify: open a small (e.g. 320x240) recording on a large stage, draw a rect around a feature, and check that it lines up and stays put on zoom.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-2 DB persistence and concurrency (A-4, E-63, A-50, E-64, A-21/E-18, E-33).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-3 PHI leaks under Hide patient names / De-identify (A-11 rest, A-51, A-52, A-53, A-54, A-55, E-65).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-4 Electron hardening and untrusted input (A-16, A-44, A-43, V-12, A-56).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-5 Import (A-12/E-26, A-13/E-27, E-29, E-66, E-67, E-68, E-69, A-15).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-6 Converter, DICOM and ffmpeg (A-9/E-12, A-57, A-58, E-70 to E-75, A-59, A-22, A-28, A-29, E-14, E-13, E-56/E-76, E-57, E-58).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-7 Library, scan, recordings and playlists (A-20/E-19/E-20, A-60, A-33, A-41, E-77 to E-80, A-32, A-38, A-39, A-19/E-23, E-24).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-8 Renderer drawings, navigation and state (A-61 to A-65, E-81 to E-88, E-54, E-55, V-6).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-9 Projector (A-66, A-67, A-68, E-89, E-90, E-91).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) WP-10 verification gaps (V-1 to V-4, V-9, V-14 to V-18).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: none
+  summary: BUG-REVIEW.md (2026-12-01) dead-code cleanup (D-1 to D-4) and UI alignment (UI-1, UI-8, UI-9).
+  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
+  summary: partials.ts persist() writes partial-outputs.json.tmp and renames it without fsync, so after a power loss the registry can be empty or stale and orphan partials (DICOM work folders, intermediates, .part copies) are never swept.
+  evidence: Blind-hunter review of WP-1; pre-existing in persist(). dbFile.ts already shows the fsync pattern (nodeDbFileIo.writeAndSync).
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
+  summary: runExport's wiring of reservePartFolder → withRegisteredPartial → renamePartFolderToFinal (register only the .part, rename before unregister, return the final path) has no test.
+  evidence: Verification-gap review of WP-1; export.ts imports ./db (Electron), so covering it needs the sequence extracted from runExport.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
+  summary: The capture/annotated-picture .part flow and the in-place re-save temp registration in ipc/library.ts have no test.
+  evidence: Verification-gap review of WP-1; Electron IPC module. A shared writeViaPart(path, bytes) helper in partFiles.ts could be tested the way copyViaPart is.

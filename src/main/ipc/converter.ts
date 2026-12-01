@@ -1,11 +1,11 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { cp, rm, stat } from 'node:fs/promises'
-import { existsSync } from 'node:fs'
+import { cp, readdir, rm, stat } from 'node:fs/promises'
+import { rmSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import * as converter from '../converter'
 import { isProjectorOpen, onProjectorClosed } from './projector'
 import { listEncoders, probe } from '../ffmpeg'
-import { readDicomDir } from '../dicom'
+import { findDicomDir, readDicomDir } from '../dicom'
 import { copyOrDiscard } from '../cacheWrite'
 import type {
   ConverterEncoderSupport,
@@ -16,6 +16,38 @@ import type {
   DicomDirResult,
   SourceDetails
 } from '@shared/types'
+
+/** Where "Copy the disc to this PC first" puts its copies (one `<timestamp>` folder each). */
+function discCopiesFolder(): string {
+  return join(app.getPath('temp'), 'ecm-player-dicom-disc')
+}
+
+/** Copies still being written (a second "copy the disc" started meanwhile must not remove them). */
+const copiesInProgress = new Set<string>()
+
+/** Removes every earlier disc copy that no queued or running converter job reads from (A-40). */
+async function removeIdleDiscCopies(discCopies: string): Promise<void> {
+  let names: string[]
+  try {
+    names = await readdir(discCopies)
+  } catch {
+    return
+  }
+  for (const name of names) {
+    const copy = join(discCopies, name)
+    if (copiesInProgress.has(copy) || converter.isFolderInUse(copy)) continue
+    await rm(copy, { recursive: true, force: true }).catch(() => undefined)
+  }
+}
+
+/** Quit cleanup (A-40): removes every disc copy. Called after the converter jobs have settled. */
+export function removeDiscCopies(): void {
+  try {
+    rmSync(discCopiesFolder(), { recursive: true, force: true })
+  } catch {
+    // Anything still locked is removed at the next startup.
+  }
+}
 
 export function registerConverterHandlers(getWindow: () => BrowserWindow | null): void {
   // AD-11: the scheduler asks whether the projector is open before starting
@@ -107,18 +139,27 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
     shell.showItemInFolder(path)
   })
   // Guide §17 "Copy the disc to this PC first" (slow or scratched discs).
-  // Copies hold patient images: earlier ones (from a previous session) are removed at startup.
-  const discCopies = join(app.getPath('temp'), 'ecm-player-dicom-disc')
+  // Copies hold patient images (A-40): earlier ones (from a previous session) are removed at startup,
+  // the whole folder on quit (`removeDiscCopies`), and an older copy when a newer one replaces it --
+  // unless a queued or running job still reads from it. So at most one idle copy remains, and it can
+  // still feed more series in this session.
+  const discCopies = discCopiesFolder()
   void rm(discCopies, { recursive: true, force: true }).catch(() => undefined)
   ipcMain.handle('converter:copyDiscToTemp', async (_event, rootPath: string): Promise<string> => {
-    // Only a DICOM root (one with a DICOMDIR), never an arbitrary folder.
-    if (!existsSync(join(rootPath, 'DICOMDIR')) && !existsSync(join(rootPath, 'dicomdir'))) throw new Error('This folder has no DICOMDIR.')
+    // Only a DICOM root (a DICOMDIR at the root or one folder down -- as `readDicomDir` accepts), never an arbitrary folder.
+    if (!findDicomDir(rootPath)) throw new Error('This folder has no DICOMDIR.')
+    await removeIdleDiscCopies(discCopies)
     const dest = join(discCopies, `${Date.now()}`)
     // E-59: never leave a partial copy of patient images behind.
-    await copyOrDiscard(
-      () => cp(rootPath, dest, { recursive: true }),
-      () => rm(dest, { recursive: true, force: true })
-    )
+    copiesInProgress.add(dest)
+    try {
+      await copyOrDiscard(
+        () => cp(rootPath, dest, { recursive: true }),
+        () => rm(dest, { recursive: true, force: true })
+      )
+    } finally {
+      copiesInProgress.delete(dest)
+    }
     return dest
   })
 

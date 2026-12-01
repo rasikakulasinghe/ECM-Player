@@ -4,10 +4,11 @@ import { join } from 'node:path'
 import { getDb } from './db'
 import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
-import { folderNameProblem, suggestedFolderName, uniqueFolderName } from '@shared/exportName'
+import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded } from '@shared/exportContents'
 import { createExportNamer, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
+import { renamePartFolderToFinal, reservePartFolder } from './partFiles'
 
 function sha1File(filePath: string): string {
   try {
@@ -150,22 +151,23 @@ export async function runExport(
   const problem = folderNameProblem(wanted)
   if (problem) throw new Error(problem)
   // Never merge into or overwrite an earlier export: "(2)", "(3)"… if the name is taken.
-  // Created non-recursively, so a folder that appeared meanwhile (another export) moves on to the next "(n)".
-  let root = ''
-  for (let attempt = 0; attempt < 50 && !root; attempt++) {
-    const exportName = uniqueFolderName(wanted, (candidate) => existsSync(join(destinationFolder, candidate)))
-    try {
-      mkdirSync(join(destinationFolder, exportName))
-      root = join(destinationFolder, exportName)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'EEXIST') throw err
-    }
-  }
-  if (!root) throw new Error('Could not create the export folder.')
+  // The package is written into "<name>.part" and renamed to "<name>" only once complete (A-46), so the
+  // partials registry only ever lists the ".part" folder -- a stale registry entry can never name a
+  // finished export.
+  const root = reservePartFolder(destinationFolder, wanted)
 
   // From here on, any failure removes the folder this run created (E-38) -- never a half-written package.
   // Registered as a partial too, so a quit or crash mid-export removes it (on quit, or at next startup).
-  return withRegisteredPartial(root, writePackage, () => fsp.rm(root, { recursive: true, force: true }))
+  // The rename to the final name happens inside the registered work, so once it is unregistered the
+  // registered ".part" path no longer exists.
+  return withRegisteredPartial(
+    root,
+    async () => {
+      const result = await writePackage()
+      return { ...result, destinationPath: await renamePartFolderToFinal(destinationFolder, wanted, root) }
+    },
+    () => fsp.rm(root, { recursive: true, force: true })
+  )
 
   async function writePackage(): Promise<ExportResult> {
     mkdirSync(join(root, 'media'), { recursive: true })

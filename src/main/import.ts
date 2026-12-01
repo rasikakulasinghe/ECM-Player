@@ -16,6 +16,7 @@ import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
 import { probeAndThumbnail } from './recordings'
+import { copyViaPart } from './partFiles'
 import * as playlists from './playlists'
 import type {
   ImportConflicts,
@@ -441,7 +442,8 @@ export async function runImport(
     const destPath = safePackagePath(join(destRoot, '_media'), relativePath.replace(/^media[\\/]/, ''))
     if (!destPath) continue
     mkdirSync(dirname(destPath), { recursive: true })
-    if (!existsSync(destPath)) copyFileSync(sourcePath, destPath)
+    // E-43: reused only when it matches the package checksum; otherwise copied via a registered ".part".
+    await copyViaPart(sourcePath, destPath, manifest.checksums?.[relativePath])
 
     const probed = await probeImportedFile(destPath)
     if (probed) probedFiles.push({ ...probed, relativePath, importedPatientId: matchedPatient?.id ?? null })

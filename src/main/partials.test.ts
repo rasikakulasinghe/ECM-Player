@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import {
@@ -78,6 +78,60 @@ describe('partial-output registry', () => {
     expect(existsSync(finished)).toBe(true)
     expect(existsSync(unrelated)).toBe(true)
     expect(registeredPartials()).toEqual([])
+  })
+
+  it('a failed unregister persist is retried by the next sweep, so a restart removes nothing (A-46)', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'ecm-partials-'))
+    const out = mkdtempSync(join(tmpdir(), 'ecm-out-'))
+    configurePartials(userData)
+    sweepPartials()
+    const registry = join(userData, 'partial-outputs.json')
+
+    const part = join(out, 'Export.part')
+    mkdirSync(part)
+    registerPartial(part)
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual([part])
+
+    // The export finishes, but the registry can't be written (a directory where its .tmp goes).
+    const blocker = `${registry}.tmp`
+    mkdirSync(blocker)
+    unregisterPartial(part)
+    expect(registeredPartials()).toEqual([])
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual([part])
+
+    // The lock clears; the quit sweep must rewrite the (now empty) list even though nothing is registered.
+    rmSync(blocker, { recursive: true })
+    sweepPartials()
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual([])
+
+    // A "restart": nothing is listed, so nothing is removed.
+    configurePartials(userData)
+    sweepPartials()
+    expect(registeredPartials()).toEqual([])
+    expect(existsSync(part)).toBe(true)
+  })
+
+  it('unregistering an unlisted path retries a failed persist, so disk matches memory again', () => {
+    const userData = mkdtempSync(join(tmpdir(), 'ecm-partials-'))
+    const out = mkdtempSync(join(tmpdir(), 'ecm-out-'))
+    configurePartials(userData)
+    sweepPartials()
+    const registry = join(userData, 'partial-outputs.json')
+    const kept = join(out, 'a.mp4.part')
+    const done = join(out, 'b.mp4.part')
+    registerPartial(kept)
+    registerPartial(done)
+
+    const blocker = `${registry}.tmp`
+    mkdirSync(blocker)
+    unregisterPartial(done)
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual([kept, done])
+
+    rmSync(blocker, { recursive: true })
+    unregisterPartial(join(out, 'never-registered.part'))
+    expect(JSON.parse(readFileSync(registry, 'utf8'))).toEqual([kept])
+    expect(registeredPartials()).toEqual([kept])
+    unregisterPartial(kept)
   })
 
   it('discards one partial and forgets it', () => {
