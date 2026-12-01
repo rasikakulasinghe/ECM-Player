@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
-import type { PlaylistSummary, Recording } from '@shared/types'
+import type { FolderHit, LibraryAddResult, PlaylistSummary, Recording } from '@shared/types'
 import { flattenRecordings, useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
 import { usePatientMask } from '../lib/usePatientMask'
 import { toFileUrl } from '../lib/fileUrl'
 import { cleanIpcError } from '../lib/ipcError'
+import { createLatestRequest } from '../lib/latestRequest'
+import { filterFolderHits } from '../lib/compareBorrow'
+import CompareFoldersDialog from './CompareFoldersDialog'
 import {
   buildCandidates,
   differenceWarnings,
@@ -41,6 +44,10 @@ export default function CompareChooser(): JSX.Element | null {
   const mainPatientId = useAppStore((s) => s.selectedPatientId)
   const recentIds = useAppStore((s) => s.recentRecordingIds)
   const loadPatients = useAppStore((s) => s.loadPatients)
+  const addCompareBorrowed = useAppStore((s) => s.addCompareBorrowed)
+  const searchFolderCount = useAppStore((s) => s.settings.compareSearchFolders.length)
+  // Re-search when the chosen folders change, not only their count.
+  const searchFolderKey = useAppStore((s) => s.settings.compareSearchFolders.join('|'))
   const mask = usePatientMask()
   const open = !!chooser
   const dialog = useModalDialog({ onClose: close, open, focusPanelOnOpen: false })
@@ -66,6 +73,10 @@ export default function CompareChooser(): JSX.Element | null {
   // Bumped on every open, so an add that finishes after close/reopen doesn't write into the new session.
   const openGeneration = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
+  // Guide §7 "Choose folders…": the folders dialog, and the search box's hits from those folders.
+  const [foldersOpen, setFoldersOpen] = useState(false)
+  const [folderHits, setFolderHits] = useState<FolderHit[]>([])
+  const folderSearches = useRef(createLatestRequest())
 
   // Fresh state each time the window opens.
   useEffect(() => {
@@ -82,6 +93,8 @@ export default function CompareChooser(): JSX.Element | null {
     dragDepth.current = 0
     setStudy('all')
     setMedia('all')
+    setFoldersOpen(false)
+    setFolderHits([])
     setPlaylists(null) // re-read: playlists may have changed since last time
     searchRef.current?.focus()
     // Notes are searchable too ("words in notes").
@@ -120,6 +133,22 @@ export default function CompareChooser(): JSX.Element | null {
     }
   }, [playlistId])
 
+  // Typing also looks in the chosen folders (debounced; a reply to an older query is ignored).
+  useEffect(() => {
+    const token = folderSearches.current.begin()
+    setFolderHits([])
+    if (!open || searchFolderCount === 0 || query.trim().length === 0) return
+    const timer = window.setTimeout(() => {
+      window.api.library
+        .searchFolders(query)
+        .then((hits) => {
+          if (folderSearches.current.isLatest(token)) setFolderHits(hits)
+        })
+        .catch(() => undefined)
+    }, 250)
+    return () => window.clearTimeout(timer)
+  }, [open, query, searchFolderCount, searchFolderKey])
+
   const all = useMemo(() => buildCandidates(patients), [patients])
   const byId = useMemo(() => new Map(all.map((c) => [c.recording.id, c])), [all])
 
@@ -144,6 +173,7 @@ export default function CompareChooser(): JSX.Element | null {
     [searching, all, query, study, media, noteText, sectionList, mask]
   )
   const visible = list?.filter((c) => c.recording.id !== main?.id) ?? null
+  const shownFolderHits = searching ? filterFolderHits(folderHits, query, media, study, mask) : []
   // A pick the current list no longer shows can't be confirmed (filters/search changed).
   const pickedVisible = !!picked && !!visible?.some((c) => c.recording.id === picked.id)
   useEffect(() => {
@@ -151,15 +181,20 @@ export default function CompareChooser(): JSX.Element | null {
     document.getElementById(`compare-opt-${picked.id}`)?.scrollIntoView({ block: 'nearest' })
   }, [picked])
 
-  /** Browse and drop share this: the files join the library, list first under This PC, and the first is picked. */
-  async function addPcFiles(fetch: () => Promise<{ recordings: Recording[]; skipped: string[] }>, extraError: string | null = null): Promise<void> {
+  /**
+   * Browse, drop and folder-search hits share this: the files join the library as borrowed (guide §7:
+   * asked about when compare closes), list first under This PC, and the first is picked.
+   */
+  async function addPcFiles(fetch: () => Promise<LibraryAddResult>, extraError: string | null = null): Promise<void> {
     if (pcBusyRef.current) return
     pcBusyRef.current = true
     setPcBusy(true)
     setPcError(null)
     const generation = openGeneration.current
     try {
-      const { recordings, skipped } = await fetch()
+      const { recordings, skipped, borrowed } = await fetch()
+      // Even when the window has closed meanwhile, so the store can release what it never showed.
+      addCompareBorrowed(borrowed ?? [])
       if (generation !== openGeneration.current) return
       if (recordings.length > 0) {
         await loadPatients().catch(() => undefined)
@@ -179,7 +214,7 @@ export default function CompareChooser(): JSX.Element | null {
   }
 
   function browsePc(): Promise<void> {
-    return addPcFiles(() => window.api.library.importFiles())
+    return addPcFiles(() => window.api.library.importFiles({ borrow: true }))
   }
 
   // Guide §7: "drag a file from Windows Explorer onto the window". Every drag event stops here,
@@ -218,7 +253,15 @@ export default function CompareChooser(): JSX.Element | null {
       setPcError('Couldn’t add: these items aren’t files on disk')
       return
     }
-    void addPcFiles(() => window.api.library.addPaths(paths), pathless ? `${pathless} item(s) aren’t files on disk` : null)
+    void addPcFiles(() => window.api.library.addPaths(paths, { borrow: true }), pathless ? `${pathless} item(s) aren’t files on disk` : null)
+  }
+
+  // A folder-search hit: borrow it and show it picked under This PC.
+  function addFolderHit(hit: FolderHit): void {
+    if (pcBusyRef.current) return
+    setSection('pc')
+    setQuery('')
+    void addPcFiles(() => window.api.library.addPaths([hit.path], { borrow: true }))
   }
 
   if (!chooser) return null
@@ -372,19 +415,27 @@ export default function CompareChooser(): JSX.Element | null {
                 ) : null}
                 {!searching && section === 'pc' ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
-                    <div>
+                    <div style={{ display: 'flex', gap: 8 }}>
                       <button type="button" className="btn btn-primary" style={{ height: 32 }} disabled={pcBusy} onClick={() => void browsePc()}>
                         Browse this PC…
                       </button>
+                      <button type="button" className="btn" style={{ height: 32 }} onClick={() => setFoldersOpen(true)}>
+                        Choose folders…
+                      </button>
                     </div>
-                    <Muted>Files you pick or drag here from Windows Explorer are added to the library (the files themselves stay where they are) so they can play here.</Muted>
+                    <Muted>
+                      Pick files or drag them here from Windows Explorer; they stay where they are. When you close compare, you can add them to a patient.
+                      {searchFolderCount > 0
+                        ? ` The search box also looks in ${searchFolderCount === 1 ? 'one chosen folder' : `${searchFolderCount} chosen folders`}.`
+                        : ' Choose folders… lets the search box look in your own folders too.'}
+                    </Muted>
                     {pcBusy ? <Muted>Adding files…</Muted> : null}
                     <div role="status" style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>
                       {pcError ?? ''}
                     </div>
                   </div>
                 ) : null}
-                {visible && visible.length === 0 ? (
+                {visible && visible.length === 0 && shownFolderHits.length === 0 ? (
                   <Muted>{searching ? 'Nothing matches.' : section === 'suggested' ? 'No suggestions yet — try Patients or the search box.' : section === 'pc' ? '' : 'Nothing here.'}</Muted>
                 ) : null}
                 <div role="listbox" aria-label="Recordings" aria-activedescendant={pickedRecording ? `compare-opt-${pickedRecording.id}` : undefined}>
@@ -418,6 +469,32 @@ export default function CompareChooser(): JSX.Element | null {
                     )
                   })}
                 </div>
+                {shownFolderHits.length > 0 ? (
+                  <div role="group" aria-label="In your folders" style={{ marginTop: 10 }}>
+                    <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', padding: '4px 8px' }}>In your folders</div>
+                    {shownFolderHits.map((h) => (
+                      <button
+                        key={h.path}
+                        type="button"
+                        className="menu-item"
+                        disabled={pcBusy}
+                        onClick={() => addFolderHit(h)}
+                        style={{ display: 'flex', alignItems: 'center', gap: 10, width: '100%', textAlign: 'left', padding: '6px 8px' }}
+                      >
+                        <div style={{ width: 56, height: 40, borderRadius: 4, background: '#000', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-faint)', fontSize: 10.5 }}>
+                          {h.kind === 'image' ? 'IMG' : 'VIDEO'}
+                        </div>
+                        <div style={{ minWidth: 0 }}>
+                          <div style={{ fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{mask(h.fileName)}</div>
+                          <div style={{ fontSize: 11.5, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                            {mask(h.relPath)}
+                            <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: 'var(--accent)' }}>ON THIS PC</span>
+                          </div>
+                        </div>
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
               </>
             )}
           </div>
@@ -438,6 +515,7 @@ export default function CompareChooser(): JSX.Element | null {
           </div>
         </div>
       </div>
+      {foldersOpen ? <CompareFoldersDialog onClose={() => setFoldersOpen(false)} /> : null}
     </div>
   )
 }

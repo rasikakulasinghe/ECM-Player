@@ -1,12 +1,14 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { readdirSync, existsSync } from 'node:fs'
-import { copyFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { isPathList, partitionDroppedPaths, pathKind } from '../droppedPaths'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
-import { importFilesIntoLibrary } from '../diskImport'
+import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
+import { borrowImported, isBorrowOption, keepBorrowed, releaseBorrowed, type KeepRequest } from '../borrowed'
+import { searchFolders } from '../folderSearch'
 import { pictureFolderCandidates } from '../pictureFolders'
 import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
@@ -17,7 +19,17 @@ import {
   refreshThumbnail,
   updateAnnotationShapes
 } from '../annotations'
-import type { OtherFile, PatientTreeNode, Recording, SaveResult, SaveWarning, ScanResult, StudyType } from '@shared/types'
+import type {
+  FolderHit,
+  LibraryAddResult,
+  OtherFile,
+  PatientTreeNode,
+  Recording,
+  SaveResult,
+  SaveWarning,
+  ScanResult,
+  StudyType
+} from '@shared/types'
 
 const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
 
@@ -123,6 +135,45 @@ function otherFilesIn(folderPath: string): OtherFile[] {
   return out
 }
 
+/**
+ * Guide §7: with `{ borrow: true }` (the compare chooser), rows the import newly
+ * inserted are registered as borrowed and reported; a file that was already in
+ * the library is never borrowed. Guide §11 Add Videos never passes it.
+ */
+function withBorrow(result: { recordings: Recording[]; skipped: string[]; added: ImportedRow[] }, options: unknown): LibraryAddResult {
+  const borrowed = borrowImported(getDb(), result.added, options)
+  return { recordings: result.recordings, skipped: result.skipped, ...(borrowed ? { borrowed } : {}) }
+}
+
+function isIdList(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every((v) => Number.isInteger(v))
+}
+
+function isKeepList(value: unknown): value is KeepRequest[] {
+  return (
+    Array.isArray(value) &&
+    value.every(
+      (v) =>
+        !!v &&
+        typeof v === 'object' &&
+        Number.isInteger((v as KeepRequest).recordingId) &&
+        ((v as KeepRequest).patientId == null || typeof (v as KeepRequest).patientId === 'string')
+    )
+  )
+}
+
+const DEFAULT_SEARCH_FOLDERS = ['desktop', 'documents', 'downloads', 'videos', 'pictures'] as const
+
+function parseFolderList(raw: string | null): string[] {
+  if (!raw) return []
+  try {
+    const parsed = JSON.parse(raw) as unknown
+    return Array.isArray(parsed) ? parsed.filter((p): p is string => typeof p === 'string' && p.length > 0) : []
+  } catch {
+    return []
+  }
+}
+
 export function registerLibraryHandlers(): void {
   ipcMain.handle('library:scan', async (): Promise<ScanResult> => {
     const root = getSetting('root_folder')
@@ -219,7 +270,7 @@ export function registerLibraryHandlers(): void {
   )
 
   // Guide §11 "Browse files on disk…": pick files (Ctrl/Shift for several), add them to the library.
-  ipcMain.handle('library:importFiles', async (event): Promise<{ recordings: Recording[]; skipped: string[] }> => {
+  ipcMain.handle('library:importFiles', async (event, addOptions?: unknown): Promise<LibraryAddResult> => {
     const win = BrowserWindow.fromWebContents(event.sender)
     const options = {
       title: 'Choose recordings to add',
@@ -231,17 +282,62 @@ export function registerLibraryHandlers(): void {
       ]
     }
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (picked.canceled || picked.filePaths.length === 0) return { recordings: [], skipped: [] }
-    return importFilesIntoLibrary(picked.filePaths)
+    if (picked.canceled || picked.filePaths.length === 0) return { recordings: [], skipped: [], ...(isBorrowOption(addOptions) ? { borrowed: [] } : {}) }
+    return withBorrow(await importFilesIntoLibrary(picked.filePaths), addOptions)
   })
 
   // Guide §7 drag from Windows Explorer onto the compare chooser: the dropped files join the
   // library exactly as Browse picks do. Folders are reported, never walked.
-  ipcMain.handle('library:addPaths', async (_event, paths: unknown): Promise<{ recordings: Recording[]; skipped: string[] }> => {
+  ipcMain.handle('library:addPaths', async (_event, paths: unknown, options?: unknown): Promise<LibraryAddResult> => {
     if (!isPathList(paths)) throw new Error('Expected a list of file paths.')
     const { files, skipped: notFiles } = await partitionDroppedPaths(paths, pathKind)
-    const result = files.length ? await importFilesIntoLibrary(files) : { recordings: [], skipped: [] }
-    return { recordings: result.recordings, skipped: [...notFiles, ...result.skipped] }
+    const result = files.length ? await importFilesIntoLibrary(files) : { recordings: [], skipped: [], added: [] }
+    return withBorrow({ ...result, skipped: [...notFiles, ...result.skipped] }, options)
+  })
+
+  // Guide §7: closing compare -- "Don't add" (or a borrowed file never shown on the right).
+  ipcMain.handle('library:releaseBorrowed', (_event, recordingIds: unknown) => {
+    if (!isIdList(recordingIds)) throw new Error('Expected a list of recording ids.')
+    return releaseBorrowed(getDb(), recordingIds)
+  })
+
+  // Guide §7: closing compare -- "Add" (optionally to another patient).
+  ipcMain.handle('library:keepBorrowed', (_event, requests: unknown) => {
+    if (!isKeepList(requests)) throw new Error('Expected a list of recordings to keep.')
+    return keepBorrowed(getDb(), requests)
+  })
+
+  // Guide §7 "Choose folders…": the chooser's search box also looks in the chosen folders.
+  ipcMain.handle('library:searchFolders', async (_event, query: unknown): Promise<FolderHit[]> => {
+    if (typeof query !== 'string') return []
+    const roots = parseFolderList(getSetting('compare_search_folders'))
+    if (roots.length === 0) return []
+    // Windows paths are case-insensitive: a hit spelled differently from its library row is still in the library.
+    const inLibrary = getDb().prepare('SELECT 1 FROM recordings WHERE file_path = ? COLLATE NOCASE')
+    try {
+      return await searchFolders({
+        roots,
+        query,
+        readdir: async (dir) =>
+          (await readdir(dir, { withFileTypes: true })).map((d) => ({ name: d.name, isDirectory: d.isDirectory(), isFile: d.isFile() })),
+        isExcluded: (path) => !!inLibrary.get(path)
+      })
+    } catch {
+      return []
+    }
+  })
+
+  ipcMain.handle('library:defaultSearchFolders', (): string[] => {
+    const out: string[] = []
+    for (const name of DEFAULT_SEARCH_FOLDERS) {
+      try {
+        const path = app.getPath(name)
+        if (path && existsSync(path) && !out.includes(path)) out.push(path)
+      } catch {
+        // Not defined on this system.
+      }
+    }
+    return out
   })
 
   // Undo of a just-saved capture (guide §5). Restricted to app-made captures,

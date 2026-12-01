@@ -1,7 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
 import { is } from './is-dev'
-import { getStartupRecovery, initDb, type DbRecovery } from './db'
+import { getDb, getStartupRecovery, initDb, type DbRecovery } from './db'
+import { releaseAllBorrowed } from './borrowed'
 import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
@@ -168,6 +169,17 @@ app.whenReady().then(async () => {
       markImportedPackagesMissing()
     } catch {
       // Status flags only -- a bad stored list must not stop the app opening.
+    }
+    try {
+      // Guide §7: files borrowed for compare when the app quit or crashed are released
+      // under the same rules as "Don't add" (files on disk are never touched).
+      const leftovers = releaseAllBorrowed(getDb())
+      if (leftovers.removed.length || leftovers.kept.length) {
+        // Local log only (AGENTS.md: nothing leaves the device).
+        console.info(`[borrowed] released ${leftovers.removed.length} left-over compare file(s), kept ${leftovers.kept.length} with saved data`)
+      }
+    } catch (err) {
+      console.error('[borrowed] startup release failed:', err)
     }
     try {
       // Before any IPC handler runs, so no save can be mid-way through writing a new base.

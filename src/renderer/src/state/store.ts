@@ -3,6 +3,7 @@ import type {
   Annotation,
   AppSettings,
   AppSettingsUpdate,
+  BorrowedRecording,
   Mark,
   PatientTreeNode,
   PlaylistDetail,
@@ -12,12 +13,13 @@ import type {
   VideoNote
 } from '@shared/types'
 import { restorePlaylistItems } from './restorePlaylist'
-import { maskPatientNames } from '@shared/patientMask'
+import { maskPatientNames, maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
+import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
@@ -64,7 +66,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   recentExportFolders: [],
   recentImportFolders: [],
   importedPackages: [],
-  rememberLastExportFolder: true
+  rememberLastExportFolder: true,
+  compareSearchFolders: []
 }
 
 export function flattenRecordings(items: PlaylistItemNode[]): Recording[] {
@@ -92,6 +95,14 @@ function findRecordingById(patients: PatientTreeNode[], recordingId: number): Re
     }
   }
   return null
+}
+
+export interface CompareKeepItem {
+  recording: Recording
+  /** The patient it's filed under now. */
+  patientId: string | null
+  /** False when its folder visit was already in the library: it can't be filed under another patient. */
+  visitCreated: boolean
 }
 
 interface PlayQueue {
@@ -295,6 +306,16 @@ interface AppState {
   resolveCompareDiscard: (discard: boolean) => void
   toggleCompareLink: () => void
   setCompareActivePane: (pane: 0 | 1) => void
+  /** Guide §7: files the chooser added from This PC as borrowed (asked about, or released, when compare closes). */
+  compareBorrowed: BorrowedRecording[]
+  /** Recordings put on the right side during this compare session. */
+  compareShownIds: number[]
+  /** Reports files the chooser just borrowed; released at once if compare and the chooser have both closed meanwhile. */
+  addCompareBorrowed: (borrowed: BorrowedRecording[]) => void
+  /** Guide §7 "add the file to a patient (and, if you like, to a playlist)?" -- asked after compare closes. */
+  compareKeepPrompt: { items: CompareKeepItem[] } | null
+  /** `null` = "Don't add" for all (also Esc/backdrop). Unticked files are declined too. */
+  resolveCompareKeep: (decision: { add: { recordingId: number; patientId: string | null }[]; playlistId: number | null } | null) => Promise<void>
 
   resumePrompt: { recording: Recording; patientId: string | null; positionSeconds: number } | null
   checkResumePrompt: () => void
@@ -348,6 +369,63 @@ function swapSides(then?: () => void): void {
   } finally {
     swapping = false
   }
+}
+
+function displayName(text: string): string {
+  const { settings, rawPatients } = useAppStore.getState()
+  return settings.hidePatientNames ? maskText(text, rawPatients) : text
+}
+
+function keptMessages(kept: { fileName: string }[]): string[] {
+  return kept.map((k) => `Kept ${displayName(k.fileName)} — it has notes, bookmarks or drawings.`)
+}
+
+/** Releases borrowed files without asking; only a file kept for its saved data, or a failure, is mentioned. */
+async function releaseQuietly(recordingIds: number[]): Promise<void> {
+  const { getState: get } = useAppStore
+  try {
+    const { removed, kept } = await window.api.library.releaseBorrowed(recordingIds)
+    if (kept.length) get().showToast(keptMessages(kept).join(' '), 5000)
+    if (removed.length || kept.length) await get().refreshAfterLibrarySave()
+  } catch (err) {
+    get().showToast(cleanIpcError(err) || 'Couldn’t remove the files borrowed for compare.', 5000)
+  }
+}
+
+/**
+ * Guide §7, compare (or its chooser, before compare opened) has closed: the
+ * borrowed file now on the left is kept, borrowed files never shown on the
+ * right are released silently, and the ones shown there are asked about.
+ */
+async function settleCompareBorrows(): Promise<void> {
+  const { getState: get, setState: set } = useAppStore
+  const { compareBorrowed, compareShownIds, selectedRecording } = get()
+  set({ compareShownIds: [] })
+  if (compareBorrowed.length === 0) return
+  set({ compareBorrowed: [] })
+  const plan = planCompareClose({ borrowed: compareBorrowed.map((b) => b.recordingId), shown: compareShownIds, leftId: selectedRecording?.id ?? null })
+  try {
+    if (plan.keepSilently.length) await window.api.library.keepBorrowed(plan.keepSilently.map((recordingId) => ({ recordingId })))
+  } catch (err) {
+    // Left registered, it would be removed at the next startup: say so.
+    get().showToast(cleanIpcError(err) || 'Couldn’t keep the file on the left in the library; it may be removed when the app restarts.', 6000)
+  }
+  if (plan.release.length) await releaseQuietly(plan.release)
+  if (plan.prompt.length === 0) return
+  // The prompt shows each file as it is filed now.
+  await get().loadPatients().catch(() => undefined)
+  const raw = get().rawPatients
+  const visitCreated = new Map(compareBorrowed.map((b) => [b.recordingId, b.visitCreated]))
+  const items: CompareKeepItem[] = []
+  const gone: number[] = []
+  for (const id of plan.prompt) {
+    const recording = findRecordingById(raw, id)
+    if (recording) items.push({ recording, patientId: patientIdForRecording(raw, recording), visitCreated: visitCreated.get(id) ?? false })
+    else gone.push(id)
+  }
+  if (gone.length) await releaseQuietly(gone)
+  // A prompt still open from an earlier close gets these files too.
+  if (items.length) set({ compareKeepPrompt: { items: mergeKeepItems(get().compareKeepPrompt?.items ?? null, items) } })
 }
 
 /** Newest-request trackers for the per-recording loads (see loadPlayback / loadVideoNotes). */
@@ -862,9 +940,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleCompare: () => {
     const state = get()
     if (state.compareOpen) {
-      guardRightDrawings(() =>
+      guardRightDrawings(() => {
         set({ compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0 })
-      )
+        void settleCompareBorrows()
+      })
       return
     }
     if (!state.selectedRecording) {
@@ -876,10 +955,20 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCompareRecording: (recording) => set({ compareRecording: recording }),
   compareChooser: null,
   openCompareChooser: (target) => set({ compareChooser: { target } }),
-  closeCompareChooser: () => set({ compareChooser: null }),
+  closeCompareChooser: () => {
+    set({ compareChooser: null })
+    // Cancelled before compare opened: nothing borrowed was shown, so it's all released silently.
+    if (!get().compareOpen) void settleCompareBorrows()
+  },
   chooseCompareRecording: (recording) => {
     const current = get().compareRecording
-    const apply = (): void => set({ compareRecording: recording, compareOpen: true, compareChooser: null })
+    const apply = (): void =>
+      set((state) => ({
+        compareRecording: recording,
+        compareOpen: true,
+        compareChooser: null,
+        compareShownIds: markShown(state.compareShownIds, recording.id)
+      }))
     if (current && current.id !== recording.id) guardRightDrawings(apply)
     else apply()
   },
@@ -899,6 +988,58 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast(get().compareLinked ? 'Panes linked.' : 'Panes unlinked.')
   },
   setCompareActivePane: (pane) => set({ compareActivePane: pane }),
+  compareBorrowed: [],
+  compareShownIds: [],
+  addCompareBorrowed: (borrowed) => {
+    if (borrowed.length === 0) return
+    const state = get()
+    if (!state.compareOpen && !state.compareChooser) {
+      // The add finished after compare and its chooser were closed: never shown, so release it now.
+      void releaseQuietly(borrowed.map((b) => b.recordingId))
+      return
+    }
+    const known = new Set(state.compareBorrowed.map((b) => b.recordingId))
+    set({ compareBorrowed: [...state.compareBorrowed, ...borrowed.filter((b) => !known.has(b.recordingId))] })
+  },
+  compareKeepPrompt: null,
+  resolveCompareKeep: async (decision) => {
+    const prompt = get().compareKeepPrompt
+    if (!prompt) return
+    set({ compareKeepPrompt: null })
+    const { keep, declined } = partitionKeepDecision(
+      prompt.items.map((i) => ({ recordingId: i.recording.id, visitCreated: i.visitCreated })),
+      decision
+    )
+    const messages: string[] = []
+    // Keep first, on its own: a failed release must never stop the ticked files being kept.
+    let keptOk = false
+    if (keep.length) {
+      try {
+        const { stayed } = await window.api.library.keepBorrowed(keep)
+        keptOk = true
+        messages.push(keep.length === 1 ? 'Added to the library.' : `${keep.length} files added to the library.`)
+        if (stayed.length) messages.push(`${stayed.length === 1 ? 'One file stays' : `${stayed.length} files stay`} with the patient its folder already belongs to.`)
+      } catch (err) {
+        messages.push(cleanIpcError(err) || 'Couldn’t add the files to the library.')
+      }
+    }
+    if (keptOk && decision?.playlistId != null) {
+      try {
+        for (const k of keep) await window.api.playlists.addRecording(decision.playlistId, k.recordingId, null)
+      } catch (err) {
+        messages.push(cleanIpcError(err) || 'Couldn’t add the files to the playlist.')
+      }
+    }
+    if (declined.length) {
+      try {
+        messages.push(...keptMessages((await window.api.library.releaseBorrowed(declined)).kept))
+      } catch (err) {
+        messages.push(cleanIpcError(err) || 'Couldn’t remove the files you didn’t add.')
+      }
+    }
+    await get().refreshAfterLibrarySave()
+    if (messages.length) get().showToast(messages.join(' '), 5000)
+  },
 
   resumePrompt: null,
   checkResumePrompt: () => {

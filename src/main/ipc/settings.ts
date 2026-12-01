@@ -11,6 +11,10 @@ function parseJson<T>(raw: string | null, fallback: T): T {
   }
 }
 
+function stringList(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter((v): v is string => typeof v === 'string' && v.length > 0) : []
+}
+
 function readSettings(): AppSettings {
   const lastRecordingId = getSetting('last_recording_id')
   const lastPositionSeconds = getSetting('last_position_seconds')
@@ -34,7 +38,9 @@ function readSettings(): AppSettings {
     recentExportFolders: parseJson<string[]>(getSetting('recent_export_folders'), []),
     recentImportFolders: parseJson<string[]>(getSetting('recent_import_folders'), []),
     importedPackages: parseJson<ImportedPackageStatus[]>(getSetting('imported_packages'), []),
-    rememberLastExportFolder: getSetting('remember_last_export_folder') !== '0'
+    rememberLastExportFolder: getSetting('remember_last_export_folder') !== '0',
+
+    compareSearchFolders: stringList(parseJson<unknown>(getSetting('compare_search_folders'), []))
   }
 }
 
@@ -52,7 +58,8 @@ const SETTABLE_KEYS: Record<keyof AppSettingsUpdate, string> = {
   recentExportFolders: 'recent_export_folders',
   recentImportFolders: 'recent_import_folders',
   importedPackages: 'imported_packages',
-  rememberLastExportFolder: 'remember_last_export_folder'
+  rememberLastExportFolder: 'remember_last_export_folder',
+  compareSearchFolders: 'compare_search_folders'
 }
 
 function writeSettings(partial: AppSettingsUpdate): void {

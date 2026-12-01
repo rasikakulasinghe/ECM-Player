@@ -1,37 +1,15 @@
 import { basename, dirname, extname } from 'node:path'
 import { getDb } from './db'
+import { createImportedRows, visitForFolder, type FolderVisit, type ImportedRow } from './importVisits'
 import { classify } from './mediaTypes'
 import { getRecordingById, getRecordingByPath, insertRecordingForAssessment } from './recordings'
 import { parseName } from './scan'
 import type { Recording } from '@shared/types'
 
-export const UNASSIGNED_PATIENT_ID = 'unassigned'
-const UNASSIGNED_PATIENT_NAME = 'Unassigned imports'
+export { UNASSIGNED_PATIENT_ID, type ImportedRow } from './importVisits'
 
-/**
- * The visit a picked file belongs to: its folder's existing library visit if
- * there is one; otherwise a new visit under the patient its folder name
- * describes (the same ID-name-date convention the library scan reads), or
- * under "Unassigned imports" when the name doesn't follow it.
- */
-function visitForFolder(folder: string): number {
-  const db = getDb()
-  const existing = db.prepare('SELECT id FROM assessments WHERE folder_path = ?').get(folder) as { id: number } | undefined
-  if (existing) return existing.id
-  const parsed = parseName(basename(folder))
-  const patientId = parsed?.patientId ?? UNASSIGNED_PATIENT_ID
-  if (!db.prepare('SELECT 1 FROM patients WHERE id = ?').get(patientId)) {
-    db.prepare('INSERT INTO patients (id, name) VALUES (?, ?)').run(patientId, parsed?.name ?? UNASSIGNED_PATIENT_NAME)
-  }
-  db.prepare('INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date) VALUES (?, ?, ?, ?)').run(
-    patientId,
-    folder,
-    basename(folder),
-    parsed?.date ?? null
-  )
-  const row = db.prepare('SELECT id FROM assessments WHERE folder_path = ?').get(folder) as { id: number } | undefined
-  if (!row) throw new Error('could not create a visit for its folder')
-  return row.id
+function visitFor(folder: string): FolderVisit {
+  return visitForFolder(getDb(), folder, parseName)
 }
 
 /**
@@ -42,17 +20,21 @@ function visitForFolder(folder: string): number {
  * folder's visit so it appears under a patient. DICOM files can't be played
  * directly, so they're reported with a pointer to the Converter.
  */
-export async function importFilesIntoLibrary(paths: readonly string[]): Promise<{ recordings: Recording[]; skipped: string[] }> {
+export async function importFilesIntoLibrary(
+  paths: readonly string[]
+): Promise<{ recordings: Recording[]; skipped: string[]; added: ImportedRow[] }> {
   const db = getDb()
   const recordings: Recording[] = []
   const skipped: string[] = []
+  // Only rows inserted by this call (a file already in the library is never "added").
+  const added = createImportedRows()
   for (const filePath of paths) {
     const name = basename(filePath)
     try {
       const existing = getRecordingByPath(filePath)
       if (existing) {
         if (existing.assessmentId === null) {
-          db.prepare('UPDATE recordings SET assessment_id = ? WHERE id = ? AND assessment_id IS NULL').run(visitForFolder(dirname(filePath)), existing.id)
+          db.prepare('UPDATE recordings SET assessment_id = ? WHERE id = ? AND assessment_id IS NULL').run(visitFor(dirname(filePath)).id, existing.id)
           recordings.push(getRecordingById(existing.id) ?? existing)
         } else {
           recordings.push(existing)
@@ -69,10 +51,13 @@ export async function importFilesIntoLibrary(paths: readonly string[]): Promise<
         )
         continue
       }
-      recordings.push(await insertRecordingForAssessment(visitForFolder(dirname(filePath)), filePath, name, kind))
+      const visit = visitFor(dirname(filePath))
+      const recording = await insertRecordingForAssessment(visit.id, filePath, name, kind)
+      recordings.push(recording)
+      added.add(visit, recording.id)
     } catch {
       skipped.push(`${name}: could not read this file`)
     }
   }
-  return { recordings, skipped }
+  return { recordings, skipped, added: added.rows }
 }

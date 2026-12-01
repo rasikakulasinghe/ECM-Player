@@ -125,6 +125,34 @@ export interface AppSettings {
   recentImportFolders: string[]
   importedPackages: ImportedPackageStatus[]
   rememberLastExportFolder: boolean
+
+  // Compare (guide §7 "Choose folders…"): folders the chooser's search box also looks in.
+  compareSearchFolders: string[]
+}
+
+/** Guide §7: a media file found in one of the user's chosen folders (not in the library yet). */
+export interface FolderHit {
+  path: string
+  fileName: string
+  /** Path relative to the chosen folder it was found in (what the search matched). */
+  relPath: string
+  /** The chosen folder it was found in. */
+  root: string
+  kind: 'video' | 'image'
+}
+
+/** Guide §7: a file the compare chooser added to the library as borrowed (asked about when compare closes). */
+export interface BorrowedRecording {
+  recordingId: number
+  /** True when its folder visit was new (it may then be filed under another patient); false when the visit pre-existed. */
+  visitCreated: boolean
+}
+
+/** What the compare chooser's add calls return; `borrowed` is filled only with `{ borrow: true }`. */
+export interface LibraryAddResult {
+  recordings: Recording[]
+  skipped: string[]
+  borrowed?: BorrowedRecording[]
 }
 
 export type AppSettingsUpdate = Partial<
@@ -499,12 +527,21 @@ export interface PreloadApi {
     /** Undo of a capture: removes a `source = 'capture'` recording, its file, thumbnail, annotation base and playlist rows. */
     deleteCapture: (recordingId: number) => Promise<void>
     /** Guide §11 "Browse files on disk…": opens a file picker; picked files join the library (empty when cancelled). */
-    importFiles: () => Promise<{ recordings: Recording[]; skipped: string[] }>
+    importFiles: (options?: { borrow?: boolean }) => Promise<LibraryAddResult>
     /**
      * Guide §7 drag from Windows Explorer: the dropped files join the library exactly as `importFiles` picks do.
      * Paths must be absolute; a folder or missing path comes back in `skipped`, never walked.
+     * With `borrow`, newly added rows are registered as borrowed (guide §7: asked about when compare closes).
      */
-    addPaths: (paths: string[]) => Promise<{ recordings: Recording[]; skipped: string[] }>
+    addPaths: (paths: string[], options?: { borrow?: boolean }) => Promise<LibraryAddResult>
+    /** Guide §7 "Don't add": removes borrowed rows (files on disk untouched); rows with notes, bookmarks, drawings or playlist rows are kept and listed. */
+    releaseBorrowed: (recordingIds: number[]) => Promise<{ removed: number[]; kept: { recordingId: number; fileName: string }[] }>
+    /** Guide §7 "Add": keeps borrowed rows, filing each under `patientId` when its visit was borrow-created; `stayed` lists those that couldn't move. */
+    keepBorrowed: (requests: { recordingId: number; patientId?: string | null }[]) => Promise<{ moved: number[]; stayed: number[] }>
+    /** Guide §7 "Choose folders…": media files in the chosen folders matching `query` (not already in the library). */
+    searchFolders: (query: string) => Promise<FolderHit[]>
+    /** Desktop, Documents, Downloads, Videos and Pictures -- those that exist on this PC. */
+    defaultSearchFolders: () => Promise<string[]>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
     saveAnnotatedFrame: (
       recordingId: number,

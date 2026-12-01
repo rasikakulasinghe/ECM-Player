@@ -14,12 +14,14 @@ import type {
   ExportProgress,
   ExportRequest,
   ExportResult,
+  FolderHit,
   FolderPreviewResult,
   ImportConflicts,
   ImportProgress,
   ImportResolutions,
   ImportRunResult,
   ImportVerifyResult,
+  LibraryAddResult,
   LinkedFolderScanResult,
   Mark,
   PatientTreeNode,
@@ -71,8 +73,14 @@ const api: PreloadApi = {
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
     deleteCapture: (recordingId: number) => ipcRenderer.invoke('library:deleteCapture', recordingId) as Promise<void>,
-    importFiles: () => ipcRenderer.invoke('library:importFiles') as Promise<{ recordings: Recording[]; skipped: string[] }>,
-    addPaths: (paths: string[]) => ipcRenderer.invoke('library:addPaths', paths) as Promise<{ recordings: Recording[]; skipped: string[] }>,
+    importFiles: (options?: { borrow?: boolean }) => ipcRenderer.invoke('library:importFiles', options) as Promise<LibraryAddResult>,
+    addPaths: (paths: string[], options?: { borrow?: boolean }) => ipcRenderer.invoke('library:addPaths', paths, options) as Promise<LibraryAddResult>,
+    releaseBorrowed: (recordingIds: number[]) =>
+      ipcRenderer.invoke('library:releaseBorrowed', recordingIds) as Promise<{ removed: number[]; kept: { recordingId: number; fileName: string }[] }>,
+    keepBorrowed: (requests: { recordingId: number; patientId?: string | null }[]) =>
+      ipcRenderer.invoke('library:keepBorrowed', requests) as Promise<{ moved: number[]; stayed: number[] }>,
+    searchFolders: (query: string) => ipcRenderer.invoke('library:searchFolders', query) as Promise<FolderHit[]>,
+    defaultSearchFolders: () => ipcRenderer.invoke('library:defaultSearchFolders') as Promise<string[]>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<SaveResult>,
     saveAnnotatedFrame: (
