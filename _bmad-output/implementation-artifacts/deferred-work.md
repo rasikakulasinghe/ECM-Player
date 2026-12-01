@@ -7,7 +7,7 @@
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; only the path-traversal subset was built.
 
 - source_spec: none
-  summary: BUG-REVIEW.md Electron hardening — single-instance lock, openExternal allow-list, will-navigate guard, CSP, sandbox, IPC sender checks, reduced projector preload, frame/pngData validation (A-4, A-16, A-43, A-44).
+  summary: BUG-REVIEW.md Electron hardening — single-instance lock, openExternal allow-list, will-navigate guard, CSP, sandbox, IPC sender checks, reduced projector preload, frame/pngData validation (A-4, A-16, A-43, A-44). Without the lock a second instance's startup partial-file sweep also deletes the first instance's in-progress partials, and the two sql.js DBs clobber each other.
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
 - source_spec: none
@@ -19,7 +19,7 @@
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
 - source_spec: none
-  summary: BUG-REVIEW.md performance — synchronous hashing, N+1 patient tree with readdirSync, unbounded folder walks, per-row RegExp in patient masking (A-15, A-38, A-39, A-35).
+  summary: BUG-REVIEW.md performance — synchronous hashing, N+1 patient tree with readdirSync, unbounded folder walks, per-row RegExp in patient masking (A-15, A-38, A-39, A-35). Includes export's `sha1File` (whole-file `readFileSync`), which stalls the main process per large video and gives files over ~2 GB an empty checksum that import reports as damaged.
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
 - source_spec: none
@@ -34,10 +34,6 @@
   summary: BUG-REVIEW.md UI alignment with the user guide — two-row top bar, patient header, hover overlay tools, B/C popover, on-video text and zoom pill, one-row play bar, draw toolbar details, status bar text (UI-1…UI-9).
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; design work for its own branch.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-import-path-traversal.md`
-  summary: Import validates paths up front but not the shape of the rest of the package. A missing `exportedAt`, a non-string patient `name` or `id`, or a non-string playlist `name` throws partway through `runImport` after rows are already written.
-  evidence: `manifest.exportedAt.slice`, `slug(p.name)` → `name.trim` and `readPatients` have no validation. This is the same root cause as E-31 (validate all JSON before writing, then run the writes in one transaction).
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
   summary: If `persist()` fails after a write or COMMIT (disk full, EPERM), the caller sees an error, but the in-memory DB keeps the rows and the next successful persist writes them to disk. A user who retries a "failed" import then gets duplicate notes, bookmarks and `imported_packages` entries.
   evidence: `dbWrap.ts` `transaction`/`run` persist after the in-memory write; this was true before the change for single statements, and the spec chooses "error propagates, on-disk file stays last good". A fix needs a dirty flag with retry, or reloading from disk.
@@ -45,10 +41,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
   summary: No tests show that `scanLibrary`, `runImport`, `migrate`, `moveItem` and `writeSettings` actually run their writes in one transaction, or that import validates before copying.
   evidence: All of these modules import electron, and the repo allows only pure-logic tests. Covering them needs a "write plan" extracted and applied to an injected `Db`.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
-  summary: A stored `imported_packages` setting that isn't valid JSON makes every import throw at its last step. Under the new transaction the whole import now rolls back; before, it threw after the rows were written.
-  evidence: `JSON.parse(raw)` is unguarded in `runImport`, `relinkImportedPackage` and `markImportedPackagesMissing` (startup now catches that one). This predates the change.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
   summary: Other multi-statement writes still persist per statement and are not atomic: playlist delete/duplicate, `moveItemToGroup`, recording-delete cascades, the renderer-driven playlist restore.
@@ -63,24 +55,12 @@
   evidence: ExportModal.tsx has no such warning; notesOut/bookmarksOut copy `note` text unmasked (export.ts), and masking notes was out of scope for the PHI-leak spec.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
-  summary: Export still hashes each copied file with a synchronous whole-file `readFileSync` (`sha1File` in export.ts), so the main process stalls per large video, and a file over about 2 GB gets an empty checksum, which import reports as damaged.
-  evidence: Review of the export-correctness hotspot. Copies are async now, but hashing isn't; the streaming-hash rewrite belongs to the A-15 performance hotspot.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
-  summary: Quitting the app or closing the window during an export (copies are async now) can leave a partly written export folder; the close guard should ask, or before-quit should undo the active export root (see A-37).
-  evidence: Edge-case review. runOrUndo cleans up only on a thrown error, not on app exit.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
   summary: runExport's missing-file exclusion (playlist items, checksums, mediaPatients, missingFiles), its runOrUndo wiring, and dropping the `note != ''` filters have no automated test; only the pure helpers do.
   evidence: Verification-gap review. runExport is fs/DB-bound and the pure-logic-only test policy excludes it; covering it needs per-item serialization extracted into a pure module, or a DB test harness.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
   summary: Re-enqueueing a source whose run is still stopping (paused/canceled but decode or ffmpeg not yet exited) replaces its row and starts a second concurrent run.
   evidence: `enqueue` in `src/main/converter.ts` builds `runningKeys` from `status === 'running'` only; a paused/canceled job still in flight is in `pausedJobIds`/`canceledJobIds`/`runningAborts` but not protected. Pre-existing (old `pauseJob` also set `paused` while unwinding).
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
-  summary: A converter run that fails (not stopped by the user) leaves its half-written output in the destination, possibly the patient's folder.
-  evidence: `runJob` finally only removes `files.outputPath` when a stop was applied; the error path keeps it. Same root as the "partial output files" hotspot (A-37/E-5).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
   summary: A job persisted mid-stop (status `paused`, message "Pausing…") is restored after an app restart still showing "Pausing…" (unverified, medium).
@@ -105,10 +85,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: If saving `partial-outputs.json` fails while unregistering a finished export, the next startup deletes the completed export (unverified, high).
   evidence: `persist()` swallows errors. To verify: make the registry file read-only and run an export; fix by keeping a completion marker or retrying the persist.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
-  summary: No single-instance lock: a second app instance's startup sweep deletes the first instance's in-progress partials (and sql.js DB writes already clobber each other).
-  evidence: src/main/index.ts has no `app.requestSingleInstanceLock()`; pre-existing, made more harmful by the startup sweep.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
   summary: The compare right side and the projector still call `ensurePlayable` without a signal, so quickly changing the right-side recording (or a projector Swap) starts transcodes that can't be stopped.
