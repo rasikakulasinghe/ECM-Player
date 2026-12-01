@@ -1,4 +1,4 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   Annotation,
   AppSettings,
@@ -39,6 +39,7 @@ import type {
 } from '@shared/types'
 
 const api: PreloadApi = {
+  getPathForFile: (file: File) => webUtils.getPathForFile(file),
   windowControls: {
     onCloseRequested: (cb: () => void) => {
       const listener = (): void => {
@@ -71,6 +72,7 @@ const api: PreloadApi = {
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
     deleteCapture: (recordingId: number) => ipcRenderer.invoke('library:deleteCapture', recordingId) as Promise<void>,
     importFiles: () => ipcRenderer.invoke('library:importFiles') as Promise<{ recordings: Recording[]; skipped: string[] }>,
+    addPaths: (paths: string[]) => ipcRenderer.invoke('library:addPaths', paths) as Promise<{ recordings: Recording[]; skipped: string[] }>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<SaveResult>,
     saveAnnotatedFrame: (

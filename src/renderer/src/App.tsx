@@ -124,8 +124,9 @@ export default function App(): JSX.Element {
 
   function onDrop(e: React.DragEvent): void {
     e.preventDefault()
-    const file = e.dataTransfer.files[0] as (File & { path?: string }) | undefined
-    const path = file?.path
+    // Guide §15: drag the export folder onto the window. `File.path` is gone in Electron 33+; ask preload.
+    const file = e.dataTransfer.files[0]
+    const path = file ? window.api.getPathForFile(file) : ''
     if (path) openImport(path)
   }
 

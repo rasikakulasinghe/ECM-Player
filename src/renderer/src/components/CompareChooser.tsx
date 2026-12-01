@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import type { PlaylistSummary, Recording } from '@shared/types'
 import { flattenRecordings, useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
@@ -9,6 +9,8 @@ import {
   buildCandidates,
   differenceWarnings,
   filterCandidates,
+  isFileDrag,
+  mergePcIds,
   suggestedCandidates,
   type CompareCandidate,
   type MediaFilter,
@@ -55,11 +57,20 @@ export default function CompareChooser(): JSX.Element | null {
   const [pcRecordingIds, setPcRecordingIds] = useState<number[]>([])
   const [pcError, setPcError] = useState<string | null>(null)
   const [noteText, setNoteText] = useState<Map<number, string>>(new Map())
+  const [dragOver, setDragOver] = useState(false)
+  // dragenter/dragleave fire for every child, so count the depth to keep the highlight steady.
+  const dragDepth = useRef(0)
+  // One add (Browse or drop) at a time; the ref guards against two drops before a re-render.
+  const [pcBusy, setPcBusy] = useState(false)
+  const pcBusyRef = useRef(false)
+  // Bumped on every open, so an add that finishes after close/reopen doesn't write into the new session.
+  const openGeneration = useRef(0)
   const searchRef = useRef<HTMLInputElement>(null)
 
   // Fresh state each time the window opens.
   useEffect(() => {
     if (!open) return
+    openGeneration.current += 1
     setSection('suggested')
     setQuery('')
     setPicked(null)
@@ -67,6 +78,8 @@ export default function CompareChooser(): JSX.Element | null {
     setPlaylistRecordingIds(null)
     setPatientId(null)
     setPcError(null)
+    setDragOver(false)
+    dragDepth.current = 0
     setStudy('all')
     setMedia('all')
     setPlaylists(null) // re-read: playlists may have changed since last time
@@ -138,18 +151,74 @@ export default function CompareChooser(): JSX.Element | null {
     document.getElementById(`compare-opt-${picked.id}`)?.scrollIntoView({ block: 'nearest' })
   }, [picked])
 
-  async function browsePc(): Promise<void> {
+  /** Browse and drop share this: the files join the library, list first under This PC, and the first is picked. */
+  async function addPcFiles(fetch: () => Promise<{ recordings: Recording[]; skipped: string[] }>, extraError: string | null = null): Promise<void> {
+    if (pcBusyRef.current) return
+    pcBusyRef.current = true
+    setPcBusy(true)
     setPcError(null)
+    const generation = openGeneration.current
     try {
-      const { recordings, skipped } = await window.api.library.importFiles()
-      if (recordings.length === 0 && skipped.length === 0) return
-      await loadPatients().catch(() => undefined)
-      setPcRecordingIds((prev) => [...recordings.map((r) => r.id), ...prev.filter((id) => !recordings.some((r) => r.id === id))])
-      if (recordings[0]) setPicked(recordings[0])
-      if (skipped.length) setPcError(`Couldn’t add: ${skipped.map(mask).join(', ')}`)
+      const { recordings, skipped } = await fetch()
+      if (generation !== openGeneration.current) return
+      if (recordings.length > 0) {
+        await loadPatients().catch(() => undefined)
+        if (generation !== openGeneration.current) return
+        setPcRecordingIds((prev) => mergePcIds(prev, recordings.map((r) => r.id)))
+        setPicked(recordings[0])
+      }
+      const errors = [skipped.length ? `Couldn’t add: ${skipped.map(mask).join(', ')}` : null, extraError].filter(Boolean)
+      if (errors.length) setPcError(errors.join('. '))
     } catch (err) {
+      if (generation !== openGeneration.current) return
       setPcError(cleanIpcError(err) || 'Couldn’t open the files.')
+    } finally {
+      pcBusyRef.current = false
+      setPcBusy(false)
     }
+  }
+
+  function browsePc(): Promise<void> {
+    return addPcFiles(() => window.api.library.importFiles())
+  }
+
+  // Guide §7: "drag a file from Windows Explorer onto the window". Every drag event stops here,
+  // so a drop on the chooser never reaches App's Import drop.
+  function onPanelDragEnter(e: DragEvent<HTMLDivElement>): void {
+    e.stopPropagation()
+    if (!isFileDrag(e.dataTransfer.types)) return
+    dragDepth.current += 1
+    setDragOver(true)
+  }
+  function onPanelDragOver(e: DragEvent<HTMLDivElement>): void {
+    e.stopPropagation()
+    if (!isFileDrag(e.dataTransfer.types)) return
+    e.preventDefault()
+    e.dataTransfer.dropEffect = 'copy'
+  }
+  function onPanelDragLeave(e: DragEvent<HTMLDivElement>): void {
+    e.stopPropagation()
+    if (!isFileDrag(e.dataTransfer.types)) return
+    dragDepth.current = Math.max(0, dragDepth.current - 1)
+    if (dragDepth.current === 0) setDragOver(false)
+  }
+  function onPanelDrop(e: DragEvent<HTMLDivElement>): void {
+    e.stopPropagation()
+    e.preventDefault()
+    dragDepth.current = 0
+    setDragOver(false)
+    if (!isFileDrag(e.dataTransfer.types) || pcBusyRef.current) return
+    const all = Array.from(e.dataTransfer.files).map((f) => window.api.getPathForFile(f))
+    const paths = all.filter((p) => !!p)
+    const pathless = all.length - paths.length
+    setSection('pc')
+    setQuery('')
+    // Virtual shell items (e.g. from a phone or zip view) have no disk path.
+    if (paths.length === 0) {
+      setPcError('Couldn’t add: these items aren’t files on disk')
+      return
+    }
+    void addPcFiles(() => window.api.library.addPaths(paths), pathless ? `${pathless} item(s) aren’t files on disk` : null)
   }
 
   if (!chooser) return null
@@ -181,9 +250,26 @@ export default function CompareChooser(): JSX.Element | null {
   })
 
   return (
-    <div {...dialog.backdropProps} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 55 }}>
+    <div
+      {...dialog.backdropProps}
+      // A drop just outside the window is refused rather than falling through to Import.
+      onDragOver={(e) => {
+        // Cancel it (with a "no drop" cursor): an uncancelled file drop makes Chromium navigate to the file.
+        e.stopPropagation()
+        e.preventDefault()
+        e.dataTransfer.dropEffect = 'none'
+      }}
+      onDrop={(e) => {
+        e.stopPropagation()
+        e.preventDefault()
+      }}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.55)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 55 }}>
       <div
         {...dialog.panelProps}
+        onDragEnter={onPanelDragEnter}
+        onDragOver={onPanelDragOver}
+        onDragLeave={onPanelDragLeave}
+        onDrop={onPanelDrop}
         onKeyDown={(e) => {
           dialog.panelProps.onKeyDown?.(e)
           if (e.defaultPrevented) return
@@ -196,7 +282,11 @@ export default function CompareChooser(): JSX.Element | null {
             confirm(pickedRecording)
           }
         }}
-        style={{ outline: 'none', width: 900, maxWidth: '94vw', height: 580, maxHeight: '90vh', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
+        style={{
+          outline: dragOver ? '2px dashed var(--accent)' : 'none',
+          outlineOffset: -2,
+          width: 900, maxWidth: '94vw', height: 580, maxHeight: '90vh', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden'
+        }}
       >
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '12px 14px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={dialog.titleId} style={{ margin: 0, fontSize: 16, fontWeight: 600, whiteSpace: 'nowrap' }}>
@@ -283,12 +373,15 @@ export default function CompareChooser(): JSX.Element | null {
                 {!searching && section === 'pc' ? (
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginBottom: 8 }}>
                     <div>
-                      <button type="button" className="btn btn-primary" style={{ height: 32 }} onClick={() => void browsePc()}>
+                      <button type="button" className="btn btn-primary" style={{ height: 32 }} disabled={pcBusy} onClick={() => void browsePc()}>
                         Browse this PC…
                       </button>
                     </div>
-                    <Muted>Files you pick are added to the library (the files themselves stay where they are) so they can play here.</Muted>
-                    {pcError ? <div style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>{pcError}</div> : null}
+                    <Muted>Files you pick or drag here from Windows Explorer are added to the library (the files themselves stay where they are) so they can play here.</Muted>
+                    {pcBusy ? <Muted>Adding files…</Muted> : null}
+                    <div role="status" style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>
+                      {pcError ?? ''}
+                    </div>
                   </div>
                 ) : null}
                 {visible && visible.length === 0 ? (

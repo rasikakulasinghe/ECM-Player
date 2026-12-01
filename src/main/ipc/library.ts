@@ -3,6 +3,7 @@ import { readdirSync, existsSync } from 'node:fs'
 import { copyFile, mkdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
+import { isPathList, partitionDroppedPaths, pathKind } from '../droppedPaths'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
 import { importFilesIntoLibrary } from '../diskImport'
@@ -232,6 +233,15 @@ export function registerLibraryHandlers(): void {
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     if (picked.canceled || picked.filePaths.length === 0) return { recordings: [], skipped: [] }
     return importFilesIntoLibrary(picked.filePaths)
+  })
+
+  // Guide §7 drag from Windows Explorer onto the compare chooser: the dropped files join the
+  // library exactly as Browse picks do. Folders are reported, never walked.
+  ipcMain.handle('library:addPaths', async (_event, paths: unknown): Promise<{ recordings: Recording[]; skipped: string[] }> => {
+    if (!isPathList(paths)) throw new Error('Expected a list of file paths.')
+    const { files, skipped: notFiles } = await partitionDroppedPaths(paths, pathKind)
+    const result = files.length ? await importFilesIntoLibrary(files) : { recordings: [], skipped: [] }
+    return { recordings: result.recordings, skipped: [...notFiles, ...result.skipped] }
   })
 
   // Undo of a just-saved capture (guide §5). Restricted to app-made captures,

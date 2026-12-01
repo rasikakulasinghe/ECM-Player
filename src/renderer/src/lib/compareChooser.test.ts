@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PatientTreeNode, Recording } from '@shared/types'
 import { maskText, maskedPatientName } from '@shared/patientMask'
-import { buildCandidates, differenceWarnings, filterCandidates, suggestedCandidates } from './compareChooser'
+import { buildCandidates, differenceWarnings, filterCandidates, isFileDrag, mergePcIds, suggestedCandidates } from './compareChooser'
 
 const rec = (id: number, assessmentId: number, over: Partial<Recording> = {}): Recording => ({
   id,
@@ -107,5 +107,33 @@ describe('compare chooser', () => {
 
   it('drops recent ids that are no longer in the library', () => {
     expect(suggestedCandidates(all, null, null, [999, 4]).map((c) => c.recording.id)).toEqual([4])
+  })
+})
+
+describe('mergePcIds', () => {
+  it('puts added ids first, in order, ahead of earlier picks', () => {
+    expect(mergePcIds([7, 8], [3, 4])).toEqual([3, 4, 7, 8])
+  })
+  it('does not repeat an id already listed', () => {
+    expect(mergePcIds([7, 3, 8], [3, 4])).toEqual([3, 4, 7, 8])
+  })
+  it('dedupes within the added list, keeping the first', () => {
+    expect(mergePcIds([], [5, 6, 5])).toEqual([5, 6])
+  })
+  it('keeps the old list when nothing was added', () => {
+    expect(mergePcIds([1, 2], [])).toEqual([1, 2])
+  })
+})
+
+describe('isFileDrag', () => {
+  it('accepts drags carrying files', () => {
+    expect(isFileDrag(['Files'])).toBe(true)
+    expect(isFileDrag(['text/uri-list', 'Files'])).toBe(true)
+  })
+  it('rejects text and empty drags', () => {
+    expect(isFileDrag(['text/plain'])).toBe(false)
+    expect(isFileDrag([])).toBe(false)
+    expect(isFileDrag(null)).toBe(false)
+    expect(isFileDrag(undefined)).toBe(false)
   })
 })

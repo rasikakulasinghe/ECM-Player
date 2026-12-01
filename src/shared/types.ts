@@ -466,6 +466,8 @@ export interface ProjectorSyncPayload {
 
 // The API surface exposed on `window.api` by the preload script.
 export interface PreloadApi {
+  /** The disk path of a `File` from a drop (Electron's `webUtils.getPathForFile`; `File.path` is gone). Empty when it has none. */
+  getPathForFile: (file: File) => string
   windowControls: {
     /**
      * The user asked to close the main window. Subscribing tells main the
@@ -498,6 +500,11 @@ export interface PreloadApi {
     deleteCapture: (recordingId: number) => Promise<void>
     /** Guide §11 "Browse files on disk…": opens a file picker; picked files join the library (empty when cancelled). */
     importFiles: () => Promise<{ recordings: Recording[]; skipped: string[] }>
+    /**
+     * Guide §7 drag from Windows Explorer: the dropped files join the library exactly as `importFiles` picks do.
+     * Paths must be absolute; a folder or missing path comes back in `skipped`, never walked.
+     */
+    addPaths: (paths: string[]) => Promise<{ recordings: Recording[]; skipped: string[] }>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
     saveAnnotatedFrame: (
       recordingId: number,

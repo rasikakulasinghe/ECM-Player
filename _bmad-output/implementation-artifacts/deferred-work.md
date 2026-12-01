@@ -1,6 +1,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-right-side-annotation-parity.md`
-  summary: Guide §7 Compare leftovers (per-side drawing, Both with drawings, projector both sides, Swap positions, right-side label edit/drag, re-opening saved drawings, and magnifier/brightness on the active side, and drawings travelling with their recording on Swap shipped): This PC drag-drop from Explorer, the "add to a patient/playlist?" prompt on closing compare (picked files join the library on pick today), and "Choose folders…" for search.
-  evidence: Narrowed on 2026-12-01 after spec-compare-swap-drawings-travel.md.
+  summary: Guide §7 Compare leftovers (per-side drawing, Both with drawings, projector both sides, Swap positions, right-side label edit/drag, re-opening saved drawings, and magnifier/brightness on the active side,, drawings travelling with their recording on Swap, and This PC drag-drop from Explorer shipped): the "add to a patient/playlist?" prompt on closing compare (picked files join the library on pick today), and "Choose folders…" for search.
+  evidence: Narrowed on 2026-12-01 after spec-compare-chooser-drop-files.md.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-export-v3-per-playlist-annotations.md`
   summary: Guide §14 "3 · Your data" still can't offer tags or player view settings: the app has neither per-recording tags nor saved per-recording view settings, so there is nothing to export (and Import's "Apply view settings" stays disabled). Build those features first, then add them to the v3 package (annotations, notes, bookmarks and per-playlist self-contained copies have shipped).

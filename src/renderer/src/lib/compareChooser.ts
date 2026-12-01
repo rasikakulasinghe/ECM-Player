@@ -105,3 +105,16 @@ export function differenceWarnings(
 function round(n: number): string {
   return Number.isInteger(n) ? String(n) : n.toFixed(1)
 }
+
+/**
+ * This PC list after adding files (Browse or drop): the added recordings first, in the order given,
+ * then the earlier picks -- each recording once.
+ */
+export function mergePcIds(prev: readonly number[], added: readonly number[]): number[] {
+  return [...new Set([...added, ...prev])]
+}
+
+/** True only for drags that carry files from the OS (not text or in-app drags). */
+export function isFileDrag(types: ArrayLike<string> | null | undefined): boolean {
+  return !!types && Array.from(types).includes('Files')
+}
