@@ -182,7 +182,7 @@ input[type='range'] {
   background: var(--bg-button-hover);
 }
 
-/* Shared dropdown/context-menu item (MoreToolsMenu.tsx, the Playlists
+/* Shared dropdown/context-menu item (the Playlists
    sidebar context menu): consistent hover + keyboard-focus feedback instead
    of relying on each menu's own duplicated inline style. */
 .menu-item {
@@ -312,5 +312,303 @@ input[type='range'] {
 @media (prefers-reduced-motion: reduce) {
   .capture-flash {
     animation-duration: 1ms;
+  }
+}
+
+/* Video Player stage (guide §3–§4) ------------------------------------------ */
+
+/* The black stage, inset as a rounded panel. */
+.stage-frame {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+}
+
+/* Icon-only tool row in the stage's bottom-right corner: shown while the
+   pointer is over the stage, while keyboard focus is inside it, or while a
+   popover from it is open. Opacity only, so the buttons stay in the Tab order
+   (Tabbing in is what reveals them for keyboard users). */
+.stage-tools {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 16;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.stage-surface:hover .stage-tools,
+.stage-tools:has(:focus-visible),
+.stage-tools.is-open {
+  opacity: 1;
+}
+
+.stage-tool {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: rgba(18, 28, 39, 0.92);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.stage-tool:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+}
+
+.stage-tool.is-on {
+  background: var(--accent);
+  border-color: var(--accent-light);
+  color: #fff;
+}
+
+.stage-tool.is-on:hover:not(:disabled) {
+  background: var(--accent-light);
+}
+
+.stage-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Monospace info lines at the stage's top-left (patient · frame · fps, zoom). */
+.stage-info {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 12.5px;
+  color: #9fe0c0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+/* Zoom mode: help line, box being dragged, mini-map. */
+.zoom-help {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  max-width: calc(100% - 24px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(14, 22, 33, 0.88);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.zoom-box {
+  position: absolute;
+  z-index: 14;
+  border: 1.5px dashed var(--accent-light);
+  background: rgba(92, 195, 220, 0.12);
+  pointer-events: none;
+}
+
+.zoom-map {
+  position: absolute;
+  bottom: 12px;
+  z-index: 16;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(14, 22, 33, 0.88);
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.zoom-map-view {
+  position: absolute;
+  border: 1.5px solid var(--accent-light);
+  background: rgba(92, 195, 220, 0.18);
+  pointer-events: none;
+}
+
+/* Play bar (guide §3): a rounded card under the stage. */
+.play-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 16px 14px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+}
+
+.play-bar.is-disabled {
+  opacity: 0.55;
+}
+
+.play-bar-play {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+}
+
+.play-bar-play:hover:not(:disabled) {
+  background: var(--accent-light);
+}
+
+.play-bar-play:disabled {
+  background: var(--bg-button);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.play-bar-time {
+  flex: none;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 13px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.play-bar.is-disabled .play-bar-time {
+  color: var(--text-muted);
+}
+
+.play-bar-divider {
+  width: 1px;
+  height: 26px;
+  flex: none;
+  background: var(--border);
+}
+
+.seek {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: 28px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.play-bar.is-disabled .seek {
+  cursor: not-allowed;
+}
+
+.seek:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.seek-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--bg-button-hover);
+  overflow: hidden;
+}
+
+.seek-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.seek-dot {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  pointer-events: none;
+}
+
+.seek-mark {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.seek-mark:disabled {
+  pointer-events: none;
+}
+
+.seek-mark > span {
+  display: block;
+  margin: 0 auto;
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--mark-pink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-tools {
+    transition: none;
+  }
+}
+
+/* Forced colors: tints vanish, so give the lit tool buttons, the time line and
+   the mini-map's visible region system-colour outlines/fills. */
+@media (forced-colors: active) {
+  .stage-tool,
+  .play-bar-play {
+    border: 1px solid ButtonText;
+  }
+  .stage-tool.is-on {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .seek-track {
+    border: 1px solid CanvasText;
+  }
+  .seek-fill,
+  .seek-dot {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .seek-mark > span {
+    forced-color-adjust: none;
+    background: LinkText;
+  }
+  .zoom-map,
+  .zoom-help {
+    border: 1px solid CanvasText;
+  }
+  .zoom-map-view,
+  .zoom-box {
+    border-color: Highlight;
   }
 }

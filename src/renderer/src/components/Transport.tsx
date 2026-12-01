@@ -1,3 +1,6 @@
+import { useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { formatTime, seekPercent, sliderKeySeek, timeAtFraction } from '../lib/playerChrome'
+
 interface TransportProps {
   playing: boolean
   onTogglePlay: () => void
@@ -6,98 +9,136 @@ interface TransportProps {
   onSeek: (time: number) => void
   loop: boolean
   onToggleLoop: () => void
-  frame: number
-  frameCount: number | null
   marks: number[] // tick positions, in seconds
   disabled: boolean
+  /** A still picture: the bar shows, disabled, with "Still image" for the time (guide §3). */
+  isImage: boolean
 }
 
-function formatTime(t: number): string {
-  if (!Number.isFinite(t)) return '00:00.00'
-  const m = Math.floor(t / 60)
-  const s = (t % 60).toFixed(2).padStart(5, '0')
-  return `${String(m).padStart(2, '0')}:${s}`
-}
-
+/** The play bar under the video (guide §3): Play, time line, time, Repeat. */
 export default function Transport(props: TransportProps): JSX.Element {
-  const { playing, onTogglePlay, currentTime, duration, onSeek, loop, onToggleLoop, frame, frameCount, marks, disabled } = props
+  const { playing, onTogglePlay, currentTime, duration, onSeek, loop, onToggleLoop, marks, isImage } = props
+  const disabled = props.disabled || isImage
+  const trackRef = useRef<HTMLDivElement>(null)
+  const draggingRef = useRef(false)
+  const pct = seekPercent(currentTime, duration)
+
+  function timeAt(clientX: number): number {
+    const rect = trackRef.current?.getBoundingClientRect()
+    if (!rect || rect.width <= 0) return 0
+    return timeAtFraction((clientX - rect.left) / rect.width, duration)
+  }
+
+  function onPointerDown(e: ReactPointerEvent<HTMLDivElement>): void {
+    if (disabled || e.button !== 0) return
+    draggingRef.current = true
+    e.currentTarget.setPointerCapture(e.pointerId)
+    onSeek(timeAt(e.clientX))
+  }
+
+  function onPointerMove(e: ReactPointerEvent<HTMLDivElement>): void {
+    if (draggingRef.current) onSeek(timeAt(e.clientX))
+  }
+
+  function endDrag(e: ReactPointerEvent<HTMLDivElement>): void {
+    if (!draggingRef.current) return
+    draggingRef.current = false
+    if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+  }
+
+  // ← / → reach the Stage's own frame-step keys (one frame, Shift = one second); the
+  // slider adds the usual Home / End and Page Up / Down (five seconds).
+  function onSliderKeyDown(e: ReactKeyboardEvent<HTMLDivElement>): void {
+    if (disabled) return
+    const next = sliderKeySeek(e.key, currentTime, duration)
+    if (next === null) return
+    e.preventDefault()
+    e.stopPropagation()
+    onSeek(next)
+  }
 
   return (
-    <div style={{ padding: '10px 20px 16px', display: 'flex', flexDirection: 'column', gap: 8, opacity: disabled ? 0.5 : 1 }}>
-      <div style={{ position: 'relative', height: 20, display: 'flex', alignItems: 'center' }}>
-        <input
-          type="range"
-          min={0}
-          max={duration || 0}
-          step={0.001}
-          value={currentTime}
-          disabled={disabled}
-          onChange={(e) => onSeek(Number(e.target.value))}
-          style={{ width: '100%' }}
-        />
+    <div className={`play-bar${disabled ? ' is-disabled' : ''}`}>
+      <button
+        type="button"
+        className="play-bar-play"
+        disabled={disabled}
+        onClick={onTogglePlay}
+        aria-label={playing ? 'Pause (Space)' : 'Play (Space)'}
+        title={playing ? 'Pause (Space)' : 'Play (Space)'}
+      >
+        {playing ? (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="4" width="4" height="16" rx="1" />
+            <rect x="14" y="4" width="4" height="16" rx="1" />
+          </svg>
+        ) : (
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+            <path d="M7 4.5v15a1 1 0 0 0 1.5.86l12-7.5a1 1 0 0 0 0-1.72l-12-7.5A1 1 0 0 0 7 4.5z" />
+          </svg>
+        )}
+      </button>
+
+      <div
+        ref={trackRef}
+        className="seek"
+        role="slider"
+        tabIndex={disabled ? -1 : 0}
+        aria-label="Time line"
+        aria-disabled={disabled || undefined}
+        aria-valuemin={0}
+        aria-valuemax={Math.round((duration || 0) * 100) / 100}
+        aria-valuenow={Math.round((currentTime || 0) * 100) / 100}
+        aria-valuetext={isImage ? 'Still image' : `${formatTime(currentTime)} of ${formatTime(duration)}`}
+        onPointerDown={onPointerDown}
+        onPointerMove={onPointerMove}
+        onPointerUp={endDrag}
+        onPointerCancel={endDrag}
+        onKeyDown={onSliderKeyDown}
+      >
+        <div className="seek-track" aria-hidden="true">
+          <div className="seek-fill" style={{ width: `${pct}%` }} />
+        </div>
         {marks.map((t, i) => (
           // Guide §8: click a note's mark on the time line to jump to it. A wider
           // transparent hit area around the thin pink line keeps it easy to hit.
           <button
             key={i}
             type="button"
+            className="seek-mark"
             title={`Note at ${formatTime(t)}`}
             aria-label={`Jump to note at ${formatTime(t)}`}
             tabIndex={-1}
             disabled={disabled}
+            // Don't start a time-line drag (or take focus) from the mark.
+            onPointerDown={(e) => e.stopPropagation()}
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSeek(t)}
-            style={{
-              position: 'absolute',
-              left: duration ? `${(t / duration) * 100}%` : 0,
-              top: '50%',
-              width: 10,
-              height: 16,
-              transform: 'translate(-5px,-50%)',
-              padding: 0,
-              border: 0,
-              background: 'transparent',
-              cursor: 'pointer',
-              // Disabled marks mustn't sit on top of (and swallow clicks for) the slider.
-              pointerEvents: disabled ? 'none' : 'auto'
-            }}
+            style={{ left: `${seekPercent(t, duration)}%` }}
           >
-            <span aria-hidden="true" style={{ display: 'block', margin: '0 auto', width: 2, height: 10, background: 'var(--mark-pink)' }} />
+            <span aria-hidden="true" />
           </button>
         ))}
+        <div className="seek-dot" aria-hidden="true" style={{ left: `${pct}%` }} />
       </div>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
-        <button
-          className="btn btn-primary"
-          disabled={disabled}
-          onClick={onTogglePlay}
-          style={{ height: 44, padding: '0 22px', justifyContent: 'center', fontSize: 15 }}
-          aria-label={playing ? 'Pause' : 'Play'}
-        >
-          {playing ? '❚❚' : '▶'} {playing ? 'Pause' : 'Play'}
-        </button>
-        <button
-          className="btn"
-          disabled={disabled}
-          onClick={onToggleLoop}
-          title="Repeat (R)"
-          style={{ position: 'relative' }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" />
-          </svg>
-          Repeat
-          {loop ? <span style={{ position: 'absolute', top: 4, right: 4, width: 6, height: 6, borderRadius: '50%', background: 'var(--accent-light)' }} /> : null}
-        </button>
-        <div style={{ fontSize: 13, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>
-          {formatTime(currentTime)} / {formatTime(duration)}
-          {frameCount ? (
-            <span style={{ marginLeft: 10 }}>
-              Frame {frame} / {frameCount}
-            </span>
-          ) : null}
-        </div>
-      </div>
+
+      <div className="play-bar-time">{isImage ? 'Still image' : `${formatTime(currentTime)} / ${formatTime(duration)}`}</div>
+
+      <div className="play-bar-divider" aria-hidden="true" />
+
+      <button
+        type="button"
+        className={`stage-tool${loop ? ' is-on' : ''}`}
+        disabled={disabled}
+        onClick={onToggleLoop}
+        aria-label="Repeat (R)"
+        aria-pressed={loop}
+        title="Repeat (R)"
+      >
+        <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" />
+        </svg>
+      </button>
     </div>
   )
 }

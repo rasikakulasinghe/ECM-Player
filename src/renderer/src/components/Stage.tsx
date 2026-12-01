@@ -6,12 +6,13 @@ import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
+import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
+import { stageInfoLine } from '../lib/playerChrome'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { ActiveTag, type ComparePanelHandle, type CompareSideState } from './ComparePanel'
-import MoreToolsMenu from './MoreToolsMenu'
 import UnpreviewablePlaceholder from './UnpreviewablePlaceholder'
 import DrawToolbar, {
   DEFAULT_DRAW_COLOR,
@@ -27,7 +28,7 @@ import DrawToolbar, {
   type WidthPresetKey
 } from './DrawToolbar'
 import type { Annotation, DrawTool, Point, ProjectorSyncPayload, SaveResult, SaveWarning, Shape } from '@shared/types'
-import { maskForDisplay } from '../lib/usePatientMask'
+import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import Masked from './Masked'
 import LeaveDrawingsDialog from './LeaveDrawingsDialog'
 import SaveConflictDialog from './SaveConflictDialog'
@@ -108,6 +109,7 @@ export default function Stage(): JSX.Element {
   const settings = useAppStore((s) => s.settings)
 
   const patient = patients.find((p) => p.id === selectedPatientId)
+  const mask = usePatientMask()
   const isImage = selectedRecording?.kind === 'image'
   // No current ingestion path inserts a `kind: 'other'` recording row, but
   // the type system allows it -- render a placeholder instead of assuming
@@ -126,18 +128,30 @@ export default function Stage(): JSX.Element {
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
   const dragState = useRef<{ x: number; y: number; panX: number; panY: number } | null>(null)
+  // Guide §4 zoom mode (magnifier / Z) on the main stage: click zooms in, a dragged box
+  // fills the stage, Space+drag pans, right-click zooms out; leaving it returns to 100%.
+  const [zoomMode, setZoomMode] = useState(false)
+  // The box being dragged in zoom mode, in stage-container px.
+  const zoomBoxRef = useRef<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
+  const [zoomBox, setZoomBox] = useState<{ x0: number; y0: number; x1: number; y1: number } | null>(null)
+  // Space held in zoom mode pans with a drag; a tap with no drag still plays/pauses (on release).
+  const spaceRef = useRef<SpaceHold>(SPACE_IDLE)
+  const [spaceHeld, setSpaceHeld] = useState(false)
+  function setSpace(next: SpaceHold): void {
+    spaceRef.current = next
+    setSpaceHeld(next.held)
+  }
+  // The stage's size, for the mini-map.
+  const [stageSize, setStageSize] = useState<{ w: number; h: number }>({ w: 0, h: 0 })
+  const minimapDragRef = useRef(false)
 
   const [brightness, setBrightness] = useState(BRIGHTNESS_DEFAULT)
   const [contrast, setContrast] = useState(CONTRAST_DEFAULT)
   const [bcOpen, setBcOpen] = useState(false)
-  // Positioned via getBoundingClientRect + `position: fixed` (rather than
-  // `position: absolute; top: 100%` off a `position: relative` ancestor)
-  // because the toolbar row now scrolls horizontally (`overflowX: 'auto'`)
-  // at narrow widths -- an overflow:auto ancestor also computes its
-  // overflow-y as 'auto' (per the CSS overflow spec) and would clip an
-  // absolutely-positioned popover taller than the row itself. `fixed`
-  // positioning escapes that clipping.
-  const [bcPos, setBcPos] = useState<{ top: number; left: number } | null>(null)
+  // The popover opens upward from the sun button in the stage's tool row.
+  // `position: fixed` (from the button's rect) so the stage's overflow:hidden
+  // can't clip it on a short stage.
+  const [bcPos, setBcPos] = useState<{ bottom: number; right: number } | null>(null)
   const bcPopoverRef = useRef<HTMLDivElement>(null)
 
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -231,6 +245,9 @@ export default function Stage(): JSX.Element {
     setCurrentTime(0)
     setZoom(1)
     setPan({ x: 0, y: 0 })
+    setZoomMode(false)
+    zoomBoxRef.current = null
+    setZoomBox(null)
     setBrightness(BRIGHTNESS_DEFAULT)
     setContrast(CONTRAST_DEFAULT)
   }, [playbackPath])
@@ -456,13 +473,56 @@ export default function Stage(): JSX.Element {
     setPan({ x: 0, y: 0 })
   }
 
-  function toggleZoom(): void {
-    if (zoom > ZOOM_MIN) {
-      resetZoom()
-    } else {
-      setZoom(ZOOM_TOGGLE)
-      setPan({ x: 0, y: 0 })
+  /** The main stage's zoom/pan as a SideView (for the shared zoom helpers). */
+  function mainView(): SideView {
+    return { zoom, pan, brightness, contrast }
+  }
+
+  function applyMainView(v: SideView): void {
+    setZoom(v.zoom)
+    setPan(v.pan)
+  }
+
+  /** A stage-container point (CSS px from its top-left) for a mouse event. */
+  function stagePoint(e: { clientX: number; clientY: number }): { x: number; y: number; w: number; h: number } | null {
+    const rect = stageContainerRef.current?.getBoundingClientRect()
+    if (!rect) return null
+    return { x: e.clientX - rect.left, y: e.clientY - rect.top, w: rect.width, h: rect.height }
+  }
+
+  function leaveZoomMode(): void {
+    setZoomMode(false)
+    // A Space still held when the mode ends must not play/pause on its release.
+    setSpace(spaceCancel(spaceRef.current))
+    zoomBoxRef.current = null
+    setZoomBox(null)
+    resetZoom()
+  }
+
+  /** Magnifier / Z on the main stage: enter zoom mode (keeping the zoom level), or leave it back to 100%. */
+  function toggleZoomMode(): void {
+    if (zoomMode) {
+      leaveZoomMode()
+      return
     }
+    // Draw mode and zoom mode are exclusive (the zoom level is kept).
+    if (drawMode) exitDrawMode()
+    setZoomMode(true)
+  }
+
+  /** Magnifier / Z: the right side keeps its plain 2x toggle while active (guide §7). */
+  function magnifierAction(): void {
+    if (rightDrawActive) setRightView((v) => ({ ...v, zoom: v.zoom > ZOOM_MIN ? ZOOM_MIN : ZOOM_TOGGLE, pan: { x: 0, y: 0 } }))
+    else toggleZoomMode()
+  }
+
+  function finishZoomBox(): void {
+    const box = zoomBoxRef.current
+    zoomBoxRef.current = null
+    setZoomBox(null)
+    const rect = stageContainerRef.current?.getBoundingClientRect()
+    if (!box || !rect) return
+    applyMainView(boxOrClickView(mainView(), box, rect.width, rect.height))
   }
 
   async function toggleFullscreen(): Promise<void> {
@@ -1306,6 +1366,26 @@ export default function Stage(): JSX.Element {
       beginDraw(e)
       return
     }
+    if (zoomMode && selectedRecording) {
+      if (e.button !== 0) {
+        // Right-click zooms out (onStageContextMenu) -- but not mid-box or mid-pan.
+        if (e.button === 2 && (zoomBoxRef.current || dragState.current)) suppressContextMenuRef.current = true
+        return
+      }
+      e.preventDefault()
+      if (spaceRef.current.held) {
+        // Space + drag pans (only meaningful while zoomed in).
+        spaceRef.current = spaceDrag(spaceRef.current)
+        if (zoom > ZOOM_MIN) dragState.current = { x: e.clientX, y: e.clientY, panX: pan.x, panY: pan.y }
+        return
+      }
+      const p = stagePoint(e)
+      if (!p) return
+      const box = { x0: p.x, y0: p.y, x1: p.x, y1: p.y }
+      zoomBoxRef.current = box
+      setZoomBox(box)
+      return
+    }
     onCanvasMouseDown(e)
   }
 
@@ -1315,6 +1395,14 @@ export default function Stage(): JSX.Element {
       // drag: don't zoom out (that would move the canvas under the shape).
       suppressContextMenuRef.current = false
       e.preventDefault()
+      return
+    }
+    if (zoomMode && !drawMode) {
+      // Zoom mode: one step out at the pointer; at 1x the pan resets and the mode stays on.
+      e.preventDefault()
+      if (zoomBoxRef.current || dragState.current) return
+      const p = stagePoint(e)
+      if (p) applyMainView(rightClickView(mainView(), p, p.w, p.h))
       return
     }
     if (zoom > ZOOM_MIN) {
@@ -1337,6 +1425,20 @@ export default function Stage(): JSX.Element {
       continueDraw(e)
       return
     }
+    if (zoomBoxRef.current) {
+      if ((e.buttons & 1) === 0) {
+        // The release never reached the stage: drop the box.
+        zoomBoxRef.current = null
+        setZoomBox(null)
+        return
+      }
+      const p = stagePoint(e)
+      if (!p) return
+      const box = { ...zoomBoxRef.current, x1: Math.max(0, Math.min(p.w, p.x)), y1: Math.max(0, Math.min(p.h, p.y)) }
+      zoomBoxRef.current = box
+      setZoomBox(box)
+      return
+    }
     onCanvasMouseMove(e)
   }
 
@@ -1350,6 +1452,11 @@ export default function Stage(): JSX.Element {
     }
     if (drawingRef.current) {
       endDraw()
+      return
+    }
+    if (zoomBoxRef.current) {
+      if (e && e.button !== 0) return // another button released mid-box: keep dragging
+      finishZoomBox()
       return
     }
     if (e && e.button !== 0 && dragState.current) return // another button released mid-pan: keep panning
@@ -1429,6 +1536,7 @@ export default function Stage(): JSX.Element {
   /** True when a wheel/mouse event started on the drawing toolbar or the post-close box (never the stage's business). */
   function isOverDrawUi(target: EventTarget | null): boolean {
     if (!(target instanceof Node)) return false
+    if (target instanceof Element && target.closest('[data-stage-overlay]')) return true
     return !!drawToolbarRef.current?.contains(target) || !!postCloseBoxRef.current?.contains(target)
   }
 
@@ -1475,6 +1583,16 @@ export default function Stage(): JSX.Element {
     if (drawMode) exitDrawMode()
     else setDrawMode(true)
   }
+
+  // Draw mode and zoom mode are exclusive: however draw mode turns on (D, the pen
+  // button, the drawings-on-screen box), zoom mode turns off, keeping the zoom level.
+  useEffect(() => {
+    if (!drawMode) return
+    setZoomMode(false)
+    setSpace(spaceCancel(spaceRef.current))
+    zoomBoxRef.current = null
+    setZoomBox(null)
+  }, [drawMode])
 
   // Draw/Annotate: projector ----------------------------------------------
 
@@ -1556,6 +1674,18 @@ export default function Stage(): JSX.Element {
     })
   }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick])
 
+  // The stage's size, for the zoom mini-map.
+  useEffect(() => {
+    const el = stageContainerRef.current
+    if (!el) return
+    const observer = new ResizeObserver(() => {
+      const r = el.getBoundingClientRect()
+      setStageSize((s) => (s.w === r.width && s.h === r.height ? s : { w: r.width, h: r.height }))
+    })
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [])
+
   useEffect(() => {
     const el = stageContainerRef.current
     if (!projectorOpen || !el) return
@@ -1633,6 +1763,11 @@ export default function Stage(): JSX.Element {
       switch (e.key) {
         case ' ':
           e.preventDefault()
+          if (zoomMode) {
+            // Zoom mode: Space held + drag pans; a tap with no drag plays/pauses on release (keyup below).
+            if (!spaceRef.current.held) setSpace(spacePress(spaceRef.current))
+            break
+          }
           togglePlay()
           break
         case 'ArrowLeft':
@@ -1651,8 +1786,7 @@ export default function Stage(): JSX.Element {
           break
         case 'z':
         case 'Z':
-          if (rightDrawActive) setRightView((v) => ({ ...v, zoom: v.zoom > ZOOM_MIN ? ZOOM_MIN : ZOOM_TOGGLE, pan: { x: 0, y: 0 } }))
-          else toggleZoom()
+          magnifierAction()
           break
         case 'f':
         case 'F':
@@ -1743,8 +1877,32 @@ export default function Stage(): JSX.Element {
     projectorBlank,
     compareOpen,
     compareRecording,
-    compareActivePane
+    compareActivePane,
+    zoomMode,
+    pan
   ])
+
+  // Zoom mode's Space: released without a drag = an ordinary play/pause tap.
+  useEffect(() => {
+    function onKeyUp(e: KeyboardEvent): void {
+      if (e.key !== ' ') return
+      const wasHeld = spaceRef.current.held
+      const { next, togglePlay: tap } = spaceRelease(spaceRef.current)
+      setSpace(next)
+      if (!wasHeld) return
+      e.preventDefault()
+      if (tap && !isTypingTarget(e.target)) togglePlay()
+    }
+    function onBlur(): void {
+      setSpace(SPACE_IDLE)
+    }
+    window.addEventListener('keyup', onKeyUp)
+    window.addEventListener('blur', onBlur)
+    return () => {
+      window.removeEventListener('keyup', onKeyUp)
+      window.removeEventListener('blur', onBlur)
+    }
+  }, [])
 
   // Ctrl+wheel zoom, centered on the pointer position, clamped to ZOOM_MIN/MAX.
   // Reads zoom/pan directly from component state (re-attaching on change) and
@@ -1831,7 +1989,7 @@ export default function Stage(): JSX.Element {
     return () => window.removeEventListener('mousedown', onClickOutside)
   }, [drawMenu])
 
-  // Brightness/contrast popover: click-outside-to-close, same pattern as MoreToolsMenu.
+  // Brightness/contrast popover: a mousedown outside it closes it.
   useEffect(() => {
     if (!bcOpen) return
     function onClickOutside(e: MouseEvent): void {
@@ -1856,6 +2014,8 @@ export default function Stage(): JSX.Element {
       if (useAppStore.getState().settingsOpen) return
       // Let the leave prompt's own Escape (Cancel) handle it, keeping the label being typed.
       if (leavePromptOpenRef.current) return
+      // A menu elsewhere (e.g. the file list's study-type menu) closes on its own Escape.
+      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return
 
       if (bcOpen) {
         setBcOpen(false)
@@ -1887,6 +2047,11 @@ export default function Stage(): JSX.Element {
         e.stopImmediatePropagation()
         return
       }
+      if (zoomMode && !rightDrawActive) {
+        leaveZoomMode()
+        e.stopImmediatePropagation()
+        return
+      }
       if (rightDrawActive && rightView.zoom > ZOOM_MIN) {
         setRightView((v) => ({ ...v, zoom: ZOOM_MIN, pan: { x: 0, y: 0 } }))
         e.stopImmediatePropagation()
@@ -1900,7 +2065,7 @@ export default function Stage(): JSX.Element {
     }
     window.addEventListener('keydown', onKeyDownCapture, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDownCapture, { capture: true })
-  }, [bcOpen, zoom, drawMode, drawMenu, textEditor, rightDrawActive, rightView.zoom])
+  }, [bcOpen, zoom, zoomMode, drawMode, drawMenu, textEditor, rightDrawActive, rightView.zoom])
 
   const marks = fps ? videoNotes.map((n) => n.frame / fps) : []
 
@@ -1932,9 +2097,34 @@ export default function Stage(): JSX.Element {
   const liveShapes = inProgress ? [...visibleStageShapes, ...laserStrokes, inProgress] : [...visibleStageShapes, ...laserStrokes]
   const stopToStage = (e: { stopPropagation: () => void }): void => e.stopPropagation()
 
+  // Stage overlay (guide §4): info line, lit magnifier, mini-map while zoomed.
+  const infoLine = selectedRecording ? mask(stageInfoLine({ patientId: patient?.id, isImage, frame: currentFrame, frameCount, fps })) : ''
+  const magnifierOn = rightDrawActive ? rightView.zoom > ZOOM_MIN : zoomMode || zoom > ZOOM_MIN
+  // The media's on-screen size at 1x (contained, never upscaled -- like the <video>/<img> styles below).
+  const fitScale = mediaDisplayScale({ width: stageSize.w, height: stageSize.h }, mediaSize?.w, mediaSize?.h, false)
+  const fitW = mediaSize ? mediaSize.w * fitScale : 0
+  const fitH = mediaSize ? mediaSize.h * fitScale : 0
+  const MINIMAP_MAX = 140
+  const minimap =
+    selectedRecording && zoom > ZOOM_MIN && fitW > 0 && fitH > 0
+      ? {
+          w: fitW >= fitH ? MINIMAP_MAX : Math.round((MINIMAP_MAX * fitW) / fitH),
+          h: fitW >= fitH ? Math.round((MINIMAP_MAX * fitH) / fitW) : MINIMAP_MAX,
+          rect: minimapViewport(mainView(), stageSize.w, stageSize.h, fitW, fitH)
+        }
+      : null
+
+  /** Mini-map click/drag: centre the stage on that point of the picture. */
+  function panToMapEvent(e: { clientX: number; clientY: number; currentTarget: Element }): void {
+    const r = e.currentTarget.getBoundingClientRect()
+    if (r.width <= 0 || r.height <= 0) return
+    setPan(panForMapPoint(mainView(), { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }, fitW, fitH))
+  }
+
   return (
     <div style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0 }}>
-      <div style={{ height: 52, display: 'flex', alignItems: 'center', gap: 10, padding: '0 16px', borderBottom: '1px solid var(--border)', flex: 'none', overflowX: 'auto' }}>
+      {/* Identity only (badge, patient, file); the tools are on the stage itself (guide §4). */}
+      <div style={{ height: 52, display: 'flex', alignItems: 'center', gap: 10, padding: '0 16px', flex: 'none', overflowX: 'auto' }}>
         {selectedRecording && badge ? (
           <>
             <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badge.color, color: '#fff', flex: 'none' }}>
@@ -1949,144 +2139,6 @@ export default function Stage(): JSX.Element {
         ) : (
           <span style={{ fontSize: 15, color: 'var(--text-muted)' }}>No recording selected</span>
         )}
-        <div style={{ flex: 1 }} />
-
-        <div ref={bcPopoverRef} style={{ position: 'relative', flex: 'none' }}>
-          <button
-            className="btn"
-            disabled={!selectedRecording}
-            onClick={() => {
-              if (!bcOpen) {
-                const rect = bcPopoverRef.current?.getBoundingClientRect()
-                if (rect) setBcPos({ top: rect.bottom + 6, left: Math.max(8, rect.right - 240) })
-              }
-              setBcOpen((v) => !v)
-            }}
-            title="Brightness & contrast"
-          >
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-              <circle cx="12" cy="12" r="4" />
-              <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
-            </svg>
-            Brightness
-          </button>
-          {bcOpen && bcPos ? (
-            <div
-              style={{
-                position: 'fixed',
-                top: bcPos.top,
-                left: bcPos.left,
-                width: 240,
-                background: 'var(--bg-panel)',
-                border: '1px solid var(--border)',
-                borderRadius: 8,
-                boxShadow: '0 12px 28px rgba(0,0,0,.45)',
-                padding: 14,
-                zIndex: 30,
-                display: 'flex',
-                flexDirection: 'column',
-                gap: 10
-              }}
-            >
-              {compareOpen ? <div style={{ fontSize: 12.5, fontWeight: 600 }}>{rightDrawActive ? 'Right side' : 'Left side'}</div> : null}
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                Brightness {bcValues.brightness}%
-                <input
-                  type="range"
-                  min={BRIGHTNESS_MIN}
-                  max={BRIGHTNESS_MAX}
-                  value={bcValues.brightness}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (rightDrawActive) setRightView((r) => ({ ...r, brightness: v }))
-                    else setBrightness(v)
-                  }}
-                />
-              </label>
-              <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                Contrast {bcValues.contrast}%
-                <input
-                  type="range"
-                  min={CONTRAST_MIN}
-                  max={CONTRAST_MAX}
-                  value={bcValues.contrast}
-                  onChange={(e) => {
-                    const v = Number(e.target.value)
-                    if (rightDrawActive) setRightView((r) => ({ ...r, contrast: v }))
-                    else setContrast(v)
-                  }}
-                />
-              </label>
-              <button
-                className="btn"
-                onClick={() => {
-                  if (rightDrawActive) setRightView((r) => ({ ...r, brightness: BRIGHTNESS_DEFAULT, contrast: CONTRAST_DEFAULT }))
-                  else resetBrightnessContrast()
-                }}
-                style={{ alignSelf: 'flex-start' }}
-              >
-                Reset
-              </button>
-            </div>
-          ) : null}
-        </div>
-
-        <button
-          className="btn"
-          disabled={!selectedRecording}
-          onClick={() => void toggleFullscreen()}
-          title="Full screen (F / double-click)"
-          style={{ flex: 'none' }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
-          </svg>
-          {isFullscreen ? 'Exit full screen' : 'Full screen'}
-        </button>
-
-        <button
-          className="btn"
-          disabled={!selectedRecording || !playbackPath}
-          onClick={captureFrame}
-          title="Save current frame as PNG (C)"
-          style={{ flex: 'none' }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
-            <circle cx="12" cy="13" r="4" />
-          </svg>
-          Save frame
-        </button>
-
-        <button
-          className="btn"
-          disabled={!selectedRecording}
-          onClick={toggleDrawMode}
-          title="Draw / annotate (D)"
-          style={{ flex: 'none', fontWeight: drawMode ? 700 : 400 }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <path d="M12 19l7-7 3 3-7 7-3-3z" />
-            <path d="M18 13l-1.5-7.5L2 2l3.5 14.5L13 18l5-5z" />
-            <path d="M2 2l7.586 7.586" />
-          </svg>
-          {drawMode ? 'Exit draw' : 'Draw'}
-        </button>
-
-        <button
-          className="btn"
-          disabled={!selectedRecording}
-          onClick={toggleProjectorWindow}
-          title="Open this recording in a separate window for a second monitor or projector (U)"
-          style={{ flex: 'none' }}
-        >
-          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-            <rect x="3" y="4" width="18" height="12" rx="1" />
-            <path d="M8 20h8M12 16v4" />
-          </svg>
-          {projectorOpen ? 'Close projector' : 'Projector'}
-        </button>
-        <MoreToolsMenu />
       </div>
 
       {playQueue ? (
@@ -2101,9 +2153,11 @@ export default function Stage(): JSX.Element {
         />
       ) : null}
 
-      <div style={{ flex: 1, display: 'flex', minHeight: 0, minWidth: 0 }}>
+      <div style={{ flex: 1, display: 'flex', gap: 8, minHeight: 0, minWidth: 0, padding: '0 16px' }}>
+        <div className="stage-frame">
         <div
           ref={stageContainerRef}
+          className="stage-surface"
           style={{
             flex: 1,
             background: '#000',
@@ -2123,7 +2177,8 @@ export default function Stage(): JSX.Element {
           onMouseLeave={onStageMouseLeave}
           onContextMenu={onStageContextMenu}
           onDoubleClick={() => {
-            if (!drawMode) void toggleFullscreen()
+            // Not in draw mode or zoom mode, where quick clicks draw or zoom.
+            if (!drawMode && !zoomMode) void toggleFullscreen()
           }}
         >
           {compareOpen && compareActivePane === 0 ? <ActiveTag /> : null}
@@ -2139,7 +2194,17 @@ export default function Stage(): JSX.Element {
                 transformOrigin: 'center center',
                 filter: filterCss,
                 position: 'relative',
-                cursor: drawMode ? (tool === 'eraser' ? 'cell' : 'crosshair') : zoom > ZOOM_MIN ? 'grab' : 'default'
+                cursor: drawMode
+                  ? tool === 'eraser'
+                    ? 'cell'
+                    : 'crosshair'
+                  : zoomMode
+                    ? spaceHeld && zoom > ZOOM_MIN
+                      ? 'grab'
+                      : 'zoom-in'
+                    : zoom > ZOOM_MIN
+                      ? 'grab'
+                      : 'default'
               }}
             >
               {playbackPath && isImage ? (
@@ -2430,26 +2495,259 @@ export default function Stage(): JSX.Element {
           ) : null}
 
           {selectedRecording ? (
-            <div style={{ position: 'absolute', top: 10, left: drawMode || unsavedChangeCount > 0 ? 64 : 12, display: 'flex', flexDirection: 'column', gap: 6, pointerEvents: 'none' }}>
-              <div style={{ fontSize: 12, color: '#9fe0c0', fontFamily: 'Consolas, monospace' }}>
-                {frameCount ? `Frame ${currentFrame} / ${frameCount}` : null}
-              </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}>
-                <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(-ZOOM_STEP)} disabled={zoom <= ZOOM_MIN} title="Zoom out">
-                  −
-                </button>
-                <span style={{ fontSize: 11, color: 'var(--text-muted)', width: 40, textAlign: 'center' }}>{Math.round(zoom * 100)}%</span>
-                <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} title="Zoom in">
-                  +
-                </button>
-                {zoom > 1 ? (
-                  <button className="icon-btn" style={{ width: 24, height: 24, fontSize: 10 }} onClick={resetZoom} title="Reset zoom">
+            <div style={{ position: 'absolute', top: 10, left: drawMode || unsavedChangeCount > 0 ? 64 : 12, display: 'flex', flexDirection: 'column', gap: 4, pointerEvents: 'none', zIndex: 15 }}>
+              {infoLine ? <div className="stage-info">{infoLine}</div> : null}
+              {zoom > ZOOM_MIN ? (
+                <div
+                  data-stage-overlay=""
+                  onMouseDown={stopToStage}
+                  onDoubleClick={stopToStage}
+                  onContextMenu={stopToStage}
+                  style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}
+                >
+                  <span className="stage-info">Zoom</span>
+                  <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(-ZOOM_STEP)} title="Zoom out" aria-label="Zoom out">
+                    −
+                  </button>
+                  <span className="stage-info" style={{ width: 44, textAlign: 'center' }}>
+                    {Math.round(zoom * 100)}%
+                  </span>
+                  <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} title="Zoom in" aria-label="Zoom in">
+                    +
+                  </button>
+                  <button className="icon-btn" style={{ width: 24, height: 24, fontSize: 10 }} onClick={resetZoom} title="Back to 100%" aria-label="Back to 100%">
                     1:1
                   </button>
-                ) : null}
-              </div>
+                </div>
+              ) : (
+                <div className="stage-info">Zoom 100%</div>
+              )}
             </div>
           ) : null}
+
+          {zoomMode && selectedRecording ? (
+            <div className="zoom-help" role="status">
+              Click to zoom in · drag a box to fill the screen · hold Space and drag to move · right-click to zoom out · Esc to finish
+            </div>
+          ) : null}
+
+          {zoomBox ? (
+            <div
+              className="zoom-box"
+              aria-hidden="true"
+              style={{
+                left: Math.min(zoomBox.x0, zoomBox.x1),
+                top: Math.min(zoomBox.y0, zoomBox.y1),
+                width: Math.abs(zoomBox.x1 - zoomBox.x0),
+                height: Math.abs(zoomBox.y1 - zoomBox.y0)
+              }}
+            />
+          ) : null}
+
+          {minimap ? (
+            <div
+              data-stage-overlay=""
+              className="zoom-map"
+              role="img"
+              aria-label={`Visible part of the picture at ${Math.round(zoom * 100)}%; click or drag here to move`}
+              title="Click or drag to move"
+              style={{ left: drawMode || unsavedChangeCount > 0 ? 64 : 12, width: minimap.w, height: minimap.h }}
+              onMouseDown={stopToStage}
+              onDoubleClick={stopToStage}
+              onContextMenu={(e) => {
+                e.stopPropagation()
+                e.preventDefault()
+              }}
+              onPointerDown={(e) => {
+                if (e.button !== 0) return
+                minimapDragRef.current = true
+                e.currentTarget.setPointerCapture(e.pointerId)
+                panToMapEvent(e)
+              }}
+              onPointerMove={(e) => {
+                if (minimapDragRef.current) panToMapEvent(e)
+              }}
+              onPointerUp={(e) => {
+                minimapDragRef.current = false
+                if (e.currentTarget.hasPointerCapture(e.pointerId)) e.currentTarget.releasePointerCapture(e.pointerId)
+              }}
+              onPointerCancel={() => {
+                minimapDragRef.current = false
+              }}
+            >
+              <div
+                className="zoom-map-view"
+                style={{ left: `${minimap.rect.x * 100}%`, top: `${minimap.rect.y * 100}%`, width: `${minimap.rect.w * 100}%`, height: `${minimap.rect.h * 100}%` }}
+              />
+            </div>
+          ) : null}
+
+          {selectedRecording ? (
+            <div
+              data-stage-overlay=""
+              role="group"
+              aria-label="Stage tools"
+              className={`stage-tools${bcOpen ? ' is-open' : ''}`}
+              onMouseDown={stopToStage}
+              onDoubleClick={stopToStage}
+              onContextMenu={stopToStage}
+            >
+              <button
+                type="button"
+                className={`stage-tool${magnifierOn ? ' is-on' : ''}`}
+                onClick={magnifierAction}
+                aria-label="Zoom (Z)"
+                title="Zoom (Z)"
+                aria-pressed={magnifierOn}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <circle cx="11" cy="11" r="7" />
+                  <path d="M21 21l-5-5M11 8v6M8 11h6" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`stage-tool${compareOpen ? ' is-on' : ''}`}
+                onClick={toggleCompare}
+                aria-label="Compare (Ctrl+D)"
+                title="Compare (Ctrl+D)"
+                aria-pressed={compareOpen}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="8" height="16" rx="1.5" />
+                  <rect x="13" y="4" width="8" height="16" rx="1.5" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`stage-tool${drawMode ? ' is-on' : ''}`}
+                onClick={toggleDrawMode}
+                aria-label="Draw (D)"
+                title="Draw (D)"
+                aria-pressed={drawMode}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M4 20l4-1L19 8l-3-3L5 16zM14 7l3 3" />
+                </svg>
+              </button>
+              <button type="button" className="stage-tool" onClick={captureFrame} disabled={!playbackPath} aria-label="Save frame (C)" title="Save frame (C)">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z" />
+                  <circle cx="12" cy="13" r="4" />
+                </svg>
+              </button>
+              <button
+                type="button"
+                className={`stage-tool${projectorOpen ? ' is-on' : ''}`}
+                onClick={toggleProjectorWindow}
+                aria-label="Projector (U)"
+                title="Projector (U)"
+                aria-pressed={projectorOpen}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <rect x="3" y="4" width="18" height="12" rx="1" />
+                  <path d="M8 20h8M12 16v4" />
+                </svg>
+              </button>
+              <div ref={bcPopoverRef} style={{ display: 'flex' }}>
+                <button
+                  type="button"
+                  className={`stage-tool${bcOpen ? ' is-on' : ''}`}
+                  onClick={(e) => {
+                    if (!bcOpen) {
+                      const rect = e.currentTarget.getBoundingClientRect()
+                      setBcPos({ bottom: Math.max(8, window.innerHeight - rect.top + 8), right: Math.max(8, window.innerWidth - rect.right) })
+                    }
+                    setBcOpen((v) => !v)
+                  }}
+                  aria-label="Brightness and contrast"
+                  title="Brightness and contrast"
+                  aria-haspopup="dialog"
+                  aria-expanded={bcOpen}
+                >
+                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="4" />
+                    <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
+                  </svg>
+                </button>
+                {bcOpen && bcPos ? (
+                  <div
+                    role="dialog"
+                    aria-label="Brightness and contrast"
+                    style={{
+                      position: 'fixed',
+                      bottom: bcPos.bottom,
+                      right: bcPos.right,
+                      width: 240,
+                      background: 'var(--bg-panel)',
+                      border: '1px solid var(--border)',
+                      borderRadius: 8,
+                      boxShadow: '0 12px 28px rgba(0,0,0,.45)',
+                      padding: 14,
+                      zIndex: 30,
+                      display: 'flex',
+                      flexDirection: 'column',
+                      gap: 10,
+                      cursor: 'default'
+                    }}
+                  >
+                    {compareOpen ? <div style={{ fontSize: 12.5, fontWeight: 600 }}>{rightDrawActive ? 'Right side' : 'Left side'}</div> : null}
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      Brightness {bcValues.brightness}%
+                      <input
+                        type="range"
+                        min={BRIGHTNESS_MIN}
+                        max={BRIGHTNESS_MAX}
+                        value={bcValues.brightness}
+                        onChange={(e) => {
+                          const v = Number(e.target.value)
+                          if (rightDrawActive) setRightView((r) => ({ ...r, brightness: v }))
+                          else setBrightness(v)
+                        }}
+                      />
+                    </label>
+                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      Contrast {bcValues.contrast}%
+                      <input
+                        type="range"
+                        min={CONTRAST_MIN}
+                        max={CONTRAST_MAX}
+                        value={bcValues.contrast}
+                        onChange={(e) => {
+                          const v = Number(e.target.value)
+                          if (rightDrawActive) setRightView((r) => ({ ...r, contrast: v }))
+                          else setContrast(v)
+                        }}
+                      />
+                    </label>
+                    <button
+                      className="btn"
+                      onClick={() => {
+                        if (rightDrawActive) setRightView((r) => ({ ...r, brightness: BRIGHTNESS_DEFAULT, contrast: CONTRAST_DEFAULT }))
+                        else resetBrightnessContrast()
+                      }}
+                      style={{ alignSelf: 'flex-start' }}
+                    >
+                      Reset
+                    </button>
+                  </div>
+                ) : null}
+              </div>
+              <button
+                type="button"
+                className={`stage-tool${isFullscreen ? ' is-on' : ''}`}
+                onClick={() => void toggleFullscreen()}
+                aria-label="Full screen (F)"
+                title={isFullscreen ? 'Exit full screen (F)' : 'Full screen (F)'}
+                aria-pressed={isFullscreen}
+              >
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                  <path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3" />
+                </svg>
+              </button>
+            </div>
+          ) : null}
+        </div>
         </div>
 
         {compareOpen ? (
@@ -2472,21 +2770,18 @@ export default function Stage(): JSX.Element {
         ) : null}
       </div>
 
-      {!isImage ? (
-        <Transport
-          playing={playing}
-          onTogglePlay={togglePlay}
-          currentTime={currentTime}
-          duration={duration}
-          onSeek={seekTo}
-          loop={loop}
-          onToggleLoop={() => setLoop((v) => !v)}
-          frame={currentFrame}
-          frameCount={frameCount}
-          marks={marks}
-          disabled={!selectedRecording || !playbackPath}
-        />
-      ) : null}
+      <Transport
+        playing={playing}
+        onTogglePlay={togglePlay}
+        currentTime={isImage ? 0 : currentTime}
+        duration={isImage ? 0 : duration}
+        onSeek={seekTo}
+        loop={loop}
+        onToggleLoop={() => setLoop((v) => !v)}
+        marks={isImage ? [] : marks}
+        disabled={!selectedRecording || !playbackPath}
+        isImage={isImage}
+      />
     </div>
   )
 }

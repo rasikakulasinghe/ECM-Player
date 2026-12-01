@@ -1,8 +1,8 @@
-import { useEffect, useMemo, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
-import type { Recording } from '@shared/types'
+import type { Recording, StudyType } from '@shared/types'
 import Masked from './Masked'
 import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
 
@@ -142,6 +142,97 @@ function FilterButton({
   )
 }
 
+const STUDY_TYPE_CHOICES: { value: StudyType; label: string }[] = [
+  { value: 'ECHO', label: 'Echo' },
+  { value: 'CATH', label: 'Cath' },
+  { value: null, label: 'Unclassified' }
+]
+
+/** Right-click (or Shift+F10 / the Menu key) on a recording: set its study type. */
+function StudyTypeMenu({ recording, x, y, onClose }: { recording: Recording; x: number; y: number; onClose: () => void }): JSX.Element {
+  const ref = useRef<HTMLDivElement>(null)
+  const loadPatients = useAppStore((s) => s.loadPatients)
+  const showToast = useAppStore((s) => s.showToast)
+  const items = (): HTMLButtonElement[] => Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])
+
+  useEffect(() => {
+    items()[0]?.focus()
+    function onDown(e: MouseEvent): void {
+      if (ref.current && !ref.current.contains(e.target as Node)) onClose()
+    }
+    window.addEventListener('mousedown', onDown)
+    return () => window.removeEventListener('mousedown', onDown)
+  }, [onClose])
+
+  async function choose(studyType: StudyType): Promise<void> {
+    onClose()
+    try {
+      await window.api.library.setStudyType(recording.id, studyType)
+      await loadPatients()
+    } catch (err) {
+      showToast(`Could not set the study type: ${(err as Error).message}`)
+    }
+  }
+
+  function onKeyDown(e: React.KeyboardEvent): void {
+    const list = items()
+    const i = list.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      onClose()
+    } else if (e.key === 'ArrowDown' || (e.key === 'Tab' && !e.shiftKey)) {
+      e.preventDefault()
+      list[i === -1 ? 0 : (i + 1) % list.length]?.focus()
+    } else if (e.key === 'ArrowUp' || (e.key === 'Tab' && e.shiftKey)) {
+      e.preventDefault()
+      list[i === -1 ? list.length - 1 : (i - 1 + list.length) % list.length]?.focus()
+    }
+  }
+
+  return (
+    <div
+      ref={ref}
+      role="menu"
+      aria-label="Set study type"
+      onKeyDown={onKeyDown}
+      onContextMenu={(e) => e.preventDefault()}
+      style={{
+        position: 'fixed',
+        top: Math.max(8, Math.min(y, window.innerHeight - 150)),
+        left: Math.max(8, Math.min(x, window.innerWidth - 208)),
+        width: 200,
+        background: 'var(--bg-panel)',
+        border: '1px solid var(--border)',
+        borderRadius: 8,
+        boxShadow: '0 12px 28px rgba(0,0,0,.45)',
+        padding: 6,
+        zIndex: 40,
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 2
+      }}
+    >
+      <div style={{ fontSize: 11, color: 'var(--text-faint)', padding: '4px 10px', textTransform: 'uppercase', letterSpacing: '.04em' }}>Set study type</div>
+      {STUDY_TYPE_CHOICES.map((t) => {
+        const current = recording.studyType === t.value
+        return (
+          <button
+            key={t.label}
+            role="menuitemradio"
+            aria-checked={current}
+            className="menu-item"
+            onClick={() => void choose(t.value)}
+            style={{ fontWeight: current ? 700 : 400 }}
+          >
+            {current ? `✓ ${t.label}` : t.label}
+          </button>
+        )
+      })}
+    </div>
+  )
+}
+
 export default function FileListPanel(): JSX.Element | null {
   const patients = useAppStore((s) => s.patients)
   const thumbVersion = useAppStore((s) => s.thumbVersion)
@@ -156,6 +247,25 @@ export default function FileListPanel(): JSX.Element | null {
   const [view, setView] = useState<PersistedView>(() => loadPersistedView())
   // Ctrl+click two thumbnails here to open them side by side in Compare mode.
   const [multiSelect, setMultiSelect] = useState<Recording[]>([])
+  // Right-click menu on a recording (set its study type); `el` gets focus back when it closes.
+  const [typeMenu, setTypeMenu] = useState<{ recording: Recording; x: number; y: number; el: HTMLElement } | null>(null)
+  function openTypeMenu(e: React.MouseEvent<HTMLElement>, r: Recording): void {
+    e.preventDefault()
+    const el = e.currentTarget
+    // From the keyboard (Shift+F10 / Menu key) there is no pointer position: open at the item.
+    const rect = el.getBoundingClientRect()
+    const fromKeyboard = e.clientX === 0 && e.clientY === 0
+    setTypeMenu({ recording: r, x: fromKeyboard ? rect.left + 8 : e.clientX, y: fromKeyboard ? rect.bottom : e.clientY, el })
+  }
+  const typeMenuElRef = useRef<HTMLElement | null>(null)
+  typeMenuElRef.current = typeMenu?.el ?? null
+  const closeTypeMenu = useMemo(
+    () => (): void => {
+      typeMenuElRef.current?.focus()
+      setTypeMenu(null)
+    },
+    []
+  )
   // Guide §10: drag a thumbnail onto a playlist's name (Lists panel) to add it.
   function startRecordingDrag(e: React.DragEvent, r: Recording): void {
     e.dataTransfer.setData(RECORDING_DRAG_TYPE, String(r.id))
@@ -385,6 +495,7 @@ export default function FileListPanel(): JSX.Element | null {
                 role="button"
                 tabIndex={0}
                 onClick={(e) => onThumbnailClick(e, r)}
+                onContextMenu={(e) => openTypeMenu(e, r)}
                 draggable
                 onDragStart={(e) => startRecordingDrag(e, r)}
                 style={{
@@ -412,6 +523,7 @@ export default function FileListPanel(): JSX.Element | null {
               role="button"
               tabIndex={0}
               onClick={(e) => onThumbnailClick(e, r)}
+              onContextMenu={(e) => openTypeMenu(e, r)}
               draggable
               onDragStart={(e) => startRecordingDrag(e, r)}
               style={{
@@ -464,6 +576,7 @@ export default function FileListPanel(): JSX.Element | null {
         })}
         {recordings.length === 0 ? <div style={{ gridColumn: '1 / -1', padding: 20, color: 'var(--text-muted)', fontSize: 13 }}>No files match this filter.</div> : null}
       </div>
+      {typeMenu ? <StudyTypeMenu recording={typeMenu.recording} x={typeMenu.x} y={typeMenu.y} onClose={closeTypeMenu} /> : null}
     </div>
   )
 }
