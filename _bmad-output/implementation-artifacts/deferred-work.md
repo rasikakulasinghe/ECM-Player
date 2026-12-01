@@ -2,10 +2,6 @@
   summary: Guide §14 "3 · Your data" still can't offer tags or player view settings: the app has neither per-recording tags nor saved per-recording view settings, so there is nothing to export (and Import's "Apply view settings" stays disabled). Build those features first, then add them to the v3 package (annotations, notes, bookmarks and per-playlist self-contained copies have shipped).
   evidence: Narrowed on 2026-11-30 after export v3.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-compare-right-side-annotation-parity.md`
-  summary: When the same annotated picture is open on both sides (or re-saved elsewhere), each side keeps its own loaded annotation, so one side's in-place Ctrl+S silently overwrites the other's saved drawings (no version check in library:saveAnnotatedFrame).
-  evidence: ComparePanel reloads its annotation only on recording change/its own save; Stage's `annotation` only on selection/its own save; the main process overwrites unconditionally when compositedFromBase=true.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-right-side-magnifier-brightness.md`
   summary: The projector mirrors zoom pan as raw CSS px measured in the app's pane, so on a projector pane of a different size (main stage and compare right side alike) a zoomed view shows a different region than the app.
   evidence: Stage/ComparePanel store `pan` in surface px; ProjectorWindow applies `translate(pan)` unchanged to its own, differently sized pane.
@@ -153,3 +149,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-swap-drawings-travel.md`
   summary: The store's Swap wiring has no test. Nothing checks that `swapSides` skips `guardRightDrawings` or that `selectRecording` skips the navigation guard while `swapping` is set. Nothing checks that `snapshotSide('left'/'right')` are filed under left.id/right.id either.
   evidence: Verification-gap review. store.ts uses `window.api` and zustand; only the pure `swapHandoffEntries` and `restoreFromHandoff` are tested. Covering it needs the swap decision extracted into a pure "swap plan" (entries + skip guard) or a store test harness.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-compare-same-picture-save-conflict.md`
+  summary: Swap carries a side's unsaved drawings across, but the receiving side takes the picture's current annotation version instead of the version those drawings started from, so with the same annotated picture on both sides a pending save conflict can disappear and the next Ctrl+S overwrites silently.
+  evidence: Stage resets `leftTokenRef` on recording change and ComparePanel re-reads its token; `drawingHandoff` snapshots carry no version token.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-compare-same-picture-save-conflict.md`
+  summary: After Cancel in the "saved meanwhile" dialog that side can't save the picture in place again (every Ctrl+S re-opens the dialog) until the picture is reopened; consider a "Discard mine and load the saved version" choice.
+  evidence: Cancel keeps the old version token and adoption only happens right after the other side saves while this side is clean; needs a UX decision beyond the frozen Save as new / Cancel dialog.

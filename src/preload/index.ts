@@ -33,6 +33,7 @@ import type {
   ProjectorSyncPayload,
   Recording,
   RelinkResult,
+  SaveAnnotatedOptions,
   SaveResult,
   ScanResult,
   SourceDetails,
@@ -89,7 +90,8 @@ const api: PreloadApi = {
       pngData: ArrayBuffer,
       shapesJson: string,
       baseData: ArrayBuffer | null,
-      compositedFromBase: boolean
+      compositedFromBase: boolean,
+      options: SaveAnnotatedOptions
     ) =>
       ipcRenderer.invoke(
         'library:saveAnnotatedFrame',
@@ -98,7 +100,8 @@ const api: PreloadApi = {
         pngData,
         shapesJson,
         baseData,
-        compositedFromBase
+        compositedFromBase,
+        options
       ) as Promise<SaveResult>,
     saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCompareFrame', recordingId, frame, pngData) as Promise<SaveResult>

@@ -7,6 +7,7 @@ import { DrawingLayer } from '../lib/drawingShapes'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 import { registerDrawingSide } from '../lib/drawingHandoff'
 import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
+import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
 import { ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 
 function formatTime(t: number): string {
@@ -35,8 +36,21 @@ export interface ComparePanelHandle {
   getMirror(): { time: number; shapes: Shape[]; baseImagePath: string | null; view: SideView }
   /** The saved annotation of the picture on this side (null for videos and un-annotated pictures). */
   getAnnotation(): Annotation | null
-  /** After an in-place save: takes `savedShapesJson` as burned in straight away, then re-reads the annotation. */
-  reloadAnnotation(savedShapesJson: string): void
+  /** This side's version token for `recordingId` (sent with an in-place save); null when none is known. */
+  getToken(recordingId: number): string | null
+  /**
+   * After this side's in-place save: takes `savedShapesJson` as burned in straight away (and
+   * `updatedAt`, the save result's version token, so a quick second save isn't refused), then re-reads the annotation.
+   */
+  reloadAnnotation(savedShapesJson: string, updatedAt?: string): void
+  /**
+   * The picture shown here was saved elsewhere (the other side, or a "Save as new picture" that
+   * moved this side's edits into a copy): this layer becomes `saved`'s shapes, history cleared,
+   * and its version token becomes `saved.updatedAt`. Without `force`, only when this side has
+   * no unsaved drawings (otherwise it keeps its layer and old token, so its next save is refused).
+   * True when adopted.
+   */
+  adoptSaved(recordingId: number, saved: { shapesJson: string; updatedAt: string }, force?: boolean): boolean
   undo(): void
   redo(): void
   /** False when there was nothing to clear. */
@@ -124,15 +138,22 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         if (req === annotationReqRef.current) setAnnotation(a && a.recordingId === rec.id ? a : null)
       })
   }, [])
+  // `updatedAt` of the saved annotation this side's layer is based on: from the first read per
+  // recording, then only a save result or an adopt (a re-read must not advance it).
+  const tokenRef = useRef<AnnotationToken | null>(null)
   useEffect(() => {
     setAnnotation(null)
+    tokenRef.current = null
     loadAnnotation(compareRecording)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compareRecording?.id, compareRecording?.kind, loadAnnotation])
   // Ids/content of the shapes burned into the annotated file on disk.
   const savedById = useMemo(() => parseSavedShapes(annotation?.shapesJson), [annotation])
   useEffect(() => {
-    if (annotation && annotation.recordingId === compareRecording?.id) drawing.seed([...savedById.values()])
+    if (annotation && annotation.recordingId === compareRecording?.id) {
+      tokenRef.current = tokenAfterRead(tokenRef.current, annotation)
+      drawing.seed([...savedById.values()])
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotation])
   // While drawing on an annotated picture: its pristine base with every shape;
@@ -282,10 +303,32 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       peekShapes: () => drawing.withDraft(shownShapes),
       getMirror: () => mirrorRef.current,
       getAnnotation: () => annotation,
-      reloadAnnotation(savedShapesJson) {
+      getToken: (recordingId) => tokenFor(tokenRef.current, recordingId),
+      reloadAnnotation(savedShapesJson, updatedAt) {
+        if (compareRecording) tokenRef.current = tokenAfterSave(tokenRef.current, compareRecording.id, updatedAt)
         // Right away, so the busted image doesn't show the just-saved shapes twice until the re-read lands.
-        setAnnotation((a) => (a ? { ...a, shapesJson: savedShapesJson } : a))
+        setAnnotation((a) => (a ? { ...a, shapesJson: savedShapesJson, ...(updatedAt ? { updatedAt } : {}) } : a))
         loadAnnotation(compareRecording)
+      },
+      adoptSaved(recordingId, saved, force = false) {
+        // Not loaded yet (its pending read brings the new version) or a different picture: nothing to adopt.
+        if (
+          !mayAdopt({
+            recordingId,
+            shownRecordingId: compareRecording?.id ?? null,
+            loadedAnnotationRecordingId: annotation?.recordingId ?? null,
+            unsavedCount: unsavedCount + pendingLabel,
+            force
+          })
+        )
+          return false
+        tokenRef.current = tokenAfterSave(tokenRef.current, recordingId, saved.updatedAt)
+        // A read still in flight predates this version: it must not roll the token back.
+        annotationReqRef.current++
+        if (drawing.textDraft) drawing.cancelText()
+        drawing.replaceWithSaved([...parseSavedShapes(saved.shapesJson).values()])
+        setAnnotation((a) => (a && a.recordingId === recordingId ? { ...a, shapesJson: saved.shapesJson, updatedAt: saved.updatedAt } : a))
+        return true
       },
       undo: drawing.undo,
       redo: drawing.redo,
@@ -293,7 +336,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       markSaved: drawing.markSaved,
       cancelText: drawing.cancelText
     }),
-    [compareRecording, playbackPath, drawing, shownShapes, annotation, loadAnnotation]
+    [compareRecording, playbackPath, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, pendingLabel]
   )
 
   // The label editor is placed for the view it opened in: a zoom or pan commits it (like clicking elsewhere).

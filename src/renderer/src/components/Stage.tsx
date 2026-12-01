@@ -25,10 +25,13 @@ import DrawToolbar, {
   type TextSizePresetKey,
   type WidthPresetKey
 } from './DrawToolbar'
-import type { DrawTool, Point, ProjectorSyncPayload, SaveResult, SaveWarning, Shape } from '@shared/types'
+import type { Annotation, DrawTool, Point, ProjectorSyncPayload, SaveResult, SaveWarning, Shape } from '@shared/types'
 import { maskForDisplay } from '../lib/usePatientMask'
 import Masked from './Masked'
 import LeaveDrawingsDialog from './LeaveDrawingsDialog'
+import SaveConflictDialog from './SaveConflictDialog'
+import { cleanIpcError, isStaleAnnotationError } from '../lib/ipcError'
+import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
 import { projectorClosesOnChange } from '../lib/compareRules'
 import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, type DrawingSnapshot } from '../lib/drawingHandoff'
 
@@ -169,6 +172,9 @@ export default function Stage(): JSX.Element {
   const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
   const [inProgress, setInProgress] = useState<Shape | null>(null)
   const [textEditor, setTextEditor] = useState<TextEditorState | null>(null)
+  // Current label editor, for async callbacks (an adopt after a save) whose render has passed.
+  const textEditorRef = useRef<TextEditorState | null>(null)
+  textEditorRef.current = textEditor
   const drawingRef = useRef<InProgressDraw | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   // Bumped (store-wide) after an in-place re-save of an annotated picture:
@@ -179,6 +185,10 @@ export default function Stage(): JSX.Element {
   // Switching recordings with unsaved drawings asks first (Save / Discard / Cancel).
   const [leavePrompt, setLeavePrompt] = useState<{ proceed: () => void; reason: 'navigate' | 'close' } | null>(null)
   const [leaveSaving, setLeaveSaving] = useState(false)
+  // Ctrl+S refused because the other compare side saved the same picture meanwhile:
+  // "Save as new picture" / Cancel. `onDone` is the refused save's own (the leave prompt's).
+  const [saveConflict, setSaveConflict] = useState<{ saveAsNew: () => Promise<void>; onDone?: (ok: boolean) => void } | null>(null)
+  const [conflictSaving, setConflictSaving] = useState(false)
   const hasUnsavedDrawingsRef = useRef(false)
   const leavePromptOpenRef = useRef(false)
   // Latest saveAnnotatedFrame (it closes over current shapes), for the deferred Save above.
@@ -186,6 +196,12 @@ export default function Stage(): JSX.Element {
   const hidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
   // Recording id whose saved annotation has already been merged into `shapes`.
   const seededForRecordingRef = useRef<number | null>(null)
+  // `updatedAt` of the saved annotation the left layer's drawings are based on (sent with an in-place save).
+  const leftTokenRef = useRef<AnnotationToken | null>(null)
+  // An in-place re-save per side whose result hasn't arrived: a second Ctrl+S meanwhile would
+  // carry the old token (and be refused as stale), so it's ignored instead.
+  const leftInPlaceSavingRef = useRef(false)
+  const rightInPlaceSavingRef = useRef(false)
   // Saved-to-new-file ids the right side handed over with this recording (Swap), passed back on the next Swap.
   const handedSavedIdsRef = useRef<string[]>([])
 
@@ -242,6 +258,7 @@ export default function Stage(): JSX.Element {
     textDragRef.current = null
     // Already merged on the right side: don't bring back saved shapes the user erased there.
     seededForRecordingRef.current = restored.seededKey
+    leftTokenRef.current = null
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRecording?.id])
 
@@ -252,6 +269,10 @@ export default function Stage(): JSX.Element {
   // once per recording, so a refetch (re-selecting the same recording, or
   // the reload after an in-place save) never re-adds shapes the user erased.
   useEffect(() => {
+    // The left layer's version token: taken from the first annotation read for this recording
+    // only. A later re-read (re-selecting the same recording) must not advance it while the layer
+    // still holds the older drawings -- only a save result or an adopt does.
+    leftTokenRef.current = tokenAfterRead(leftTokenRef.current, annotation)
     if (!annotation || seededForRecordingRef.current === annotation.recordingId) return
     seededForRecordingRef.current = annotation.recordingId
     try {
@@ -704,6 +725,45 @@ export default function Stage(): JSX.Element {
   // The Brightness popover shows and changes the active side's sun.
   const bcValues = rightDrawActive ? rightView : { brightness, contrast }
 
+  /**
+   * The left layer becomes `saved` (this picture was saved elsewhere): history cleared, and the
+   * store's annotation and the left's version token become `saved`.
+   */
+  function adoptSavedOnLeft(recordingId: number, saved: Annotation): void {
+    if (useAppStore.getState().selectedRecording?.id !== recordingId) return
+    // An open label editor belongs to the replaced layer: cancel it so its blur can't commit it here.
+    const editor = textEditorRef.current
+    if (editor) cancelledTextIdRef.current = editor.id
+    setTextEditor(null)
+    setShapes([...parseSavedShapes(saved.shapesJson).values()])
+    setUndoStack([])
+    setRedoStack([])
+    seededForRecordingRef.current = recordingId
+    leftTokenRef.current = tokenAfterSave(leftTokenRef.current, recordingId, saved.updatedAt)
+    useAppStore.setState({ annotation: saved })
+  }
+
+  /** After the right side saved `recordingId` in place: the left adopts it if it shows that picture with no unsaved drawings. */
+  function adoptOnLeftIfClean(recordingId: number, shapesJson: string, updatedAt: string): void {
+    const { annotation: current, selectedRecording: shown } = useAppStore.getState()
+    // Not loaded yet: its pending read brings the new version anyway. Unsaved drawings stay,
+    // with the old token: the left's next save is refused instead.
+    const may = mayAdopt({
+      recordingId,
+      shownRecordingId: shown?.id ?? null,
+      loadedAnnotationRecordingId: current?.recordingId ?? null,
+      unsavedCount: hasUnsavedDrawingsRef.current ? 1 : 0
+    })
+    if (!may || !current) return
+    adoptSavedOnLeft(recordingId, { ...current, shapesJson, updatedAt })
+  }
+
+  /** After the left saved `recordingId` in place: the right adopts it if it shows that picture with no unsaved drawings. */
+  function adoptOnRightIfClean(recordingId: number, shapesJson: string, updatedAt: string): void {
+    const { compareOpen: open, compareRecording: right } = useAppStore.getState()
+    if (open && right?.id === recordingId) comparePanelRef.current?.adoptSaved(recordingId, { shapesJson, updatedAt })
+  }
+
   function activeUndo(): void {
     if (rightDrawActive) comparePanelRef.current?.undo()
     else undo()
@@ -736,6 +796,10 @@ export default function Stage(): JSX.Element {
       showToast('Nothing to save on the right side yet.')
       return
     }
+    if (target.kind === 'image' && panel.getAnnotation()?.recordingId === target.id && rightInPlaceSavingRef.current) {
+      showToast('Still saving…')
+      return
+    }
     const shapesSnapshot = panel.takeShapes()
     // An annotated picture may be re-saved with nothing on it (everything erased: back to its clean base).
     if (shapesSnapshot.length === 0 && !(target.kind === 'image' && panel.getAnnotation())) {
@@ -750,8 +814,16 @@ export default function Stage(): JSX.Element {
     // An annotated picture: re-composite every shape onto its pristine base and overwrite it in place (like the main stage).
     const annotation = isPicture ? panel.getAnnotation() : null
     if (annotation && annotation.recordingId === target.id) {
+      // The version this side's drawings started from: main refuses the overwrite if the left saved since.
+      const expectedUpdatedAt = panel.getToken(target.id)
+      const shapesJson = JSON.stringify(shapesSnapshot)
+      let composited: ArrayBuffer | null = null
+      rightInPlaceSavingRef.current = true
       const baseImg = new Image()
-      baseImg.onerror = () => showToast('Could not load the original picture for this annotation.')
+      baseImg.onerror = () => {
+        rightInPlaceSavingRef.current = false
+        showToast('Could not load the original picture for this annotation.')
+      }
       baseImg.onload = () => {
         try {
           const canvas = document.createElement('canvas')
@@ -764,14 +836,39 @@ export default function Stage(): JSX.Element {
           ctx.filter = 'none'
           drawShapesToCanvas(ctx, shapesSnapshot)
           void toPng(canvas)
-            .then((png) => window.api.library.saveAnnotatedFrame(target.id, 0, png, JSON.stringify(shapesSnapshot), null, true))
-            .then(({ path, warnings = [] }) => {
+            .then((png) => {
+              composited = png
+              return window.api.library.saveAnnotatedFrame(target.id, 0, png, shapesJson, null, true, { expectedUpdatedAt })
+            })
+            .then(({ path, warnings = [], annotationUpdatedAt }) => {
+              rightInPlaceSavingRef.current = false
               // If the drawings weren't recorded, keep the old saved set: the next save re-sends them all anyway.
-              if (!warnings.includes('shapes-not-recorded')) comparePanelRef.current?.reloadAnnotation(JSON.stringify(shapesSnapshot))
+              if (!warnings.includes('shapes-not-recorded')) {
+                comparePanelRef.current?.reloadAnnotation(shapesJson, annotationUpdatedAt)
+                if (annotationUpdatedAt) adoptOnLeftIfClean(target.id, shapesJson, annotationUpdatedAt)
+              }
               onLibrarySaved(`Saved right side to ${path}`, true, warnings)
             })
-            .catch((err) => showToast(`Could not save the right side: ${(err as Error).message}`))
+            .catch((err) => {
+              rightInPlaceSavingRef.current = false
+              const png = composited
+              if (png && isStaleAnnotationError(err)) {
+                // The left saved this picture meanwhile: offer this side's version as a separate copy.
+                setSaveConflict({
+                  saveAsNew: async () => {
+                    const saved = await window.api.library.saveAnnotatedFrame(target.id, 0, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true })
+                    onLibrarySaved(`Saved right side as a new picture: ${saved.path}`, false, saved.warnings ?? [])
+                    // This side's edits now live in the copy: show the picture as it is saved now.
+                    const latest = await window.api.annotations.get(target.id).catch(() => null)
+                    if (latest) comparePanelRef.current?.adoptSaved(target.id, latest, true)
+                  }
+                })
+                return
+              }
+              showToast(`Could not save the right side: ${cleanIpcError(err)}`)
+            })
         } catch (err) {
+          rightInPlaceSavingRef.current = false
           showToast(`Could not capture the right side: ${(err as Error).message}`)
         }
       }
@@ -794,7 +891,7 @@ export default function Stage(): JSX.Element {
       ctx.filter = 'none'
       drawShapesToCanvas(ctx, shapesSnapshot)
       void Promise.all([toPng(canvas), basePromise])
-        .then(([png, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, png, JSON.stringify(shapesSnapshot), base, false))
+        .then(([png, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, png, JSON.stringify(shapesSnapshot), base, false, { expectedUpdatedAt: null }))
         .then(({ path, warnings = [] }) => {
           comparePanelRef.current?.markSaved(shapesSnapshot.map((s) => s.id))
           onLibrarySaved(`Saved right side to ${path}`, false, warnings)
@@ -865,6 +962,20 @@ export default function Stage(): JSX.Element {
     const shapesSnapshot = shapes
     const shapesJson = JSON.stringify(shapesSnapshot)
     const overwritesInPlace = isImage && !!annotation
+    // The version these drawings started from (kept current by each save result and adopt): main
+    // refuses the overwrite if the other compare side saved this picture since.
+    const expectedUpdatedAt = overwritesInPlace ? tokenFor(leftTokenRef.current, recordingId) : null
+    // A second Ctrl+S before the first in-place save's result would carry the old token.
+    if (overwritesInPlace && leftInPlaceSavingRef.current) {
+      showToast('Still saving…')
+      onDone?.(false)
+      return
+    }
+    if (overwritesInPlace) leftInPlaceSavingRef.current = true
+    const finish = (ok: boolean): void => {
+      if (overwritesInPlace) leftInPlaceSavingRef.current = false
+      onDone?.(ok)
+    }
     const sourceEl = source
 
     function toPngBuffer(c: HTMLCanvasElement): Promise<ArrayBuffer> {
@@ -883,7 +994,7 @@ export default function Stage(): JSX.Element {
       const ctx = canvas.getContext('2d')
       if (!ctx) {
         showToast('Could not prepare the capture.')
-        onDone?.(false)
+        finish(false)
         return
       }
 
@@ -908,36 +1019,63 @@ export default function Stage(): JSX.Element {
         ctx.filter = 'none'
         drawShapesToCanvas(ctx, shapesSnapshot)
 
+        let composited: ArrayBuffer | null = null
         void Promise.all([toPngBuffer(canvas), basePromise])
-          .then(([compositeBuf, baseBuf]) =>
-            window.api.library.saveAnnotatedFrame(
+          .then(([compositeBuf, baseBuf]) => {
+            composited = compositeBuf
+            return window.api.library.saveAnnotatedFrame(
               recordingId,
               frame,
               compositeBuf,
               shapesJson,
               isImage ? null : baseBuf,
               // True only when we had the annotation loaded and so composited onto its base.
-              overwritesInPlace
+              overwritesInPlace,
+              { expectedUpdatedAt }
             )
-          )
-          .then(({ path, warnings = [] }) => {
+          })
+          .then(({ path, warnings = [], annotationUpdatedAt }) => {
             // If the drawings weren't recorded, keep the in-memory shapes: reloading would re-seed stale ones.
             if (overwritesInPlace && !warnings.includes('shapes-not-recorded')) {
+              if (annotationUpdatedAt) {
+                // The new token right away, so a quick second Ctrl+S isn't refused before the re-read lands.
+                leftTokenRef.current = tokenAfterSave(leftTokenRef.current, recordingId, annotationUpdatedAt)
+                useAppStore.setState((st) =>
+                  st.annotation?.recordingId === recordingId ? { annotation: { ...st.annotation, shapesJson, updatedAt: annotationUpdatedAt } } : {}
+                )
+                adoptOnRightIfClean(recordingId, shapesJson, annotationUpdatedAt)
+              }
               // Refresh the saved-shape set to what's now burned into the file
               // (the seed-once guard keeps this from re-merging shapes).
               void useAppStore.getState().loadAnnotation(recordingId)
             }
             // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
             onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace, warnings)
-            onDone?.(true)
+            finish(true)
           })
           .catch((err) => {
-            showToast(`Could not save annotated frame: ${(err as Error).message}`)
-            onDone?.(false)
+            const png = composited
+            if (overwritesInPlace && png && isStaleAnnotationError(err)) {
+              leftInPlaceSavingRef.current = false
+              // The other compare side saved this picture meanwhile: offer this side's version as a separate copy.
+              setSaveConflict({
+                saveAsNew: async () => {
+                  const saved = await window.api.library.saveAnnotatedFrame(recordingId, frame, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true })
+                  onLibrarySaved(`Saved your drawings as a new picture: ${saved.path}`, false, saved.warnings ?? [])
+                  // This side's edits now live in the copy: show the picture as it is saved now.
+                  const latest = await window.api.annotations.get(recordingId).catch(() => null)
+                  if (latest) adoptSavedOnLeft(recordingId, latest)
+                },
+                onDone
+              })
+              return
+            }
+            showToast(`Could not save annotated frame: ${cleanIpcError(err)}`)
+            finish(false)
           })
       } catch (err) {
         showToast(`Could not capture this frame: ${(err as Error).message}`)
-        onDone?.(false)
+        finish(false)
       }
     }
 
@@ -950,7 +1088,7 @@ export default function Stage(): JSX.Element {
       baseImg.onload = () => composite(baseImg)
       baseImg.onerror = () => {
         showToast('Could not load the original picture for this annotation.')
-        onDone?.(false)
+        finish(false)
       }
       baseImg.src = toFileUrl(annotation.basePath)
       return
@@ -2168,6 +2306,29 @@ export default function Stage(): JSX.Element {
                     proceed()
                   })
                 })
+              }}
+            />
+          ) : null}
+
+          {saveConflict ? (
+            <SaveConflictDialog
+              saving={conflictSaving}
+              onCancel={() => {
+                const { onDone } = saveConflict
+                setSaveConflict(null)
+                onDone?.(false)
+              }}
+              onSaveAsNew={() => {
+                const { saveAsNew, onDone } = saveConflict
+                setConflictSaving(true)
+                saveAsNew()
+                  .then(() => {
+                    setSaveConflict(null)
+                    // From the leave prompt: the drawings are kept in the copy, so this counts as saved.
+                    onDone?.(true)
+                  })
+                  .catch((err) => showToast(`Could not save as a new picture: ${cleanIpcError(err)}`))
+                  .finally(() => setConflictSaving(false))
               }}
             />
           ) : null}

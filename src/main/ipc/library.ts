@@ -12,6 +12,7 @@ import { searchFolders } from '../folderSearch'
 import { pictureFolderCandidates } from '../pictureFolders'
 import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
+import { annotationSaveConflict, parseSaveAnnotatedOptions } from '../annotationConflict'
 import {
   createAnnotation,
   getAnnotation,
@@ -19,7 +20,9 @@ import {
   refreshThumbnail,
   updateAnnotationShapes
 } from '../annotations'
+import { ANNOTATION_STALE_PREFIX } from '@shared/types'
 import type {
+  Annotation,
   FolderHit,
   LibraryAddResult,
   OtherFile,
@@ -245,6 +248,49 @@ export function registerLibraryHandlers(): void {
     return { path, ...(all.length ? { warnings: all } : {}), ...(recordingId !== undefined ? { recordingId } : {}) }
   }
 
+  /**
+   * Writes a new annotated picture of `recording` and makes it re-editable: a copy of
+   * `baseSource` (kept in userData) becomes its pristine base. A first annotation passes the
+   * untouched source picture; "Save as new picture" passes the annotation base of the picture
+   * being re-edited (never its burned-in file). Never overwrites anything.
+   */
+  async function saveNewAnnotatedPicture(
+    recording: Recording,
+    suffix: string,
+    pngData: ArrayBuffer,
+    shapesJson: string,
+    baseSource: string
+  ): Promise<SaveResult> {
+    const outPath = await writeNewPicture(recording, suffix, pngData)
+    try {
+      let newRecordingId: number | null = null
+      try {
+        const inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+        newRecordingId = inserted.id
+      } catch (err) {
+        // The picture itself saved fine -- report the failed library link instead of failing the save.
+        logBookkeeping('adding annotated picture to library', err)
+      }
+      if (newRecordingId === null) {
+        // No recordings row means no annotation row either: not listed and not re-editable.
+        return result(outPath, ['not-in-library', 'not-re-editable'])
+      }
+      const basePath = newAnnotationBasePath()
+      try {
+        await copyFile(baseSource, basePath)
+        createAnnotation(newRecordingId, shapesJson, basePath)
+      } catch (err) {
+        // Listed, but behaves like a plain capture (no re-edit). Drop the unreferenced base copy.
+        logBookkeeping('creating annotation', err)
+        await unlink(basePath).catch(() => undefined)
+        return result(outPath, ['not-re-editable'])
+      }
+      return result(outPath, [])
+    } finally {
+      releaseOutputPath(outPath)
+    }
+  }
+
   ipcMain.handle(
     'library:saveCapture',
     async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<SaveResult> => {
@@ -368,12 +414,14 @@ export function registerLibraryHandlers(): void {
       pngData: ArrayBuffer,
       shapesJson: string,
       baseData: ArrayBuffer | null,
-      compositedFromBase: boolean
+      compositedFromBase: boolean,
+      rawOptions?: unknown
     ): Promise<SaveResult> => {
       const recording = getRecordingById(recordingId)
       if (!recording) {
         throw new Error('Recording not found.')
       }
+      const options = parseSaveAnnotatedOptions(rawOptions)
       const existing = getAnnotation(recording.id)
 
       // Re-annotating an already-annotated picture (by construction an
@@ -381,12 +429,22 @@ export function registerLibraryHandlers(): void {
       // composited `pngData` from the annotation's pristine base file, so
       // erased shapes are genuinely gone; `baseData` is not needed.
       if (recording.kind === 'image' && existing) {
-        // The renderer hadn't loaded this annotation yet, so it composited
-        // onto the burned-in file -- writing that would double-burn the
-        // saved shapes and then drop them from shapes_json.
-        if (!compositedFromBase) {
+        // Checked before anything is written: a refused save changes no file and no row.
+        // 'loading': the renderer hadn't loaded this annotation yet, so it composited onto the
+        // burned-in file -- writing that would double-burn the saved shapes and drop them from shapes_json.
+        // 'stale': the other compare side saved this picture since this side loaded it.
+        // A new copy overwrites nothing, so only the 'loading' check applies to it.
+        const conflict = annotationSaveConflict(existing, compositedFromBase, options.expectedUpdatedAt, options.asNewCopy)
+        if (conflict === 'loading') {
           throw new Error("This picture's annotation is still loading — try again.")
         }
+        if (conflict === 'stale') {
+          throw new Error(`${ANNOTATION_STALE_PREFIX} This picture was saved elsewhere since these drawings were started.`)
+        }
+        // The conflict dialog's "Save as new picture": this side's version as a separate
+        // `_annotated` copy, composited on (and based on) the same pristine base.
+        // Its own suffix, so a copy written to a fallback folder never gets the original's exact file name.
+        if (options.asNewCopy) return saveNewAnnotatedPicture(recording, '_copy', pngData, shapesJson, existing.basePath)
         const target = recording.filePath
         if (reservedOutputPaths.has(target)) {
           throw new Error('A save is already in progress for this picture.')
@@ -407,14 +465,16 @@ export function registerLibraryHandlers(): void {
           } catch {
             // The picture itself saved fine -- a stale thumbnail shouldn't fail the save.
           }
+          let updated: Annotation | null
           try {
-            updateAnnotationShapes(recording.id, shapesJson)
+            updated = updateAnnotationShapes(recording.id, shapesJson)
           } catch (err) {
             // The picture itself saved fine -- but its stored drawings are now stale, so say so.
             logBookkeeping('recording annotation shapes', err)
             return result(target, ['shapes-not-recorded'])
           }
-          return { path: target }
+          // The new version token, so the saving side's next in-place save isn't refused as stale.
+          return { path: target, ...(updated ? { annotationUpdatedAt: updated.updatedAt } : {}) }
         } finally {
           releaseOutputPath(target)
         }
@@ -425,39 +485,7 @@ export function registerLibraryHandlers(): void {
       // -- "drawings never change your original recordings". A copy of the
       // untouched source, kept in userData, becomes the pristine base.
       if (recording.kind === 'image') {
-        const outPath = await writeNewPicture(recording, `_f${frame}_annotated`, pngData)
-        try {
-          let newRecordingId: number | null = null
-          try {
-            const inserted = await insertCaptureRecording(
-              recording.assessmentId,
-              recording.studyType,
-              outPath,
-              basename(outPath)
-            )
-            newRecordingId = inserted.id
-          } catch (err) {
-            // The picture itself saved fine -- report the failed library link instead of failing the save.
-            logBookkeeping('adding annotated picture to library', err)
-          }
-          if (newRecordingId === null) {
-            // No recordings row means no annotation row either: not listed and not re-editable.
-            return result(outPath, ['not-in-library', 'not-re-editable'])
-          }
-          const basePath = newAnnotationBasePath()
-          try {
-            await copyFile(recording.filePath, basePath)
-            createAnnotation(newRecordingId, shapesJson, basePath)
-          } catch (err) {
-            // Listed, but behaves like a plain capture (no re-edit). Drop the unreferenced base copy.
-            logBookkeeping('creating annotation', err)
-            await unlink(basePath).catch(() => undefined)
-            return result(outPath, ['not-re-editable'])
-          }
-          return result(outPath, [])
-        } finally {
-          releaseOutputPath(outPath)
-        }
+        return saveNewAnnotatedPicture(recording, `_f${frame}_annotated`, pngData, shapesJson, recording.filePath)
       }
 
       // Video source, first-time annotation: write the annotated file plus a

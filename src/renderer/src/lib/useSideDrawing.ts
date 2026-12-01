@@ -362,6 +362,14 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     })
   }
 
+  /** Replaces this layer with a saved annotation's shapes (the picture was saved elsewhere): history cleared, marked seeded. */
+  function replaceWithSaved(saved: Shape[]): void {
+    seededKeyRef.current = resetKey
+    setShapes(saved)
+    setUndoStack([])
+    setRedoStack([])
+  }
+
   /** `base` as it will be once the label being typed is committed (an emptied edited label is gone). */
   function withDraft(base: Shape[]): Shape[] {
     if (!textDraft) return base
@@ -411,6 +419,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     clear,
     cancelInProgress,
     seed,
+    replaceWithSaved,
     markSaved: (ids: string[]) => setSavedIds((prev) => new Set([...prev, ...ids])),
     isDrawing: () => drawingRef.current !== null || textDragRef.current !== null
   }

@@ -461,7 +461,20 @@ export interface SaveResult {
   warnings?: SaveWarning[]
   /** The library row created for the saved picture, when it was added to the library. */
   recordingId?: number
+  /** The saved annotation's new `updatedAt` (its version token for the next in-place save), when one was recorded. */
+  annotationUpdatedAt?: string
 }
+
+/** Options for `library.saveAnnotatedFrame`. */
+export interface SaveAnnotatedOptions {
+  /** `updatedAt` of the annotation the renderer composited from (null when it had none loaded). */
+  expectedUpdatedAt: string | null
+  /** Save as a separate `_annotated` copy on the annotation's pristine base instead of overwriting in place. */
+  asNewCopy?: boolean
+}
+
+/** Error-message prefix of an in-place save refused because the annotation was saved elsewhere meanwhile. */
+export const ANNOTATION_STALE_PREFIX = 'ANNOTATION_STALE:'
 
 /** Pushed from the main renderer (Stage) to the main process and forwarded to the projector window. */
 export interface ProjectorSyncPayload {
@@ -550,7 +563,8 @@ export interface PreloadApi {
       shapesJson: string,
       baseData: ArrayBuffer | null,
       /** True when the renderer composited onto the annotation's pristine base (it had the annotation loaded). */
-      compositedFromBase: boolean
+      compositedFromBase: boolean,
+      options: SaveAnnotatedOptions
     ) => Promise<SaveResult>
     saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
   }
