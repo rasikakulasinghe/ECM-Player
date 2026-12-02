@@ -14,33 +14,19 @@ import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
 import { renameWithRetry } from './renameRetry'
+import { walkFiles } from './folderWalk'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
 
-/** Recursively lists the video/image files under `folderPath` as Converter source items. */
-export function listFolderMedia(folderPath: string): ConverterSourceItem[] {
+/** Recursively lists the video/image files under `folderPath` as Converter source items (asynchronous and bounded, A-39). */
+export async function listFolderMedia(folderPath: string): Promise<ConverterSourceItem[]> {
   const out: ConverterSourceItem[] = []
-  function walk(dir: string): void {
-    let entries: Dirent[]
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const fullPath = join(dir, entry.name)
-      if (entry.isDirectory()) {
-        walk(fullPath)
-        continue
-      }
-      if (!entry.isFile()) continue
-      const kind = classify(extname(entry.name))
-      if (kind === 'other') continue
-      out.push({ key: fullPath, label: entry.name, filePath: fullPath, kind, isDicom: false, assessmentId: null })
-    }
-  }
-  walk(folderPath)
+  await walkFiles(folderPath, ({ path, name }) => {
+    const kind = classify(extname(name))
+    if (kind === 'other') return
+    out.push({ key: path, label: name, filePath: path, kind, isDicom: false, assessmentId: null })
+  })
   return out
 }
 

@@ -89,6 +89,8 @@ export function registerSettingsHandlers(getWindow: () => BrowserWindow | null):
   })
 
   ipcMain.handle('settings:setResume', (_event, recordingId: number | null, positionSeconds: number): void => {
+    // A NaN or Infinity position must never be stored (E-79).
+    if (recordingId && !Number.isFinite(positionSeconds)) return
     getDb().transaction(() => {
       setSetting('last_recording_id', recordingId ? String(recordingId) : '')
       setSetting('last_position_seconds', recordingId ? String(positionSeconds) : '0')

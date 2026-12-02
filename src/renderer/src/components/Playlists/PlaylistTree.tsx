@@ -179,7 +179,7 @@ function TreeNode({
                 e.preventDefault()
                 setDragOver(false)
                 const itemId = Number(e.dataTransfer.getData('text/plain'))
-                if (Number.isFinite(itemId) && itemId > 0) void moveItemToGroup(itemId, node.id)
+                if (Number.isInteger(itemId) && itemId > 0 && itemId !== node.id) void moveItemToGroup(itemId, node.id)
               }
             : undefined
         }

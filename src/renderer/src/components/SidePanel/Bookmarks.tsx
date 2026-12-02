@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import type { Recording } from '@shared/types'
 import { useAppStore } from '../../state/store'
 import { maskForDisplay } from '../../lib/usePatientMask'
 
@@ -23,6 +24,30 @@ export default function Bookmarks(): JSX.Element {
     void loadMarks()
   }, [loadMarks])
 
+  // A bookmarked recording that is only in a linked folder is not in the patient tree: look it up by id (A-32).
+  const [extraRecordings, setExtraRecordings] = useState<Record<string, Recording>>({})
+  useEffect(() => {
+    const inTree = new Set<string>()
+    for (const p of patients) for (const a of p.assessments) for (const r of a.recordings) inTree.add(String(r.id))
+    const missing = marks.filter((m) => m.kind === 'file' && !inTree.has(m.refId) && !(m.refId in extraRecordings)).map((m) => m.refId)
+    if (missing.length === 0) return
+    let cancelled = false
+    void Promise.all(missing.map((id) => window.api.library.getRecording(Number(id)).catch(() => null))).then((found) => {
+      if (cancelled) return
+      setExtraRecordings((prev) => {
+        const next = { ...prev }
+        missing.forEach((id, i) => {
+          const rec = found[i]
+          if (rec) next[id] = rec
+        })
+        return next
+      })
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [marks, patients, extraRecordings])
+
   useEffect(() => {
     if (!undo) return
     const t = setTimeout(() => setUndo(null), 6000)
@@ -39,7 +64,7 @@ export default function Bookmarks(): JSX.Element {
         if (rec) return rec.fileName
       }
     }
-    return `File ${refId}`
+    return extraRecordings[refId]?.fileName ?? `File ${refId}`
   }
 
   /** Guide §9 "Open: click a bookmark's name". */
@@ -57,6 +82,12 @@ export default function Bookmarks(): JSX.Element {
           return
         }
       }
+    }
+    const extra = extraRecordings[refId]
+    if (extra) {
+      setTab('player')
+      selectRecording(extra, null)
+      return
     }
     useAppStore.getState().showToast('This recording is no longer in the library. You can remove the bookmark with ✕.')
   }

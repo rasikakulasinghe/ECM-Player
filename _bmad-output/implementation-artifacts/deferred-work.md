@@ -79,10 +79,6 @@
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-7 Library, scan, recordings and playlists (A-20/E-19/E-20, A-60, A-33, A-41, E-77 to E-80, A-32, A-38, A-39, A-19/E-23, E-24).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
   summary: BUG-REVIEW.md (2026-12-01) WP-8 Renderer drawings, navigation and state (A-61 to A-65, E-81 to E-88, E-54, E-55, V-6).
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
@@ -105,3 +101,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
   summary: The capture/annotated-picture .part flow and the in-place re-save temp registration in ipc/library.ts have no test.
   evidence: Verification-gap review of WP-1; Electron IPC module. A shared writeViaPart(path, bytes) helper in partFiles.ts could be tested the way copyViaPart is.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-wp-7-library-playlists.md`
+  summary: E-80: choosing a file that the library only knows through a linked folder in the compare chooser attaches it to a newly created visit (and maybe patient); "Don't add" later leaves that visit and patient behind.
+  evidence: `importFilesIntoLibrary` (diskImport.ts) only registers rows it inserted, so the created visit is never in the borrow registry. A fix needs a registry entry that removes the visit but never the recording.

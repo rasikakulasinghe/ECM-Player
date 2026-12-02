@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { readdirSync, existsSync } from 'node:fs'
+import { readdirSync, existsSync, statSync } from 'node:fs'
 import { copyFile, mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
@@ -131,10 +131,34 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
   throw lastError ?? new Error('No folder could take the picture.')
 }
 
+// The tree is rebuilt often: re-list a visit folder only when its modified time changed (A-38).
+const otherFilesCache = new Map<string, { mtimeMs: number; files: OtherFile[] }>()
+
 function otherFilesIn(folderPath: string): OtherFile[] {
-  if (!existsSync(folderPath)) return []
+  let mtimeMs: number
+  try {
+    mtimeMs = statSync(folderPath).mtimeMs
+  } catch {
+    otherFilesCache.delete(folderPath)
+    return []
+  }
+  const cached = otherFilesCache.get(folderPath)
+  if (cached && cached.mtimeMs === mtimeMs) return cached.files
+  const files = listOtherFiles(folderPath)
+  otherFilesCache.set(folderPath, { mtimeMs, files })
+  return files
+}
+
+function listOtherFiles(folderPath: string): OtherFile[] {
   const out: OtherFile[] = []
-  for (const entry of readdirSync(folderPath, { withFileTypes: true })) {
+  let entries: import('node:fs').Dirent[]
+  try {
+    entries = readdirSync(folderPath, { withFileTypes: true })
+  } catch {
+    // An unreadable visit folder must not fail the whole patient tree (E-77).
+    return []
+  }
+  for (const entry of entries) {
     if (!entry.isFile()) continue
     const ext = extname(entry.name)
     if (classify(ext) !== 'other') continue
@@ -197,42 +221,43 @@ export function registerLibraryHandlers(): void {
       id: string
       name: string
     }[]
-    const assessmentStmt = db.prepare(
-      'SELECT id, patient_id, folder_path, raw_folder_name, date FROM assessments WHERE patient_id = ? ORDER BY date'
+    // Three queries for the whole tree, grouped here, instead of two per patient and per visit (A-38).
+    type AssessmentRow = { id: number; patient_id: string; folder_path: string; raw_folder_name: string; date: string | null }
+    const assessmentRows = db
+      .prepare('SELECT id, patient_id, folder_path, raw_folder_name, date FROM assessments ORDER BY date')
+      .all() as AssessmentRow[]
+    const recordingRows = db.prepare('SELECT * FROM recordings WHERE assessment_id IS NOT NULL ORDER BY captured_at').all() as RecordingRow[]
+    const bookmarked = new Set(
+      (db.prepare("SELECT ref_id FROM marks WHERE kind = 'patient'").all() as { ref_id: string }[]).map((m) => m.ref_id)
     )
-    const recordingStmt = db.prepare(
-      'SELECT * FROM recordings WHERE assessment_id = ? ORDER BY captured_at'
-    )
-    const bookmarkStmt = db.prepare(
-      "SELECT 1 FROM marks WHERE kind = 'patient' AND ref_id = ? LIMIT 1"
-    )
+    const recordingsByAssessment = new Map<number, Recording[]>()
+    for (const row of recordingRows) {
+      const id = Number(row.assessment_id)
+      const list = recordingsByAssessment.get(id)
+      if (list) list.push(toRecording(row))
+      else recordingsByAssessment.set(id, [toRecording(row)])
+    }
+    const assessmentsByPatient = new Map<string, AssessmentRow[]>()
+    for (const row of assessmentRows) {
+      const list = assessmentsByPatient.get(row.patient_id)
+      if (list) list.push(row)
+      else assessmentsByPatient.set(row.patient_id, [row])
+    }
 
-    return patients.map((patient) => {
-      const assessments = (
-        assessmentStmt.all(patient.id) as {
-          id: number
-          patient_id: string
-          folder_path: string
-          raw_folder_name: string
-          date: string | null
-        }[]
-      ).map((assessment) => ({
+    return patients.map((patient) => ({
+      id: patient.id,
+      name: patient.name,
+      assessments: (assessmentsByPatient.get(patient.id) ?? []).map((assessment) => ({
         id: assessment.id,
         patientId: assessment.patient_id,
         folderPath: assessment.folder_path,
         rawFolderName: assessment.raw_folder_name,
         date: assessment.date,
-        recordings: (recordingStmt.all(assessment.id) as RecordingRow[]).map(toRecording),
+        recordings: recordingsByAssessment.get(assessment.id) ?? [],
         otherFiles: otherFilesIn(assessment.folder_path)
-      }))
-
-      return {
-        id: patient.id,
-        name: patient.name,
-        assessments,
-        bookmarked: !!bookmarkStmt.get(patient.id)
-      }
-    })
+      })),
+      bookmarked: bookmarked.has(patient.id)
+    }))
   })
 
   ipcMain.handle(
@@ -406,8 +431,11 @@ export function registerLibraryHandlers(): void {
     } catch (err) {
       if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('The picture file could not be deleted.')
     }
-    // Cascades to playlist_items and annotations.
-    getDb().prepare('DELETE FROM recordings WHERE id = ?').run(recordingId)
+    // Cascades to playlist_items and annotations; the file bookmarks pointing at it go too (A-33).
+    getDb().transaction(() => {
+      getDb().prepare("DELETE FROM marks WHERE kind = 'file' AND ref_id = ?").run(String(recordingId))
+      getDb().prepare('DELETE FROM recordings WHERE id = ?').run(recordingId)
+    })
     if (recording.thumbPath) await unlink(recording.thumbPath).catch(() => undefined)
     if (annotation?.basePath) await unlink(annotation.basePath).catch(() => undefined)
   })

@@ -2,43 +2,12 @@ import { readdirSync, statSync, type Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
+import { parseName } from './nameParse'
 import { probeAndThumbnail } from './recordings'
 import type { ScanResult } from '@shared/types'
 
-// Real naming convention confirmed by the user:
-//   folder: 05074_26_YUHAS SULAKSHANA_20260817        -> id_code_NAME_YYYYMMDD
-//   file:   05996_26_BONAKA_20261031120551887         -> id_code_NAME_YYYYMMDDHHMMSSfff
-const NAME_PATTERN = /^(\d+)_(\d+)_(.+?)_(\d{8}(?:\d{9})?)$/
-
-interface ParsedName {
-  patientId: string
-  code: string
-  name: string
-  date: string | null // ISO date
-  dateTime: string | null // ISO datetime, when the trailing group had a time component
-}
-
-export function parseName(stem: string): ParsedName | null {
-  const match = NAME_PATTERN.exec(stem)
-  if (!match) return null
-
-  const [, patientId, code, name, trailing] = match
-  const year = trailing.slice(0, 4)
-  const month = trailing.slice(4, 6)
-  const day = trailing.slice(6, 8)
-  const isoDate = `${year}-${month}-${day}`
-
-  let dateTime: string | null = null
-  if (trailing.length === 17) {
-    const hh = trailing.slice(8, 10)
-    const mm = trailing.slice(10, 12)
-    const ss = trailing.slice(12, 14)
-    const ms = trailing.slice(14, 17)
-    dateTime = `${isoDate}T${hh}:${mm}:${ss}.${ms}`
-  }
-
-  return { patientId, code, name: name.trim(), date: isoDate, dateTime }
-}
+// Folder and file names follow the convention parsed by `nameParse.ts`.
+export { parseName }
 
 export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   const db = getDb()
@@ -64,12 +33,13 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
       assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path
     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT(file_path) DO UPDATE SET
+      assessment_id = COALESCE(recordings.assessment_id, excluded.assessment_id),
       captured_at = COALESCE(excluded.captured_at, recordings.captured_at),
-      fps = excluded.fps,
-      frame_count = excluded.frame_count,
-      duration = excluded.duration,
-      codec = excluded.codec,
-      thumb_path = excluded.thumb_path
+      fps = COALESCE(excluded.fps, recordings.fps),
+      frame_count = COALESCE(excluded.frame_count, recordings.frame_count),
+      duration = COALESCE(excluded.duration, recordings.duration),
+      codec = COALESCE(excluded.codec, recordings.codec),
+      thumb_path = COALESCE(excluded.thumb_path, recordings.thumb_path)
   `)
 
   let entries: Dirent[]
@@ -87,8 +57,8 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
     const folderName = entry.name
     const parsed = parseName(folderName)
     if (!parsed) {
-      // `images` is the app's own fallback folder for saved pictures, not a stray folder.
-      if (folderName.toLowerCase() !== 'images') skipped.push(folderName)
+      // `images`, `Converted` and `_Imported` are the app's own folders, not stray ones.
+      if (!['images', 'converted', '_imported'].includes(folderName.toLowerCase())) skipped.push(folderName)
       continue
     }
 

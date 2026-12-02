@@ -68,7 +68,7 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     async (_event, itemId: number): Promise<LinkedFolderScanResult> => playlists.rescanLinkedFolder(itemId)
   )
 
-  ipcMain.handle('playlists:previewFolder', (_event, folderPath: string): FolderPreviewResult =>
+  ipcMain.handle('playlists:previewFolder', async (_event, folderPath: string): Promise<FolderPreviewResult> =>
     playlists.previewFolder(folderPath)
   )
 

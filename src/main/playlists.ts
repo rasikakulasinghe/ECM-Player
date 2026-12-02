@@ -21,6 +21,8 @@ import type {
   PlaylistSummary
 } from '@shared/types'
 import { parseName } from './scan'
+import { walkFiles } from './folderWalk'
+import { rewritePathPrefix, wouldCreateCycle } from './playlistTree'
 
 interface PlaylistItemRow {
   id: number
@@ -280,6 +282,12 @@ export function moveItemToGroup(itemId: number, newParentGroupId: number): void 
     | PlaylistItemRow
     | undefined
   if (!group || group.kind !== 'group' || group.playlist_id !== item.playlist_id) return
+  // A group can't go inside itself or one of its own descendants (A-19/E-23).
+  const parentOf = (id: number): number | null => {
+    const row = getDb().prepare('SELECT parent_group_id FROM playlist_items WHERE id = ?').get(id) as { parent_group_id: number | null } | undefined
+    return row?.parent_group_id ?? null
+  }
+  if (wouldCreateCycle(parentOf, itemId, newParentGroupId)) return
 
   const position = nextPosition(item.playlist_id, newParentGroupId)
   getDb()
@@ -448,7 +456,20 @@ export async function relinkFolder(itemId: number, newFolderPath: string): Promi
   }
   if (!existsSync(newFolderPath)) throw new Error('That folder does not exist.')
   newFolderPath = canonicalFolder(newFolderPath)
-  getDb().prepare('UPDATE playlist_items SET folder_path = ? WHERE id = ?').run(newFolderPath, itemId)
+  // Nested linked sub-folders keep their place under the new root, so the rescan matches them
+  // instead of creating duplicates of every one (E-24).
+  const oldPath = item.folder_path
+  getDb().transaction(() => {
+    getDb().prepare('UPDATE playlist_items SET folder_path = ? WHERE id = ?').run(newFolderPath, itemId)
+    if (!oldPath) return
+    const descendants = getDb()
+      .prepare("SELECT id, folder_path FROM playlist_items WHERE playlist_id = ? AND kind = 'linked_folder' AND folder_path IS NOT NULL AND id <> ?")
+      .all(item.playlist_id, itemId) as { id: number; folder_path: string }[]
+    for (const d of descendants) {
+      const moved = rewritePathPrefix(d.folder_path, oldPath, newFolderPath)
+      if (moved !== null && moved !== d.folder_path) getDb().prepare('UPDATE playlist_items SET folder_path = ? WHERE id = ?').run(moved, d.id)
+    }
+  })
   return rescanLinkedFolder(itemId)
 }
 
@@ -494,45 +515,31 @@ async function runRescan(itemId: number): Promise<LinkedFolderScanResult> {
  * folder…" preview dialog -- never probes, thumbnails, or writes to the DB,
  * just counts what `syncFolderChildren` would eventually see.
  */
-export function previewFolder(folderPath: string): FolderPreviewResult {
+export async function previewFolder(folderPath: string): Promise<FolderPreviewResult> {
   let mediaCount = 0
   let alreadyInLibraryCount = 0
   let videoCount = 0
   let pictureCount = 0
   const patientIds = new Set<string>()
 
-  function walk(dir: string): void {
-    let entries: Dirent[]
-    try {
-      entries = readdirSync(dir, { withFileTypes: true })
-    } catch {
-      return
-    }
-    for (const entry of entries) {
-      const fullPath = join(dir, entry.name)
-      if (entry.isDirectory()) {
-        walk(fullPath)
-        continue
+  // Asynchronous and bounded, so a huge or slow folder cannot freeze the app (A-39).
+  await walkFiles(folderPath, ({ path: fullPath, dir, name }) => {
+    const kind = classify(extname(name))
+    if (kind === 'other') return
+    mediaCount++
+    if (kind === 'video') videoCount++
+    else pictureCount++
+    // A patient is named by the nearest patient-style folder (ID name date) on the way down.
+    const rel = relative(folderPath, dir)
+    for (const seg of [basename(folderPath), ...(rel ? rel.split(/[\\/]/) : [])].reverse()) {
+      const parsed = parseName(seg)
+      if (parsed) {
+        patientIds.add(parsed.patientId)
+        break
       }
-      if (!entry.isFile()) continue
-      const kind = classify(extname(entry.name))
-      if (kind === 'other') continue
-      mediaCount++
-      if (kind === 'video') videoCount++
-      else pictureCount++
-      // A patient is named by the nearest patient-style folder (ID name date) on the way down.
-      const rel = relative(folderPath, dir)
-      for (const seg of [basename(folderPath), ...(rel ? rel.split(/[\\/]/) : [])].reverse()) {
-        const parsed = parseName(seg)
-        if (parsed) {
-          patientIds.add(parsed.patientId)
-          break
-        }
-      }
-      if (getRecordingByPath(fullPath)) alreadyInLibraryCount++
     }
-  }
-  walk(folderPath)
+    if (getRecordingByPath(fullPath)) alreadyInLibraryCount++
+  })
 
   return { mediaCount, alreadyInLibraryCount, videoCount, pictureCount, patientCount: patientIds.size }
 }

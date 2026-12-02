@@ -199,7 +199,15 @@ export async function insertCaptureRecording(
     .prepare(
       `INSERT INTO recordings (assessment_id, file_path, file_name, kind, study_type, source, captured_at, fps, frame_count, duration, codec, thumb_path)
        VALUES (?, ?, ?, 'image', ?, 'capture', ?, NULL, NULL, NULL, NULL, ?)
-       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
+       ON CONFLICT(file_path) DO UPDATE SET
+         assessment_id = excluded.assessment_id,
+         file_name = excluded.file_name,
+         kind = 'image',
+         source = 'capture',
+         study_type = excluded.study_type,
+         captured_at = excluded.captured_at,
+         thumb_path = excluded.thumb_path,
+         fps = NULL, frame_count = NULL, duration = NULL, codec = NULL`
     )
     .run(assessmentId, filePath, fileName, studyType, new Date().toISOString(), thumbPath)
 
