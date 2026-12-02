@@ -36,6 +36,7 @@ import {
   insertPatientMarkIfNew,
   mergeExportedItems,
   parseImportedPackages,
+  pickReusableCopy,
   upsertImportedPackage
 } from './importDedupe'
 
@@ -337,6 +338,8 @@ interface ProbedImportFile {
   duration: number | null
   codec: string | null
   thumbPath: string | null
+  /** An earlier import's copy was reused: its row keeps the visit it already has. */
+  reusedEarlierCopy?: boolean
 }
 
 /** Probes an already-copied file (no DB access). Returns null for a file that isn't a recording. */
@@ -367,6 +370,8 @@ async function probeImportedFile(destPath: string): Promise<Omit<ProbedImportFil
 /** Upserts the recording row for `f.destPath`; `added` is false when that file was already in the library (a re-import). */
 function insertImportedRecording(destAssessmentId: number, f: ProbedImportFile): { id: number; added: boolean } {
   const before = getDb().prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined
+  // A copy reused from an earlier import stays in the visit it is already in.
+  if (before && f.reusedEarlierCopy) return { id: before.id, added: false }
   const info = getDb()
     .prepare(
       `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
@@ -432,14 +437,22 @@ export async function runImport(
     // media/<playlist>/<patient>/…); older ones use media/<patient>/… directly.
     const matchedPatient = matchImportedPatient(relativePath, manifest, importedPatients)
 
-    const destPath = safePackagePath(join(destRoot, '_media'), relativePath.replace(/^media[\\/]/, ''))
+    let destPath = safePackagePath(join(destRoot, '_media'), relativePath.replace(/^media[\\/]/, ''))
     if (!destPath) continue
-    mkdirSync(dirname(destPath), { recursive: true })
-    // E-43: reused only when it matches the package checksum; otherwise copied via a registered ".part".
-    await copyViaPart(sourcePath, destPath, manifest.checksums?.[relativePath])
+    // The same teaching set imported before under another export id: reuse that copy instead of copying
+    // every file again, when its content matches the package checksum (guide §15).
+    const earlierCopies = (getDb().prepare('SELECT file_path FROM recordings WHERE file_name = ?').all(basename(destPath)) as { file_path: string }[]).map((r) => r.file_path)
+    const reused = await pickReusableCopy(earlierCopies, relativePath, manifest.checksums?.[relativePath], sha1Stream, existsSync)
+    if (reused) {
+      destPath = reused
+    } else {
+      mkdirSync(dirname(destPath), { recursive: true })
+      // E-43: reused only when it matches the package checksum; otherwise copied via a registered ".part".
+      await copyViaPart(sourcePath, destPath, manifest.checksums?.[relativePath])
+    }
 
     const probed = await probeImportedFile(destPath)
-    if (probed) probedFiles.push({ ...probed, relativePath, importedPatientId: matchedPatient?.id ?? null })
+    if (probed) probedFiles.push({ ...probed, relativePath, importedPatientId: matchedPatient?.id ?? null, reusedEarlierCopy: !!reused })
   }
 
   // Annotations (v3): copy each re-editable picture's exported base now; its row is written in phase 3.

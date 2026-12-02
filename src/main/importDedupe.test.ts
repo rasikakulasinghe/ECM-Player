@@ -11,6 +11,7 @@ import {
   insertPatientMarkIfNew,
   mergeExportedItems,
   parseImportedPackages,
+  pickReusableCopy,
   type MergeDeps,
   type MergeItem,
   upsertImportedPackage
@@ -247,5 +248,26 @@ describe('imported packages list', () => {
     expect(parseImportedPackages('{not json')).toEqual([])
     expect(parseImportedPackages('{"id":"a"}')).toEqual([])
     expect(parseImportedPackages('[1, null, {"id":"a","name":"n"}]')).toEqual([{ id: 'a', name: 'n' }])
+  })
+})
+
+describe('pickReusableCopy', () => {
+  const sha: Record<string, string> = { 'D:/data/_Imported/old/_media/Pl/P1/video/1_a.mp4': 'abc', 'D:/data/_Imported/old2/_media/Pl/P1/video/1_a.mp4': 'zzz' }
+  const hash = async (p: string): Promise<string> => {
+    if (!(p in sha)) throw new Error('gone')
+    return sha[p]
+  }
+  const all = Object.keys(sha)
+  it('reuses an earlier import whose checksum matches', async () => {
+    expect(await pickReusableCopy(all, 'media/Pl/P1/video/1_a.mp4', 'abc', hash, () => true)).toBe(all[0])
+  })
+  it('skips a copy with a different checksum, a missing file and a different path', async () => {
+    expect(await pickReusableCopy(all, 'media/Pl/P1/video/1_a.mp4', 'nope', hash, () => true)).toBeNull()
+    expect(await pickReusableCopy(all, 'media/Pl/P1/video/1_a.mp4', 'abc', hash, () => false)).toBeNull()
+    expect(await pickReusableCopy(all, 'media/Pl/P2/video/1_a.mp4', 'abc', hash, () => true)).toBeNull()
+  })
+  it('does nothing without a recorded checksum', async () => {
+    expect(await pickReusableCopy(all, 'media/Pl/P1/video/1_a.mp4', undefined, hash, () => true)).toBeNull()
+    expect(await pickReusableCopy(all, 'media/Pl/P1/video/1_a.mp4', '', hash, () => true)).toBeNull()
   })
 })

@@ -23,10 +23,6 @@
   evidence: Verification-gap review. Both ends are Electron/React-bound; covering them needs the token registry and the projector's "which recording to show" decision extracted into pure modules.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
-  summary: Importing a fresh export of a teaching set that was already imported (new exportId) copies every file again into `_Imported/<new exportId>`, creating duplicate recordings, and attaches the notes and bookmarks to them. Reuse an earlier imported recording whose SHA-1 matches the manifest checksum instead.
-  evidence: User decision on 2026-11-30 to narrow the re-import fix; `importDestRoot` keys the copy folder by exportId, and export.ts gives every export a `randomUUID()`.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
   summary: The re-import paths still untested: `insertImportedRecording`'s `added` flag (recordings count) and `detectConflicts.alreadyImportedAt` (id match against `imported_packages`).
   evidence: Verification-gap review. import.ts imports electron; extract a pure `findPreviousImport(list, exportId)` and the recording upsert taking a `Db`.
 

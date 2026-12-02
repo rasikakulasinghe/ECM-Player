@@ -170,3 +170,30 @@ export function parseImportedPackages(raw: string | null | undefined): ImportedP
     return []
   }
 }
+
+/**
+ * Re-importing a teaching set that was already imported (a new export id, so a new copy folder) should reuse
+ * the earlier imported file instead of copying every video again. Among `candidates` (library file paths with
+ * the right name), the first one under `_media/<relative path>` whose SHA-1 equals the package checksum wins;
+ * null when there is none. `sha1` may reject (a file that vanished): that candidate is skipped.
+ */
+export async function pickReusableCopy(
+  candidates: readonly string[],
+  relativeMediaPath: string,
+  expectedSha1: string | undefined,
+  sha1: (path: string) => Promise<string>,
+  exists: (path: string) => boolean
+): Promise<string | null> {
+  if (!expectedSha1) return null
+  const norm = (p: string): string => p.replace(/\\/g, '/').toLowerCase()
+  const suffix = `/_media/${norm(relativeMediaPath.replace(/^media[\\/]/, ''))}`
+  for (const candidate of candidates) {
+    if (!norm(candidate).endsWith(suffix) || !exists(candidate)) continue
+    try {
+      if ((await sha1(candidate)) === expectedSha1) return candidate
+    } catch {
+      // Unreadable: try the next one.
+    }
+  }
+  return null
+}
