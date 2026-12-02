@@ -126,31 +126,31 @@ Findings are **not ranked**, because the review method does not rank them. When 
 
 ## WP-2: DB persistence and concurrency
 
-**A-4: No single-instance lock** (`src/main/index.ts:165-200`, `src/main/db.ts:75-78`) *(checked by hand; carried over)*
+**A-4: No single-instance lock** **FIXED (cc907de)** (`src/main/index.ts:165-200`, `src/main/db.ts:75-78`) *(checked by hand; carried over)*
 - **Problem:** A second instance loads the same SQLite file into its own in-memory database and persists the whole file after every write.
 - **Fix:** `if (!app.requestSingleInstanceLock()) { app.quit(); return }`, and focus the existing window on `second-instance`.
 - **Consequence:** The last writer wins, so notes, bookmarks, playlists and drawings are silently erased.
 
-**E-63: A failed persist leaves memory and disk out of step** (`src/main/dbWrap.ts:98-116, 511-529`) *(adversarial + edge-case)*
+**E-63: A failed persist leaves memory and disk out of step** **FIXED (cc907de)** (`src/main/dbWrap.ts:98-116, 511-529`) *(adversarial + edge-case)*
 - **Problem:** `persist()` throws (disk full, file locked) after a COMMIT or after a single write outside a transaction. The in-memory DB keeps the change, but the caller gets an error.
 - **Fix:** Mark the DB dirty and retry persist on the next write. Return a "saved in memory, not on disk" result rather than a plain failure. For single writes, either wrap them in a transaction and ROLLBACK when persist fails, or reload from disk.
 - **Test:** `dbWrap.test.ts`: with a persist stub that fails, the state after the error must be clear-cut.
 - **Consequence:** The UI says "failed" and the user retries, which duplicates notes, bookmarks or import rows. A later write then silently persists everything.
 
-**A-50: Overlapping linked-folder rescans insert duplicates, and each insert persists the whole DB** (`src/main/playlists.ts:290-358, 400-410`) *(adversarial + edge-case)*
+**A-50: Overlapping linked-folder rescans insert duplicates, and each insert persists the whole DB** **FIXED (cc907de)** (`src/main/playlists.ts:290-358, 400-410`) *(adversarial + edge-case)*
 - **Problem:** `syncFolderChildren` reads `existingChildren` once and then awaits `ensureRecordingForFile` for each file. A double-click, or a relink during a rescan, runs twice. Each insert is outside a transaction.
 - **Fix:** Keep an in-flight `Map<itemId, Promise>` so rescans of one item run one at a time. Probe first, then run every insert in one `getDb().transaction`, re-checking existence inside it.
 - **Consequence:** Duplicate playlist entries, and a main-process freeze on large folders because every insert rewrites the whole DB.
 
-**E-64: The position shift and the insert are not in one transaction** (`src/main/playlists.ts:180-197`)
+**E-64: The position shift and the insert are not in one transaction** **FIXED (cc907de)** (`src/main/playlists.ts:180-197`)
 - **Problem:** The `UPDATE` that shifts sibling positions and the following `INSERT` are separate writes.
 - **Fix:** Wrap both in `getDb().transaction(() => { … })`.
 - **Consequence:** After a failure, there is a gap in the positions and no new row. This breaks the AGENTS.md transaction rule.
 
-**A-21 / E-18: `ensureRecordingForFile` races** (`src/main/recordings.ts:95-109`) *(carried over)*
+**A-21 / E-18: `ensureRecordingForFile` races** **FIXED (cc907de)** (`src/main/recordings.ts:95-109`) *(carried over)*
 - **Fix:** `INSERT … ON CONFLICT(file_path) DO NOTHING`, then select the row.
 
-**E-33: Windows paths are compared case-sensitively** (`src/main/db.ts:32`, `src/main/playlists.ts:312-315`) *(carried over)*
+**E-33: Windows paths are compared case-sensitively** **FIXED (cc907de)** (`src/main/db.ts:32`, `src/main/playlists.ts:312-315`) *(carried over)*
 - **Fix:** Normalise and case-fold paths before storing and looking them up, or use `COLLATE NOCASE`, with a migration (see V-1).
 
 ---
