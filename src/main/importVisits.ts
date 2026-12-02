@@ -1,5 +1,6 @@
-import { basename } from 'node:path'
+import { basename, dirname } from 'node:path'
 import type { Db } from './dbWrap'
+import { parseFolderDate, parsePatientFolder } from './nameParse'
 
 // Electron-free visit bookkeeping for `diskImport.ts` (guide §11 Browse, guide §7
 // compare picks): which visit a picked file joins, and -- for compare's borrow --
@@ -8,7 +9,7 @@ import type { Db } from './dbWrap'
 export const UNASSIGNED_PATIENT_ID = 'unassigned'
 const UNASSIGNED_PATIENT_NAME = 'Unassigned imports'
 
-/** What a folder name says about its patient (`scan.ts`'s `parseName`, injected to keep this module Electron-free). */
+/** What a folder name says about its patient (by default `nameParse.ts`'s `parsePatientFolder`). */
 export type ParseFolderName = (name: string) => { patientId: string; name: string; date: string | null } | null
 
 export interface FolderVisit {
@@ -22,10 +23,10 @@ export interface FolderVisit {
 /**
  * The visit a picked file belongs to: its folder's existing library visit if
  * there is one; otherwise a new visit under the patient its folder name
- * describes (the same ID-name-date convention the library scan reads), or
+ * describes (the same convention the library scan reads), or
  * under "Unassigned imports" when the name doesn't follow it.
  */
-export function visitForFolder(db: Db, folder: string, parse: ParseFolderName): FolderVisit {
+export function visitForFolder(db: Db, folder: string, parse: ParseFolderName = parsePatientFolder): FolderVisit {
   const existing = db.prepare('SELECT id FROM assessments WHERE folder_path = ?').get(folder) as { id: number } | undefined
   if (existing) return { id: Number(existing.id), createdVisit: false, createdPatientId: null }
   const parsed = parse(basename(folder))
@@ -39,7 +40,7 @@ export function visitForFolder(db: Db, folder: string, parse: ParseFolderName): 
     patientId,
     folder,
     basename(folder),
-    parsed?.date ?? null
+    parsed ? (parsed.date ?? parseFolderDate(basename(dirname(folder)))) : null
   )
   const row = db.prepare('SELECT id FROM assessments WHERE folder_path = ?').get(folder) as { id: number } | undefined
   if (!row) throw new Error('could not create a visit for its folder')

@@ -49,3 +49,11 @@ describe('import bookkeeping (added rows)', () => {
     expect(added.add(visit, 7)).toEqual({ recordingId: 7, createdVisitId: visit.id, createdPatientId: null })
   })
 })
+
+describe('visits for real folder names', () => {
+  it('dates a dateless patient folder from its enclosing day folder', () => {
+    const visit = visitForFolder(db, '/pc/02-12-2026/1_26_NAME')
+    expect(visit.createdPatientId).toBe('1')
+    expect(db.prepare('SELECT patient_id, date FROM assessments WHERE id = ?').get(visit.id)).toEqual({ patient_id: '1', date: '2026-12-02' })
+  })
+})

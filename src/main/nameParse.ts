@@ -1,7 +1,8 @@
-// Electron-free: what a visit folder / recording file name says (see the convention in scan.ts).
+// Electron-free: what a visit folder / recording file name says, by the naming convention below.
 
 // Real naming convention confirmed by the user:
 //   folder: 05074_26_YUHAS SULAKSHANA_20260817        -> id_code_NAME_YYYYMMDD
+//   folder: 05074_26_JANE DOE                 -> id_code_NAME, usually inside a DD-MM-YYYY folder
 //   file:   05996_26_BONAKA_20261031120551887         -> id_code_NAME_YYYYMMDDHHMMSSfff
 const NAME_PATTERN = /^(\d+)_(\d+)_(.+?)_(\d{8}(?:\d{9})?)$/
 
@@ -43,4 +44,30 @@ export function parseName(stem: string): ParsedName | null {
   }
 
   return { patientId, code, name: name.trim(), date: isoDate, dateTime }
+}
+
+const DATELESS_FOLDER = /^(\d+)_(\d+)_(.+)$/
+const FOLDER_DATE = /^(\d{2})-(\d{2})-(\d{4})$/
+
+/**
+ * What a patient folder name says: `parseName`'s result, else a dateless `id_code_NAME` whose NAME
+ * contains a letter and doesn't end in an `_<8+ digits>` group (that is a bad date, not part of a name).
+ */
+export function parsePatientFolder(folderName: string): ParsedName | null {
+  const dated = parseName(folderName)
+  if (dated) return dated
+  const match = DATELESS_FOLDER.exec(folderName)
+  if (!match) return null
+  const [, patientId, code, rawName] = match
+  const name = rawName.trim()
+  if (!/\p{L}/u.test(name) || /_\d{8,}$/.test(name)) return null
+  return { patientId, code, name, date: null, dateTime: null }
+}
+
+/** The ISO date of a `DD-MM-YYYY` folder name; null when it isn't one or the date is impossible. */
+export function parseFolderDate(folderName: string): string | null {
+  const match = FOLDER_DATE.exec(folderName)
+  if (!match) return null
+  const [, day, month, year] = match
+  return isRealDate(Number(year), Number(month), Number(day)) ? `${year}-${month}-${day}` : null
 }

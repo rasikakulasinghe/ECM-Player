@@ -10,7 +10,8 @@
  * punctuation; or any single word of the name (4+ letters, or 2+ letters when
  * the name has several words, e.g. "YU" of "YU LI") as a whole word. A one-word name only ever matches as a
  * whole word, so "Ann" never hides "Annotations". The NAME part of a
- * conventional `id_code_NAME_date` name is always hidden, however short.
+ * conventional `id_code_NAME_date` or dateless `id_code_NAME` name is always
+ * hidden, however short.
  *
  * Lives in `src/shared` so the main process can apply the same rule to what
  * leaves the app: `exportMasker` for exports with names hidden.
@@ -60,11 +61,32 @@ export function segmentHasName(segment: string, name: string): boolean {
 
 /**
  * Conventional library file/folder names, `<id>_<code>_<NAME>_<date>` (the
- * pattern `main/scan.ts` imports by), with anything after the date (a suffix
+ * dated pattern `main/nameParse.ts` parses), with anything after the date (a suffix
  * or extension). Not anchored, so a prefixed copy ("Copy of 05001_26_…") is
  * caught too. Groups: 1 id, 2 code, 3 NAME.
  */
 const CONVENTIONAL = /(?<![\p{L}\p{N}])(\d+)_(\d+)_(.+?)_(?=\d{8}(?:\d{9})?(?!\d))/gu
+
+/**
+ * Dateless patient folder names, `<id>_<code>_<NAME>`. With no date to end it,
+ * NAME runs to the end of the segment (or to a character no file name can have,
+ * e.g. the ":" of a message), less a media extension. It never crosses a date
+ * group, and an id is at most 7 digits and never follows "#", so dated and
+ * already-masked names keep their date and suffix. Groups: 1 id, 2 code, 3 NAME.
+ */
+const DATELESS =
+  /(?<![\p{L}\p{N}#])(\d{1,7})_(\d+)_((?:(?!_\d{8}(?:\d{9})?(?!\d))[^\\/:*?"<>|])+?)(?=(?:\.(?:avi|mp4|m4v|mov|mkv|wmv|webm|mpg|mpeg|jpg|jpeg|png|bmp|gif|tif|tiff|dcm))?(?:$|[\\/:*?"<>|]))/giu
+
+/** Replaces the patient part of every conventional name in one path segment, dated ones first. */
+function maskConventional(
+  segment: string,
+  dated: (id: string, code: string) => string,
+  dateless: (id: string, code: string) => string
+): string {
+  return segment
+    .replace(CONVENTIONAL, (_m, id: string, code: string) => dated(id, code))
+    .replace(DATELESS, (match, id: string, code: string, name: string) => (/\p{L}/u.test(name) ? dateless(id, code) : match))
+}
 
 /** `maskText`'s compiled patterns per patients array (the chooser calls it per candidate per keystroke). */
 const compiledForMaskText = new WeakMap<readonly NamedPatient[], CompiledPatient[]>()
@@ -72,8 +94,9 @@ const compiledForMaskText = new WeakMap<readonly NamedPatient[], CompiledPatient
 /**
  * Replaces each patient-name occurrence in `text` with "Patient #<id>",
  * keeping the rest (separators, dates, suffixes, extensions). The whole NAME
- * part of a conventional `id_code_NAME_date` name is hidden too, so a short
- * name ("YU LI") never shows even when no rule below would catch it.
+ * part of a conventional `id_code_NAME_date` (or dateless `id_code_NAME`) name
+ * is hidden too, so a short name ("YU LI") never shows even when no rule below
+ * would catch it.
  * Folding (accents/case) preserves length for the common Latin cases, so
  * match offsets map back to the original text; when they don't, the whole
  * segment is masked instead.
@@ -91,7 +114,11 @@ export function maskText(text: string, patients: readonly NamedPatient[]): strin
       part === '/' || part === '\\'
         ? part
         : maskSegment(
-            part.replace(CONVENTIONAL, (_m, id: string, code: string) => `${id}_${code}_${maskedPatientName(id)}_`),
+            maskConventional(
+              part,
+              (id, code) => `${id}_${code}_${maskedPatientName(id)}_`,
+              (id, code) => `${id}_${code}_${maskedPatientName(id)}`
+            ),
             compiled
           )
     )
@@ -104,9 +131,10 @@ const EXPORT_PATIENT_LABEL = 'Patient'
 /**
  * The masker for exports with "Hide patient names" on: returns `text` with
  * every library patient's name, every library patient ID (as a whole token)
- * and the `id_code_NAME` part of conventional `id_code_NAME_date` names
- * replaced by "Patient". Stricter than the in-app rule: every word of a
- * name with 2+ letters is hidden on its own too ("YU follow-up" for "YU LI").
+ * and the `id_code_NAME` part of conventional `id_code_NAME_date` and dateless
+ * `id_code_NAME` names replaced by "Patient". Stricter than the in-app rule:
+ * every word of a name with 2+ letters is hidden on its own too ("YU follow-up"
+ * for "YU LI").
  * Other text (e.g. "Teaching cases") is kept.
  */
 export function exportMasker(patients: readonly NamedPatient[]): (text: string) => string {
@@ -121,7 +149,10 @@ export function exportMasker(patients: readonly NamedPatient[]): (text: string) 
     : null
   return (text: string): string => {
     if (!text) return text
-    let out = text.replace(CONVENTIONAL, `${EXPORT_PATIENT_LABEL}_`)
+    let out = text
+      .split(/([\\/])/)
+      .map((part) => maskConventional(part, () => `${EXPORT_PATIENT_LABEL}_`, () => EXPORT_PATIENT_LABEL))
+      .join('')
     out = maskSegment(out, compiled)
     if (idPattern) out = out.replace(idPattern, EXPORT_PATIENT_LABEL)
     return out

@@ -1,17 +1,15 @@
 import { readdirSync, type Dirent } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { basename, extname, join, relative } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
 import { parseName } from './nameParse'
+import { findPatientFolders, visitDate, type PatientFolderSearch } from './patientFolders'
 import { probeAndThumbnail } from './recordings'
 import type { ScanResult } from '@shared/types'
 
 // Folder and file names follow the convention parsed by `nameParse.ts`.
-export { parseName }
-
 export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   const db = getDb()
-  const skipped: string[] = []
   let patientCount = 0
   let assessmentCount = 0
   let recordingCount = 0
@@ -25,7 +23,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
     ON CONFLICT(folder_path) DO UPDATE SET
       patient_id = excluded.patient_id,
       raw_folder_name = excluded.raw_folder_name,
-      date = excluded.date
+      date = COALESCE(excluded.date, assessments.date)
   `)
   const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
   const upsertRecording = db.prepare(`
@@ -42,35 +40,27 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
       thumb_path = COALESCE(excluded.thumb_path, recordings.thumb_path)
   `)
 
-  let entries: Dirent[]
+  let found: PatientFolderSearch
   try {
-    entries = readdirSync(rootFolder, { withFileTypes: true })
+    found = findPatientFolders(rootFolder, (path) => readdirSync(path, { withFileTypes: true }))
   } catch (err) {
     throw new Error(`Could not read root folder "${rootFolder}": ${(err as Error).message}`)
   }
 
+  const { skipped } = found
   const seenPatients = new Set<string>()
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
-
-    const folderName = entry.name
-    const parsed = parseName(folderName)
-    if (!parsed) {
-      // `images`, `Converted` and `_Imported` are the app's own folders, not stray ones.
-      if (!['images', 'converted', '_imported'].includes(folderName.toLowerCase())) skipped.push(folderName)
-      continue
-    }
-
-    const folderPath = join(rootFolder, folderName)
+  for (const folder of found.folders) {
+    const { path: folderPath, folderName, parsed } = folder
 
     // The visit folder itself, plus its `images` subfolder (where saved pictures can go, guide §5).
     const fileEntries: { dir: string; file: Dirent }[] = []
     for (const dir of [folderPath, join(folderPath, 'images')]) {
       try {
         for (const file of readdirSync(dir, { withFileTypes: true })) fileEntries.push({ dir, file })
-      } catch {
-        // No images folder (or an unreadable visit folder) -- nothing to add.
+      } catch (err) {
+        // No images folder is normal; anything else (e.g. no permission) is reported.
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') skipped.push(`${relative(rootFolder, dir)} (could not read: ${(err as Error).message})`)
       }
     }
 
@@ -128,12 +118,14 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
       probed.push({ filePath, fileName, kind, capturedAt, fps, frameCount, duration, codec, thumbPath })
     }
 
+    const date = visitDate(folder, probed.map((r) => r.fileName))
+
     db.transaction(() => {
       if (!seenPatients.has(parsed.patientId)) {
         upsertPatient.run(parsed.patientId, parsed.name)
       }
 
-      upsertAssessment.run(parsed.patientId, folderPath, folderName, parsed.date)
+      upsertAssessment.run(parsed.patientId, folderPath, folderName, date)
       const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
 
       for (const r of probed) {

@@ -20,7 +20,7 @@ import type {
   PlaylistItemNode,
   PlaylistSummary
 } from '@shared/types'
-import { parseName } from './scan'
+import { parsePatientFolder } from './nameParse'
 import { walkFiles } from './folderWalk'
 import { rewritePathPrefix, wouldCreateCycle } from './playlistTree'
 
@@ -529,10 +529,10 @@ export async function previewFolder(folderPath: string): Promise<FolderPreviewRe
     mediaCount++
     if (kind === 'video') videoCount++
     else pictureCount++
-    // A patient is named by the nearest patient-style folder (ID name date) on the way down.
+    // A patient is named by the nearest patient-style folder (id_code_NAME, dated or not) on the way down.
     const rel = relative(folderPath, dir)
     for (const seg of [basename(folderPath), ...(rel ? rel.split(/[\\/]/) : [])].reverse()) {
-      const parsed = parseName(seg)
+      const parsed = parsePatientFolder(seg)
       if (parsed) {
         patientIds.add(parsed.patientId)
         break

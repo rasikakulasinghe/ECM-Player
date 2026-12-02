@@ -3,13 +3,12 @@ import { getDb } from './db'
 import { createImportedRows, visitForFolder, type FolderVisit, type ImportedRow } from './importVisits'
 import { classify } from './mediaTypes'
 import { getRecordingById, getRecordingByPath, insertRecordingForAssessment } from './recordings'
-import { parseName } from './scan'
 import type { Recording } from '@shared/types'
 
 export { UNASSIGNED_PATIENT_ID, type ImportedRow } from './importVisits'
 
 function visitFor(folder: string): FolderVisit {
-  return visitForFolder(getDb(), folder, parseName)
+  return visitForFolder(getDb(), folder)
 }
 
 /**

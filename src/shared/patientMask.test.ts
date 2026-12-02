@@ -136,3 +136,47 @@ describe('short names outside conventional form (E-65)', () => {
     expect(segmentHasName('Al follow-up', 'Al')).toBe(false)
   })
 })
+
+describe('dateless id_code_NAME names', () => {
+  const lib = [{ id: '05001', name: 'YU LI' }]
+
+  it('hides the NAME part of a path segment, even for a patient not in the list', () => {
+    expect(maskText('D:\\lib\\02-12-2026\\07777_26_NG BO\\images', [])).toBe('D:\\lib\\02-12-2026\\07777_26_Patient #07777\\images')
+    expect(maskText('05001_26_YU LI', lib)).toBe('05001_26_Patient #05001')
+    expect(maskText('07777_26_J.SILVA', [])).toBe('07777_26_Patient #07777')
+  })
+
+  it('keeps a media extension and the text after a message colon', () => {
+    expect(maskText('07777_26_NG BO.avi', [])).toBe('07777_26_Patient #07777.avi')
+    expect(maskText('07777_26_NG BO: could not read this file', [])).toBe('07777_26_Patient #07777: could not read this file')
+  })
+
+  it('does not swallow the date or suffix of a dated name, however often it is masked', () => {
+    const once = maskText('05001_26_YU LI_20261031120551887_f12.png', lib)
+    expect(once).toBe('05001_26_Patient #05001_20261031120551887_f12.png')
+    expect(maskText(once, lib)).toBe(once)
+  })
+
+  it('leaves letterless names alone', () => {
+    expect(maskText('1_2_3.avi', [])).toBe('1_2_3.avi')
+  })
+
+  it('is hidden in exports too', () => {
+    expect(exportMasker([])('07777_26_NG BO')).toBe('Patient')
+    expect(exportMasker([])('05996_26_X_20260101/07777_26_NG BO')).toBe('Patient_20260101/Patient')
+  })
+})
+
+describe('a dated and a dateless name in one segment', () => {
+  const mixed = '05001_26_AL BO_20261031 vs 07777_26_NG BO'
+
+  it('hides both in the app, keeping the date, however often it is masked', () => {
+    const once = maskText(mixed, [])
+    expect(once).toBe('05001_26_Patient #05001_20261031 vs 07777_26_Patient #07777')
+    expect(maskText(once, [])).toBe(once)
+  })
+
+  it('hides both in exports', () => {
+    expect(exportMasker([])(mixed)).toBe('Patient_20261031 vs Patient')
+  })
+})

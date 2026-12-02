@@ -41,3 +41,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-wp-7-library-playlists.md`
   summary: E-80: choosing a file that the library only knows through a linked folder in the compare chooser attaches it to a newly created visit (and maybe patient); "Don't add" later leaves that visit and patient behind.
   evidence: `importFilesIntoLibrary` (diskImport.ts) only registers rows it inserted, so the created visit is never in the borrow registry. A fix needs a registry entry that removes the visit but never the recording.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-search-tab-videos-not-playing.md`
+  summary: The library scan returns a list of skipped and unreadable folders that the app never shows to the user.
+  evidence: The scan call in src/renderer/src/state/store.ts ignores the ScanResult, so a folder the scan could not read or match fails silently.
