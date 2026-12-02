@@ -196,7 +196,7 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 - **Fix:** For multi-word names, also mask bounded words of 2 or more letters, as `exportMasker` does at `:113`.
 - **Test:** Add cases to `patientMask.test.ts`.
 
-**A-9 / E-12: Converter options are module globals, which leaks PHI across batches.** This is listed under WP-6. Fix it there; it is noted here because its main harm is a PHI leak.
+**A-9 / E-12: Converter options are module globals, which leaks PHI across batches.** **FIXED (1da064f)** This is listed under WP-6. Fix it there; it is noted here because its main harm is a PHI leak.
 
 ---
 
@@ -280,57 +280,57 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
   - The output is named `.mp4`, and the `.part` path forces `-f mp4`, which has no JPEG-LS mapping.
 - **Fix:** Detect only the `jpegls` encoder, and give the format its own container (for example `.mkv` / `-f matroska`). Hide the option until it works end to end.
 
-**A-58: DICOM encodes can't be aborted and have no timeout** (`src/main/ffmpeg.ts:283-328`, `src/main/converter.ts:296`, `src/main/index.ts:248`)
+**A-58: DICOM encodes can't be aborted and have no timeout** **FIXED (e0404c0)** (`src/main/ffmpeg.ts:283-328`, `src/main/converter.ts:296`, `src/main/index.ts:248`)
 - **Problem:** `encodeRawVideoToMp4` and `encodeJpegSequenceToMp4` run with `execOptions('encode')`, which means no signal and timeout 0.
 - **Fix:** Thread the job's `AbortSignal` through `decodeSeriesToMp4` into both encodes, and check it between instance reads.
 - **Consequence:** The job sticks on "Pausing…", and an orphaned ffmpeg keeps writing patient data after quit.
 
-**E-70: The playback proxy encode has no timeout** (`src/main/ffmpeg.ts:123-140`, called from `ipc/playback.ts:247`)
+**E-70: The playback proxy encode has no timeout** **FIXED (1da064f)** (`src/main/ffmpeg.ts:123-140`, called from `ipc/playback.ts:247`)
 - **Problem:** A hang on a corrupt source never settles the pinned cache entry, so every later open of that file hangs.
 - **Fix:** Use a generous duration-based timeout, or an abort signal tied to the waiters.
 
-**E-71: A failed first encoder probe is cached for the whole session** (`src/main/ffmpeg.ts:157-167`)
+**E-71: A failed first encoder probe is cached for the whole session** **FIXED (1da064f)** (`src/main/ffmpeg.ts:157-167`)
 - **Fix:** `.catch(() => { encoderProbe = null; return new Set<string>() })`.
 
-**E-72: The final rename can replace a file that appeared after the name was chosen** (`src/main/converter.ts:311-315, 339-340`)
+**E-72: The final rename can replace a file that appeared after the name was chosen** **FIXED (1da064f)** (`src/main/converter.ts:311-315, 339-340`)
 - **Fix:** If `existsSync(outputPath)` before `renameSync`, pick the next free stem.
 
-**E-73: Re-enqueueing a job that is still pausing starts a second run of the same source** (`src/main/converter.ts:442-445`)
+**E-73: Re-enqueueing a job that is still pausing starts a second run of the same source** **FIXED (d6b9a90)** (`src/main/converter.ts:442-445`)
 - **Fix:** Count `pausedJobIds` that are still unwinding as running when building `runningKeys`.
 
-**A-59: Converter output names can be invalid on Windows** (`src/main/converterName.ts:99-101`)
+**A-59: Converter output names can be invalid on Windows** **FIXED (1da064f)** (`src/main/converterName.ts:99-101`)
 - **Problem:** Trailing dots and spaces are not removed, and reserved device names (CON, NUL, COM1…) are not handled.
 - **Fix:** Reuse `exportNaming`'s `slug`, which strips trailing dots and spaces and prefixes reserved names.
 - **Test:** `converterName.test.ts`.
 
-**A-22: The uncompressed DICOM path builds the whole series in memory** (`src/main/dicom.ts:256`) *(carried over)*
+**A-22: The uncompressed DICOM path builds the whole series in memory** **FIXED (1da064f)** (`src/main/dicom.ts:256`) *(carried over)*
 - **Problem:** `Buffer.concat` of the whole series.
 - **Fix:** Stream the frames to ffmpeg's stdin or to a temp file.
 
-**A-28: Odd-sized sources fail with libx264 and libx265** (`src/main/ffmpeg.ts`, convert and proxy) *(carried over)*
+**A-28: Odd-sized sources fail with libx264 and libx265** **FIXED (1da064f)** (`src/main/ffmpeg.ts`, convert and proxy) *(carried over)*
 - **Fix:** When there is no other scale, add `-vf scale=trunc(iw/2)*2:trunc(ih/2)*2`.
 
-**A-29: The uncompressed DICOM path ignores pixel-format tags** (`src/main/dicom.ts:225-252`) *(carried over)*
+**A-29: The uncompressed DICOM path ignores pixel-format tags** **FIXED (1da064f)** (`src/main/dicom.ts:225-252`) *(carried over)*
 - **Problem:** PhotometricInterpretation (MONOCHROME1, YBR), PlanarConfiguration=1, BitsStored < 16, PixelRepresentation=1 and Pixel Data padding are all ignored.
 - **Fix:** Read tags 0028,0004 / 0006 / 0101 / 0103 / 0008. Slice each chunk to the exact frame size, and reject or convert unsupported combinations.
 - **Consequence:** Studies come out inverted, nearly black or colour-scrambled, with no warning. A clinician may review the wrong picture.
 
-**E-74: A missing frame size gives an ffmpeg `-s 0x0` error** (`src/main/dicom.ts:202-203`)
+**E-74: A missing frame size gives an ffmpeg `-s 0x0` error** **FIXED (1da064f)** (`src/main/dicom.ts:202-203`)
 - **Fix:** `if (!rows || !columns) return { error: 'This series has no frame size.' }`.
 
-**E-75: A series that mixes transfer syntaxes produces garbled video** (`src/main/dicom.ts:211-221`)
+**E-75: A series that mixes transfer syntaxes produces garbled video** **FIXED (1da064f)** (`src/main/dicom.ts:211-221`)
 - **Fix:** Compare each instance's `x00020010` with the first. On a mismatch, return `{ error: 'This series mixes transfer syntaxes.' }`.
 
-**E-14: The DICOM series map is lost on restart** (`src/main/dicom.ts`, `src/main/converter.ts`) *(carried over)*
+**E-14: The DICOM series map is lost on restart** **FIXED (1da064f)** (`src/main/dicom.ts`, `src/main/converter.ts`) *(carried over)*
 - **Fix:** Store the series root with the queue item, and call `readDicomDir` again on a cache miss.
 
-**E-13: The Converter tab doesn't show the live queue on mount** (`src/renderer/src/components/Converter/index.tsx:88-95, 196-212`) *(partly fixed; carried over)*
+**E-13: The Converter tab doesn't show the live queue on mount** **FIXED (1da064f)** (`src/renderer/src/components/Converter/index.tsx:88-95, 196-212`) *(partly fixed; carried over)*
 - **Fix:** On mount, fetch the live queue, and hide the resume banner while jobs run.
 
-**E-56 / E-76: Converter rejections are unhandled** (`src/renderer/src/components/Converter/index.tsx`: `enqueue` around `:186-194`, `addFromPlaylist` at `:162-177`) *(carried over + edge-case)*
+**E-56 / E-76: Converter rejections are unhandled** **FIXED (1da064f)** (`src/renderer/src/components/Converter/index.tsx`: `enqueue` around `:186-194`, `addFromPlaylist` at `:162-177`) *(carried over + edge-case)*
 - **Fix:** Use try/catch and `showToast(cleanIpcError(err))`.
 
-**E-57: The Lossless preset stays selected after every DICOM source is removed** (`src/renderer/src/components/Converter/index.tsx:71-79`) *(carried over)*
+**E-57: The Lossless preset stays selected after every DICOM source is removed** **FIXED (1da064f)** (`src/renderer/src/components/Converter/index.tsx:71-79`) *(carried over)*
 - **Fix:** Fall back to `visually-lossless`. See also A-57.
 
 **E-58 (remaining part): The converter fails when the root folder's drive is gone** (`src/main/converter.ts`) *(partly fixed: `usedFallback` exists at `:285`)*
