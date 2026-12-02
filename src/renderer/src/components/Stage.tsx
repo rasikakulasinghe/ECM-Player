@@ -1614,10 +1614,15 @@ export default function Stage(): JSX.Element {
 
   function toggleProjectorWindow(): void {
     if (!selectedRecording) return
-    window.api.projector.toggle(selectedRecording.id)
-    const wasOpen = projectorOpen
-    setProjectorOpen(!wasOpen)
-    if (wasOpen) setProjectorBlank(false)
+    // Explicit open / close (A-68), never a blind toggle.
+    if (projectorOpen) {
+      window.api.projector.close()
+      setProjectorOpen(false)
+      setProjectorBlank(false)
+    } else {
+      window.api.projector.open(selectedRecording.id)
+      setProjectorOpen(true)
+    }
   }
 
   function toggleBlank(): void {
@@ -1631,6 +1636,8 @@ export default function Stage(): JSX.Element {
       setProjectorOpen(false)
       setProjectorBlank(false)
     })
+    // The Stage remounts on a tab switch: take the real state from the main process (A-68).
+    void window.api.projector.isOpen().then(setProjectorOpen).catch(() => undefined)
     return off
   }, [])
 
@@ -1648,7 +1655,7 @@ export default function Stage(): JSX.Element {
     const swapTo = useAppStore.getState().compareSwapTo
     if (swapTo !== null) useAppStore.setState({ compareSwapTo: null })
     if (!projectorClosesOnChange(prevId, currentId, projectorOpen, swapTo)) return
-    window.api.projector.toggle(prevId ?? currentId ?? 0)
+    window.api.projector.close()
     setProjectorOpen(false)
     setProjectorBlank(false)
     showToast('Projector closed because the recording changed.')
@@ -1674,6 +1681,9 @@ export default function Stage(): JSX.Element {
       shapes: [...stageShapes, ...laserStrokes],
       inProgress: inProgress ?? null,
       baseImagePath: showingBase && annotation ? annotation.basePath : null,
+      burnedShapeIds: showingBase && annotation ? [...savedShapeIds] : undefined,
+      playing,
+      time: currentTime,
       imageVersion: thumbVersion,
       hidePatientNames: useAppStore.getState().settings.hidePatientNames,
       // Guide §7 "Screen button: the projector shows both sides."
@@ -1688,7 +1698,7 @@ export default function Stage(): JSX.Element {
       syncScheduledRef.current = false
       if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
     })
-  }, [projectorOpen, selectedRecording, currentFrame, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick])
+  }, [projectorOpen, selectedRecording, currentFrame, playing, currentTime, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick])
 
   // The stage's size, for the zoom mini-map.
   useEffect(() => {

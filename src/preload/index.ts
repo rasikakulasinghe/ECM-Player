@@ -225,7 +225,9 @@ const api: PreloadApi = {
     }
   },
   projector: {
-    toggle: (recordingId: number) => ipcRenderer.send('projector:toggle', recordingId),
+    open: (recordingId: number) => ipcRenderer.send('projector:open', recordingId),
+    close: () => ipcRenderer.send('projector:close'),
+    isOpen: () => ipcRenderer.invoke('projector:isOpen') as Promise<boolean>,
     setBlank: (blank: boolean) => ipcRenderer.send('projector:setBlank', blank),
     pushSync: (payload: ProjectorSyncPayload) => ipcRenderer.send('projector:sync', payload),
     onSync: (cb: (payload: ProjectorSyncPayload) => void) => {

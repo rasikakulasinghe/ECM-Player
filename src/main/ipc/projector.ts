@@ -104,15 +104,28 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
     const main = getMainWindow()
     return !!main && !main.isDestroyed() && event.sender === main.webContents
   }
+  const fromMainInvoke = (event: Electron.IpcMainInvokeEvent): boolean => {
+    const main = getMainWindow()
+    return !!main && !main.isDestroyed() && event.sender === main.webContents
+  }
 
-  ipcMain.on('projector:toggle', (event, recordingId: number) => {
+  // Explicit open / close / isOpen instead of a blind toggle: the Stage's own idea of "open" can be
+  // stale after a tab switch or a close still in flight, and a toggle would then do the opposite (A-68).
+  ipcMain.on('projector:open', (event, recordingId: number) => {
     if (!fromMain(event)) return
-    if (projectorWindow) {
-      projectorWindow.close()
+    if (projectorWindow && !projectorWindow.isDestroyed()) {
+      projectorWindow.focus()
     } else {
       createProjectorWindow(recordingId)
     }
   })
+
+  ipcMain.on('projector:close', (event) => {
+    if (!fromMain(event)) return
+    if (projectorWindow && !projectorWindow.isDestroyed()) projectorWindow.close()
+  })
+
+  ipcMain.handle('projector:isOpen', (event): boolean => fromMainInvoke(event) && isProjectorOpen())
 
   ipcMain.on('projector:setBlank', (event, blank: boolean) => {
     if (!fromMain(event)) return

@@ -3,6 +3,7 @@ import { viewFilterCss } from './lib/sideView'
 import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
+import { planMirror } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
@@ -107,6 +108,9 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
     }
   }, [recordingId])
 
+  // A failed base image is forgotten when the picture or its version changes (E-90).
+  useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion, recordingId])
+
   useEffect(() => {
     const off = window.api.projector.onSync(setPayload)
     return off
@@ -117,16 +121,16 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
     if (syncedRecordingId !== undefined && syncedRecordingId !== recordingId) setRecordingId(syncedRecordingId)
   }, [syncedRecordingId, recordingId])
 
-  // Follow the mirrored frame by seeking the local <video> -- this window has
-  // no transport controls of its own, it just tracks the Stage's position.
+  // Follow the Stage: play and pause with it, correct drift, and land on its exact position when it is
+  // paused. This window has no transport controls of its own (A-67).
   useEffect(() => {
     const el = videoRef.current
-    if (!el || !payload || !recording?.fps) return
-    const target = payload.frame / recording.fps
-    if (Math.abs(el.currentTime - target) > 1 / recording.fps) {
-      el.currentTime = target
-    }
-  }, [payload?.frame, recording?.fps, path])
+    if (!el || !payload) return
+    const plan = planMirror({ playing: !!payload.playing, time: payload.time, frame: payload.frame, fps: recording?.fps, elTime: el.currentTime, elPaused: el.paused })
+    if (plan.seekTo !== null) el.currentTime = plan.seekTo
+    if (plan.play === true) void el.play().catch(() => undefined)
+    else if (plan.play === false) el.pause()
+  }, [payload?.frame, payload?.time, payload?.playing, recording?.fps, path])
 
   if (payload?.blank) {
     return <div style={{ width: '100vw', height: '100vh', background: '#000' }} />
@@ -142,7 +146,12 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
   // assuming the file is video-playable.
   const isOther = recording?.kind === 'other'
   const filterCss = payload ? `brightness(${payload.brightness}%) contrast(${payload.contrast}%)` : 'none'
-  const syncedShapes = payload ? (payload.inProgress ? [...payload.shapes, payload.inProgress] : payload.shapes) : []
+  // While the base image failed and the annotated file is shown instead, its saved shapes are already burned in:
+  // overlay only the unsaved ones (E-89).
+  const usingFallback = !!payload?.baseImagePath && failedBaseSrc === payload.baseImagePath
+  const burned = new Set(payload?.burnedShapeIds ?? [])
+  const baseShapes = payload ? (usingFallback ? payload.shapes.filter((s) => !burned.has(s.id)) : payload.shapes) : []
+  const syncedShapes = payload ? (payload.inProgress ? [...baseShapes, payload.inProgress] : baseShapes) : []
   // Base image (draw mode on an annotated picture) or the file itself; falls back to the file if the base fails to load.
   const wantedImageSrc = path
     ? payload?.baseImagePath && failedBaseSrc !== payload.baseImagePath
@@ -233,6 +242,9 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
   const [path, setPath] = useState<string | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   const [failed, setFailed] = useState(false)
+  // A pristine base that fails to load falls back to the annotated file (E-91).
+  const [baseFailed, setBaseFailed] = useState(false)
+  useEffect(() => setBaseFailed(false), [compare.baseImagePath, compare.recordingId])
   const videoRef = useRef<HTMLVideoElement>(null)
   const [paneRef, paneSize] = usePaneSize()
 
@@ -255,11 +267,15 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
     setFailed(false)
     let cancelled = false
     const token = crypto.randomUUID()
-    void Promise.all([window.api.library.getRecording(compare.recordingId), window.api.playback.preview(compare.recordingId, token)])
-      .then(([rec, playable]) => {
+    // Pictures are shown as they are -- never sent through the video transcode (A-66).
+    void window.api.library
+      .getRecording(compare.recordingId)
+      .then(async (rec) => ({ rec, path: !rec ? null : rec.kind === 'image' ? rec.filePath : (await window.api.playback.preview(compare.recordingId, token)).path }))
+      .then(({ rec, path: playablePath }) => {
         if (cancelled) return
         setRecording(rec)
-        setPath(rec?.kind === 'image' ? rec.filePath : playable.path)
+        setPath(playablePath)
+        if (!playablePath) setFailed(true)
       })
       .catch(() => {
         if (!cancelled) setFailed(true)
@@ -296,7 +312,10 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
         >
           {recording?.kind === 'image' ? (
             <img
-              src={compare.baseImagePath ? toFileUrl(compare.baseImagePath) : toFileUrl(path, imageVersion)}
+              src={compare.baseImagePath && !baseFailed ? toFileUrl(compare.baseImagePath) : toFileUrl(path, imageVersion)}
+              onError={() => {
+                if (compare.baseImagePath) setBaseFailed(true)
+              }}
               alt=""
               draggable={false}
               onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}

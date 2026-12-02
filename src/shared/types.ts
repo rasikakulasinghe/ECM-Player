@@ -500,6 +500,12 @@ export interface ProjectorSyncPayload {
    * burned-in file, so erased/moved saved drawings match the presenter's screen.
    */
   baseImagePath?: string | null
+  /** The Stage is playing (the projector plays along instead of only seeking). */
+  playing?: boolean
+  /** The Stage's position in seconds (works without a known frame rate). */
+  time?: number
+  /** With `baseImagePath`: ids of the shapes already burned into the annotated file, so a fallback to that file does not draw them twice. */
+  burnedShapeIds?: string[]
   /** Mirrors Settings › Hide patient names, so the projector follows it live. */
   hidePatientNames?: boolean
   /** Library-wide counter bumped after any in-place overwrite (so the projector re-reads the image; occasionally needlessly). */
@@ -675,13 +681,17 @@ export interface PreloadApi {
     onProgress: (cb: (jobs: ConverterJobState[]) => void) => () => void
   }
   projector: {
-    /** Opens the projector window for this recording, or closes it if already open. */
-    toggle: (recordingId: number) => void
+    /** Opens the projector window for this recording (brings it forward if it is already open). */
+    open: (recordingId: number) => void
+    /** Closes the projector window if it is open. */
+    close: () => void
+    /** Whether the projector window is open right now (the Stage asks when it mounts). */
+    isOpen: () => Promise<boolean>
     setBlank: (blank: boolean) => void
     pushSync: (payload: ProjectorSyncPayload) => void
     /** Returns an unsubscribe function. */
     onSync: (cb: (payload: ProjectorSyncPayload) => void) => () => void
-    /** Fires when the projector window closes, however that happened (toggle, or the user closing it directly). Returns an unsubscribe function. */
+    /** Fires when the projector window closes, however that happened (Close, or the user closing it directly). Returns an unsubscribe function. */
     onClosed: (cb: () => void) => () => void
   }
 }

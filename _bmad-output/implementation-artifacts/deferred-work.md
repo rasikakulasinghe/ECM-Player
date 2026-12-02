@@ -75,10 +75,6 @@
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-9 Projector (A-66, A-67, A-68, E-89, E-90, E-91).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
   summary: BUG-REVIEW.md (2026-12-01) WP-10 verification gaps (V-1 to V-4, V-9, V-14 to V-18).
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
