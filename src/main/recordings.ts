@@ -1,4 +1,6 @@
 import { getDb } from './db'
+import { cacheKeyFor } from './cacheWrite'
+import { createFailureMemo } from './failureMemo'
 import { probe, thumbnail } from './ffmpeg'
 import type { Recording, RecordingKind, StudyType } from '@shared/types'
 
@@ -91,6 +93,18 @@ export interface ProbeAndThumbnailResult {
  * probe+thumbnail block itself. Thumbnailing failures are swallowed here
  * (as before); a probe failure is left to the caller to handle.
  */
+const failedMedia = createFailureMemo()
+
+async function tryThumbnail(filePath: string, isImage: boolean, key: string): Promise<string | null> {
+  if (failedMedia.has(`thumb|${key}`)) return null
+  try {
+    return await thumbnail(filePath, isImage)
+  } catch {
+    failedMedia.add(`thumb|${key}`)
+    return null
+  }
+}
+
 export async function probeAndThumbnail(filePath: string, kind: 'video' | 'image'): Promise<ProbeAndThumbnailResult> {
   let fps: number | null = null
   let frameCount: number | null = null
@@ -98,15 +112,24 @@ export async function probeAndThumbnail(filePath: string, kind: 'video' | 'image
   let codec: string | null = null
   let thumbPath: string | null = null
 
+  // A file that already failed (probe error or hung ffmpeg) is not retried on every rescan.
+  const key = cacheKeyFor(filePath)
   if (kind === 'video') {
-    const info = await probe(filePath)
+    if (failedMedia.has(`probe|${key}`)) throw new Error('This file could not be read earlier; it is not retried for a few minutes unless it changes.')
+    let info: Awaited<ReturnType<typeof probe>>
+    try {
+      info = await probe(filePath)
+    } catch (err) {
+      failedMedia.add(`probe|${key}`)
+      throw err
+    }
     fps = info.fps
     frameCount = info.frameCount
     duration = info.duration
     codec = info.codec
-    thumbPath = await thumbnail(filePath, false).catch(() => null)
+    thumbPath = await tryThumbnail(filePath, false, key)
   } else {
-    thumbPath = await thumbnail(filePath, true).catch(() => null)
+    thumbPath = await tryThumbnail(filePath, true, key)
   }
 
   return { fps, frameCount, duration, codec, thumbPath }

@@ -187,13 +187,13 @@ function outputExtensionFor(format: ConverterJobOptions['format']): string {
 }
 
 /** The file `convert()` reads: the source itself, or -- for a DICOM series -- its decode into `intermediatePath`. */
-async function materializeSource(item: ConverterSourceItem, intermediatePath: string | null): Promise<string> {
+async function materializeSource(item: ConverterSourceItem, intermediatePath: string | null, signal?: AbortSignal): Promise<string> {
   if (!item.isDicom) {
     if (!item.filePath) throw new Error('No source file.')
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
-  const result = await decodeSeriesToMp4(item.key, intermediatePath)
+  const result = await decodeSeriesToMp4(item.key, intermediatePath, signal)
   if ('error' in result) throw new Error(result.error)
   return result.path
 }
@@ -319,8 +319,11 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
     files.intermediatePath = join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`)
     registerPartial(files.intermediatePath)
   }
-  const sourcePath = await materializeSource(item, files.intermediatePath)
-  // Paused or canceled while the source was being prepared (a DICOM decode can't be aborted).
+  // Created before the DICOM decode so Pause/Cancel can stop its ffmpeg encode too.
+  const abort = new AbortController()
+  runningAborts.set(job.id, abort)
+  const sourcePath = await materializeSource(item, files.intermediatePath, abort.signal)
+  // Paused or canceled while the source was being prepared.
   if (stopRequested()) return
 
   const baseName = outputStem(item.label, job.id, opts.deIdentify)
@@ -349,8 +352,6 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
 
   job.progressPct = 40
   emitProgress()
-  const abort = new AbortController()
-  runningAborts.set(job.id, abort)
   await convert(sourcePath, partialPath, {
     signal: abort.signal,
     format: opts.format,

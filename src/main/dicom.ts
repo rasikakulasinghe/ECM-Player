@@ -185,7 +185,7 @@ function frameRateFor(dataSet: dicomParser.DataSet): number {
  * -extended transfer syntaxes are supported -- anything else returns a typed
  * per-series error instead of throwing, per the spec's DICOM-import decision.
  */
-export async function decodeSeriesToMp4(seriesUid: string, destPath: string): Promise<DecodeOk | DecodeErr> {
+export async function decodeSeriesToMp4(seriesUid: string, destPath: string, signal?: AbortSignal): Promise<DecodeOk | DecodeErr> {
   const files = seriesInstanceFiles.get(seriesUid)
   if (!files || files.length === 0) {
     return { error: 'This series is no longer available -- re-read the DICOM source and try again.' }
@@ -263,7 +263,7 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string): Pr
 
       if (!pixelFormat) return { error: 'Could not determine a pixel format for this series.' }
       writeFileSync(rawPath, Buffer.concat(chunks))
-      await encodeRawVideoToMp4(rawPath, columns, rows, pixelFormat, fps, destPath)
+      await encodeRawVideoToMp4(rawPath, columns, rows, pixelFormat, fps, destPath, signal)
       return { path: destPath }
     }
 
@@ -300,7 +300,7 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string): Pr
         }
       }
       if (frameIndex === 0) return { error: 'This series has no readable frames.' }
-      await encodeJpegSequenceToMp4(workDir, fps, destPath)
+      await encodeJpegSequenceToMp4(workDir, fps, destPath, signal)
       return { path: destPath }
     }
 

@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { cacheKeyFor, createCachedWriter, partContainerArgs, sweepPartsIn } from './cacheWrite'
+import { cacheKeyFor, createCachedWriter, evictCacheIn, partContainerArgs, sweepPartsIn } from './cacheWrite'
 import { execOptions, imageThumbnailArgs, quiet, runAttempts, videoThumbnailAttempts } from './ffmpegExec'
 
 // ffmpeg-static / ffprobe-static export the absolute path to the bundled binary.
@@ -46,6 +46,8 @@ export function thumbCachePath(filePath: string): string {
 /** Removes `*.part.*` leftovers of cache writes a crash or quit interrupted (startup housekeeping). */
 export function sweepCacheParts(): void {
   sweepPartsIn(cacheDir())
+  // Old and over-budget proxies go too (they are re-made on demand).
+  evictCacheIn(cacheDir())
 }
 
 // Cache writes in flight: a second caller for the same file shares the first
@@ -280,7 +282,8 @@ export async function encodeRawVideoToMp4(
   height: number,
   pixelFormat: 'gray8' | 'rgb24' | 'gray16le',
   fps: number,
-  outPath: string
+  outPath: string,
+  signal?: AbortSignal
 ): Promise<void> {
   await execFileAsync(ffmpegPath, quiet([
     '-y',
@@ -304,11 +307,11 @@ export async function encodeRawVideoToMp4(
     'yuv420p',
     '-an',
     outPath
-  ]), execOptions('encode'))
+  ]), execOptions('dicomEncode', signal))
 }
 
 /** Encodes a numbered sequence of baseline JPEG frame files (`frame_%05d.jpg` in `frameDir`) into a playable H.264 MP4. */
-export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, outPath: string): Promise<void> {
+export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, outPath: string, signal?: AbortSignal): Promise<void> {
   await execFileAsync(ffmpegPath, quiet([
     '-y',
     '-f',
@@ -327,7 +330,7 @@ export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, out
     'yuv420p',
     '-an',
     outPath
-  ]), execOptions('encode'))
+  ]), execOptions('dicomEncode', signal))
 }
 
 /**

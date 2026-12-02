@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cacheKeyFor, copyOrDiscard, createCachedWriter, partContainerArgs, pathHash, sweepPartsIn } from './cacheWrite'
+import { cacheKeyFor, copyOrDiscard, createCachedWriter, partContainerArgs, pathHash, selectCacheEvictions, sweepPartsIn } from './cacheWrite'
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'ecm-cache-'))
 
@@ -270,5 +270,19 @@ describe('partContainerArgs', () => {
   })
   it('adds nothing for a non-.part path', () => {
     expect(partContainerArgs('C:\\v\\clip.mp4', 'h264')).toEqual([])
+  })
+})
+
+describe('selectCacheEvictions', () => {
+  const day = 24 * 60 * 60 * 1000
+  const now = 100 * day
+  const f = (name: string, size: number, ageDays: number) => ({ name, size, mtimeMs: now - ageDays * day })
+  it('drops proxies unused for 30 days but never thumbnails or recent files', () => {
+    const out = selectCacheEvictions([f('a.mp4', 1, 40), f('b.thumb.jpg', 1, 90), f('c.mp4', 1, 0.5), f('d.part.mp4', 1, 90)], now)
+    expect(out).toEqual(['a.mp4'])
+  })
+  it('trims least recently used first until under the byte cap', () => {
+    const out = selectCacheEvictions([f('old.mp4', 60, 20), f('mid.mp4', 60, 10), f('new.mp4', 60, 2)], now, 30 * day, 130)
+    expect(out).toEqual(['old.mp4'])
   })
 })

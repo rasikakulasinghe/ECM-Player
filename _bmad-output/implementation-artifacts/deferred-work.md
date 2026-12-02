@@ -62,14 +62,6 @@
   summary: Converter run lifecycle (rename into place, discard partial, `settleAll`/`hasActiveWork`, quit cancel) has no automated test.
   evidence: Verification-gap review. converter.ts imports electron; covering it needs the in-flight counter and waiters extracted into a pure module like converterStop.ts.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
-  summary: The proxy/thumbnail cache is never evicted: old path-only keys and proxies of edited sources stay forever.
-  evidence: No pruning of cacheDir() exists besides the `.part.` sweep; full-length proxies make this grow without bound. Pre-existing lack of eviction, now with more orphans after the key change.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
-  summary: Crash/quit leftovers of DICOM decoding (`dicom-<uid>-<ts>` work folders in cacheDir, `.dicom-intermediate-*.mp4` in converter scratch) are not swept at startup.
-  evidence: Pre-existing; same crash cases as this hotspot; they hold decoded patient images.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
   summary: The compare right side and the projector still call `ensurePlayable` without a signal, so quickly changing the right-side recording (or a projector Swap) starts transcodes that can't be stopped.
   evidence: Review of the compare/projector hotspot. Only the chooser preview uses the abortable `playback.preview`; the cached writer already supports per-caller signals.
@@ -77,14 +69,6 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
   summary: The chooser-preview abort wiring (`playback:preview`/`cancelPreview` token map → `ensurePlayable` signal → ffmpeg `execFile` signal) and the projector following `ProjectorSyncPayload.recordingId` after Swap have no automated test.
   evidence: Verification-gap review. Both ends are Electron/React-bound; covering them needs the token registry and the projector's "which recording to show" decision extracted into pure modules.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-ffmpeg-robustness-hotspot.md`
-  summary: The DICOM intermediate encodes (`encodeRawVideoToMp4`, `encodeJpegSequenceToMp4`) take no AbortSignal and have no timeout, so a hung ffmpeg during a DICOM decode runs until the app quits, and converter pause/cancel can't stop it.
-  evidence: Both use `execOptions('encode')` without a signal; their callers in `src/main/dicom.ts` (~257, ~294) have none to pass. This predates the change, which only added maxBuffer and quiet logging there.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-ffmpeg-robustness-hotspot.md`
-  summary: A file that makes ffmpeg hang costs the full probe (60 s) and thumbnail (120 s) timeouts again on every rescan or folder visit, because failures are not remembered.
-  evidence: `probeAndThumbnail` in `src/main/recordings.ts` swallows thumbnail errors and keeps no failure list keyed by `cacheKey`. Before this change such a file hung forever.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
   summary: Importing a fresh export of a teaching set that was already imported (new exportId) copies every file again into `_Imported/<new exportId>`, creating duplicate recordings, and attaches the notes and bookmarks to them. Reuse an earlier imported recording whose SHA-1 matches the manifest checksum instead.

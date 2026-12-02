@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto'
 import { renameWithRetry } from './renameRetry'
-import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
+import { existsSync, readdirSync, rmSync, statSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 
 // Electron-free helpers behind `ffmpeg.ts`'s proxy / thumbnail cache, so they can be unit-tested.
@@ -34,6 +34,74 @@ export function sweepPartsIn(dir: string): void {
       // Still locked -- retried at the next startup.
     }
   }
+}
+
+export interface CacheFile {
+  name: string
+  size: number
+  mtimeMs: number
+}
+
+const DAY_MS = 24 * 60 * 60 * 1000
+export const CACHE_MAX_AGE_MS = 30 * DAY_MS
+export const CACHE_MAX_BYTES = 10 * 1024 * 1024 * 1024
+
+/**
+ * Which cache files to delete: transcoded proxies (anything but a thumbnail -- those are tiny and
+ * the library rows point at them) not used for `maxAgeMs`, then the least recently used until the
+ * rest fit in `maxBytes`. Anything touched in the last day is never chosen: it may be playing now.
+ * Cache hits refresh mtime (`touchCacheFile`), so mtime is last use.
+ */
+export function selectCacheEvictions(
+  files: readonly CacheFile[],
+  now: number,
+  maxAgeMs = CACHE_MAX_AGE_MS,
+  maxBytes = CACHE_MAX_BYTES
+): string[] {
+  const candidates = files.filter((f) => !f.name.includes('.part.') && !f.name.endsWith('.thumb.jpg') && now - f.mtimeMs >= DAY_MS)
+  const evict = new Set(candidates.filter((f) => now - f.mtimeMs >= maxAgeMs).map((f) => f.name))
+  let total = files.reduce((n, f) => n + f.size, 0) - candidates.filter((f) => evict.has(f.name)).reduce((n, f) => n + f.size, 0)
+  for (const f of [...candidates].sort((a, b) => a.mtimeMs - b.mtimeMs)) {
+    if (total <= maxBytes) break
+    if (evict.has(f.name)) continue
+    evict.add(f.name)
+    total -= f.size
+  }
+  return [...evict]
+}
+
+/** Marks a cache file as used just now (best effort). */
+export function touchCacheFile(path: string): void {
+  try {
+    const now = new Date()
+    utimesSync(path, now, now)
+  } catch {
+    // Eviction then sees an older mtime -- harmless.
+  }
+}
+
+/** Deletes the files `selectCacheEvictions` picks from `dir`; a locked one is retried next startup. */
+export function evictCacheIn(dir: string, now = Date.now()): number {
+  const files: CacheFile[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    if (!entry.isFile()) continue
+    try {
+      const st = statSync(join(dir, entry.name))
+      files.push({ name: entry.name, size: st.size, mtimeMs: st.mtimeMs })
+    } catch {
+      // Vanished meanwhile.
+    }
+  }
+  let removed = 0
+  for (const name of selectCacheEvictions(files, now)) {
+    try {
+      rmSync(join(dir, name), { force: true })
+      removed++
+    } catch {
+      // Locked -- next time.
+    }
+  }
+  return removed
 }
 
 /** The rejection a caller gets when its own `signal` aborts. */
@@ -102,7 +170,10 @@ export function createCachedWriter(): CachedWriter {
 
   const writer: CachedWriter = (outPath, partPath, write, signal) => {
     if (signal?.aborted) return Promise.reject(abortError())
-    if (existsSync(outPath)) return Promise.resolve(outPath)
+    if (existsSync(outPath)) {
+      touchCacheFile(outPath)
+      return Promise.resolve(outPath)
+    }
     const pending = inFlight.get(outPath)
     // A run already being aborted can't be joined: wait for it to clean up its partial, then start afresh.
     if (pending && pending.controller.signal.aborted) {
