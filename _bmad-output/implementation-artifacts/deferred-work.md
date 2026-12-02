@@ -42,10 +42,6 @@
   summary: The user guide doesn't yet describe the library-recovery notice, the `.bak` / `.corrupt-<ts>` files kept next to `ecm-player.sqlite` (they hold patient data and are never cleaned up), or Import's "damaged or incomplete" refusal.
   evidence: `resource docs/ECM Player — User Introduction.md` is unchanged by this change.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-phi-leak-hotspot.md`
-  summary: Export dialog should warn that free-text notes and bookmark text go out as written even with "Hide patient names" on (remaining part of A-11).
-  evidence: ExportModal.tsx has no such warning; notesOut/bookmarksOut copy `note` text unmasked (export.ts), and masking notes was out of scope for the PHI-leak spec.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-export-correctness-hotspot.md`
   summary: runExport's missing-file exclusion (playlist items, checksums, mediaPatients, missingFiles), its runOrUndo wiring, and dropping the `note != ''` filters have no automated test; only the pure helpers do.
   evidence: Verification-gap review. runExport is fs/DB-bound and the pure-logic-only test policy excludes it; covering it needs per-item serialization extracted into a pure module, or a DB test harness.

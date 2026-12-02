@@ -365,6 +365,11 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Names become Patient 01, 02&hellip; and folders P01, P02&hellip;</div>
                   </div>
                 </label>
+                {hidePatientNames && (includeNotes || includeBookmarks) ? (
+                  <div role="note" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: -8 }}>
+                    Video notes and bookmark text are exported exactly as written. Hide patient names does not edit them, so check they contain no names.
+                  </div>
+                ) : null}
 
                 <div>
                   <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>
