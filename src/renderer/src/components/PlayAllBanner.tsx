@@ -1,3 +1,5 @@
+import Masked from './Masked'
+
 interface Props {
   playlistName: string
   position: number
@@ -8,7 +10,6 @@ interface Props {
   onStop: () => void
 }
 
-import Masked from './Masked'
 
 export default function PlayAllBanner(props: Props): JSX.Element {
   return (

@@ -434,12 +434,6 @@ const videoNoteRequests = createLatestRequest()
 /** Recording the current `videoNotes` list belongs to, so a failed reload of it keeps the list. */
 let videoNotesRecordingId: number | null = null
 
-/** `text` with patient names hidden while Hide patient names is on (for toasts; reads the live store). */
-function maskName(text: string): string {
-  const { settings, rawPatients } = useAppStore.getState()
-  return settings.hidePatientNames ? maskText(text, rawPatients) : text
-}
-
 export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
   setTab: (tab) => {
@@ -747,7 +741,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast('Playlist deleted.')
       return
     }
-    get().showUndoToast(`Deleted "${maskName(snapshot.name)}".`, () => {
+    get().showUndoToast(`Deleted "${displayName(snapshot.name)}".`, () => {
       void get().restorePlaylistFromSnapshot(snapshot!)
     })
   },
@@ -757,7 +751,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       playlist = await get().createPlaylist(snapshot.name)
     } catch (err) {
-      get().showToast(`Could not restore "${maskName(snapshot.name)}": ${(err as Error).message}`)
+      get().showToast(`Could not restore "${displayName(snapshot.name)}": ${(err as Error).message}`)
       return
     }
     try {
@@ -769,8 +763,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     get().showToast(
       failures.length > 0
-        ? `Restored "${maskName(snapshot.name)}" with ${failures.length} issue${failures.length === 1 ? '' : 's'}.`
-        : `Restored "${maskName(snapshot.name)}".`
+        ? `Restored "${displayName(snapshot.name)}" with ${failures.length} issue${failures.length === 1 ? '' : 's'}.`
+        : `Restored "${displayName(snapshot.name)}".`
     )
   },
 

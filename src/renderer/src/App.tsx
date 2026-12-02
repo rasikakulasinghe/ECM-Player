@@ -1,7 +1,7 @@
-import Masked from './components/Masked'
 import { useEffect, useMemo } from 'react'
 import { useAppStore } from './state/store'
 import TitleBar from './components/TitleBar'
+import Masked from './components/Masked'
 import { MAIN_TABPANEL_ID, mainTabId } from './components/TabBar'
 import FirstRunTour from './components/FirstRunTour'
 import SideRail from './components/SideRail'
