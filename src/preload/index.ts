@@ -216,6 +216,7 @@ const api: PreloadApi = {
     showOutputInFolder: (path: string) => ipcRenderer.invoke('converter:showOutputInFolder', path) as Promise<void>,
     copyDiscToTemp: (rootPath: string) => ipcRenderer.invoke('converter:copyDiscToTemp', rootPath) as Promise<string>,
     getQueueState: () => ipcRenderer.invoke('converter:getQueueState') as Promise<ConverterQueueState | null>,
+    getJobs: () => ipcRenderer.invoke('converter:getJobs') as Promise<ConverterJobState[]>,
     clearQueueState: () => ipcRenderer.invoke('converter:clearQueueState') as Promise<void>,
     onProgress: (cb: (jobs: ConverterJobState[]) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, jobs: ConverterJobState[]): void => cb(jobs)

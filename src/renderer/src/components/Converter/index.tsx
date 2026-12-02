@@ -89,9 +89,24 @@ export default function Converter(): JSX.Element {
 
   const seenRecordingIds = useRef(new Set<number>())
 
+  // The lossless DICOM archive only applies to DICOM sources: once the last one is removed, go back (E-57).
+  useEffect(() => {
+    if (sources.some((s) => s.isDicom)) return
+    if (preset === 'lossless') choosePreset('visually-lossless')
+    else if (format === 'dicom-jpegls') setFormat('same')
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sources, preset, format])
+
   useEffect(() => {
     void window.api.converter.listEncoders().then(setEncoders)
-    void window.api.converter.getQueueState().then(setResumeBanner)
+    // The live queue first (E-13): the tab may be opened while a batch is already running.
+    void Promise.all([window.api.converter.getJobs(), window.api.converter.getQueueState()])
+      .then(([live, saved]) => {
+        setJobs(live)
+        // A batch that is running right now is not an "interrupted" one.
+        setResumeBanner(live.some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused') ? null : saved)
+      })
+      .catch(() => undefined)
     return window.api.converter.onProgress((next) => {
       setJobs(next)
       // A finished job that got linked into the library (outputRecordingId
@@ -167,7 +182,13 @@ export default function Converter(): JSX.Element {
   }
 
   async function addFromPlaylist(playlistId: number): Promise<void> {
-    const detail = await window.api.playlists.getTree(playlistId)
+    let detail: Awaited<ReturnType<typeof window.api.playlists.getTree>>
+    try {
+      detail = await window.api.playlists.getTree(playlistId)
+    } catch (err) {
+      showToast(cleanIpcError(err) || 'Could not read that playlist.')
+      return
+    }
     function flatten(items: typeof detail.items): ConverterSourceItem[] {
       const out: ConverterSourceItem[] = []
       for (const item of items) {
@@ -189,8 +210,12 @@ export default function Converter(): JSX.Element {
     const crf = preset !== 'custom' && format === 'h265' ? quality + 4 : quality
     const options: ConverterJobOptions = { format, preset, quality: crf, scalePercent, stripAudio, deIdentify }
     // No folder chosen = guide §17 default: each copy into its patient's own folder.
-    await window.api.converter.enqueue(sources, destination ?? PATIENT_FOLDER_DESTINATION, options)
-    setResumeBanner(null)
+    try {
+      await window.api.converter.enqueue(sources, destination ?? PATIENT_FOLDER_DESTINATION, options)
+      setResumeBanner(null)
+    } catch (err) {
+      showToast(cleanIpcError(err) || 'Could not start the conversion.')
+    }
   }
 
   async function resumeInterrupted(): Promise<void> {
@@ -207,9 +232,13 @@ export default function Converter(): JSX.Element {
       resumeBanner.jobs.some((j) => j.sourceKey === s.key && (j.status === 'queued' || j.status === 'error' || j.status === 'running' || j.status === 'paused'))
     )
     // Only what didn't finish -- re-running everything would make duplicate copies.
-    if (pending.length > 0) await window.api.converter.enqueue(pending, resumeBanner.destinationFolder, resumeBanner.options)
-    else await window.api.converter.clearQueueState()
-    setResumeBanner(null)
+    try {
+      if (pending.length > 0) await window.api.converter.enqueue(pending, resumeBanner.destinationFolder, resumeBanner.options)
+      else await window.api.converter.clearQueueState()
+      setResumeBanner(null)
+    } catch (err) {
+      showToast(cleanIpcError(err) || 'Could not resume the batch.')
+    }
   }
 
   async function discardInterrupted(): Promise<void> {

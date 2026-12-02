@@ -14,4 +14,11 @@ describe('converter output stem', () => {
     expect(outputStem('LV view: 4ch?.avi', jobId, false)).toBe('LV_view_4ch')
     expect(outputStem('   ', jobId, false)).toBe('file')
   })
+
+  it('is valid on Windows: no trailing dots or spaces, no reserved device names', () => {
+    expect(outputStem('scan. ', jobId, false)).toBe('scan')
+    expect(outputStem('CON.mp4', jobId, false)).toBe('_CON')
+    expect(outputStem('nul', jobId, false)).toBe('_nul')
+    expect(outputStem('...', jobId, false)).toBe('file')
+  })
 })

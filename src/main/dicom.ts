@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join, sep } from 'node:path'
 import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequenceToMp4, encodeRawVideoToMp4 } from './ffmpeg'
+import { frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
 import { isOutside, isSafeRelativePath } from './packagePaths'
 import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
@@ -220,52 +221,59 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string, sig
     }
 
     if (!transferSyntax) return { error: 'Could not read any instance in this series.' }
+    if (!rows || !columns) return { error: 'This series has no frame size.' }
 
     if (UNCOMPRESSED_TRANSFER_SYNTAXES.has(transferSyntax)) {
       const rawPath = join(workDir, 'frames.raw')
-      let pixelFormat: 'gray8' | 'rgb24' | 'gray16le' | null = null
-      const chunks: Buffer[] = []
+      let plan: Extract<PixelPlan, { ok: true }> | null = null
+      // Frames are appended to a file as each instance is read, so a long series is never held in memory (A-22).
+      const out = openSync(rawPath, 'w')
+      try {
+        for (const filePath of files) {
+          if (signal?.aborted) throw new Error('Aborted')
+          let ds: dicomParser.DataSet
+          try {
+            ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
+          } catch (err) {
+            return { error: `Could not parse an instance in this series: ${(err as Error).message}` }
+          }
+          if ((ds.string('x00020010') ?? null) !== transferSyntax) return { error: 'This series mixes transfer syntaxes.' }
+          const bitsAllocated = ds.uint16('x00280100') ?? 8
+          const samplesPerPixel = ds.uint16('x00280002') ?? 1
+          const instanceRows = ds.uint16('x00280010') ?? rows
+          const instanceColumns = ds.uint16('x00280011') ?? columns
+          if (instanceRows !== rows || instanceColumns !== columns) {
+            return { error: 'This series mixes frame sizes, which is not supported.' }
+          }
 
-      for (const filePath of files) {
-        let ds: dicomParser.DataSet
-        try {
-          ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
-        } catch (err) {
-          return { error: `Could not parse an instance in this series: ${(err as Error).message}` }
-        }
-        const bitsAllocated = ds.uint16('x00280100') ?? 8
-        const samplesPerPixel = ds.uint16('x00280002') ?? 1
-        const instanceRows = ds.uint16('x00280010') ?? rows
-        const instanceColumns = ds.uint16('x00280011') ?? columns
-        if (instanceRows !== rows || instanceColumns !== columns) {
-          return { error: 'This series mixes frame sizes, which is not supported.' }
-        }
+          const thisPlan = planRawPixels({
+            samplesPerPixel,
+            bitsAllocated,
+            bitsStored: ds.uint16('x00280101'),
+            photometric: ds.string('x00280004'),
+            planarConfiguration: ds.uint16('x00280006'),
+            pixelRepresentation: ds.uint16('x00280103')
+          })
+          if (!thisPlan.ok) return { error: thisPlan.error }
+          if (plan !== null && (thisPlan.format !== plan.format || thisPlan.filter !== plan.filter)) {
+            return { error: 'This series mixes pixel formats, which is not supported.' }
+          }
+          plan = thisPlan
 
-        const thisFormat: 'gray8' | 'rgb24' | 'gray16le' | null =
-          samplesPerPixel === 3 && bitsAllocated === 8
-            ? 'rgb24'
-            : samplesPerPixel === 1 && bitsAllocated === 8
-              ? 'gray8'
-              : samplesPerPixel === 1 && bitsAllocated === 16
-                ? 'gray16le'
-                : null
-        if (!thisFormat) {
-          return { error: `Unsupported pixel format (samples/pixel=${samplesPerPixel}, bits=${bitsAllocated}).` }
+          const pixelEl = ds.elements['x7fe00010']
+          if (!pixelEl) return { error: 'An instance in this series has no pixel data.' }
+          // Exactly the frames the instance declares: Pixel Data may carry padding after them.
+          const frames = Number(ds.intString('x00280008')) || 1
+          const wanted = frameByteSize(rows, columns, samplesPerPixel, bitsAllocated) * frames
+          if (pixelEl.length < wanted) return { error: 'An instance in this series has less pixel data than its size says.' }
+          writeSync(out, ds.byteArray, pixelEl.dataOffset, wanted)
         }
-        if (pixelFormat !== null && thisFormat !== pixelFormat) {
-          return { error: 'This series mixes pixel formats, which is not supported.' }
-        }
-        pixelFormat = thisFormat
-
-        const pixelEl = ds.elements['x7fe00010']
-        if (!pixelEl) return { error: 'An instance in this series has no pixel data.' }
-        const bytes = ds.byteArray.subarray(pixelEl.dataOffset, pixelEl.dataOffset + pixelEl.length)
-        chunks.push(Buffer.from(bytes))
+      } finally {
+        closeSync(out)
       }
 
-      if (!pixelFormat) return { error: 'Could not determine a pixel format for this series.' }
-      writeFileSync(rawPath, Buffer.concat(chunks))
-      await encodeRawVideoToMp4(rawPath, columns, rows, pixelFormat, fps, destPath, signal)
+      if (!plan) return { error: 'Could not determine a pixel format for this series.' }
+      await encodeRawVideoToMp4(rawPath, columns, rows, plan.format, fps, destPath, signal, plan.filter)
       return { path: destPath }
     }
 
@@ -278,6 +286,7 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string, sig
         } catch (err) {
           return { error: `Could not parse an instance in this series: ${(err as Error).message}` }
         }
+        if ((ds.string('x00020010') ?? null) !== transferSyntax) return { error: 'This series mixes transfer syntaxes.' }
         const pixelEl = ds.elements['x7fe00010']
         if (!pixelEl) return { error: 'An instance in this series has no pixel data.' }
         const numberOfFrames = Number(ds.intString('x00280008')) || 1

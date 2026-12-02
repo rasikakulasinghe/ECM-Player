@@ -23,14 +23,16 @@ export const MAX_BUFFER = 64 * 1024 * 1024
  * - `encode`: may legitimately run a long time; stopped only by its AbortSignal.
  * - `dicomEncode`: a DICOM series' intermediate MP4; long, but a hung ffmpeg is killed after 30 minutes.
  */
-export type ExecKind = 'probe' | 'encoders' | 'thumbnail' | 'encode' | 'dicomEncode'
+export type ExecKind = 'probe' | 'encoders' | 'thumbnail' | 'encode' | 'dicomEncode' | 'proxy'
 
 export const TIMEOUT_MS: Record<ExecKind, number> = {
   probe: 60_000,
   encoders: 60_000,
   thumbnail: 120_000,
   encode: 0,
-  dicomEncode: 30 * 60_000
+  dicomEncode: 30 * 60_000,
+  // The playback proxy of a long recording can take a while; a hung one is killed after two hours.
+  proxy: 2 * 60 * 60_000
 }
 
 export interface ExecOptions {

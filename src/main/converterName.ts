@@ -11,6 +11,14 @@ export function outputStem(label: string, jobId: string, deIdentify: boolean): s
   return slug(label.replace(extname(label), ''))
 }
 
+/** A Windows-safe stem: no separators or control characters, no trailing dots/spaces, no reserved device names (A-59). */
 function slug(name: string): string {
-  return name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, '_') || 'file'
+  const cleaned = name
+    .trim()
+    // eslint-disable-next-line no-control-regex
+    .replace(/[\u0000-\u001f\\/:*?"<>|]/g, '')
+    .replace(/\s+/g, '_')
+    .replace(/[. _]+$/, '')
+  if (!cleaned) return 'file'
+  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned
 }

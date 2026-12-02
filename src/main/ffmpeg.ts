@@ -19,6 +19,9 @@ const execFileAsync = promisify(execFile)
 const ffmpegPath = (ffmpegPathRaw as unknown as string).replace('app.asar', 'app.asar.unpacked')
 const ffprobePath = ffprobePathPkg.path.replace('app.asar', 'app.asar.unpacked')
 
+/** Rounds the picture size down to even numbers, as yuv420p H.264/H.265 require. */
+const EVEN_SIZE_FILTER = 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
+
 export function cacheDir(): string {
   // Not "cache": Chromium owns userData/Cache (Windows paths ignore case) and wipes
   // every file in it at startup, which deleted all thumbnails and transcoded proxies.
@@ -137,8 +140,9 @@ export async function ensurePlayable(filePath: string, signal?: AbortSignal): Pr
     (partPath, runSignal) =>
       execFileAsync(
         ffmpegPath,
-        quiet(['-y', '-i', filePath, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-an', partPath]),
-        execOptions('encode', runSignal)
+        quiet(['-y', '-i', filePath, '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p', '-vf', EVEN_SIZE_FILTER, '-an', partPath]),
+        // A hang on a corrupt source ends after the proxy timeout instead of pinning the cache entry forever (E-70).
+        execOptions('proxy', runSignal)
       ),
     signal
   )
@@ -168,7 +172,11 @@ async function probeEncoders(): Promise<Set<string>> {
         }
         return names
       })
-      .catch(() => new Set<string>())
+      .catch(() => {
+        // A failed probe must not be remembered for the whole session (E-71): the next call tries again.
+        encoderProbe = null
+        return new Set<string>()
+      })
   }
   return encoderProbe
 }
@@ -224,6 +232,8 @@ export async function convert(inputPath: string, outputPath: string, options: Co
   const scale = options.scalePercent && options.scalePercent !== 100 ? options.scalePercent / 100 : null
   const vf: string[] = []
   if (scale) vf.push(`scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`)
+  // libx264/libx265 with yuv420p refuse odd widths or heights (A-28).
+  else if (options.format === 'h264' || options.format === 'h265') vf.push(EVEN_SIZE_FILTER)
 
   let finalOutput = outputPath
 
@@ -283,7 +293,8 @@ export async function encodeRawVideoToMp4(
   pixelFormat: 'gray8' | 'rgb24' | 'gray16le',
   fps: number,
   outPath: string,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  videoFilter?: string | null
 ): Promise<void> {
   await execFileAsync(ffmpegPath, quiet([
     '-y',
@@ -305,6 +316,7 @@ export async function encodeRawVideoToMp4(
     '18',
     '-pix_fmt',
     'yuv420p',
+    ...(videoFilter ? ['-vf', videoFilter] : []),
     '-an',
     outPath
   ]), execOptions('dicomEncode', signal))

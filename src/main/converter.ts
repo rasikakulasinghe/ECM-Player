@@ -3,7 +3,7 @@ import { basename as basenameOf, dirname, extname, join } from 'node:path'
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, rmSync, type Dirent } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert, listEncoders } from './ffmpeg'
-import { decodeSeriesToMp4, seriesFiles } from './dicom'
+import { decodeSeriesToMp4, readDicomDir, seriesFiles } from './dicom'
 import { jobsReadUnder } from './discCopies'
 import { classify } from './mediaTypes'
 import { getDb, getSetting, setSetting } from './db'
@@ -193,6 +193,8 @@ async function materializeSource(item: ConverterSourceItem, intermediatePath: st
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
+  // After a restart the series map is empty: read the disc/folder again (E-14).
+  if (seriesFiles(item.key).length === 0 && item.dicomRoot) readDicomDir(item.dicomRoot)
   const result = await decodeSeriesToMp4(item.key, intermediatePath, signal)
   if ('error' in result) throw new Error(result.error)
   return result.path
@@ -229,7 +231,8 @@ function destinationForJob(item: ConverterSourceItem, chosen: string): string {
     }
   }
   const root = getSetting('root_folder')
-  return join(root ?? app.getPath('userData'), 'Converted')
+  // A data folder on a drive that is gone must not make the conversion fail (E-58).
+  return join(root && existsSync(root) ? root : app.getPath('userData'), 'Converted')
 }
 
 /** Converter scratch space (DICOM intermediates) -- never inside a patient folder a scan could pick up. */
@@ -302,8 +305,9 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
 
   job.progressPct = 5
   // Captured now: a later batch may change the module-level destination while this job runs.
-  const destination = destinationForJob(item, destinationFolder)
-  const usedFallback = destinationFolder === PATIENT_FOLDER_DESTINATION && /[\\/]Converted$/.test(destination)
+  const chosenDestination = job.destination ?? destinationFolder
+  const destination = destinationForJob(item, chosenDestination)
+  const usedFallback = chosenDestination === PATIENT_FOLDER_DESTINATION && /[\\/]Converted$/.test(destination)
   try {
     mkdirSync(destination, { recursive: true })
   } catch (err) {
@@ -363,6 +367,16 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // E-35: ffmpeg exited before the abort reached it. The user still asked to
   // stop, so this copy is discarded by `runJob` and never linked or marked done.
   if (stopRequested()) return
+  // A file may have appeared under this name while ffmpeg ran (another program, another instance):
+  // renaming over it would destroy it, so take the next free name instead (E-72).
+  while (existsSync(outputPath)) {
+    outputsInUse.delete(outputPath.toLowerCase())
+    const stem = `${baseName}_${n}`
+    n++
+    outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
+    outputsInUse.add(outputPath.toLowerCase())
+    files.outputPath = outputPath
+  }
   try {
     renameWithRetry(partialPath, outputPath)
   } catch (err) {
@@ -406,7 +420,8 @@ function processQueue(): void {
     const next = queue.find((j) => j.status === 'queued')
     if (!next) return
     const source = sourcesByKey.get(next.sourceKey)
-    if (!source || !activeOptions) {
+    const options = next.options ?? activeOptions
+    if (!source || !options) {
       next.status = 'error'
       next.message = 'Source no longer available.'
       emitProgress()
@@ -415,7 +430,7 @@ function processQueue(): void {
     // Claim the job before runJob's first await so this loop can't pick it twice.
     next.status = 'running'
     inFlight++
-    void runJob(source, next, activeOptions)
+    void runJob(source, next, options)
       .catch((err: unknown) => {
         // runJob settles the job itself; this is its final progress emit failing (job already settled).
         if (next.status === 'running') {
@@ -459,7 +474,9 @@ export function enqueue(
     progressPct: 0,
     outputPath: null,
     outputRecordingId: null,
-    message: null
+    message: null,
+    destination,
+    options: jobOptions
   }))
   for (const s of sources) sourcesByKey.set(s.key, s)
   // A source being re-enqueued (e.g. resuming an interrupted batch) replaces

@@ -186,6 +186,8 @@ export interface ConverterSourceItem {
   filePath: string | null
   kind: 'video' | 'image' | 'dicom-series'
   isDicom: boolean
+  /** A DICOM series' root folder/disc: lets it be read again after a restart, when the in-memory series map is gone (E-14). */
+  dicomRoot?: string
   /** The source recording's assessment, when picked via Patient/Playlist -- lets the converted output be re-linked to the same patient. Null for a raw file/folder/DICOM pick with no known assessment. */
   assessmentId: number | null
 }
@@ -224,6 +226,9 @@ export interface ConverterJobState {
   message: string | null
   /** Set once the output has been inserted into the library (only when the source had an assessmentId and the format produces a single playable file). */
   outputRecordingId: number | null
+  /** The destination and options this job was queued with: a later batch must not change them (A-9/E-12). */
+  destination?: string
+  options?: ConverterJobOptions
 }
 
 export interface ConverterQueueState {
@@ -664,6 +669,8 @@ export interface PreloadApi {
     /** Copies a DICOM disc/folder to a temporary folder on this PC and returns the copy's path (slow or scratched discs). */
     copyDiscToTemp: (rootPath: string) => Promise<string>
     getQueueState: () => Promise<ConverterQueueState | null>
+    /** The live queue (E-13): what is queued, running or finished right now. */
+    getJobs: () => Promise<ConverterJobState[]>
     clearQueueState: () => Promise<void>
     onProgress: (cb: (jobs: ConverterJobState[]) => void) => () => void
   }

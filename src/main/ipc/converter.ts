@@ -163,6 +163,8 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
     return dest
   })
 
+  ipcMain.handle('converter:getJobs', (): ConverterJobState[] => [...converter.currentJobs()])
+
   ipcMain.handle('converter:getQueueState', (): ConverterQueueState | null => converter.getQueueState())
 
   ipcMain.handle('converter:clearQueueState', (): void => converter.clearQueueState())

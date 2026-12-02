@@ -89,6 +89,7 @@ export default function DicomPickerModal({ rootPath, onClose, onAdd }: Props): J
         filePath: null,
         kind: 'dicom-series',
         isDicom: true,
+        dicomRoot: s.rootPath,
         assessmentId: null
       }))
     onAdd(items)
