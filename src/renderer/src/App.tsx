@@ -42,7 +42,6 @@ export default function App(): JSX.Element {
   const exportOpen = useAppStore((s) => s.exportOpen)
   const exportInitialPlaylistId = useAppStore((s) => s.exportInitialPlaylistId)
   const closeExport = useAppStore((s) => s.closeExport)
-  const updateSettings = useAppStore((s) => s.updateSettings)
 
   useEffect(() => {
     void (async () => {

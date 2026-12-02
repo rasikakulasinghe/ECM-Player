@@ -1,4 +1,4 @@
-import { readdirSync, statSync, type Dirent } from 'node:fs'
+import { readdirSync, type Dirent } from 'node:fs'
 import { basename, extname, join } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
@@ -163,10 +163,3 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   return { patients: patientCount, assessments: assessmentCount, recordings: recordingCount, skipped }
 }
 
-export function statOrNull(path: string): ReturnType<typeof statSync> | null {
-  try {
-    return statSync(path)
-  } catch {
-    return null
-  }
-}

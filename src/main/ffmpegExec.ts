@@ -26,7 +26,7 @@ export const MAX_BUFFER = 64 * 1024 * 1024
  */
 export type ExecKind = 'probe' | 'encoders' | 'thumbnail' | 'encode' | 'dicomEncode' | 'proxy'
 
-export const TIMEOUT_MS: Record<ExecKind, number> = {
+const TIMEOUT_MS: Record<ExecKind, number> = {
   probe: 60_000,
   encoders: 60_000,
   thumbnail: 120_000,

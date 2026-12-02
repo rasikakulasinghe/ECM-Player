@@ -94,7 +94,7 @@ export function mediaKeysToImport(checksums: Record<string, string> | undefined)
 }
 
 /** A folder-name form of an export label (the same cleaning export.ts applies to a patient folder). */
-export function folderSlug(name: string): string {
+function folderSlug(name: string): string {
   const cleaned = name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ')
   return cleaned.length > 0 ? cleaned : 'untitled'
 }

@@ -1,6 +1,6 @@
 import type { ConverterJobStatus } from '@shared/types'
 
-export const RETAINED_FINISHED_JOBS = 50
+const RETAINED_FINISHED_JOBS = 50
 const FINISHED_STATUSES = new Set<ConverterJobStatus>(['done', 'skipped', 'canceled'])
 
 /**

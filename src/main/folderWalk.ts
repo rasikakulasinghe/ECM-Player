@@ -4,8 +4,8 @@ import { join } from 'node:path'
 // Electron-free folder walk for media listings (BUG-REVIEW A-39): asynchronous, so a big or slow
 // folder never freezes the main process, and bounded in depth and size.
 
-export const WALK_MAX_DEPTH = 12
-export const WALK_MAX_FILES = 50_000
+const WALK_MAX_DEPTH = 12
+const WALK_MAX_FILES = 50_000
 
 export interface WalkedFile {
   /** Full path of the file. */

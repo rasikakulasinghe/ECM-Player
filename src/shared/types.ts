@@ -176,8 +176,6 @@ export interface ConverterEncoderSupport {
   jpegls: boolean
 }
 
-export type ConverterSourceKind = 'files' | 'folder' | 'patient' | 'playlist' | 'dicom'
-
 export interface ConverterSourceItem {
   /** A stable key for this source item within the batch (file path, or `${seriesUid}` for a DICOM series). */
   key: string

@@ -1,4 +1,3 @@
-import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
 import {
   accessSync,
@@ -8,9 +7,7 @@ import {
   mkdirSync,
   readFileSync,
   readdirSync,
-  realpathSync,
-  statSync,
-  writeFileSync
+  realpathSync
 } from 'node:fs'
 import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
@@ -25,7 +22,6 @@ import type {
   ImportResolutions,
   ImportRunResult,
   ImportVerifyResult,
-  ImportedPackageStatus,
   PatientConflict,
   PlaylistConflict,
   RelinkResult
@@ -666,14 +662,3 @@ export function markImportedPackagesMissing(): void {
   setSetting('imported_packages', JSON.stringify(next))
 }
 
-export function generatePackageId(): string {
-  return randomUUID()
-}
-
-export function statSafe(path: string): ReturnType<typeof statSync> | null {
-  try {
-    return statSync(path)
-  } catch {
-    return null
-  }
-}

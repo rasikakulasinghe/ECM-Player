@@ -240,7 +240,6 @@ export default function FileListPanel(): JSX.Element | null {
   const selectedPatientId = useAppStore((s) => s.selectedPatientId)
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const selectRecording = useAppStore((s) => s.selectRecording)
-  const compareOpen = useAppStore((s) => s.compareOpen)
   const showToast = useAppStore((s) => s.showToast)
 
   const [kind, setKind] = useState<Kind>('all')

@@ -5,7 +5,7 @@ export interface ResumePoint {
 }
 
 /** Smaller position changes than this aren't worth a DB write (e.g. while paused). */
-export const RESUME_MIN_DELTA_SECONDS = 1
+const RESUME_MIN_DELTA_SECONDS = 1
 
 /**
  * Whether a periodic resume save is worth sending: always for the first save or

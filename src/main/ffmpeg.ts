@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { cacheKeyFor, createCachedWriter, evictCacheIn, partContainerArgs, sweepPartsIn } from './cacheWrite'
+import { cacheKeyFor, createCachedWriter, evictCacheIn, sweepPartsIn } from './cacheWrite'
 import { EVEN_SIZE_FILTER, convertArgs, execOptions, imageThumbnailArgs, quiet, runAttempts, videoThumbnailAttempts } from './ffmpegExec'
 
 // ffmpeg-static / ffprobe-static export the absolute path to the bundled binary.
@@ -28,7 +28,7 @@ export function cacheDir(): string {
 }
 
 /** Cache key for a source file's proxy / thumbnail: path + size + mtime (see `cacheKeyFor`). */
-export function cacheKey(filePath: string): string {
+function cacheKey(filePath: string): string {
   return cacheKeyFor(filePath)
 }
 

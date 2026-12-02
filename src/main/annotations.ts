@@ -103,7 +103,7 @@ export async function refreshThumbnail(recordingId: number, filePath: string): P
  * userData, never in a patient folder, so a library rescan can't import a
  * base as a visible recording.
  */
-export function annotationBasesDir(): string {
+function annotationBasesDir(): string {
   const dir = join(app.getPath('userData'), 'annotation-bases')
   mkdirSync(dir, { recursive: true })
   return dir

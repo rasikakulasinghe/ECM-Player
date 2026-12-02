@@ -43,8 +43,8 @@ export interface CacheFile {
 }
 
 const DAY_MS = 24 * 60 * 60 * 1000
-export const CACHE_MAX_AGE_MS = 30 * DAY_MS
-export const CACHE_MAX_BYTES = 10 * 1024 * 1024 * 1024
+const CACHE_MAX_AGE_MS = 30 * DAY_MS
+const CACHE_MAX_BYTES = 10 * 1024 * 1024 * 1024
 
 /**
  * Which cache files to delete: transcoded proxies (anything but a thumbnail -- those are tiny and
@@ -71,7 +71,7 @@ export function selectCacheEvictions(
 }
 
 /** Marks a cache file as used just now (best effort). */
-export function touchCacheFile(path: string): void {
+function touchCacheFile(path: string): void {
   try {
     const now = new Date()
     utimesSync(path, now, now)

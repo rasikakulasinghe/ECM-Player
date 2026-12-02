@@ -41,7 +41,7 @@ import { LASER_COLOR } from '../lib/drawingShapes'
 
 // Presets (screen px; Stage converts them to native media px via its fit scale).
 
-export const DRAW_COLORS: { value: string; label: string }[] = [
+const DRAW_COLORS: { value: string; label: string }[] = [
   { value: '#ffffff', label: 'White' },
   { value: '#3d9cff', label: 'Blue' },
   { value: '#ffd23f', label: 'Yellow' },

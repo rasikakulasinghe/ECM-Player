@@ -20,7 +20,7 @@ export interface FolderSearchLimits {
   maxHits: number
 }
 
-export const FOLDER_SEARCH_LIMITS: FolderSearchLimits = { maxDepth: 4, maxEntries: 20_000, maxHits: 50 }
+const FOLDER_SEARCH_LIMITS: FolderSearchLimits = { maxDepth: 4, maxEntries: 20_000, maxHits: 50 }
 
 export interface FolderSearchOptions {
   roots: readonly string[]
@@ -32,12 +32,12 @@ export interface FolderSearchOptions {
 }
 
 /** Lower-cased words of a query; empty when there's nothing to look for. */
-export function queryWords(query: string): string[] {
+function queryWords(query: string): string[] {
   return query.trim().toLowerCase().split(/\s+/).filter(Boolean)
 }
 
 /** Every word appears in the lower-cased text. */
-export function matchesWords(text: string, words: readonly string[]): boolean {
+function matchesWords(text: string, words: readonly string[]): boolean {
   const hay = text.toLowerCase()
   return words.length > 0 && words.every((w) => hay.includes(w))
 }

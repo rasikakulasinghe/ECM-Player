@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
-import { dirname, join, sep } from 'node:path'
+import { dirname, join } from 'node:path'
 import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequenceToMp4, encodeRawVideoToMp4 } from './ffmpeg'
 import { frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
@@ -322,10 +322,3 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string, sig
   }
 }
 
-export function dicomDriveLooksRemovable(path: string): boolean {
-  // Best-effort hint only (used for UI copy, e.g. "copy-then-convert for slow
-  // discs") -- a root like "D:\" or "D:/" with no further path segments is
-  // almost always a drive letter (optical/USB), not a regular folder.
-  const trimmed = path.replace(/[\\/]+$/, '')
-  return /^[A-Za-z]:$/.test(trimmed) || path.endsWith(`:${sep}`)
-}

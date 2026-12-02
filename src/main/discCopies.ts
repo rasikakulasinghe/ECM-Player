@@ -10,7 +10,7 @@ export interface JobReads {
 }
 
 /** True when `path` is inside `folder` (case-insensitive; a trailing separator on `folder` is ignored). */
-export function isUnder(folder: string, path: string): boolean {
+function isUnder(folder: string, path: string): boolean {
   const base = folder.replace(/[\\/]+$/, '').toLowerCase()
   const p = path.toLowerCase()
   return p.length > base.length && p.startsWith(base) && (p[base.length] === '\\' || p[base.length] === '/')

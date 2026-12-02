@@ -9,7 +9,7 @@ import type { Db } from './dbWrap'
 // rules. Electron-free so it can be unit-tested against an in-memory sql.js db.
 // Nothing here ever touches the file on disk or the thumbnail cache.
 
-export const BORROWED_SETTING = 'borrowed_recordings'
+const BORROWED_SETTING = 'borrowed_recordings'
 
 /** One borrowed recording: the row the compare chooser added, and the visit/patient that add created (null = already existed). */
 export interface BorrowedEntry {
@@ -96,7 +96,7 @@ export function borrowImported(db: Db, added: readonly BorrowedEntry[], options:
 }
 
 /** True when the recording has notes, file bookmarks, an annotation or playlist rows -- releasing it would lose them. */
-export function hasSavedData(db: Db, recordingId: number): boolean {
+function hasSavedData(db: Db, recordingId: number): boolean {
   const checks: [string, unknown[]][] = [
     ['SELECT 1 FROM video_notes WHERE recording_id = ? LIMIT 1', [recordingId]],
     ["SELECT 1 FROM marks WHERE kind = 'file' AND ref_id = ? LIMIT 1", [String(recordingId)]],

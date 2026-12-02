@@ -67,7 +67,7 @@ export default function SearchEverything(): JSX.Element | null {
 
   const allRecordings = useMemo(() => flattenRecordings(patients), [patients])
 
-  function goToPatient(patientId: string, patientName: string): void {
+  function goToPatient(patientName: string): void {
     setTab('player')
     // Force the search side panel open on its 'search' tab -- `togglePanel`
     // would instead CLOSE it if it was already open on that tab.
@@ -91,7 +91,7 @@ export default function SearchEverything(): JSX.Element | null {
   function goToMark(mark: Mark): void {
     if (mark.kind === 'patient') {
       const patient = patients.find((p) => p.id === mark.refId)
-      if (patient) goToPatient(patient.id, patient.name)
+      if (patient) goToPatient(patient.name)
       return
     }
     const recId = Number(mark.refId)
@@ -124,7 +124,7 @@ export default function SearchEverything(): JSX.Element | null {
           key: `patient-${p.id}`,
           title: p.name,
           subtitle: `ID ${p.id}`,
-          action: () => goToPatient(p.id, p.name)
+          action: () => goToPatient(p.name)
         }))
       },
       {
@@ -284,7 +284,7 @@ export default function SearchEverything(): JSX.Element | null {
                   <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '4px 10px' }}>No recent patients.</div>
                 ) : (
                   recentPatients.map((p) => (
-                    <div key={p.id} role="button" tabIndex={0} onClick={() => goToPatient(p.id, p.name)} onKeyDown={(e) => activateOnKey(e, () => goToPatient(p.id, p.name))} style={rowStyle(false)}>
+                    <div key={p.id} role="button" tabIndex={0} onClick={() => goToPatient(p.name)} onKeyDown={(e) => activateOnKey(e, () => goToPatient(p.name))} style={rowStyle(false)}>
                       <div style={{ fontSize: 14, fontWeight: 600 }}>{p.name}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>ID {p.id}</div>
                     </div>

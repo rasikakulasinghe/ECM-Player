@@ -3,18 +3,6 @@
   evidence: Narrowed on 2026-11-30 after export v3.
 
 - source_spec: none
-  summary: BUG-REVIEW.md Electron hardening — single-instance lock, openExternal allow-list, will-navigate guard, CSP, sandbox, IPC sender checks, reduced projector preload, frame/pngData validation (A-4, A-16, A-43, A-44). Without the lock a second instance's startup partial-file sweep also deletes the first instance's in-progress partials, and the two sql.js DBs clobber each other.
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
-  summary: BUG-REVIEW.md performance — synchronous hashing, N+1 patient tree with readdirSync, unbounded folder walks, per-row RegExp in patient masking (A-15, A-38, A-39, A-35). Includes export's `sha1File` (whole-file `readFileSync`), which stalls the main process per large video and gives files over ~2 GB an empty checksum that import reports as damaged.
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
-  summary: BUG-REVIEW.md dead-code cleanup (D-1, D-2, D-3).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
   summary: BUG-REVIEW.md UI alignment with the user guide — two-row top bar, patient header, hover overlay tools, B/C popover, on-video text and zoom pill, one-row play bar, draw toolbar details, status bar text (UI-1…UI-9).
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; design work for its own branch.
 
@@ -63,15 +51,7 @@
   evidence: drawingEngine.ts `computeFitScale` has no cap at 1; Stage.tsx media styles have no width/height 100%. To verify: open a small (e.g. 320x240) recording on a large stage, draw a rect around a feature, and check that it lines up and stays put on zoom.
 
 - source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-2 DB persistence and concurrency (A-4, E-63, A-50, E-64, A-21/E-18, E-33).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-3 PHI leaks under Hide patient names / De-identify (A-11 rest, A-51, A-52, A-53, A-54, A-55, E-65).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) dead-code cleanup (D-1 to D-4) and UI alignment (UI-1, UI-8, UI-9).
+  summary: BUG-REVIEW.md (2026-12-01) UI alignment (UI-1, UI-8, UI-9). Dead-code cleanup (D-1 to D-3) is done; D-4 (unused DB columns) is left alone on purpose.
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`

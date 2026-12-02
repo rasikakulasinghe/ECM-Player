@@ -218,7 +218,6 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasMirrorSurface])
 
-  const isVideo = !!compareRecording && compareRecording.kind !== 'image'
   const mainKind = useAppStore((st) => st.selectedRecording?.kind)
   // Both sides must be videos for linking to do anything (E-87).
   const linkActive = linked && linkApplies(mainKind, compareRecording?.kind)

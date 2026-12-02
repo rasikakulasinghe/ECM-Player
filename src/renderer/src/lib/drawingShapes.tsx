@@ -18,13 +18,9 @@ export const LASER_FADE_MS = 1000
 export const LASER_COLOR = '#ff4d4d'
 
 /** 1 for anything permanent; fades to 0 over `LASER_FADE_MS` for a laser stroke. */
-export function shapeOpacity(shape: Shape, now: number): number {
+function shapeOpacity(shape: Shape, now: number): number {
   if (shape.kind !== 'laser') return 1
   return Math.max(0, 1 - (now - shape.createdAt) / LASER_FADE_MS)
-}
-
-export function isShapeExpired(shape: Shape, now: number): boolean {
-  return shape.kind === 'laser' && shapeOpacity(shape, now) <= 0
 }
 
 function arrowHeadPoints(from: Point, to: Point, size: number): string {

@@ -65,7 +65,7 @@ export function clientToMediaPoint(
   return { x: mediaW / 2 + localX / scale, y: mediaH / 2 + localY / scale }
 }
 
-export function distToSegment(p: Point, a: Point, b: Point): number {
+function distToSegment(p: Point, a: Point, b: Point): number {
   const dx = b.x - a.x
   const dy = b.y - a.y
   const lenSq = dx * dx + dy * dy

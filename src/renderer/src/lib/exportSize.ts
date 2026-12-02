@@ -1,5 +1,5 @@
 /** Headroom for the JSON files, summary and filesystem overhead on top of the media (guide §14). */
-export const EXPORT_HEADROOM = 1.05
+const EXPORT_HEADROOM = 1.05
 
 export interface ExportSizeInput {
   /** Main's exact figure (`preflight.neededBytes`): each file on disk once per playlist. Null while pending or unmeasured. */

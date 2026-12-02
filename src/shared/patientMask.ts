@@ -99,7 +99,7 @@ export function maskText(text: string, patients: readonly NamedPatient[]): strin
 }
 
 /** The label exports use in place of any patient detail (never an id). */
-export const EXPORT_PATIENT_LABEL = 'Patient'
+const EXPORT_PATIENT_LABEL = 'Patient'
 
 /**
  * The masker for exports with "Hide patient names" on: returns `text` with

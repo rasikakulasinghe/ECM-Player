@@ -425,4 +425,4 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   }
 }
 
-export type SideDrawing = ReturnType<typeof useSideDrawing>
+type SideDrawing = ReturnType<typeof useSideDrawing>

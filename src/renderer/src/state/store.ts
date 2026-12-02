@@ -287,7 +287,6 @@ interface AppState {
   compareActivePane: 0 | 1
   /** Ctrl+D / the compare button: closes compare when open, otherwise opens the chooser. */
   toggleCompare: () => void
-  setCompareRecording: (recording: Recording | null) => void
   /** Guide §7 chooser window: 'open' starts compare; 'right' replaces only the right side. */
   compareChooser: { target: 'open' | 'right' } | null
   openCompareChooser: (target: 'open' | 'right') => void
@@ -983,7 +982,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ compareChooser: { target: 'open' } })
   },
-  setCompareRecording: (recording) => set({ compareRecording: recording }),
   compareChooser: null,
   openCompareChooser: (target) => set({ compareChooser: { target } }),
   closeCompareChooser: () => {

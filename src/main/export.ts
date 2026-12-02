@@ -1,5 +1,5 @@
-import { randomUUID, createHash } from 'node:crypto'
-import { existsSync, mkdirSync, promises as fsp, readFileSync, statfsSync, statSync, writeFileSync } from 'node:fs'
+import { randomUUID } from 'node:crypto'
+import { existsSync, mkdirSync, promises as fsp, statfsSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { getPlaylistTree } from './playlists'

@@ -21,7 +21,7 @@ export interface MirrorPlan {
 }
 
 /** While playing, the video runs on its own and is corrected only when it drifts this far. */
-export const PLAYING_DRIFT_SECONDS = 0.4
+const PLAYING_DRIFT_SECONDS = 0.4
 
 /**
  * What the projector video should do for the latest sync: while the Stage plays, play too and only

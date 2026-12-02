@@ -9,7 +9,7 @@ import { ZOOM_MIN, clampZoom, zoomAt, type SideView } from './sideView'
 export const ZOOM_CLICK_STEP = 0.5
 
 /** A drag smaller than this (px) on either side is a click, not a box. */
-export const BOX_MIN_PX = 8
+const BOX_MIN_PX = 8
 
 export interface Box {
   /** Top-left corner, CSS px from the stage's top-left. */
