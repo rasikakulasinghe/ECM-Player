@@ -30,6 +30,7 @@ import { createAnnotation, newAnnotationBasePath } from './annotations'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, safeFolderName, safePackagePath } from './packagePaths'
 import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport } from './importShape'
 import {
+  findPreviousImport,
   hasAnnotation,
   insertFileMarkIfNew,
   insertNoteIfNew,
@@ -37,7 +38,8 @@ import {
   mergeExportedItems,
   parseImportedPackages,
   pickReusableCopy,
-  upsertImportedPackage
+  upsertImportedPackage,
+  upsertImportedRecording
 } from './importDedupe'
 
 interface ExportManifest {
@@ -278,7 +280,7 @@ export function detectConflicts(folderPath: string): ImportConflicts {
     .map((p) => ({ importedName: p.name }))
 
   // Not a conflict -- a re-import is allowed and adds only what is missing; the dialog just says so.
-  const previous = parseImportedPackages(getSetting('imported_packages')).find((p) => p.id === manifest.exportId)
+  const previous = findPreviousImport(parseImportedPackages(getSetting('imported_packages')), manifest.exportId)
   const alreadyImportedAt = previous && typeof previous.importedAt === 'string' ? previous.importedAt : null
 
   return { patientConflicts, playlistConflicts, alreadyImportedAt }
@@ -365,22 +367,6 @@ async function probeImportedFile(destPath: string): Promise<Omit<ProbedImportFil
     // keep the file even if probing fails
   }
   return { destPath, fileName: basename(destPath), kind, fps, frameCount, duration, codec, thumbPath }
-}
-
-/** Upserts the recording row for `f.destPath`; `added` is false when that file was already in the library (a re-import). */
-function insertImportedRecording(destAssessmentId: number, f: ProbedImportFile): { id: number; added: boolean } {
-  const before = getDb().prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined
-  // A copy reused from an earlier import stays in the visit it is already in.
-  if (before && f.reusedEarlierCopy) return { id: before.id, added: false }
-  const info = getDb()
-    .prepare(
-      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
-       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
-    )
-    .run(destAssessmentId, f.destPath, f.fileName, f.kind, f.fps, f.frameCount, f.duration, f.codec, f.thumbPath)
-  const row = getDb().prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined
-  return { id: row?.id ?? Number(info.lastInsertRowid), added: !before }
 }
 
 /**
@@ -539,7 +525,7 @@ export async function runImport(
     for (const f of probedFiles) {
       const assessmentId = (f.importedPatientId !== null && assessmentIdByImportedPatientId.get(f.importedPatientId)) || unlinkedAssessmentId
       if (!assessmentId) continue
-      const { id, added } = insertImportedRecording(assessmentId, f)
+      const { id, added } = upsertImportedRecording(getDb(), assessmentId, f)
       recordingIdByMediaPath.set(f.relativePath, id)
       if (added) recordingCount++
     }

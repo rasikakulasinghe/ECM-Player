@@ -15,6 +15,7 @@ import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
 import { renameWithRetry } from './renameRetry'
 import { finishConversion } from './converterFinish'
+import { createSettleWaiters, isBusy } from './converterIdle'
 import { walkFiles } from './folderWalk'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
@@ -70,19 +71,16 @@ const pausedJobIds = new Set<string>()
 const resumeWhenStopped = new Set<string>()
 // AbortControllers of running jobs, so cancel / pause can stop ffmpeg mid-transcode.
 const runningAborts = new Map<string, AbortController>()
-// Resolvers waiting for every in-flight run to settle (see `settleAll`).
-let settleWaiters: Array<() => void> = []
+// Waiters for every in-flight run to settle (see `settleAll`).
+const settleWaiters = createSettleWaiters()
 
 function notifyIfSettled(): void {
-  if (inFlight > 0) return
-  const waiters = settleWaiters
-  settleWaiters = []
-  for (const resolve of waiters) resolve()
+  settleWaiters.notify(inFlight)
 }
 
 /** True while jobs are queued, running or still stopping -- closing the app would interrupt them. */
 export function hasActiveWork(): boolean {
-  return inFlight > 0 || pausedJobIds.size > 0 || canceledJobIds.size > 0 || queue.some((j) => j.status === 'queued' || j.status === 'running')
+  return isBusy({ inFlight, pausedStopping: pausedJobIds.size, canceledStopping: canceledJobIds.size, statuses: queue.map((j) => j.status) })
 }
 
 /**
@@ -104,16 +102,7 @@ export function isFolderInUse(folder: string): boolean {
 
 /** Resolves once no run is in flight (each has settled and cleaned up its partial), or after `timeoutMs`. */
 export function settleAll(timeoutMs: number): Promise<void> {
-  if (inFlight === 0) return Promise.resolve()
-  return new Promise((resolve) => {
-    const timer = setTimeout(done, timeoutMs)
-    function done(): void {
-      clearTimeout(timer)
-      settleWaiters = settleWaiters.filter((w) => w !== done)
-      resolve()
-    }
-    settleWaiters.push(done)
-  })
+  return settleWaiters.wait(inFlight, timeoutMs)
 }
 
 /** The live queue (Open copy / Show in folder check paths against it). */

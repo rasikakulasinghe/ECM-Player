@@ -4,6 +4,7 @@ import type { ImportedPackageStatus } from '@shared/types'
 import { wrap, type Db } from './dbWrap'
 import {
   findGroup,
+  findPreviousImport,
   findPlaylistRecording,
   hasAnnotation,
   insertFileMarkIfNew,
@@ -12,9 +13,11 @@ import {
   mergeExportedItems,
   parseImportedPackages,
   pickReusableCopy,
+  type ImportedRecordingFields,
   type MergeDeps,
   type MergeItem,
-  upsertImportedPackage
+  upsertImportedPackage,
+  upsertImportedRecording
 } from './importDedupe'
 
 let SQL: SqlJsStatic
@@ -269,5 +272,46 @@ describe('pickReusableCopy', () => {
   it('does nothing without a recorded checksum', async () => {
     expect(await pickReusableCopy(all, 'media/Pl/P1/video/1_a.mp4', undefined, hash, () => true)).toBeNull()
     expect(await pickReusableCopy(all, 'media/Pl/P1/video/1_a.mp4', '', hash, () => true)).toBeNull()
+  })
+})
+
+describe('findPreviousImport', () => {
+  it('finds an earlier import by export id only', () => {
+    const list: ImportedPackageStatus[] = [{ id: 'a', name: 'A' } as ImportedPackageStatus, { id: 'b', name: 'B', importedAt: 'T' } as ImportedPackageStatus]
+    expect(findPreviousImport(list, 'b')?.importedAt).toBe('T')
+    expect(findPreviousImport(list, 'c')).toBeUndefined()
+  })
+})
+
+describe('upsertImportedRecording', () => {
+  const fields = (over: Partial<ImportedRecordingFields> = {}): ImportedRecordingFields => ({
+    destPath: 'C:/x/a.mp4',
+    fileName: 'a.mp4',
+    kind: 'video',
+    fps: 25,
+    frameCount: 100,
+    duration: 4,
+    codec: 'h264',
+    thumbPath: null,
+    ...over
+  })
+  beforeEach(() => {
+    db.exec('CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, assessment_id INTEGER, file_path TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, kind TEXT NOT NULL, captured_at TEXT, fps REAL, frame_count INTEGER, duration REAL, codec TEXT, thumb_path TEXT)')
+  })
+  it('a new file is added; the same file again is not counted as added', () => {
+    expect(upsertImportedRecording(db, 1, fields()).added).toBe(true)
+    expect(upsertImportedRecording(db, 1, fields()).added).toBe(false)
+    expect(count('recordings')).toBe(1)
+  })
+  it('a plain re-import moves the row to the visit of this import', () => {
+    upsertImportedRecording(db, 1, fields())
+    upsertImportedRecording(db, 2, fields())
+    expect((db.prepare('SELECT assessment_id AS a FROM recordings').get() as { a: number }).a).toBe(2)
+  })
+  it('a reused earlier copy keeps its visit and is never counted as added', () => {
+    const first = upsertImportedRecording(db, 1, fields())
+    const again = upsertImportedRecording(db, 2, fields({ reusedEarlierCopy: true }))
+    expect(again).toEqual({ id: first.id, added: false })
+    expect((db.prepare('SELECT assessment_id AS a FROM recordings').get() as { a: number }).a).toBe(1)
   })
 })

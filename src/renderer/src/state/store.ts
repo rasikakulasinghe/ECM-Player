@@ -18,7 +18,7 @@ import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
-import { reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import { leaveGuardApplies, reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
 
@@ -560,7 +560,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const current = get().selectedRecording
     const guard = get().navigationGuard
     // Swap carries both sides' drawings over, so it never asks to leave them.
-    if (!swapping && guard && current && current.id !== recording.id && guard(doSelect)) return
+    if (leaveGuardApplies({ swapping, hasGuard: !!guard, currentId: current?.id ?? null, nextId: recording.id }) && guard!(doSelect)) return
     doSelect()
   },
   navigationGuard: null,

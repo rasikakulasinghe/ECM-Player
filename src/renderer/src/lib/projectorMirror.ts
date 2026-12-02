@@ -37,3 +37,11 @@ export function planMirror(input: MirrorInput): MirrorPlan {
   const off = target !== null && Math.abs(input.elTime - target) > tolerance
   return { seekTo: off ? target : null, play: input.elPaused ? null : false }
 }
+
+/**
+ * The recording the projector should switch to for the latest sync: the Stage's recording when it differs
+ * from the one shown (Swap keeps the window open), else null (stay).
+ */
+export function recordingToSwitchTo(shownId: number, syncedId: number | undefined): number | null {
+  return syncedId !== undefined && syncedId !== shownId ? syncedId : null
+}

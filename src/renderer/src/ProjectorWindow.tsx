@@ -3,7 +3,7 @@ import { viewFilterCss } from './lib/sideView'
 import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
-import { planMirror } from './lib/projectorMirror'
+import { planMirror, recordingToSwitchTo } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
@@ -118,7 +118,8 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
 
   const syncedRecordingId = payload?.recordingId
   useEffect(() => {
-    if (syncedRecordingId !== undefined && syncedRecordingId !== recordingId) setRecordingId(syncedRecordingId)
+    const next = recordingToSwitchTo(recordingId, syncedRecordingId)
+    if (next !== null) setRecordingId(next)
   }, [syncedRecordingId, recordingId])
 
   // Follow the Stage: play and pause with it, correct drift, and land on its exact position when it is

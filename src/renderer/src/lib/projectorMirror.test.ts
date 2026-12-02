@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { planMirror } from './projectorMirror'
+import { planMirror, recordingToSwitchTo } from './projectorMirror'
 
 describe('planMirror', () => {
   it('plays along and tolerates small drift', () => {
@@ -20,5 +20,13 @@ describe('planMirror', () => {
   })
   it('does nothing when there is no target at all', () => {
     expect(planMirror({ playing: false, time: undefined, frame: 10, fps: null, elTime: 0, elPaused: true })).toEqual({ seekTo: null, play: null })
+  })
+})
+
+describe('recordingToSwitchTo', () => {
+  it('follows the Stage after a Swap, otherwise stays', () => {
+    expect(recordingToSwitchTo(1, 2)).toBe(2)
+    expect(recordingToSwitchTo(1, 1)).toBeNull()
+    expect(recordingToSwitchTo(1, undefined)).toBeNull()
   })
 })

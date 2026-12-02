@@ -58,3 +58,11 @@ export function swapPlan(
   if (right.fps && rightTime > 0) plan.seekFrame = Math.round(rightTime * right.fps)
   return plan
 }
+
+/**
+ * Whether opening `nextId` must first ask about unsaved drawings on the left (the navigation guard).
+ * Swap carries both sides' drawings over, so it never asks; no guard, no current recording, or the same recording: no ask.
+ */
+export function leaveGuardApplies(input: { swapping: boolean; hasGuard: boolean; currentId: number | null; nextId: number }): boolean {
+  return !input.swapping && input.hasGuard && input.currentId !== null && input.currentId !== input.nextId
+}

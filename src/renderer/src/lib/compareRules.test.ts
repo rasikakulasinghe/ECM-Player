@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { expireLaser, linkApplies, projectorClosesOnChange, reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from './compareRules'
+import { expireLaser, leaveGuardApplies, linkApplies, projectorClosesOnChange, reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from './compareRules'
 
 const laser = (id: string, createdAt: number): Shape => ({ id, color: 'red', width: 2, kind: 'laser', points: [], createdAt })
 
@@ -74,5 +74,18 @@ describe('linkApplies (E-87)', () => {
     expect(linkApplies('image', 'video')).toBe(false)
     expect(linkApplies('video', 'image')).toBe(false)
     expect(linkApplies(undefined, 'video')).toBe(false)
+  })
+})
+
+describe('leaveGuardApplies', () => {
+  const base = { swapping: false, hasGuard: true, currentId: 1, nextId: 2 }
+  it('asks when moving to another recording with a guard in place', () => {
+    expect(leaveGuardApplies(base)).toBe(true)
+  })
+  it('never asks during Swap, with no guard, with nothing open, or for the same recording', () => {
+    expect(leaveGuardApplies({ ...base, swapping: true })).toBe(false)
+    expect(leaveGuardApplies({ ...base, hasGuard: false })).toBe(false)
+    expect(leaveGuardApplies({ ...base, currentId: null })).toBe(false)
+    expect(leaveGuardApplies({ ...base, nextId: 1 })).toBe(false)
   })
 })

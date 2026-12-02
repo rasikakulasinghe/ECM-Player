@@ -197,3 +197,38 @@ export async function pickReusableCopy(
   }
   return null
 }
+
+/** The earlier import of this export id, if any (a re-import is allowed; the dialog just says so). */
+export function findPreviousImport(list: readonly ImportedPackageStatus[], exportId: string): ImportedPackageStatus | undefined {
+  return list.find((p) => p.id === exportId)
+}
+
+/** The fields of a probed recording that `upsertImportedRecording` writes. */
+export interface ImportedRecordingFields {
+  destPath: string
+  fileName: string
+  kind: 'video' | 'image'
+  fps: number | null
+  frameCount: number | null
+  duration: number | null
+  codec: string | null
+  thumbPath: string | null
+  /** An earlier import's copy was reused: its row keeps the visit it already has. */
+  reusedEarlierCopy?: boolean
+}
+
+/** Upserts the recording row for `f.destPath`; `added` is false when that file was already in the library (a re-import). */
+export function upsertImportedRecording(db: Db, destAssessmentId: number, f: ImportedRecordingFields): { id: number; added: boolean } {
+  const before = db.prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined
+  // A copy reused from an earlier import stays in the visit it is already in.
+  if (before && f.reusedEarlierCopy) return { id: before.id, added: false }
+  const info = db
+    .prepare(
+      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
+       VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
+    )
+    .run(destAssessmentId, f.destPath, f.fileName, f.kind, f.fps, f.frameCount, f.duration, f.codec, f.thumbPath)
+  const row = db.prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined
+  return { id: row?.id ?? Number(info.lastInsertRowid), added: !before }
+}

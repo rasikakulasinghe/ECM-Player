@@ -14,20 +14,8 @@
   summary: runExport's missing-file exclusion (playlist items, checksums, mediaPatients, missingFiles), its runOrUndo wiring, and dropping the `note != ''` filters have no automated test; only the pure helpers do.
   evidence: Verification-gap review. runExport is fs/DB-bound and the pure-logic-only test policy excludes it; covering it needs per-item serialization extracted into a pure module, or a DB test harness.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
-  summary: Converter run lifecycle (rename into place, discard partial, `settleAll`/`hasActiveWork`, quit cancel) has no automated test.
-  evidence: Verification-gap review. converter.ts imports electron; covering it needs the in-flight counter and waiters extracted into a pure module like converterStop.ts.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
-  summary: The projector following `ProjectorSyncPayload.recordingId` after Swap have no automated test.
-  evidence: Verification-gap review. Both ends are Electron/React-bound; covering them needs the token registry and the projector's "which recording to show" decision extracted into pure modules.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
-  summary: The re-import paths still untested: `insertImportedRecording`'s `added` flag (recordings count) and `detectConflicts.alreadyImportedAt` (id match against `imported_packages`).
-  evidence: Verification-gap review. import.ts imports electron; extract a pure `findPreviousImport(list, exportId)` and the recording upsert taking a `Db`.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-swap-drawings-travel.md`
-  summary: The store's Swap wiring has no test. Nothing checks that `swapSides` skips `guardRightDrawings` or that `selectRecording` skips the navigation guard while `swapping` is set. Nothing checks that `snapshotSide('left'/'right')` are filed under left.id/right.id either.
+  summary: `swapSides` skipping `guardRightDrawings`, and `snapshotSide('left'/'right')` being filed under left.id/right.id, have no test (the rule that `selectRecording` skips the navigation guard while `swapping` is now tested).
   evidence: Verification-gap review. store.ts uses `window.api` and zustand; only the pure `swapHandoffEntries` and `restoreFromHandoff` are tested. Covering it needs the swap decision extracted into a pure "swap plan" (entries + skip guard) or a store test harness.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-same-picture-save-conflict.md`
