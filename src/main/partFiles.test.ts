@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, mkdtempSync, promises as fsp, readFileSync, read
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configurePartials, registerPartial, registeredPartials, sweepPartials, unregisterPartial } from './partials'
-import { copyViaPart, renamePartFolderToFinal, reservePartFolder } from './partFiles'
+import { copyViaPart, renamePartFolderToFinal, reservePartFolder, writeFileViaTemp } from './partFiles'
 
 const sha1 = (path: string): string => createHash('sha1').update(readFileSync(path)).digest('hex')
 
@@ -176,5 +176,32 @@ describe('import copy via .part (E-43)', () => {
     expect(existsSync(dest)).toBe(false)
     expect(existsSync(`${dest}.part`)).toBe(false)
     expect(registeredPartials()).toEqual([])
+  })
+})
+
+describe('writeFileViaTemp (capture and in-place re-save)', () => {
+  it('leaves only the final file, with nothing left registered', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ecm-write-'))
+    const target = join(dir, 'pic.png')
+    await writeFileViaTemp(target, `${target}.part`, Buffer.from('png-bytes'))
+    expect(readFileSync(target, 'utf8')).toBe('png-bytes')
+    expect(readdirSync(dir)).toEqual(['pic.png'])
+    expect(registeredPartials()).not.toContain(`${target}.part`)
+  })
+  it('overwrites an existing file in place through a hidden temp', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ecm-write-'))
+    const target = join(dir, 'pic.png')
+    writeFileSync(target, 'old')
+    await writeFileViaTemp(target, join(dir, '.pic.png.tmp'), Buffer.from('new'))
+    expect(readFileSync(target, 'utf8')).toBe('new')
+    expect(readdirSync(dir)).toEqual(['pic.png'])
+  })
+  it('on failure removes the temp, unregisters it, keeps the old file and rethrows', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ecm-write-'))
+    const target = join(dir, 'pic.png')
+    mkdirSync(target) // a directory cannot be replaced by a file: the rename fails
+    await expect(writeFileViaTemp(target, `${target}.part`, Buffer.from('x'))).rejects.toThrow()
+    expect(existsSync(`${target}.part`)).toBe(false)
+    expect(registeredPartials()).not.toContain(`${target}.part`)
   })
 })

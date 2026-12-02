@@ -1,10 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { readdirSync, existsSync, statSync } from 'node:fs'
-import { copyFile, mkdir, readdir, rename, unlink, writeFile } from 'node:fs/promises'
+import { copyFile, mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { isPathList, partitionDroppedPaths, pathKind } from '../droppedPaths'
-import { discardPartial, registerPartial, unregisterPartial } from '../partials'
+import { writeFileViaTemp } from '../partFiles'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
@@ -102,7 +102,6 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
   let lastError: unknown = null
   for (const [i, dir] of candidates.entries()) {
     let out: string | null = null
-    let part: string | null = null
     try {
       if (!existsSync(dir)) {
         if (!existsSync(dirname(dir))) continue
@@ -111,17 +110,12 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
       out = uniqueOutputPath(dir, stem, suffix, '.png')
       // Written as "<out>.part" (registered, so a crash leaves nothing at the next startup) and
       // renamed once complete: a truncated PNG never appears under the final name (A-47).
-      part = `${out}.part`
-      registerPartial(part)
-      await writeFile(part, Buffer.from(data))
-      await rename(part, out)
-      unregisterPartial(part)
+      await writeFileViaTemp(out, `${out}.part`, Buffer.from(data))
       if (i > 0) savedElsewhere.add(out)
       return out
     } catch (err) {
+      // writeFileViaTemp already removed any truncated ".part" (it would show up as a broken picture).
       if (out) releaseOutputPath(out)
-      // Don't leave a truncated PNG behind (it would show up as a broken picture).
-      if (part) discardPartial(part)
       lastError = err
       const code = (err as NodeJS.ErrnoException).code
       const noFreeName = !code && /Could not find a free filename/.test((err as Error).message)
@@ -490,16 +484,7 @@ export function registerLibraryHandlers(): void {
         try {
           // Atomic overwrite: write a temp file beside the target, then rename over it.
           // Registered as a partial (A-48), so a crash mid-save leaves no hidden copy in the visit folder.
-          const tmpPath = join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`)
-          registerPartial(tmpPath)
-          try {
-            await writeFile(tmpPath, Buffer.from(pngData))
-            await rename(tmpPath, target)
-          } catch (err) {
-            discardPartial(tmpPath)
-            throw err
-          }
-          unregisterPartial(tmpPath)
+          await writeFileViaTemp(target, join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`), Buffer.from(pngData))
           try {
             await refreshThumbnail(recording.id, target)
           } catch {

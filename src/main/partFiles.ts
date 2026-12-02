@@ -100,3 +100,20 @@ export async function copyViaPart(sourcePath: string, destPath: string, expected
   )
   return 'copied'
 }
+
+/**
+ * Writes `bytes` to `tempPath` and renames it over `finalPath` (A-47, A-48), so a reader never sees a
+ * truncated file under the final name. `tempPath` is registered first, so a crash leaves nothing behind
+ * at the next startup; on any failure it is removed (or stays registered if locked) and the error is rethrown.
+ * Use `<final>.part` for a new file and a hidden `.tmp` beside the target for an in-place overwrite.
+ */
+export async function writeFileViaTemp(finalPath: string, tempPath: string, bytes: Uint8Array): Promise<void> {
+  await withRegisteredPartial(
+    tempPath,
+    async () => {
+      await fsp.writeFile(tempPath, bytes)
+      await fsp.rename(tempPath, finalPath)
+    },
+    () => fsp.rm(tempPath, { force: true })
+  )
+}

@@ -38,10 +38,6 @@
   summary: runExport's wiring of reservePartFolder → withRegisteredPartial → renamePartFolderToFinal (register only the .part, rename before unregister, return the final path) has no test.
   evidence: Verification-gap review of WP-1; export.ts imports ./db (Electron), so covering it needs the sequence extracted from runExport.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
-  summary: The capture/annotated-picture .part flow and the in-place re-save temp registration in ipc/library.ts have no test.
-  evidence: Verification-gap review of WP-1; Electron IPC module. A shared writeViaPart(path, bytes) helper in partFiles.ts could be tested the way copyViaPart is.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-wp-7-library-playlists.md`
   summary: E-80: choosing a file that the library only knows through a linked folder in the compare chooser attaches it to a newly created visit (and maybe patient); "Don't add" later leaves that visit and patient behind.
   evidence: `importFilesIntoLibrary` (diskImport.ts) only registers rows it inserted, so the created visit is never in the borrow registry. A fix needs a registry entry that removes the visit but never the recording.
