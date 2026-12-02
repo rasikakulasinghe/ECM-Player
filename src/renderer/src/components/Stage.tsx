@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { useAppStore } from '../state/store'
+import { patientIdForRecording, useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
-import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
+import { countPendingSavedEdits, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
 import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
 import { stageInfoLine } from '../lib/playerChrome'
@@ -344,7 +344,14 @@ export default function Stage(): JSX.Element {
   // Those changes only reach the annotated file -- and so the stage outside
   // draw mode and the projector -- on the next Ctrl+S.
   const pendingSavedEdits = useMemo(() => countPendingSavedEdits(savedShapesById, shapes), [shapes, savedShapesById])
-  const unsavedChangeCount = unsavedShapes.length + pendingSavedEdits
+  // A save that does not replace the picture on screen (one made on a video, or "Save as new picture")
+  // leaves the shapes drawn over it: they are no longer unsaved (A-62).
+  const [savedCopy, setSavedCopy] = useState<{ recordingId: number; snapshot: SavedSnapshot } | null>(null)
+  const promptShapes = useMemo(
+    () => shapesNotInSnapshot(savedCopy && savedCopy.recordingId === selectedRecording?.id ? savedCopy.snapshot : null, unsavedShapes),
+    [savedCopy, selectedRecording?.id, unsavedShapes]
+  )
+  const unsavedChangeCount = promptShapes.length + pendingSavedEdits
   hasUnsavedDrawingsRef.current = unsavedChangeCount > 0 || !!textEditor?.value.trim()
   leavePromptOpenRef.current = leavePrompt !== null
   useEffect(() => {
@@ -373,7 +380,7 @@ export default function Stage(): JSX.Element {
     unsavedChangeCount === 0
       ? ''
       : [
-          unsavedShapes.length > 0 ? `${unsavedShapes.length} unsaved drawing${unsavedShapes.length === 1 ? '' : 's'} on screen` : null,
+          promptShapes.length > 0 ? `${promptShapes.length} unsaved drawing${promptShapes.length === 1 ? '' : 's'} on screen` : null,
           pendingSavedEdits > 0 ? `${pendingSavedEdits} change${pendingSavedEdits === 1 ? '' : 's'} to saved drawings not saved yet (Ctrl+S)` : null
         ]
           .filter(Boolean)
@@ -439,7 +446,7 @@ export default function Stage(): JSX.Element {
     // The store's current path (not this render's), so a path change mid-load can't mis-match.
     setMetadataLoadedFor(useAppStore.getState().playbackPath)
     setMediaSize({ w: mediaW, h: mediaH })
-    const resumeAt = consumeResumeSeek()
+    const resumeAt = consumeResumeSeek(useAppStore.getState().selectedRecording?.id)
     if (resumeAt) seekTo(resumeAt)
   }
 
@@ -768,8 +775,15 @@ export default function Stage(): JSX.Element {
             if (s.selectedRecording?.id === recordingId) {
               const nq = useAppStore.getState().playQueue
               const next = nq?.items[nq.index]
-              if (next) useAppStore.getState().selectRecording(next, null)
-              else useAppStore.setState({ selectedRecording: null, playbackPath: null })
+              if (next) useAppStore.getState().selectRecording(next, patientIdForRecording(useAppStore.getState().patients, next))
+              else
+                useAppStore.setState({
+                  selectedRecording: null,
+                  selectedPatientId: null,
+                  playbackPath: null,
+                  annotation: null,
+                  videoNotes: []
+                })
             }
             void useAppStore.getState().refreshAfterLibrarySave()
             showToast('Capture removed.')
@@ -1112,6 +1126,8 @@ export default function Stage(): JSX.Element {
               // (the seed-once guard keeps this from re-merging shapes).
               void useAppStore.getState().loadAnnotation(recordingId)
             }
+            // Not in place: the shapes stay drawn over the original, but are saved now.
+            if (!overwritesInPlace) setSavedCopy({ recordingId, snapshot: snapshotSaved([...parseSavedShapes(shapesJson).values()]) })
             // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
             onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace, warnings)
             finish(true)

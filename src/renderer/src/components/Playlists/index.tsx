@@ -1,3 +1,4 @@
+import { reportFailure } from '../../lib/reportFailure'
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { isTypingTarget } from '../../lib/isTypingTarget'
@@ -110,10 +111,14 @@ export default function Playlists(): JSX.Element {
 
   async function handleCreate(): Promise<void> {
     const name = newName.trim() || 'New playlist'
-    const playlist = await createPlaylist(name)
-    setCreating(false)
-    setNewName('')
-    void selectPlaylist(playlist.id)
+    try {
+      const playlist = await createPlaylist(name)
+      setCreating(false)
+      setNewName('')
+      reportFailure(selectPlaylist(playlist.id))
+    } catch (err) {
+      useAppStore.getState().showToast(cleanIpcError(err) || 'Could not create the playlist.', 4000)
+    }
   }
 
   async function handleNewFromFolder(): Promise<void> {
@@ -212,7 +217,7 @@ export default function Playlists(): JSX.Element {
                   onChange={(e) => setTitleValue(e.target.value)}
                   onBlur={() => {
                     setRenamingTitle(false)
-                    if (titleValue.trim()) void renamePlaylist(playlistDetail.id, titleValue.trim())
+                    if (titleValue.trim()) reportFailure(renamePlaylist(playlistDetail.id, titleValue.trim()))
                   }}
                   onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
                   style={{ fontSize: 20, fontWeight: 700, flex: 1, background: 'var(--bg-input)', border: '1px solid var(--accent)', borderRadius: 6, padding: '4px 8px', color: 'var(--text)' }}

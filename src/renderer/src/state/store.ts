@@ -79,7 +79,7 @@ export function flattenRecordings(items: PlaylistItemNode[]): Recording[] {
   return out
 }
 
-function patientIdForRecording(patients: PatientTreeNode[], recording: Recording): string | null {
+export function patientIdForRecording(patients: PatientTreeNode[], recording: Recording): string | null {
   if (recording.assessmentId === null) return null
   for (const p of patients) {
     if (p.assessments.some((a) => a.id === recording.assessmentId)) return p.id
@@ -116,6 +116,7 @@ interface PlayQueue {
 // with identical wording (e.g. deleting two same-named playlists within the
 // 6s window) can't dismiss each other's timer early via string equality.
 let undoToastSeq = 0
+let toastSeq = 0
 /** The resume point last sent to main, so an unchanged one (e.g. while paused) isn't re-written every 5 s. */
 let lastSavedResume: ResumePoint | null = null
 
@@ -322,8 +323,9 @@ interface AppState {
   dismissResumePrompt: () => void
   applyResumePrompt: () => void
 
-  resumeSeekSeconds: number | null
-  consumeResumeSeek: () => number | null
+  resumeSeek: { recordingId: number; seconds: number } | null
+  /** The saved position for `recordingId`, once; null when the pending one belongs to another recording. */
+  consumeResumeSeek: (recordingId: number | null | undefined) => number | null
   saveResumePoint: (recordingId: number, positionSeconds: number) => void
 }
 
@@ -437,9 +439,18 @@ let videoNotesRecordingId: number | null = null
 export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
   setTab: (tab) => {
-    // Leaving the Player unmounts the compare panel, dropping its right-side drawings.
-    if (tabChangeNeedsRightGuard(get().tab, tab, get().compareOpen)) guardRightDrawings(() => set({ tab }))
-    else set({ tab })
+    // Leaving the Player unmounts the Stage (and the compare panel): the left side's unsaved drawings
+    // get the same Save / Discard / Cancel question as switching recordings (A-61).
+    const leave = (): void => {
+      // Leaving the Player unmounts the compare panel, dropping its right-side drawings.
+      if (tabChangeNeedsRightGuard(get().tab, tab, get().compareOpen)) guardRightDrawings(() => set({ tab }))
+      else set({ tab })
+    }
+    if (get().tab === 'player' && tab !== 'player') {
+      const guard = get().navigationGuard
+      if (guard && guard(leave)) return
+    }
+    leave()
   },
 
   settings: DEFAULT_SETTINGS,
@@ -589,7 +600,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       annotation = await window.api.annotations.get(recordingId)
     } catch {
-      // No saved annotation available -- the picture just isn't re-editable.
+      // A failed re-read must not wipe what is known: keep this recording's current annotation (E-81).
+      const known = get().annotation
+      if (known && known.recordingId === recordingId) return
     }
     // Same staleness guard as loadPlayback: drop a late response for a recording that's no longer selected.
     if (get().selectedRecording?.id === recordingId) {
@@ -674,9 +687,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   toast: null,
   showToast: (message, durationMs = 2500) => {
+    // Each toast has its own id: an older timer must not dismiss the same text shown again later (E-82).
+    const id = ++toastSeq
     set({ toast: message })
     setTimeout(() => {
-      if (get().toast === message) set({ toast: null })
+      if (toastSeq === id && get().toast === message) set({ toast: null })
     }, durationMs)
   },
 
@@ -773,7 +788,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   selectPlaylist: async (playlistId) => {
     set({ activePlaylistId: playlistId, playlistDetail: null })
     if (playlistId !== null) {
-      await get().refreshActivePlaylist()
+      try {
+        await get().refreshActivePlaylist()
+      } catch (err) {
+        if (get().activePlaylistId === playlistId) get().showToast(cleanIpcError(err) || 'Could not open that playlist.')
+        return
+      }
       // One-time "seen" clear: this view still shows any NEW badges just
       // fetched above, but persist the clear now so the *next* time this
       // playlist is selected, they're gone -- never on a rescan.
@@ -784,6 +804,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const id = get().activePlaylistId
     if (id === null) return
     const playlistDetail = await window.api.playlists.getTree(id)
+    // A quicker switch to another playlist must not be overwritten by this slower answer (A-64).
+    if (get().activePlaylistId !== id) return
     set({ playlistDetail })
     await get().loadPlaylists()
   },
@@ -865,6 +887,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     let seen = 0
     let index = items.findIndex((r) => r.id === current.id && ++seen === occurrence)
     if (index === -1) index = Math.max(0, items.findIndex((r) => r.id === current.id))
+    // The playing item is gone: stay at the same place in the queue instead of going back to the start (E-83).
+    if (!items.some((r) => r.id === current.id)) index = Math.min(latest.index, items.length - 1)
     set({ playQueue: { ...latest, items, index } })
   },
   removeFromPlayQueue: (recordingId) => {
@@ -1058,15 +1082,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   applyResumePrompt: () => {
     const prompt = get().resumePrompt
     if (!prompt) return
-    set({ resumePrompt: null, resumeSeekSeconds: prompt.positionSeconds })
+    // Tied to the recording: a cancelled navigation or a picture must not leak it onto the next video (A-63).
+    set({ resumePrompt: null, resumeSeek: prompt.recording.kind === 'image' ? null : { recordingId: prompt.recording.id, seconds: prompt.positionSeconds } })
     get().selectRecording(prompt.recording, prompt.patientId)
   },
 
-  resumeSeekSeconds: null,
-  consumeResumeSeek: () => {
-    const value = get().resumeSeekSeconds
-    set({ resumeSeekSeconds: null })
-    return value
+  resumeSeek: null,
+  consumeResumeSeek: (recordingId) => {
+    const pending = get().resumeSeek
+    if (!pending) return null
+    if (pending.recordingId !== recordingId) return null
+    set({ resumeSeek: null })
+    return pending.seconds
   },
   saveResumePoint: (recordingId, positionSeconds) => {
     if (!get().settings.rememberPosition) return

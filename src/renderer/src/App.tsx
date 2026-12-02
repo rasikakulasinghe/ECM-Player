@@ -20,6 +20,7 @@ import Playlists from './components/Playlists'
 import Converter from './components/Converter'
 import ResumeDialog from './components/ResumeDialog'
 import { isTypingTarget } from './lib/isTypingTarget'
+import { cleanIpcError } from './lib/ipcError'
 import ConfirmDeletePlaylistDialog from './components/Playlists/ConfirmDeletePlaylistDialog'
 
 const TEXT_SIZE_PX: Record<string, number> = { small: 13, medium: 14.5, large: 16.5 }
@@ -45,12 +46,22 @@ export default function App(): JSX.Element {
 
   useEffect(() => {
     void (async () => {
-      await loadSettings()
-      await loadPatients()
-      await loadMarks()
-      await loadPlaylists()
+      // One failing load must not stop the others (A-65): each runs, and the failures are reported.
+      const failures: string[] = []
+      const step = async (what: string, load: () => Promise<unknown>): Promise<void> => {
+        try {
+          await load()
+        } catch (err) {
+          failures.push(`${what}: ${cleanIpcError(err) || 'failed'}`)
+        }
+      }
+      await step('settings', loadSettings)
+      await step('patients', loadPatients)
+      await step('bookmarks', loadMarks)
+      await step('playlists', loadPlaylists)
       if (!useAppStore.getState().settings.rootFolder) openSettings()
       else checkResumePrompt()
+      if (failures.length) useAppStore.getState().showToast(`Some data could not be loaded (${failures.join('; ')}).`, 8000)
     })()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])

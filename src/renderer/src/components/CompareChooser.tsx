@@ -49,6 +49,7 @@ export default function CompareChooser(): JSX.Element | null {
   // Re-search when the chosen folders change, not only their count.
   const searchFolderKey = useAppStore((s) => s.settings.compareSearchFolders.join('|'))
   const mask = usePatientMask()
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
   const open = !!chooser
   const dialog = useModalDialog({ onClose: close, open, focusPanelOnOpen: false })
 
@@ -59,7 +60,8 @@ export default function CompareChooser(): JSX.Element | null {
   const [picked, setPicked] = useState<Recording | null>(null)
   const [playlists, setPlaylists] = useState<PlaylistSummary[] | null>(null)
   const [playlistId, setPlaylistId] = useState<number | null>(null)
-  const [playlistRecordingIds, setPlaylistRecordingIds] = useState<number[] | null>(null)
+  // The playlist's own Recording objects: a file only in a linked folder is not in the patient tree (E-85).
+  const [playlistRecordings, setPlaylistRecordings] = useState<Recording[] | null>(null)
   const [patientId, setPatientId] = useState<string | null>(null)
   const [pcRecordingIds, setPcRecordingIds] = useState<number[]>([])
   const [pcError, setPcError] = useState<string | null>(null)
@@ -86,7 +88,7 @@ export default function CompareChooser(): JSX.Element | null {
     setQuery('')
     setPicked(null)
     setPlaylistId(null)
-    setPlaylistRecordingIds(null)
+    setPlaylistRecordings(null)
     setPatientId(null)
     setPcError(null)
     setDragOver(false)
@@ -117,16 +119,16 @@ export default function CompareChooser(): JSX.Element | null {
   }, [open, section, playlists])
 
   useEffect(() => {
-    setPlaylistRecordingIds(null)
+    setPlaylistRecordings(null)
     if (playlistId === null) return
     let cancelled = false
     window.api.playlists
       .getTree(playlistId)
       .then((d) => {
-        if (!cancelled) setPlaylistRecordingIds(flattenRecordings(d.items).map((r) => r.id))
+        if (!cancelled) setPlaylistRecordings(flattenRecordings(d.items))
       })
       .catch(() => {
-        if (!cancelled) setPlaylistRecordingIds([])
+        if (!cancelled) setPlaylistRecordings([])
       })
     return () => {
       cancelled = true
@@ -158,13 +160,17 @@ export default function CompareChooser(): JSX.Element | null {
       case 'suggested':
         return suggestedCandidates(all, main, mainPatientId, recentIds)
       case 'playlists':
-        return playlistId === null ? null : playlistRecordingIds ? fromIds(playlistRecordingIds) : []
+        return playlistId === null
+          ? null
+          : playlistRecordings
+            ? playlistRecordings.map((r) => byId.get(r.id) ?? { recording: r, patientId: '', patientName: '', assessmentDate: null, folderName: '' })
+            : []
       case 'patients':
         return patientId === null ? null : all.filter((c) => c.patientId === patientId)
       case 'pc':
         return fromIds(pcRecordingIds)
     }
-  }, [section, all, byId, main, mainPatientId, recentIds, playlistId, playlistRecordingIds, patientId, pcRecordingIds])
+  }, [section, all, byId, main, mainPatientId, recentIds, playlistId, playlistRecordings, patientId, pcRecordingIds])
 
   // Typing searches everything; otherwise the chosen "Look in" place.
   const searching = query.trim().length > 0
@@ -453,7 +459,7 @@ export default function CompareChooser(): JSX.Element | null {
                         style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '6px 8px', borderRadius: 6, cursor: 'pointer', background: sel ? 'var(--accent-soft, var(--bg-hover))' : undefined, outline: sel ? '1px solid var(--accent)' : 'none' }}
                       >
                         {c.recording.thumbPath ? (
-                          <img src={toFileUrl(c.recording.thumbPath)} alt="" style={{ width: 56, height: 40, objectFit: 'cover', borderRadius: 4, background: '#000', flex: 'none' }} />
+                          <img src={toFileUrl(c.recording.thumbPath, thumbVersion)} alt="" style={{ width: 56, height: 40, objectFit: 'cover', borderRadius: 4, background: '#000', flex: 'none' }} />
                         ) : (
                           <div style={{ width: 56, height: 40, borderRadius: 4, background: '#000', flex: 'none' }} />
                         )}
@@ -521,6 +527,7 @@ export default function CompareChooser(): JSX.Element | null {
 }
 
 function Preview({ recording }: { recording: Recording | null }): JSX.Element {
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
   const [path, setPath] = useState<string | null>(null)
   const [failed, setFailed] = useState(false)
   useEffect(() => {
@@ -562,7 +569,7 @@ function Preview({ recording }: { recording: Recording | null }): JSX.Element {
   if (!path)
     return recording.thumbPath ? (
       <div style={box}>
-        <img src={toFileUrl(recording.thumbPath)} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', opacity: 0.8 }} />
+        <img src={toFileUrl(recording.thumbPath, thumbVersion)} alt="" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', opacity: 0.8 }} />
       </div>
     ) : (
       <div style={{ ...box, color: 'var(--text-muted)', fontSize: 12.5 }}>Preparing…</div>

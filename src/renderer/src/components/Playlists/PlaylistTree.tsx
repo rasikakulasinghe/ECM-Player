@@ -1,3 +1,4 @@
+import { reportFailure } from '../../lib/reportFailure'
 import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { toFileUrl } from '../../lib/fileUrl'
@@ -90,9 +91,9 @@ function TreeNode({
   const reorderProps: RowButtonsProps = {
     canMoveUp: index > 0,
     canMoveDown: index < siblings.length - 1,
-    onMoveUp: () => void moveItem(node.id, 'up'),
-    onMoveDown: () => void moveItem(node.id, 'down'),
-    onRemove: () => void removeItem(node.id)
+    onMoveUp: () => reportFailure(moveItem(node.id, 'up')),
+    onMoveDown: () => reportFailure(moveItem(node.id, 'down')),
+    onRemove: () => reportFailure(removeItem(node.id))
   }
 
   if (node.kind === 'recording') {
@@ -179,7 +180,7 @@ function TreeNode({
                 e.preventDefault()
                 setDragOver(false)
                 const itemId = Number(e.dataTransfer.getData('text/plain'))
-                if (Number.isInteger(itemId) && itemId > 0 && itemId !== node.id) void moveItemToGroup(itemId, node.id)
+                if (Number.isInteger(itemId) && itemId > 0 && itemId !== node.id) reportFailure(moveItemToGroup(itemId, node.id))
               }
             : undefined
         }
@@ -214,7 +215,7 @@ function TreeNode({
             onChange={(e) => setRenameValue(e.target.value)}
             onBlur={() => {
               setRenaming(false)
-              if (renameValue.trim()) void renameItem(node.id, renameValue.trim())
+              if (renameValue.trim()) reportFailure(renameItem(node.id, renameValue.trim()))
             }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur()
@@ -266,7 +267,7 @@ function TreeNode({
           </span>
         ) : null}
         {isLinked && !node.missing && !readOnly ? (
-          <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => void rescanLinkedFolder(node.id)} title="Rescan this folder">
+          <button className="icon-btn" style={{ width: 26, height: 26 }} onClick={() => reportFailure(rescanLinkedFolder(node.id), 'Could not rescan that folder.')} title="Rescan this folder">
             <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
               <path d="M3 12a9 9 0 1 1 2.6 6.4M3 12V6m0 6h6" />
             </svg>

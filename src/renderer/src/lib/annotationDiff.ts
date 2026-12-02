@@ -32,3 +32,20 @@ export function parseSavedShapes(shapesJson: string | null | undefined): Map<str
   }
   return byId
 }
+
+/** What a save wrote, by shape id and serialized content (see `snapshotSaved`). */
+export type SavedSnapshot = ReadonlyMap<string, string>
+
+/** Records the shapes a save wrote (a save as a new picture leaves them on screen over the original). */
+export function snapshotSaved(shapes: readonly Shape[]): SavedSnapshot {
+  return new Map(shapes.map((s) => [s.id, JSON.stringify(s)]))
+}
+
+/**
+ * Shapes that still need saving: not in the last save, or changed since. Used for the "unsaved drawings"
+ * prompt after a save that does not replace the picture on screen, such as one made on a video (A-62).
+ */
+export function shapesNotInSnapshot(snapshot: SavedSnapshot | null, shapes: readonly Shape[]): Shape[] {
+  if (!snapshot || snapshot.size === 0) return [...shapes]
+  return shapes.filter((s) => snapshot.get(s.id) !== JSON.stringify(s))
+}

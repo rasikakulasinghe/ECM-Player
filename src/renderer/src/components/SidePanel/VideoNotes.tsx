@@ -49,13 +49,15 @@ export default function VideoNotes(): JSX.Element {
     saveTimers.current.delete(n.id)
     pendingSaves.current.delete(n.id)
     const onThisVideo = useAppStore.getState().selectedRecording?.id === n.recordingId
-    const done = (): void =>
+    const done = (): void => {
+      if (!mounted.current) return
       setDrafts((d) => {
         if (d[n.id] !== value) return d
         const next = { ...d }
         delete next[n.id]
         return next
       })
+    }
     if (onThisVideo) void updateVideoNote(n.id, value).then(done)
     else {
       setAllNotes((list) => list.map((x) => (x.id === n.id ? { ...x, note: value } : x)))
@@ -72,10 +74,16 @@ export default function VideoNotes(): JSX.Element {
       setTimeout(() => saveNoteText(n, value), 500)
     )
   }
-  // Closing the panel mid-typing still saves what was typed.
+  // Closing the panel mid-typing still saves what was typed, once: each save clears its own timer
+  // and pending entry first, so the 500 ms timer cannot fire a second save later (E-55).
+  const mounted = useRef(true)
   useEffect(() => {
+    mounted.current = true
     const pending = pendingSaves.current
-    return () => [...pending.values()].forEach((save) => save())
+    return () => {
+      mounted.current = false
+      ;[...pending.values()].forEach((save) => save())
+    }
   }, [])
 
   // The "All videos" list re-reads whenever this recording's notes change (add/edit/move/delete).
@@ -121,10 +129,22 @@ export default function VideoNotes(): JSX.Element {
   }
 
   async function handleRemove(n: VideoNote): Promise<void> {
+    // What is on screen (possibly typed but not yet saved) is what Undo brings back; the pending save must not run after the delete (E-55).
+    const text = drafts[n.id] ?? n.note
+    const timer = saveTimers.current.get(n.id)
+    if (timer) clearTimeout(timer)
+    saveTimers.current.delete(n.id)
+    pendingSaves.current.delete(n.id)
+    setDrafts((d) => {
+      if (!(n.id in d)) return d
+      const next = { ...d }
+      delete next[n.id]
+      return next
+    })
     await removeVideoNote(n.id)
     if (scope === 'all') setAllNotes((list) => list.filter((x) => x.id !== n.id))
     showUndoToast('Note deleted.', () => {
-      void window.api.videoNotes.add(n.recordingId, n.frame, n.note).then(() => {
+      void window.api.videoNotes.add(n.recordingId, n.frame, text).then(() => {
         const cur = useAppStore.getState().selectedRecording
         if (cur) void useAppStore.getState().loadVideoNotes(cur.id)
         void window.api.videoNotes.listAll().then(setAllNotes).catch(() => undefined)

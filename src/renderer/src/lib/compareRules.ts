@@ -17,6 +17,11 @@ export function reopensRightSide(
   )
 }
 
+/** E-87: linking only means something when both sides are videos; a picture on either side leaves the right video free. */
+export function linkApplies(leftKind: string | null | undefined, rightKind: string | null | undefined): boolean {
+  return !!leftKind && !!rightKind && leftKind !== 'image' && rightKind !== 'image'
+}
+
 /** E-49: leaving the Player with compare open unmounts the right side, so its unsaved drawings need the discard prompt. */
 export function tabChangeNeedsRightGuard(from: string, to: string, compareOpen: boolean): boolean {
   return from === 'player' && to !== 'player' && compareOpen

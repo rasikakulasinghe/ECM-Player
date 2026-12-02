@@ -7,10 +7,6 @@
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
 - source_spec: none
-  summary: BUG-REVIEW.md library/state leftovers — scan COALESCE, getOrCreate race, playlist move cycles, relink descendants, Windows path case-folding, renderer staleness (loadPlayback, loadVideoNotes), bookmarks for linked-folder files, orphan marks on capture undo, bookmark/video-note input drafts, CompareChooser thumbVersion (A-19, E-23, A-20, E-19, E-20, A-21, E-18, E-24, E-33, E-16, V-13, E-17, A-32, A-33, E-54, E-55, V-6).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
   summary: BUG-REVIEW.md performance — synchronous hashing, N+1 patient tree with readdirSync, unbounded folder walks, per-row RegExp in patient masking (A-15, A-38, A-39, A-35). Includes export's `sha1File` (whole-file `readFileSync`), which stalls the main process per large video and gives files over ~2 GB an empty checksum that import reports as damaged.
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
@@ -76,10 +72,6 @@
 
 - source_spec: none
   summary: BUG-REVIEW.md (2026-12-01) WP-3 PHI leaks under Hide patient names / De-identify (A-11 rest, A-51, A-52, A-53, A-54, A-55, E-65).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-8 Renderer drawings, navigation and state (A-61 to A-65, E-81 to E-88, E-54, E-55, V-6).
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: none

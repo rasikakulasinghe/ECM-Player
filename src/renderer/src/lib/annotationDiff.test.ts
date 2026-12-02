@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { countPendingSavedEdits, parseSavedShapes } from './annotationDiff'
+import { countPendingSavedEdits, parseSavedShapes, shapesNotInSnapshot, snapshotSaved } from './annotationDiff'
 
 const line = (id: string, x = 0): Shape => ({ id, kind: 'line', color: '#f00', width: 2, from: { x, y: 0 }, to: { x: 10, y: 10 } })
 const text = (id: string, value: string): Shape => ({ id, kind: 'text', color: '#fff', width: 20, at: { x: 1, y: 1 }, text: value, fontSize: 20, bg: null })
@@ -49,5 +49,16 @@ describe('parseSavedShapes', () => {
   })
   it('skips entries without a string id', () => {
     expect(parseSavedShapes(JSON.stringify([null, { kind: 'line' }, line('a')])).size).toBe(1)
+  })
+})
+
+describe('shapesNotInSnapshot (A-62)', () => {
+  it('counts everything when nothing was saved', () => {
+    expect(shapesNotInSnapshot(null, [line('a')])).toHaveLength(1)
+  })
+  it('leaves out shapes that were saved unchanged, keeps new and edited ones', () => {
+    const snap = snapshotSaved([line('a'), line('b')])
+    const left = shapesNotInSnapshot(snap, [line('a'), line('b', 5), line('c')])
+    expect(left.map((s) => s.id)).toEqual(['b', 'c'])
   })
 })

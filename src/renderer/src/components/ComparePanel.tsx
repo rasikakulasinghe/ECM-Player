@@ -1,6 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { Annotation, Shape } from '@shared/types'
 import { useAppStore } from '../state/store'
+import { linkApplies } from '../lib/compareRules'
 import { toFileUrl } from '../lib/fileUrl'
 import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer } from '../lib/drawingShapes'
@@ -218,6 +219,9 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   }, [hasMirrorSurface])
 
   const isVideo = !!compareRecording && compareRecording.kind !== 'image'
+  const mainKind = useAppStore((st) => st.selectedRecording?.kind)
+  // Both sides must be videos for linking to do anything (E-87).
+  const linkActive = linked && linkApplies(mainKind, compareRecording?.kind)
 
   useEffect(() => {
     setPlaybackPath(null)
@@ -266,22 +270,22 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   // (duration-ratio mapping, no manual offset) instead of a fixed delta --
   // skipped for an image-kind compare recording, which has no time axis.
   useEffect(() => {
-    if (!linked || !isVideo) return
+    if (!linkActive) return
     const el = videoRef.current
-    if (!el || !mainDuration || !duration) return
+    if (!el || !Number.isFinite(mainDuration) || !Number.isFinite(duration) || !mainDuration || !duration) return
     const target = Math.max(0, Math.min(duration, (mainCurrentTime / mainDuration) * duration))
     if (Math.abs(el.currentTime - target) > 0.2) {
       el.currentTime = target
     }
-  }, [linked, isVideo, mainCurrentTime, mainDuration, duration])
+  }, [linkActive, mainCurrentTime, mainDuration, duration])
 
   useEffect(() => {
-    if (!linked || !isVideo) return
+    if (!linkActive) return
     const el = videoRef.current
     if (!el) return
     if (mainPlaying && el.paused) void el.play()
     else if (!mainPlaying && !el.paused) el.pause()
-  }, [linked, isVideo, mainPlaying])
+  }, [linkActive, mainPlaying])
 
   useImperativeHandle(
     ref,
@@ -672,8 +676,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             className="btn btn-primary"
             style={{ height: 34, padding: '0 14px' }}
             onClick={togglePlay}
-            disabled={linked && isVideo}
-            title={linked && isVideo ? 'Unlink to control this pane directly' : undefined}
+            disabled={linkActive}
+            title={linkActive ? 'Unlink to control this pane directly' : undefined}
           >
             Play
           </button>
@@ -681,8 +685,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             className="btn"
             style={{ height: 34, padding: '0 10px' }}
             onClick={() => step(-1)}
-            disabled={linked && isVideo}
-            title={linked && isVideo ? 'Unlink to control this pane directly' : 'Previous frame'}
+            disabled={linkActive}
+            title={linkActive ? 'Unlink to control this pane directly' : 'Previous frame'}
           >
             −1
           </button>
@@ -690,8 +694,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             className="btn"
             style={{ height: 34, padding: '0 10px' }}
             onClick={() => step(1)}
-            disabled={linked && isVideo}
-            title={linked && isVideo ? 'Unlink to control this pane directly' : 'Next frame'}
+            disabled={linkActive}
+            title={linkActive ? 'Unlink to control this pane directly' : 'Next frame'}
           >
             +1
           </button>

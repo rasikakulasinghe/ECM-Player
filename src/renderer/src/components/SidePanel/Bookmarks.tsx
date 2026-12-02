@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { Recording } from '@shared/types'
 import { useAppStore } from '../../state/store'
 import { maskForDisplay } from '../../lib/usePatientMask'
@@ -23,6 +23,45 @@ export default function Bookmarks(): JSX.Element {
   useEffect(() => {
     void loadMarks()
   }, [loadMarks])
+
+  // Note text being typed, saved after a pause or on blur -- not one database write per keystroke (E-54).
+  const [drafts, setDrafts] = useState<Record<number, string>>({})
+  const saveTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
+  const pendingSaves = useRef<Map<number, () => void>>(new Map())
+  const mounted = useRef(true)
+  function saveNote(id: number, value: string): void {
+    const timer = saveTimers.current.get(id)
+    if (timer) clearTimeout(timer)
+    saveTimers.current.delete(id)
+    pendingSaves.current.delete(id)
+    void updateMark(id, value).then(() => {
+      if (!mounted.current) return
+      setDrafts((d) => {
+        if (d[id] !== value) return d
+        const next = { ...d }
+        delete next[id]
+        return next
+      })
+    })
+  }
+  function typeNote(id: number, value: string): void {
+    setDrafts((d) => ({ ...d, [id]: value }))
+    const timer = saveTimers.current.get(id)
+    if (timer) clearTimeout(timer)
+    pendingSaves.current.set(id, () => saveNote(id, value))
+    saveTimers.current.set(id, setTimeout(() => saveNote(id, value), 500))
+  }
+  function flushNote(id: number): void {
+    pendingSaves.current.get(id)?.()
+  }
+  useEffect(() => {
+    mounted.current = true
+    const pending = pendingSaves.current
+    return () => {
+      mounted.current = false
+      ;[...pending.values()].forEach((save) => save())
+    }
+  }, [])
 
   // A bookmarked recording that is only in a linked folder is not in the patient tree: look it up by id (A-32).
   const [extraRecordings, setExtraRecordings] = useState<Record<string, Recording>>({})
@@ -100,7 +139,13 @@ export default function Bookmarks(): JSX.Element {
     .sort((a, b) => (sort === 'az' ? a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) : b.m.createdAt.localeCompare(a.m.createdAt)))
 
   async function handleRemove(id: number, kind: 'patient' | 'file', refId: string, note: string): Promise<void> {
-    setUndo({ kind, refId, note })
+    // Undo brings back what was on screen; a pending save must not run after the delete.
+    const shown = drafts[id] ?? note
+    const timer = saveTimers.current.get(id)
+    if (timer) clearTimeout(timer)
+    saveTimers.current.delete(id)
+    pendingSaves.current.delete(id)
+    setUndo({ kind, refId, note: shown })
     await removeMark(id)
   }
 
@@ -173,8 +218,9 @@ export default function Bookmarks(): JSX.Element {
                 </button>
               </div>
               <input
-                value={m.note}
-                onChange={(e) => void updateMark(m.id, e.target.value)}
+                value={drafts[m.id] ?? m.note}
+                onChange={(e) => typeNote(m.id, e.target.value)}
+                onBlur={() => flushNote(m.id)}
                 placeholder="Add a note…"
                 style={{ width: '100%', boxSizing: 'border-box', height: 34, padding: '0 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 13.5, outline: 'none' }}
               />

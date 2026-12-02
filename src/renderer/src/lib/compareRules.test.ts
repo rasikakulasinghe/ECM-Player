@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { expireLaser, projectorClosesOnChange, reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from './compareRules'
+import { expireLaser, linkApplies, projectorClosesOnChange, reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from './compareRules'
 
 const laser = (id: string, createdAt: number): Shape => ({ id, color: 'red', width: 2, kind: 'laser', points: [], createdAt })
 
@@ -65,5 +65,14 @@ describe('swapPlan (E-47, E-48)', () => {
   it('seeks only when the right side has fps and a position', () => {
     expect(swapPlan({ id: 1, fps: null }, { id: 2, fps: null }, 50, 3)).toEqual({ compareStartTime: 0, compareSwapTo: 2 })
     expect(swapPlan({ id: 1, fps: 25 }, { id: 2, fps: 30 }, 0, 0)).toEqual({ compareStartTime: 0, compareSwapTo: 2 })
+  })
+})
+
+describe('linkApplies (E-87)', () => {
+  it('needs a video on both sides', () => {
+    expect(linkApplies('video', 'video')).toBe(true)
+    expect(linkApplies('image', 'video')).toBe(false)
+    expect(linkApplies('video', 'image')).toBe(false)
+    expect(linkApplies(undefined, 'video')).toBe(false)
   })
 })
