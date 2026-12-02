@@ -58,14 +58,6 @@
   summary: runExport's missing-file exclusion (playlist items, checksums, mediaPatients, missingFiles), its runOrUndo wiring, and dropping the `note != ''` filters have no automated test; only the pure helpers do.
   evidence: Verification-gap review. runExport is fs/DB-bound and the pure-logic-only test policy excludes it; covering it needs per-item serialization extracted into a pure module, or a DB test harness.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
-  summary: Re-enqueueing a source whose run is still stopping (paused/canceled but decode or ffmpeg not yet exited) replaces its row and starts a second concurrent run.
-  evidence: `enqueue` in `src/main/converter.ts` builds `runningKeys` from `status === 'running'` only; a paused/canceled job still in flight is in `pausedJobIds`/`canceledJobIds`/`runningAborts` but not protected. Pre-existing (old `pauseJob` also set `paused` while unwinding).
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-converter-stop-races-hotspot.md`
-  summary: A job persisted mid-stop (status `paused`, message "Pausing…") is restored after an app restart still showing "Pausing…" (unverified, medium).
-  evidence: `persistQueueState` saves the live job including the `STOPPING` message; quitting during a long DICOM decode leaves it so. To verify: pause during a DICOM decode, quit, reopen Converter and check the restored row; fix by normalising `STOPPING` to `PAUSED_NOTE` in `getQueueState`.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
   summary: Converter run lifecycle (rename into place, discard partial, `settleAll`/`hasActiveWork`, quit cancel) has no automated test.
   evidence: Verification-gap review. converter.ts imports electron; covering it needs the in-flight counter and waiters extracted into a pure module like converterStop.ts.

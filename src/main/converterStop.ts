@@ -14,6 +14,18 @@ export interface StopRequest {
   resumeWhenStopped: boolean
 }
 
+/**
+ * A job saved mid-stop carries the transient "Pausing…" / "Resumes as soon as…" text.
+ * After a restart nothing is stopping any more: a pause with a pending Resume goes back
+ * to `queued`, a plain pause shows the ordinary paused note.
+ */
+export function normaliseRestoredJob<T extends Pick<ConverterJobState, 'status' | 'message'>>(job: T): T {
+  if (job.status !== 'paused') return job
+  if (job.message === RESUME_PENDING) return { ...job, status: 'queued', message: null }
+  if (job.message === STOPPING) return { ...job, message: PAUSED_NOTE }
+  return job
+}
+
 type SettledJob = Pick<ConverterJobState, 'status' | 'progressPct' | 'message'>
 
 /**

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConverterJobStatus } from '@shared/types'
-import { PAUSED_NOTE, RESUME_PENDING, STOPPING, settleStoppedRun } from './converterStop'
+import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
 
 function job(status: ConverterJobStatus, message: string | null = null) {
   return { status, progressPct: 40, message }
@@ -59,5 +59,18 @@ describe('settleStoppedRun', () => {
     const j = job('skipped', 'Lossless only applies to DICOM')
     settleStoppedRun(j, { ...none, pause: true })
     expect(j).toEqual({ status: 'paused', progressPct: 0, message: PAUSED_NOTE })
+  })
+})
+
+describe('normaliseRestoredJob', () => {
+  it('turns a saved "Pausing…" into the paused note', () => {
+    expect(normaliseRestoredJob({ status: 'paused' as const, message: STOPPING })).toEqual({ status: 'paused', message: PAUSED_NOTE })
+  })
+  it('requeues a pause that had a pending resume', () => {
+    expect(normaliseRestoredJob({ status: 'paused' as const, message: RESUME_PENDING })).toEqual({ status: 'queued', message: null })
+  })
+  it('leaves other jobs alone', () => {
+    const j = { status: 'error' as const, message: STOPPING }
+    expect(normaliseRestoredJob(j)).toBe(j)
   })
 })

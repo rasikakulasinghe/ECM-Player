@@ -13,7 +13,7 @@ import type { ConverterFormat, ConverterJobOptions, ConverterJobState, Converter
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
-import { PAUSED_NOTE, RESUME_PENDING, STOPPING, settleStoppedRun } from './converterStop'
+import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
 
@@ -164,7 +164,7 @@ export function getQueueState(): ConverterQueueState | null {
     const parsed = JSON.parse(raw) as ConverterQueueState
     // Only worth surfacing as a "resume" banner if something didn't finish.
     if (parsed.jobs.every((j) => j.status === 'done' || j.status === 'skipped' || j.status === 'canceled')) return null
-    return parsed
+    return { ...parsed, jobs: parsed.jobs.map(normaliseRestoredJob) }
   } catch {
     return null
   }
@@ -464,7 +464,10 @@ export function enqueue(
   // its stale queue row instead of appending a second one alongside it.
   // A source whose job is still running is left alone (not re-queued) --
   // replacing it would start a second concurrent copy and orphan the first.
-  const runningKeys = new Set(queue.filter((j) => j.status === 'running').map((j) => j.sourceKey))
+  // That includes a run that was paused or canceled but has not exited yet.
+  const inFlight = (j: ConverterJobState): boolean =>
+    j.status === 'running' || runningAborts.has(j.id) || pausedJobIds.has(j.id) || canceledJobIds.has(j.id)
+  const runningKeys = new Set(queue.filter(inFlight).map((j) => j.sourceKey))
   const freshJobs = newJobs.filter((j) => !runningKeys.has(j.sourceKey))
   const newKeys = new Set(freshJobs.map((j) => j.sourceKey))
   queue = [...queue.filter((j) => !newKeys.has(j.sourceKey)), ...freshJobs]
