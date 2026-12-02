@@ -452,27 +452,27 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 
 ## WP-9: Projector
 
-**A-66: The compare mirror sends pictures through `ensurePlayable`** (`src/renderer/src/ProjectorWindow.tsx:251-266`) *(adversarial + edge-case; E-46 is not fully fixed)*
+**A-66: The compare mirror sends pictures through `ensurePlayable`** **FIXED (a0185cc)** (`src/renderer/src/ProjectorWindow.tsx:251-266`) *(adversarial + edge-case; E-46 is not fully fixed)*
 - **Fix:** `const rec = await getRecording(id); const path = rec?.kind === 'image' ? rec.filePath : (await ensurePlayable(id)).path`, as the main pane does at `:90-91`.
 - **Consequence:** The audience sees "Couldn't load this recording" for a valid picture, or a needless transcode runs.
 
-**A-67: The projector jumps from frame to frame during playback, and freezes when fps is unknown** (`ProjectorWindow.tsx:119-126, 203-209`, `Stage.tsx:392-395`)
+**A-67: The projector jumps from frame to frame during playback, and freezes when fps is unknown** **FIXED (a0185cc)** (`ProjectorWindow.tsx:119-126, 203-209`, `Stage.tsx:392-395`)
 - **Problem:** The projector `<video>` never plays. It only seeks to `payload.frame`, which updates on `timeupdate` (about 4 Hz) and only when fps is known.
 - **Fix:** Send `playing` and the current time in seconds. Mirror play and pause, correct drift past a threshold, and seek by time.
 - **Test:** Put the drift rule in a pure lib module.
 
-**A-68: The projector toggle gets out of step and can reopen an old patient's picture** (`Stage.tsx:1599-1635`, `src/main/ipc/projector.ts:89-95`)
+**A-68: The projector toggle gets out of step and can reopen an old patient's picture** **FIXED (a0185cc)** (`Stage.tsx:1599-1635`, `src/main/ipc/projector.ts:89-95`)
 - **Problem:** `projectorOpen` is local Stage state, and `projector:toggle` blindly opens or closes. After a tab switch the button state is inverted. A toggle sent before the "closed" IPC arrives reopens a projector for the previous recording.
 - **Fix:** Replace the toggle with explicit `open(id)`, `close()` and `isOpen()` calls, and initialise from main on mount.
 
-**E-89: The fallback image draws saved drawings twice** (`ProjectorWindow.tsx:144-154`)
+**E-89: The fallback image draws saved drawings twice** **FIXED (a0185cc)** (`ProjectorWindow.tsx:144-154`)
 - **Problem:** When the base image fails, the window falls back to the annotated file and still overlays the saved shapes.
 - **Fix:** While using the fallback, overlay only the unsaved shapes.
 
-**E-90: `failedBaseSrc` is never cleared** (`ProjectorWindow.tsx:145`)
+**E-90: `failedBaseSrc` is never cleared** **FIXED (a0185cc)** (`ProjectorWindow.tsx:145`)
 - **Fix:** `useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion, recordingId])`.
 
-**E-91: The compare mirror pane goes blank when its base image fails** (`ProjectorWindow.tsx:293-299`)
+**E-91: The compare mirror pane goes blank when its base image fails** **FIXED (a0185cc)** (`ProjectorWindow.tsx:293-299`)
 - **Fix:** Add an `onError` that falls back to `toFileUrl(path, imageVersion)`.
 
 ---
