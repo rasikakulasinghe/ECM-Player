@@ -128,10 +128,23 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [openSettings, openSearch])
 
+  // The folder of the recording on screen (masked where names are hidden), else the data folder.
+  const selectedRecording = useAppStore((s) => s.selectedRecording)
+  const allPatients = useAppStore((s) => s.patients)
+  const statusFolder = useMemo(() => {
+    if (selectedRecording?.assessmentId != null) {
+      for (const p of allPatients) {
+        const visit = p.assessments.find((a) => a.id === selectedRecording.assessmentId)
+        if (visit) return visit.folderPath
+      }
+    }
+    return settings.rootFolder
+  }, [selectedRecording, allPatients, settings.rootFolder])
+
   const statusHint = useMemo(() => {
     if (tab === 'playlists') return 'F2 rename · Delete remove · drag to reorder/group · ? shortcuts'
     if (tab === 'converter') return 'Pick sources and a format, then start the conversion · ? shortcuts'
-    return 'Space play · ←/→ frame · F full screen · Ctrl+K search · ? shortcuts'
+    return 'Space play · ←/→ frame · C capture · Ctrl+D compare · Ctrl+K search · ? shortcuts'
   }, [tab])
 
   function onDrop(e: React.DragEvent): void {
@@ -186,9 +199,13 @@ export default function App(): JSX.Element {
           gap: 6
         }}
       >
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: settings.rootFolder ? '#1f9d55' : '#9fb0c0' }} />
-        <span>{settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}</span>
-        <span>&middot; Folder: {settings.rootFolder ? <Masked text={settings.rootFolder} /> : '—'}</span>
+        <span
+          style={{ width: 8, height: 8, borderRadius: '50%', background: settings.rootFolder ? '#1f9d55' : '#9fb0c0' }}
+          title={settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}
+        />
+        <span>
+          Folder: {statusFolder ? <Masked text={statusFolder} /> : '—'}
+        </span>
         <span style={{ flex: 1 }} />
         <span>{statusHint}</span>
       </div>

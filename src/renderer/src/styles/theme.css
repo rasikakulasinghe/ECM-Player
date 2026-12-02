@@ -34,7 +34,8 @@
   --badge-video: #5a4fb0;
   --radius: 8px;
   --radius-sm: 6px;
-  --titlebar-height: 48px;
+  --titlebar-height: 28px;
+  --navbar-height: 46px;
 }
 
 * {

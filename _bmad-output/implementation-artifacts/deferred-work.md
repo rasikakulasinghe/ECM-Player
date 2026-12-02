@@ -2,10 +2,6 @@
   summary: Guide §14 "3 · Your data" still can't offer tags or player view settings: the app has neither per-recording tags nor saved per-recording view settings, so there is nothing to export (and Import's "Apply view settings" stays disabled). Build those features first, then add them to the v3 package (annotations, notes, bookmarks and per-playlist self-contained copies have shipped).
   evidence: Narrowed on 2026-11-30 after export v3.
 
-- source_spec: none
-  summary: BUG-REVIEW.md UI alignment with the user guide — two-row top bar, patient header, hover overlay tools, B/C popover, on-video text and zoom pill, one-row play bar, draw toolbar details, status bar text (UI-1…UI-9).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; design work for its own branch.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
   summary: No tests show that `scanLibrary`, `runImport`, `migrate`, `moveItem` and `writeSettings` actually run their writes in one transaction, or that import validates before copying.
   evidence: All of these modules import electron, and the repo allows only pure-logic tests. Covering them needs a "write plan" extracted and applied to an injected `Db`.
@@ -51,7 +47,7 @@
   evidence: drawingEngine.ts `computeFitScale` has no cap at 1; Stage.tsx media styles have no width/height 100%. To verify: open a small (e.g. 320x240) recording on a large stage, draw a rect around a feature, and check that it lines up and stays put on zoom.
 
 - source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) UI alignment (UI-1, UI-8, UI-9). Dead-code cleanup (D-1 to D-3) is done; D-4 (unused DB columns) is left alone on purpose.
+  summary: BUG-REVIEW.md UI-9 visual checks against the guide pictures (both file-list layouts, Compare open, brightness popover, draw toolbar, forced-colors, first-run tips anchors). UI-1 and UI-8 are built; the app boots with the new top bar, but nobody has compared it with the guide pictures yet. Dead-code cleanup (D-1 to D-3) is done; D-4 (unused DB columns) is left alone on purpose.
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
