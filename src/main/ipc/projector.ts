@@ -56,7 +56,11 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
         // here is out/main/ at runtime regardless of this file's position
         // in the source tree -- same single `../` as src/main/index.ts.
         preload: join(__dirname, '../preload/index.js'),
-        sandbox: false
+        sandbox: false,
+        // Dev only: the renderer is served from http://localhost, and Chromium refuses
+        // to load file:// media (<video>/<img>) from an http origin. The packaged app
+        // loads index.html from disk, so it keeps full web security.
+        webSecurity: !(is.dev && !!process.env['ELECTRON_RENDERER_URL'])
       }
     })
     projectorWindow.on('closed', () => {

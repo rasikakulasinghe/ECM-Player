@@ -20,7 +20,9 @@ const ffmpegPath = (ffmpegPathRaw as unknown as string).replace('app.asar', 'app
 const ffprobePath = ffprobePathPkg.path.replace('app.asar', 'app.asar.unpacked')
 
 export function cacheDir(): string {
-  const dir = join(app.getPath('userData'), 'cache')
+  // Not "cache": Chromium owns userData/Cache (Windows paths ignore case) and wipes
+  // every file in it at startup, which deleted all thumbnails and transcoded proxies.
+  const dir = join(app.getPath('userData'), 'ecm-media-cache')
   mkdirSync(dir, { recursive: true })
   return dir
 }

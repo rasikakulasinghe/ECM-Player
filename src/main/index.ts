@@ -12,6 +12,7 @@ import { cancelAll, hasActiveWork, settleAll } from './converter'
 import { sweepCacheParts } from './ffmpeg'
 import { configurePartials, sweepPartials } from './partials'
 import { removeDiscCopies } from './ipc/converter'
+import { repairMissingThumbnails } from './thumbRepair'
 
 let mainWindow: BrowserWindow | null = null
 
@@ -26,7 +27,11 @@ function createWindow(): void {
     backgroundColor: '#0e1621',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: false,
+      // Dev only: the renderer is served from http://localhost, and Chromium refuses
+      // to load file:// media (<video>/<img>) from an http origin. The packaged app
+      // loads index.html from disk, so it keeps full web security.
+      webSecurity: !(is.dev && !!process.env['ELECTRON_RENDERER_URL'])
     }
   })
 
@@ -207,6 +212,12 @@ app.whenReady().then(async () => {
       configurePartials(app.getPath('userData'))
       sweepPartials()
       sweepCacheParts()
+    } catch {
+      // Housekeeping only -- never block startup on it.
+    }
+    try {
+      // Bounded wait so a large library never delays the window; the rest finishes in the background.
+      await Promise.race([repairMissingThumbnails(), new Promise((resolve) => setTimeout(resolve, 15000))])
     } catch {
       // Housekeeping only -- never block startup on it.
     }
