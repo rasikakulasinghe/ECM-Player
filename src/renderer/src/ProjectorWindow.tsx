@@ -80,6 +80,8 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
     setMediaSize(null)
     // A newer recording (Swap) must not be overwritten by this one's late result.
     let cancelled = false
+    // Abortable: a Swap to another recording stops a transcode nobody waits for any more.
+    const token = crypto.randomUUID()
     void (async () => {
       const [rec, patients, settings] = await Promise.all([
         window.api.library.getRecording(recordingId),
@@ -88,7 +90,7 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
         window.api.settings.get()
       ])
       // Pictures are shown as they are -- never sent through the video transcode.
-      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await window.api.playback.ensurePlayable(recordingId)).path
+      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await window.api.playback.preview(recordingId, token)).path
       if (cancelled) return
       setRecording(rec)
       setPatient(findPatient(patients, recordingId))
@@ -101,6 +103,7 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
     })
     return () => {
       cancelled = true
+      window.api.playback.cancelPreview(token)
     }
   }, [recordingId])
 
@@ -251,7 +254,8 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
   useEffect(() => {
     setFailed(false)
     let cancelled = false
-    void Promise.all([window.api.library.getRecording(compare.recordingId), window.api.playback.ensurePlayable(compare.recordingId)])
+    const token = crypto.randomUUID()
+    void Promise.all([window.api.library.getRecording(compare.recordingId), window.api.playback.preview(compare.recordingId, token)])
       .then(([rec, playable]) => {
         if (cancelled) return
         setRecording(rec)
@@ -262,6 +266,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
       })
     return () => {
       cancelled = true
+      window.api.playback.cancelPreview(token)
     }
   }, [compare.recordingId])
 

@@ -232,8 +232,10 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     }
     // A fast switch must not show the previous recording's video under the new id.
     let cancelled = false
+    // Abortable: changing the right-side recording stops a transcode nobody waits for any more.
+    const token = crypto.randomUUID()
     window.api.playback
-      .ensurePlayable(compareRecording.id)
+      .preview(compareRecording.id, token)
       .then((result) => {
         if (!cancelled) setPlaybackPath(result.path)
       })
@@ -242,6 +244,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       })
     return () => {
       cancelled = true
+      window.api.playback.cancelPreview(token)
     }
   }, [compareRecording])
 

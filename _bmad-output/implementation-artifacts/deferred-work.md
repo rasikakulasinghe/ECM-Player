@@ -35,16 +35,8 @@
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; design work for its own branch.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
-  summary: If `persist()` fails after a write or COMMIT (disk full, EPERM), the caller sees an error, but the in-memory DB keeps the rows and the next successful persist writes them to disk. A user who retries a "failed" import then gets duplicate notes, bookmarks and `imported_packages` entries.
-  evidence: `dbWrap.ts` `transaction`/`run` persist after the in-memory write; this was true before the change for single statements, and the spec chooses "error propagates, on-disk file stays last good". A fix needs a dirty flag with retry, or reloading from disk.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
   summary: No tests show that `scanLibrary`, `runImport`, `migrate`, `moveItem` and `writeSettings` actually run their writes in one transaction, or that import validates before copying.
   evidence: All of these modules import electron, and the repo allows only pure-logic tests. Covering them needs a "write plan" extracted and applied to an injected `Db`.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
-  summary: Other multi-statement writes still persist per statement and are not atomic: playlist delete/duplicate, `moveItemToGroup`, recording-delete cascades, the renderer-driven playlist restore.
-  evidence: Only scan, import, `moveItem`, settings and migrations adopted `getDb().transaction` in this change.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-db-durability.md`
   summary: The user guide doesn't yet describe the library-recovery notice, the `.bak` / `.corrupt-<ts>` files kept next to `ecm-player.sqlite` (they hold patient data and are never cleaned up), or Import's "damaged or incomplete" refusal.
@@ -63,11 +55,7 @@
   evidence: Verification-gap review. converter.ts imports electron; covering it needs the in-flight counter and waiters extracted into a pure module like converterStop.ts.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
-  summary: The compare right side and the projector still call `ensurePlayable` without a signal, so quickly changing the right-side recording (or a projector Swap) starts transcodes that can't be stopped.
-  evidence: Review of the compare/projector hotspot. Only the chooser preview uses the abortable `playback.preview`; the cached writer already supports per-caller signals.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
-  summary: The chooser-preview abort wiring (`playback:preview`/`cancelPreview` token map → `ensurePlayable` signal → ffmpeg `execFile` signal) and the projector following `ProjectorSyncPayload.recordingId` after Swap have no automated test.
+  summary: The projector following `ProjectorSyncPayload.recordingId` after Swap have no automated test.
   evidence: Verification-gap review. Both ends are Electron/React-bound; covering them needs the token registry and the projector's "which recording to show" decision extracted into pure modules.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
