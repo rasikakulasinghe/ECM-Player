@@ -159,16 +159,16 @@ Findings are **not ranked**, because the review method does not rank them. When 
 
 Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/shared/patientMask.ts` in main. Real paths stay unmasked in the data used to open, convert or export files.
 
-**A-11 (remaining part): Free-text notes leave a "names hidden" export unmasked** (`src/main/export.ts:301-315`) *(adversarial)*
+**FIXED (94af451)** **A-11 (remaining part): Free-text notes leave a "names hidden" export unmasked** (`src/main/export.ts:301-315`) *(adversarial)*
 - **Problem:** Patient-bookmark notes go through `namer.text`, but video notes (`:306`) and file-bookmark notes (`:314`) are written as typed.
 - **Fix:** Apply `hidePatientNames ? namer.text(note) : note` to `notesOut` and `bookmarksOut`. Alternatively, warn in the dialog and in `summary.txt` that free text goes out as written.
 - **Consequence:** A note such as "Bonaka – repeat echo" ends up on a package the user believes is anonymised.
 
-**A-51: Import conflict names are not masked** (`src/renderer/src/components/Import/index.tsx:265-282`)
+**FIXED (94af451)** **A-51: Import conflict names are not masked** (`src/renderer/src/components/Import/index.tsx:265-282`)
 - **Problem:** `c.localName` and `c.importedName` are rendered raw in the conflict text and in the "Merge into …" button.
 - **Fix:** Use `mask(c.localName)` and `maskedPatientName(c.importedId)` when names are hidden.
 
-**A-52: Playlist names are shown unmasked** *(adversarial + edge-case)*
+**FIXED (94af451)** **A-52: Playlist names are shown unmasked** *(adversarial + edge-case)*
 - **Where:**
   - `PlayAllBanner.tsx:24`
   - `Playlists/index.tsx:188, 226, 334`
@@ -179,19 +179,19 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 - **Fix:** Wrap every playlist or group name you display in `<Masked>` or `maskForDisplay`, including the toast text.
 - **Consequence:** A patient's name shows in the "Playing:" banner over the stage during teaching.
 
-**A-53: The "New playlist from folder" name is pre-filled from the unmasked folder name** (`src/renderer/src/components/Playlists/NewFromFolderDialog.tsx:26, 81, 231`)
+**FIXED (94af451)** **A-53: The "New playlist from folder" name is pre-filled from the unmasked folder name** (`src/renderer/src/components/Playlists/NewFromFolderDialog.tsx:26, 81, 231`)
 - **Problem:** The folder path above the field is masked, but the editable name field is filled with `basenameOf(folderPath)` as is.
 - **Fix:** When names are hidden, pre-fill with `mask(basename)`, or leave the field empty with a neutral placeholder.
 - **Consequence:** The name is saved as the playlist name and then shows up everywhere A-52 applies.
 
-**A-54: `<img alt>` uses the raw file name** (`Stage.tsx:2214`, `ComparePanel.tsx:598`, `FileListPanel.tsx:543`)
+**FIXED (94af451)** **A-54: `<img alt>` uses the raw file name** (`Stage.tsx:2214`, `ComparePanel.tsx:598`, `FileListPanel.tsx:543`)
 - **Problem:** When the image fails to load, Chromium draws the alt text on screen, and screen readers announce it.
 - **Fix:** Use `alt={mask(recording.fileName)}`, or `alt=""` for decorative thumbnails.
 
-**A-55: The status bar shows the root folder unmasked** (`src/renderer/src/App.tsx:179-180`)
+**FIXED (94af451)** **A-55: The status bar shows the root folder unmasked** (`src/renderer/src/App.tsx:179-180`)
 - **Fix:** `mask(settings.rootFolder ?? '—')`. Do this together with UI-8.
 
-**E-65: Short names are not masked outside conventional file names** (`src/shared/patientMask.ts:47`)
+**FIXED (94af451)** **E-65: Short names are not masked outside conventional file names** (`src/shared/patientMask.ts:47`)
 - **Problem:** Multi-word names made only of words under 4 letters (for example "YU LI"), and single 2-letter names, aren't masked in a segment that isn't in `id_code_NAME_date` form. The A-36 fix covers only conventional names.
 - **Fix:** For multi-word names, also mask bounded words of 2 or more letters, as `exportMasker` does at `:113`.
 - **Test:** Add cases to `patientMask.test.ts`.
