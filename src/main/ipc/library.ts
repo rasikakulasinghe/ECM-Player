@@ -14,7 +14,7 @@ import { pictureFolderCandidates } from '../pictureFolders'
 import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
 import { assertFrame, assertPngData } from '../captureInput'
-import { annotationSaveConflict, parseSaveAnnotatedOptions } from '../annotationConflict'
+import { parseSaveAnnotatedOptions, planAnnotatedSave } from '../annotationConflict'
 import {
   createAnnotation,
   getAnnotation,
@@ -465,23 +465,23 @@ export function registerLibraryHandlers(): void {
       // app-made `_annotated` file): overwrite it in place. The renderer
       // composited `pngData` from the annotation's pristine base file, so
       // erased shapes are genuinely gone; `baseData` is not needed.
-      if (recording.kind === 'image' && existing) {
+      const plan = planAnnotatedSave({ kind: recording.kind, stored: existing, compositedFromBase, options })
+      if (existing && (plan === 'refuse-loading' || plan === 'refuse-stale' || plan === 'copy-of-annotated' || plan === 'overwrite')) {
         // Checked before anything is written: a refused save changes no file and no row.
         // 'loading': the renderer hadn't loaded this annotation yet, so it composited onto the
         // burned-in file -- writing that would double-burn the saved shapes and drop them from shapes_json.
         // 'stale': the other compare side saved this picture since this side loaded it.
         // A new copy overwrites nothing, so only the 'loading' check applies to it.
-        const conflict = annotationSaveConflict(existing, compositedFromBase, options.expectedUpdatedAt, options.asNewCopy)
-        if (conflict === 'loading') {
+        if (plan === 'refuse-loading') {
           throw new Error("This picture's annotation is still loading — try again.")
         }
-        if (conflict === 'stale') {
+        if (plan === 'refuse-stale') {
           throw new Error(`${ANNOTATION_STALE_PREFIX} This picture was saved elsewhere since these drawings were started.`)
         }
         // The conflict dialog's "Save as new picture": this side's version as a separate
         // `_annotated` copy, composited on (and based on) the same pristine base.
         // Its own suffix, so a copy written to a fallback folder never gets the original's exact file name.
-        if (options.asNewCopy) return saveNewAnnotatedPicture(recording, '_copy', pngData, shapesJson, existing.basePath)
+        if (plan === 'copy-of-annotated') return saveNewAnnotatedPicture(recording, '_copy', pngData, shapesJson, existing.basePath)
         const target = recording.filePath
         if (reservedOutputPaths.has(target)) {
           throw new Error('A save is already in progress for this picture.')
@@ -524,7 +524,7 @@ export function registerLibraryHandlers(): void {
       // capture, or a scanned/imported original): never overwrite the source
       // -- "drawings never change your original recordings". A copy of the
       // untouched source, kept in userData, becomes the pristine base.
-      if (recording.kind === 'image') {
+      if (plan === 'new-picture') {
         return saveNewAnnotatedPicture(recording, `_f${frame}_annotated`, pngData, shapesJson, recording.filePath)
       }
 

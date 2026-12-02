@@ -14,6 +14,7 @@ import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
 import { renameWithRetry } from './renameRetry'
+import { finishConversion } from './converterFinish'
 import { walkFiles } from './folderWalk'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
@@ -351,46 +352,50 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
     stripMetadata: opts.deIdentify
   })
   // E-35: ffmpeg exited before the abort reached it. The user still asked to
-  // stop, so this copy is discarded by `runJob` and never linked or marked done.
-  if (stopRequested()) return
-  // A file may have appeared under this name while ffmpeg ran (another program, another instance):
-  // renaming over it would destroy it, so take the next free name instead (E-72).
-  while (existsSync(outputPath)) {
-    outputsInUse.delete(outputPath.toLowerCase())
-    const stem = `${baseName}_${n}`
-    n++
-    outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
-    outputsInUse.add(outputPath.toLowerCase())
-    files.outputPath = outputPath
-  }
-  try {
-    renameWithRetry(partialPath, outputPath)
-  } catch (err) {
-    throw new Error(`Could not save the converted copy: ${(err as Error).message}`)
-  }
-  files.partialPath = null
-  unregisterPartial(partialPath)
-  const result = { outputPath }
-  job.status = 'done'
-  job.progressPct = 100
-  job.outputPath = result.outputPath
-  if (usedFallback) job.message = 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
-
-  // Re-link the converted copy into the library next to its source, when
-  // the source came from a known patient (Patient/Playlist pick) and the
-  // format produced one playable file -- a PNG sequence is a folder of many
-  // frames, not a single recording, so it's left on disk only.
-  // From here on the job is 'done', so Pause and Cancel no longer apply to it.
-  if (item.assessmentId !== null && opts.format !== 'png-sequence') {
-    try {
-      const kind = opts.format === 'png-still' ? 'image' : 'video'
-      const recording = await insertRecordingForAssessment(item.assessmentId, result.outputPath, basenameOf(result.outputPath), kind, 'converted')
-      job.outputRecordingId = recording.id
-    } catch (err) {
-      // Conversion itself succeeded -- a library-link failure shouldn't flip the job to 'error'.
-      job.message = `Converted, but could not be linked into the library: ${(err as Error).message}`
+  // stop, so this copy is discarded by `runJob` and never linked or marked done (V-16: see converterFinish).
+  await finishConversion({
+    stopRequested,
+    rename: () => {
+      // A file may have appeared under this name while ffmpeg ran (another program, another instance):
+      // renaming over it would destroy it, so take the next free name instead (E-72).
+      while (existsSync(outputPath)) {
+        outputsInUse.delete(outputPath.toLowerCase())
+        const stem = `${baseName}_${n}`
+        n++
+        outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
+        outputsInUse.add(outputPath.toLowerCase())
+        files.outputPath = outputPath
+      }
+      try {
+        renameWithRetry(partialPath, outputPath)
+      } catch (err) {
+        throw new Error(`Could not save the converted copy: ${(err as Error).message}`)
+      }
+      files.partialPath = null
+      unregisterPartial(partialPath)
+    },
+    markDone: () => {
+      job.status = 'done'
+      job.progressPct = 100
+      job.outputPath = outputPath
+      if (usedFallback) job.message = 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
+    },
+    // Re-link the converted copy into the library next to its source, when the source came from a known
+    // patient (Patient/Playlist pick) and the format produced one playable file -- a PNG sequence is a
+    // folder of many frames, not a single recording, so it's left on disk only.
+    // From here on the job is 'done', so Pause and Cancel no longer apply to it.
+    link: async () => {
+      if (item.assessmentId === null || opts.format === 'png-sequence') return
+      try {
+        const kind = opts.format === 'png-still' ? 'image' : 'video'
+        const recording = await insertRecordingForAssessment(item.assessmentId, outputPath, basenameOf(outputPath), kind, 'converted')
+        job.outputRecordingId = recording.id
+      } catch (err) {
+        // Conversion itself succeeded -- a library-link failure shouldn't flip the job to 'error'.
+        job.message = `Converted, but could not be linked into the library: ${(err as Error).message}`
+      }
     }
-  }
+  })
 }
 
 /**

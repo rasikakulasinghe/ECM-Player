@@ -85,3 +85,46 @@ export function findInvalidPackageShape({ manifest, patients, playlists, notes, 
 
   return null
 }
+
+// Rules Import applies to what a package lists (BUG-REVIEW V-9), pure so they can be tested.
+
+/** The package-relative paths Import treats as media: every checksummed file except the annotation bases. */
+export function mediaKeysToImport(checksums: Record<string, string> | undefined): string[] {
+  return Object.keys(checksums ?? {}).filter((p) => !/^annotations[\\/]/.test(p))
+}
+
+/** A folder-name form of an export label (the same cleaning export.ts applies to a patient folder). */
+export function folderSlug(name: string): string {
+  const cleaned = name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ')
+  return cleaned.length > 0 ? cleaned : 'untitled'
+}
+
+/**
+ * The exported patient a media file belongs to. A v3 package names it in `mediaPatients`, which wins;
+ * an older one is matched by the patient folder in the path (`media/<patient>/…`): the slug of the
+ * anonymised id when names were hidden, else of the name. Null for a file that matches no patient.
+ */
+export function matchImportedPatient<P extends { id: string; name: string }>(
+  relativePath: string,
+  manifest: { hidePatientNames: boolean; mediaPatients?: Record<string, string> },
+  patients: readonly P[]
+): P | null {
+  const named = manifest.mediaPatients?.[relativePath]
+  if (named !== undefined) return patients.find((p) => p.id === named) ?? null
+  const underMedia = relativePath.startsWith('media/') || relativePath.startsWith('media\\')
+  const folderSegment = underMedia ? relativePath.split(/[\\/]/)[1] : null
+  return patients.find((p) => folderSlug(manifest.hidePatientNames ? p.id : p.name) === folderSegment) ?? null
+}
+
+/** True for a JSON list of shapes, each with a string `id` and `kind` (the only drawings Import re-creates). */
+export function isValidShapesJson(text: string): boolean {
+  try {
+    const parsed: unknown = JSON.parse(text)
+    return (
+      Array.isArray(parsed) &&
+      parsed.every((s) => !!s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string' && typeof (s as { kind?: unknown }).kind === 'string')
+    )
+  } catch {
+    return false
+  }
+}

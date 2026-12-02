@@ -71,3 +71,43 @@ function safeExtension(fileName: string): string {
   const match = /\.([A-Za-z0-9]{1,10})$/.exec(fileName)
   return match ? `.${match[1]}` : ''
 }
+
+export interface PatientIdentity {
+  id: string
+  name: string
+  folderName: string
+}
+
+export interface PatientLabeler {
+  /** The identity a patient goes out under; the same patient always gets the same one. `null` = files with no patient. */
+  label(patient: { id: string; name: string } | null): PatientIdentity
+  /** The name a patient already got in this export, or undefined if none of their files went out. */
+  nameOf(patientId: string): string | undefined
+  /** Every patient that went out, in order, with the id and name they went out under. */
+  exported(): { realId: string; id: string; name: string }[]
+}
+
+/**
+ * Who each patient is in an export (V-14). With names hidden they become P01/"Patient 01", P02/"Patient 02"…
+ * in order of first use, and neither the real name nor the real id appears in the id, name or folder name.
+ */
+export function createPatientLabeler(hidePatientNames: boolean): PatientLabeler {
+  const labels = new Map<string, string>()
+  const names = new Map<string, string>()
+  let next = 1
+  return {
+    label(patient) {
+      if (!patient) return { id: 'unlinked', name: 'Unlinked files', folderName: 'Unlinked files' }
+      if (!labels.has(patient.id)) {
+        const ordinal = String(next).padStart(2, '0')
+        labels.set(patient.id, `P${ordinal}`)
+        names.set(patient.id, hidePatientNames ? `Patient ${ordinal}` : patient.name)
+        next++
+      }
+      const label = labels.get(patient.id)!
+      return { id: hidePatientNames ? label : patient.id, name: names.get(patient.id)!, folderName: hidePatientNames ? label : patient.name }
+    },
+    nameOf: (patientId) => names.get(patientId),
+    exported: () => Array.from(labels.keys()).map((realId) => ({ realId, id: hidePatientNames ? labels.get(realId)! : realId, name: names.get(realId) ?? '' }))
+  }
+}

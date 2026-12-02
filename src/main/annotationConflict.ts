@@ -36,3 +36,28 @@ export function parseSaveAnnotatedOptions(raw: unknown): Required<SaveAnnotatedO
     asNewCopy: o.asNewCopy === true
   }
 }
+
+/** Which path `library:saveAnnotatedFrame` takes (V-2). */
+export type AnnotatedSavePlan = 'refuse-loading' | 'refuse-stale' | 'copy-of-annotated' | 'overwrite' | 'new-picture' | 'video'
+
+/**
+ * The branch of `library:saveAnnotatedFrame` for this save, decided before anything is written:
+ * - a picture that already has an annotation: refused when composited onto the burned-in file or on a stale version;
+ *   else "Save as new picture" (`copy-of-annotated`) or an in-place `overwrite`;
+ * - a picture without one: a `new-picture` from the untouched original (never overwriting it);
+ * - a video: a `video` frame saved as a new picture with its own hidden base.
+ */
+export function planAnnotatedSave(input: {
+  kind: string
+  stored: { updatedAt: string } | null
+  compositedFromBase: boolean
+  options: { expectedUpdatedAt: string | null; asNewCopy: boolean }
+}): AnnotatedSavePlan {
+  if (input.kind === 'image' && input.stored) {
+    const conflict = annotationSaveConflict(input.stored, input.compositedFromBase, input.options.expectedUpdatedAt, input.options.asNewCopy)
+    if (conflict === 'loading') return 'refuse-loading'
+    if (conflict === 'stale') return 'refuse-stale'
+    return input.options.asNewCopy ? 'copy-of-annotated' : 'overwrite'
+  }
+  return input.kind === 'image' ? 'new-picture' : 'video'
+}

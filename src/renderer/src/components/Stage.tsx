@@ -4,7 +4,7 @@ import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
-import { countPendingSavedEdits, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
+import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
 import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
 import { stageInfoLine } from '../lib/playerChrome'
@@ -299,10 +299,7 @@ export default function Stage(): JSX.Element {
       const parsed: unknown = JSON.parse(annotation.shapesJson)
       if (Array.isArray(parsed)) {
         const saved = parsed as Shape[]
-        setShapes((prev) => {
-          const prevIds = new Set(prev.map((s) => s.id))
-          return [...saved.filter((s) => !prevIds.has(s.id)), ...prev]
-        })
+        setShapes((prev) => mergeSavedShapes(saved, prev))
       }
     } catch {
       // Corrupt shapesJson -- leave shapes as they are.

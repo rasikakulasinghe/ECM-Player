@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
+import { refreshThumbnailWith } from './annotationThumb'
 import { thumbCachePath } from './ffmpeg'
 import { probeAndThumbnail } from './recordings'
 import type { Annotation } from '@shared/types'
@@ -86,16 +87,15 @@ export function updateAnnotationShapes(recordingId: number, shapesJson: string):
  * deleted first in case size and mtime came out unchanged.
  */
 export async function refreshThumbnail(recordingId: number, filePath: string): Promise<void> {
-  const cached = thumbCachePath(filePath)
-  try {
-    if (existsSync(cached)) unlinkSync(cached)
-  } catch {
-    // A locked cache file shouldn't abort regeneration attempt below.
-  }
-  const { thumbPath } = await probeAndThumbnail(filePath, 'image')
-  if (thumbPath) {
-    getDb().prepare('UPDATE recordings SET thumb_path = ? WHERE id = ?').run(thumbPath, recordingId)
-  }
+  await refreshThumbnailWith({
+    cachedPath: thumbCachePath(filePath),
+    exists: existsSync,
+    remove: unlinkSync,
+    regenerate: async () => (await probeAndThumbnail(filePath, 'image')).thumbPath,
+    setThumb: (thumbPath) => {
+      getDb().prepare('UPDATE recordings SET thumb_path = ? WHERE id = ?').run(thumbPath, recordingId)
+    }
+  })
 }
 
 /**

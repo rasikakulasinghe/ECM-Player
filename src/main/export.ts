@@ -6,8 +6,9 @@ import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded } from '@shared/exportContents'
-import { createExportNamer, slug } from './exportNaming'
+import { createExportNamer, createPatientLabeler, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
+import { exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
 import { renamePartFolderToFinal, reservePartFolder, sha1Stream } from './partFiles'
 
 /** Streamed SHA-1 (A-15: never the whole file in memory); '' when unreadable, which Import reports as damaged. */
@@ -172,20 +173,8 @@ export async function runExport(
 
     // Assign a stable anonymized label the first time each patient is seen, so
     // every JSON file and media folder for that patient agrees on it.
-    const patientLabel = new Map<string, string>()
-    const patientName = new Map<string, string>()
-    let nextOrdinal = 1
-    function labelFor(patient: PatientRow | null): { id: string; name: string; folderName: string } {
-      if (!patient) return { id: 'unlinked', name: 'Unlinked files', folderName: 'Unlinked files' }
-      if (!patientLabel.has(patient.id)) {
-        const ordinal = String(nextOrdinal).padStart(2, '0')
-        patientLabel.set(patient.id, `P${ordinal}`)
-        patientName.set(patient.id, hidePatientNames ? `Patient ${ordinal}` : patient.name)
-        nextOrdinal++
-      }
-      const label = patientLabel.get(patient.id)!
-      return { id: hidePatientNames ? label : patient.id, name: patientName.get(patient.id)!, folderName: hidePatientNames ? label : patient.name }
-    }
+    const labeler = createPatientLabeler(hidePatientNames)
+    const labelFor = labeler.label
 
     let fileCount = 0
     let totalBytes = 0
@@ -265,18 +254,9 @@ export async function runExport(
     }
 
     // Patients in the package, and the real id -> exported id mapping that patient bookmarks use too.
-    const exportedPatients = Array.from(patientLabel.keys()).map((realId) => ({
-      realId,
-      id: hidePatientNames ? patientLabel.get(realId)! : realId,
-      name: patientName.get(realId) ?? ''
-    }))
+    const exportedPatients = labeler.exported()
     const exportedPatientIds = exportedPatients.map((p) => p.realId)
-    const patientMarks =
-      request.includeBookmarks !== false && exportedPatientIds.length > 0
-        ? (getDb()
-            .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'patient' AND ref_id IN (${exportedPatientIds.map(() => '?').join(',')})`)
-            .all(...exportedPatientIds) as { ref_id: string; note: string }[])
-        : []
+    const patientMarks = request.includeBookmarks !== false ? exportPatientMarks(getDb(), exportedPatientIds) : []
     // With names hidden, patient names in a patient bookmark's note are masked too.
     const { patientsOut, patientBookmarks } = exportPatientRecords(
       exportedPatients,
@@ -296,20 +276,15 @@ export async function runExport(
     const includeNotes = request.includeNotes !== false
     const includeBookmarks = request.includeBookmarks !== false
     if (recordingIds.length > 0) {
-      const placeholders = recordingIds.map(() => '?').join(',')
       if (includeNotes) {
-        const noteRows = getDb()
-          .prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${placeholders})`)
-          .all(...recordingIds) as { recording_id: number; frame: number; note: string }[]
+        const noteRows = exportVideoNotes(getDb(), recordingIds)
         // Every copy is its own recording on the other computer, so each gets the note.
         notesOut = noteRows.flatMap((r) => (copiesByRecordingId.get(r.recording_id) ?? []).map((mediaPath) => ({ mediaPath, frame: r.frame, note: hidePatientNames ? namer.text(r.note) : r.note })))
       }
 
       if (includeBookmarks) {
         // Every bookmark counts, whatever its note -- an empty note is the default (A-26, E-36).
-        const markRows = getDb()
-          .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders})`)
-          .all(...recordingIds.map(String)) as { ref_id: string; note: string }[]
+        const markRows = exportFileMarks(getDb(), recordingIds)
         bookmarksOut = markRows.flatMap((m) => (copiesByRecordingId.get(Number(m.ref_id)) ?? []).map((mediaPath) => ({ mediaPath, note: hidePatientNames ? namer.text(m.note) : m.note })))
       }
     }
@@ -383,7 +358,7 @@ export async function runExport(
     const whoFor = (recording: Recording): string => {
       const patient = patientForRecording(recording)
       if (!patient) return labelFor(null).name
-      return patientLabel.has(patient.id) ? patientName.get(patient.id)! : 'patient not in this export'
+      return labeler.nameOf(patient.id) ?? 'patient not in this export'
     }
     const fileLabel = (recording: Recording): string => {
       counter++

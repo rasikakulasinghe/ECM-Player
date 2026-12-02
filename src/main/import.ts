@@ -32,7 +32,7 @@ import type {
 } from '@shared/types'
 import { createAnnotation, newAnnotationBasePath } from './annotations'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, safeFolderName, safePackagePath } from './packagePaths'
-import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape } from './importShape'
+import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport } from './importShape'
 import {
   hasAnnotation,
   insertFileMarkIfNew,
@@ -311,11 +311,6 @@ export function defaultImportCopyTo(): string {
   return join(root && existsSync(root) ? root : app.getPath('userData'), '_Imported')
 }
 
-function slug(name: string): string {
-  const cleaned = name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ')
-  return cleaned.length > 0 ? cleaned : 'untitled'
-}
-
 function uniquePatientId(desiredId: string): string {
   const exists = (id: string): boolean => !!getDb().prepare('SELECT 1 FROM patients WHERE id = ?').get(id)
   if (!exists(desiredId)) return desiredId
@@ -425,7 +420,7 @@ export async function runImport(
   mkdirSync(unlinkedFolder, { recursive: true })
 
   // Annotation base images (v3) are checksummed but are not recordings -- they're used further down.
-  const allMediaPaths = Object.keys(manifest.checksums ?? {}).filter((p) => !/^annotations[\\/]/.test(p))
+  const allMediaPaths = mediaKeysToImport(manifest.checksums)
   const probedFiles: ProbedImportFile[] = []
   for (let i = 0; i < allMediaPaths.length; i++) {
     const relativePath = allMediaPaths[i]
@@ -439,13 +434,7 @@ export async function runImport(
     // id) or slug(patient.name) otherwise -- see export.ts's `labelFor`.
     // v3 packages name each file's patient folder in `mediaPatients` (files sit under
     // media/<playlist>/<patient>/…); older ones use media/<patient>/… directly.
-    const underMedia = relativePath.startsWith('media/') || relativePath.startsWith('media\\')
-    const exportedPatientId = manifest.mediaPatients?.[relativePath]
-    const patientFolderSeg = underMedia ? relativePath.split(/[\\/]/)[1] : null
-    const matchedPatient =
-      exportedPatientId !== undefined
-        ? importedPatients.find((p) => p.id === exportedPatientId)
-        : importedPatients.find((p) => slug(manifest.hidePatientNames ? p.id : p.name) === patientFolderSeg)
+    const matchedPatient = matchImportedPatient(relativePath, manifest, importedPatients)
 
     const destPath = safePackagePath(join(destRoot, '_media'), relativePath.replace(/^media[\\/]/, ''))
     if (!destPath) continue
@@ -465,14 +454,7 @@ export async function runImport(
     // Only bases the package itself lists (and checksums), and only well-formed shape lists.
     if (!importedMediaPaths.has(a.mediaPath) || !source || !manifest.checksums?.[a.basePath] || !existsSync(source)) continue
     if (manifest.checksums[a.basePath] !== (await sha1File(source))) continue
-    let shapesOk = false
-    try {
-      const parsed: unknown = JSON.parse(a.shapesJson)
-      shapesOk = Array.isArray(parsed) && parsed.every((s) => s && typeof s === 'object' && typeof (s as { id?: unknown }).id === 'string' && typeof (s as { kind?: unknown }).kind === 'string')
-    } catch {
-      shapesOk = false
-    }
-    if (!shapesOk) continue
+    if (!isValidShapesJson(a.shapesJson)) continue
     try {
       const base = newAnnotationBasePath()
       copyFileSync(source, base)

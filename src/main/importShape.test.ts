@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findInvalidPackageShape, type PackageShapeInput } from './importShape'
+import { findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport, type PackageShapeInput } from './importShape'
 import { exportPatientRecords } from '@shared/exportContents'
 
 function validPackage(): PackageShapeInput {
@@ -111,5 +111,31 @@ describe('exportPatientRecords output passes the import shape check', () => {
     )
     expect(records.patientBookmarks.map((b) => b.patientId)).toEqual(['MRN-1', 'MRN-2'])
     expect(findInvalidPackageShape(packageWith(records))).toBeNull()
+  })
+})
+
+describe('Import rules on a package (V-9)', () => {
+  const patients = [
+    { id: 'P01', name: 'Patient 01' },
+    { id: '1001', name: 'Jane Doe' }
+  ]
+  it('never treats annotation bases as media', () => {
+    expect(mediaKeysToImport({ 'media/a/x.mp4': 'h', 'annotations/3.png': 'h', 'annotations\\4.png': 'h' })).toEqual(['media/a/x.mp4'])
+    expect(mediaKeysToImport(undefined)).toEqual([])
+  })
+  it('a v3 mediaPatients entry wins over the folder segment', () => {
+    const manifest = { hidePatientNames: false, mediaPatients: { 'media/Pl/Jane Doe/x.mp4': 'P01' } }
+    expect(matchImportedPatient('media/Pl/Jane Doe/x.mp4', manifest, patients)?.id).toBe('P01')
+  })
+  it('older packages match by folder: the id slug when names were hidden, the name otherwise', () => {
+    expect(matchImportedPatient('media/P01/video/x.mp4', { hidePatientNames: true }, patients)?.id).toBe('P01')
+    expect(matchImportedPatient('media/Jane Doe/video/x.mp4', { hidePatientNames: false }, patients)?.id).toBe('1001')
+    expect(matchImportedPatient('media/Nobody/x.mp4', { hidePatientNames: false }, patients)).toBeNull()
+    expect(matchImportedPatient('other/x.mp4', { hidePatientNames: false }, patients)).toBeNull()
+  })
+  it('rejects malformed shapes', () => {
+    expect(isValidShapesJson('[{"id":"a","kind":"line"}]')).toBe(true)
+    expect(isValidShapesJson('[]')).toBe(true)
+    for (const bad of ['{"id":"a"}', '[{"id":1,"kind":"line"}]', '[null]', 'not json', '[{"id":"a"}]']) expect(isValidShapesJson(bad)).toBe(false)
   })
 })

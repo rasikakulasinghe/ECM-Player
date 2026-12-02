@@ -11,10 +11,6 @@
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
 - source_spec: none
-  summary: BUG-REVIEW.md verification gaps — migration test, planAnnotatedSave, refreshThumbnail, mergeSavedShapes, annotation export/import round-trip (V-1, V-2, V-3, V-4, V-9).
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
-
-- source_spec: none
   summary: BUG-REVIEW.md dead-code cleanup (D-1, D-2, D-3).
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
@@ -72,10 +68,6 @@
 
 - source_spec: none
   summary: BUG-REVIEW.md (2026-12-01) WP-3 PHI leaks under Hide patient names / De-identify (A-11 rest, A-51, A-52, A-53, A-54, A-55, E-65).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-10 verification gaps (V-1 to V-4, V-9, V-14 to V-18).
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: none

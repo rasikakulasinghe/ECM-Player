@@ -1,7 +1,9 @@
 import { describe, expect, it } from 'vitest'
 import {
+  EVEN_SIZE_FILTER,
   MAX_BUFFER,
   QUIET_ARGS,
+  convertArgs,
   execOptions,
   imageThumbnailArgs,
   quiet,
@@ -138,5 +140,35 @@ describe('runAttempts', () => {
       runAttempts([A], async (args) => void calls.push(args[0]), () => true, controller.signal)
     ).rejects.toMatchObject({ name: 'AbortError' })
     expect(calls).toEqual([])
+  })
+})
+
+describe('convertArgs (A-25, A-28)', () => {
+  const idx = (args: string[], flag: string): number => args.indexOf(flag)
+
+  it('de-identify puts -map_metadata -1 before the output', () => {
+    const { args, finalOutput } = convertArgs('in.avi', 'out.mp4.part', { format: 'h264', stripMetadata: true })
+    expect(args[idx(args, '-map_metadata') + 1]).toBe('-1')
+    expect(idx(args, '-map_metadata')).toBeLessThan(args.length - 1)
+    expect(args[args.length - 1]).toBe(finalOutput)
+  })
+  it('without de-identify it keeps metadata', () => {
+    expect(convertArgs('in.avi', 'out.mp4', { format: 'h264' }).args).not.toContain('-map_metadata')
+  })
+  it('an h264 copy at full size still gets the even-size filter; a scaled one gets its own scale', () => {
+    const full = convertArgs('in.avi', 'out.mp4', { format: 'h264' }).args
+    expect(full[idx(full, '-vf') + 1]).toBe(EVEN_SIZE_FILTER)
+    const scaled = convertArgs('in.avi', 'out.mp4', { format: 'h265', scalePercent: 50 }).args
+    expect(scaled[idx(scaled, '-vf') + 1]).toContain('iw*0.5')
+  })
+  it('a .part output names its container; a PNG sequence writes numbered frames', () => {
+    expect(convertArgs('in.avi', 'out.mp4.part', { format: 'h264' }).args).toEqual(expect.arrayContaining(['-f', 'mp4']))
+    const seq = convertArgs('in.avi', 'out_dir', { format: 'png-sequence' })
+    expect(seq.finalOutput.replace(/\\/g, '/')).toBe('out_dir/frame_%05d.png')
+    expect(seq.args).toContain('-an')
+  })
+  it('a still takes one frame; the audio can be stripped', () => {
+    expect(convertArgs('in.avi', 'out.png', { format: 'png-still' }).args).toEqual(expect.arrayContaining(['-frames:v', '1']))
+    expect(convertArgs('in.avi', 'out.mp4', { format: 'h264', stripAudio: true }).args).toContain('-an')
   })
 })

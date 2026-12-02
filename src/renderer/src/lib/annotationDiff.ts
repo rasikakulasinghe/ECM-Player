@@ -49,3 +49,19 @@ export function shapesNotInSnapshot(snapshot: SavedSnapshot | null, shapes: read
   if (!snapshot || snapshot.size === 0) return [...shapes]
   return shapes.filter((s) => snapshot.get(s.id) !== JSON.stringify(s))
 }
+
+/**
+ * The shapes a picture shows once its saved drawings are loaded: the saved ones first, then what was
+ * drawn before the load finished (V-4). A shape already present keeps its place, and ids never repeat.
+ */
+export function mergeSavedShapes(saved: readonly Shape[], prev: readonly Shape[]): Shape[] {
+  const prevIds = new Set(prev.map((s) => s.id))
+  const seen = new Set<string>()
+  const fresh: Shape[] = []
+  for (const s of saved) {
+    if (prevIds.has(s.id) || seen.has(s.id)) continue
+    seen.add(s.id)
+    fresh.push(s)
+  }
+  return [...fresh, ...prev]
+}

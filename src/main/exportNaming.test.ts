@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { suggestedFolderName } from '@shared/exportName'
-import { createExportNamer, slug } from './exportNaming'
+import { createExportNamer, createPatientLabeler, slug } from './exportNaming'
 
 const library = [
   { id: '05996', name: 'BONAKA' },
@@ -65,5 +65,29 @@ describe('export naming, names shown', () => {
     expect(namer.itemName('Jane Doe')).toBe('Jane Doe')
     expect(namer.summaryLabel('group', 'Jane Doe')).toBe('Jane Doe')
     expect(namer.summaryLabel('group', null)).toBe('Group')
+  })
+})
+
+describe('createPatientLabeler (V-14)', () => {
+  const jane = { id: '1001', name: 'Jane Doe' }
+  const sam = { id: '1002', name: 'Sam Roe' }
+  it('with names hidden: P01/Patient 01, then P02, stable on repeat, nothing real in it', () => {
+    const l = createPatientLabeler(true)
+    expect(l.label(jane)).toEqual({ id: 'P01', name: 'Patient 01', folderName: 'P01' })
+    expect(l.label(sam)).toEqual({ id: 'P02', name: 'Patient 02', folderName: 'P02' })
+    expect(l.label(jane).id).toBe('P01')
+    const folder = `${slug(l.label(jane).folderName)}/${createExportNamer(true, library).mediaFileName({ id: 5, fileName: 'Jane Doe.mp4', kind: 'video' } as never, l.label(jane).id)}`
+    expect(folder).not.toMatch(/jane|doe|1001/i)
+  })
+  it('with names shown: real id and name, same numbering internally', () => {
+    const l = createPatientLabeler(false)
+    expect(l.label(jane)).toEqual({ id: '1001', name: 'Jane Doe', folderName: 'Jane Doe' })
+  })
+  it('knows who already went out, and labels unlinked files', () => {
+    const l = createPatientLabeler(true)
+    expect(l.nameOf('1001')).toBeUndefined()
+    l.label(jane)
+    expect(l.nameOf('1001')).toBe('Patient 01')
+    expect(l.label(null).name).toBe('Unlinked files')
   })
 })

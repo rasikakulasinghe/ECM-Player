@@ -4,7 +4,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { cacheKeyFor, createCachedWriter, evictCacheIn, partContainerArgs, sweepPartsIn } from './cacheWrite'
-import { execOptions, imageThumbnailArgs, quiet, runAttempts, videoThumbnailAttempts } from './ffmpegExec'
+import { EVEN_SIZE_FILTER, convertArgs, execOptions, imageThumbnailArgs, quiet, runAttempts, videoThumbnailAttempts } from './ffmpegExec'
 
 // ffmpeg-static / ffprobe-static export the absolute path to the bundled binary.
 // electron-vite's externalizeDepsPlugin keeps these as real `require()`s at runtime.
@@ -18,9 +18,6 @@ const execFileAsync = promisify(execFile)
 // field in a later phase) — for `npm run dev` the path is used as-is.
 const ffmpegPath = (ffmpegPathRaw as unknown as string).replace('app.asar', 'app.asar.unpacked')
 const ffprobePath = ffprobePathPkg.path.replace('app.asar', 'app.asar.unpacked')
-
-/** Rounds the picture size down to even numbers, as yuv420p H.264/H.265 require. */
-const EVEN_SIZE_FILTER = 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
 
 export function cacheDir(): string {
   // Not "cache": Chromium owns userData/Cache (Windows paths ignore case) and wipes
@@ -225,55 +222,10 @@ export interface ConvertResult {
  * caller); the container is then given explicitly.
  */
 export async function convert(inputPath: string, outputPath: string, options: ConvertOptions): Promise<ConvertResult> {
-  const args: string[] = quiet(['-y'])
-  if (options.frameRate) args.push('-r', String(options.frameRate))
-  args.push('-i', inputPath)
-
-  const scale = options.scalePercent && options.scalePercent !== 100 ? options.scalePercent / 100 : null
-  const vf: string[] = []
-  if (scale) vf.push(`scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`)
-  // libx264/libx265 with yuv420p refuse odd widths or heights (A-28).
-  else if (options.format === 'h264' || options.format === 'h265') vf.push(EVEN_SIZE_FILTER)
-
-  let finalOutput = outputPath
-
-  switch (options.format) {
-    case 'h264':
-      args.push('-c:v', 'libx264', '-preset', 'medium', '-crf', String(options.quality ?? 20), '-pix_fmt', 'yuv420p')
-      break
-    case 'h265': {
-      const support = await listEncoders()
-      if (!support.h265) throw new Error('This ffmpeg build does not include an H.265/HEVC encoder.')
-      args.push('-c:v', 'libx265', '-preset', 'medium', '-crf', String(options.quality ?? 24), '-pix_fmt', 'yuv420p')
-      break
-    }
-    case 'dicom-jpegls': {
-      const support = await listEncoders()
-      if (!support.jpegls) throw new Error('This ffmpeg build does not include a JPEG-LS encoder.')
-      args.push('-c:v', 'jpegls')
-      break
-    }
-    case 'png-sequence':
-      mkdirSync(outputPath, { recursive: true })
-      finalOutput = join(outputPath, 'frame_%05d.png')
-      break
-    case 'png-still':
-      args.push('-frames:v', '1')
-      break
-    default:
-      break
-  }
-
-  if (options.stripAudio || options.format === 'png-sequence' || options.format === 'png-still') {
-    args.push('-an')
-  }
-  if (vf.length > 0) args.push('-vf', vf.join(','))
-  if (options.stripMetadata) args.push('-map_metadata', '-1')
-  // A `.part` output name (the Converter's write-then-rename) hides the real
-  // extension, so name the container explicitly.
-  args.push(...partContainerArgs(finalOutput, options.format))
-
-  args.push(finalOutput)
+  if (options.format === 'h265' && !(await listEncoders()).h265) throw new Error('This ffmpeg build does not include an H.265/HEVC encoder.')
+  if (options.format === 'dicom-jpegls' && !(await listEncoders()).jpegls) throw new Error('This ffmpeg build does not include a JPEG-LS encoder.')
+  if (options.format === 'png-sequence') mkdirSync(outputPath, { recursive: true })
+  const { args, finalOutput } = convertArgs(inputPath, outputPath, options)
   await execFileAsync(ffmpegPath, args, execOptions('encode', options.signal))
   return { outputPath: options.format === 'png-sequence' ? outputPath : finalOutput }
 }

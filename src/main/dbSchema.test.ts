@@ -1,0 +1,85 @@
+import initSqlJs, { type Database as SqlJsDatabase, type SqlJsStatic } from 'sql.js'
+import { beforeAll, describe, expect, it } from 'vitest'
+import { createTables, migrate } from './dbSchema'
+import { rowsFromExec, wrap } from './dbWrap'
+
+let SQL: SqlJsStatic
+beforeAll(async () => {
+  SQL = await initSqlJs()
+})
+
+const rows = (raw: SqlJsDatabase, sql: string): Record<string, unknown>[] => rowsFromExec(raw.exec(sql))
+
+/** A Phase-1 library: `recordings.assessment_id` NOT NULL, no `source` column, other tables pointing at it. */
+function phase1(): SqlJsDatabase {
+  const raw = new SQL.Database()
+  raw.run('PRAGMA foreign_keys = ON;')
+  raw.run(`
+    CREATE TABLE patients (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+    CREATE TABLE assessments (id INTEGER PRIMARY KEY AUTOINCREMENT, patient_id TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE, folder_path TEXT NOT NULL UNIQUE, raw_folder_name TEXT NOT NULL, date TEXT);
+    CREATE TABLE playlists (id INTEGER PRIMARY KEY AUTOINCREMENT, name TEXT NOT NULL, created_at TEXT NOT NULL);
+    CREATE TABLE recordings (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      assessment_id INTEGER NOT NULL REFERENCES assessments(id) ON DELETE CASCADE,
+      file_path TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('video','image','other')),
+      study_type TEXT, captured_at TEXT, fps REAL, frame_count INTEGER, duration REAL, codec TEXT, thumb_path TEXT
+    );
+    CREATE TABLE video_notes (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_id INTEGER NOT NULL REFERENCES recordings(id) ON DELETE CASCADE, frame INTEGER NOT NULL, note TEXT NOT NULL DEFAULT '', created_at TEXT NOT NULL);
+    CREATE TABLE playlist_items (id INTEGER PRIMARY KEY AUTOINCREMENT, playlist_id INTEGER NOT NULL REFERENCES playlists(id) ON DELETE CASCADE, parent_group_id INTEGER REFERENCES playlist_items(id) ON DELETE CASCADE, position INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('recording','group','linked_folder')), recording_id INTEGER REFERENCES recordings(id) ON DELETE CASCADE, name TEXT, folder_path TEXT, linked_at TEXT);
+    INSERT INTO patients VALUES ('p1', 'Jane');
+    INSERT INTO assessments (patient_id, folder_path, raw_folder_name) VALUES ('p1', 'C:/v1', 'v1');
+    INSERT INTO recordings (assessment_id, file_path, file_name, kind) VALUES (1, 'C:/v1/a.mp4', 'a.mp4', 'video');
+    INSERT INTO recordings (assessment_id, file_path, file_name, kind) VALUES (1, 'C:/v1/b.png', 'b.png', 'image');
+    INSERT INTO video_notes (recording_id, frame, note, created_at) VALUES (1, 4, 'n', 't');
+    INSERT INTO playlists (name, created_at) VALUES ('pl', 't');
+    INSERT INTO playlist_items (playlist_id, position, kind, recording_id) VALUES (1, 0, 'recording', 1);
+  `)
+  return raw
+}
+
+describe('schema migration', () => {
+  it('upgrades a Phase-1 library without losing rows, and the foreign keys point at real tables', () => {
+    const raw = phase1()
+    createTables(raw) // adds the tables a newer build introduced (annotations, ...)
+    migrate(raw, wrap(raw, () => {}))
+
+    expect(rows(raw, 'SELECT count(*) AS n FROM recordings')[0].n).toBe(2)
+    expect(rows(raw, 'SELECT count(*) AS n FROM video_notes')[0].n).toBe(1)
+    expect(rows(raw, 'SELECT count(*) AS n FROM playlist_items')[0].n).toBe(1)
+
+    const cols = rows(raw, 'PRAGMA table_info(recordings)') as { name: string; notnull: number }[]
+    expect(cols.find((c) => c.name === 'assessment_id')?.notnull).toBe(0)
+    expect(cols.some((c) => c.name === 'source')).toBe(true)
+    expect(rows(raw, 'PRAGMA table_info(playlist_items)').some((c) => c.name === 'added_at')).toBe(true)
+
+    for (const table of ['video_notes', 'playlist_items', 'annotations']) {
+      for (const fk of rows(raw, `PRAGMA foreign_key_list(${table})`) as { table: string }[]) {
+        expect(rows(raw, `SELECT name FROM sqlite_master WHERE type = 'table' AND name = '${fk.table}'`)).toHaveLength(1)
+      }
+    }
+  })
+
+  it("accepts source = 'converted' after migrating, and cascades still work", () => {
+    const raw = phase1()
+    createTables(raw)
+    migrate(raw, wrap(raw, () => {}))
+    raw.run("UPDATE recordings SET source = 'converted' WHERE id = 2")
+    expect(rows(raw, 'SELECT source FROM recordings WHERE id = 2')[0].source).toBe('converted')
+
+    raw.run('DELETE FROM recordings WHERE id = 1')
+    expect(rows(raw, 'SELECT count(*) AS n FROM video_notes')[0].n).toBe(0)
+    expect(rows(raw, 'SELECT count(*) AS n FROM playlist_items')[0].n).toBe(0)
+  })
+
+  it('is a no-op on a library that is already current', () => {
+    const raw = new SQL.Database()
+    raw.run('PRAGMA foreign_keys = ON;')
+    createTables(raw)
+    const db = wrap(raw, () => {})
+    migrate(raw, db)
+    raw.run("INSERT INTO patients VALUES ('p', 'x')")
+    migrate(raw, db)
+    expect(rows(raw, 'SELECT count(*) AS n FROM patients')[0].n).toBe(1)
+  })
+})

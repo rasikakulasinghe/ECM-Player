@@ -17,6 +17,7 @@ import { maskPatientNames, maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
+import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
 import { reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
@@ -574,7 +575,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Only the newest request may touch playback state: an older one finishing (or failing) late
     // must not clear the spinner, or show its path/error, while a newer recording is still preparing.
     const token = playbackRequests.begin()
-    const stillWanted = (): boolean => playbackRequests.isLatest(token) && get().selectedRecording?.id === recordingId
+    const answer = (rest: { path?: string; error?: string }): void => {
+      const patch = playbackAnswerPatch({ latest: playbackRequests.isLatest(token), stillSelected: get().selectedRecording?.id === recordingId, ...rest })
+      if (patch) set(patch)
+    }
     set({ playbackLoading: true, playbackPath: null, playbackError: null })
     try {
       if (get().selectedRecording?.kind === 'image') {
@@ -582,11 +586,11 @@ export const useAppStore = create<AppState>((set, get) => ({
         return
       }
       const result = await window.api.playback.ensurePlayable(recordingId)
-      if (stillWanted()) set({ playbackPath: result.path })
+      answer({ path: result.path })
     } catch (err) {
-      if (stillWanted()) set({ playbackError: cleanIpcError(err) || 'Unknown error.' })
+      answer({ error: cleanIpcError(err) || 'Unknown error.' })
     } finally {
-      if (playbackRequests.isLatest(token)) set({ playbackLoading: false })
+      if (mayClearPlaybackLoading(playbackRequests.isLatest(token))) set({ playbackLoading: false })
     }
   },
 
@@ -654,15 +658,18 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       console.error('Could not load video notes', err)
     }
-    if (!videoNoteRequests.isLatest(token) || get().selectedRecording?.id !== recordingId) return
-    if (videoNotes) {
+    // A failed reload of the same recording keeps its list (the notes weren't deleted);
+    // a failed load of another recording shows none rather than the previous recording's.
+    const outcome = videoNotesAfterLoad({
+      latest: videoNoteRequests.isLatest(token),
+      stillSelected: get().selectedRecording?.id === recordingId,
+      loaded: videoNotes,
+      shownFor: videoNotesRecordingId,
+      requestedFor: recordingId
+    })
+    if (outcome) {
       videoNotesRecordingId = recordingId
-      set({ videoNotes })
-    } else if (videoNotesRecordingId !== recordingId) {
-      // A failed reload of the same recording keeps its list (the notes weren't deleted);
-      // a failed load of another recording shows none rather than the previous recording's.
-      videoNotesRecordingId = recordingId
-      set({ videoNotes: [] })
+      set({ videoNotes: outcome.notes })
     }
   },
   addVideoNote: async (recordingId, frame, note) => {

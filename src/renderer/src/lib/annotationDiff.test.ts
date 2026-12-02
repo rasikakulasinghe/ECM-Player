@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { countPendingSavedEdits, parseSavedShapes, shapesNotInSnapshot, snapshotSaved } from './annotationDiff'
+import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotInSnapshot, snapshotSaved } from './annotationDiff'
 
 const line = (id: string, x = 0): Shape => ({ id, kind: 'line', color: '#f00', width: 2, from: { x, y: 0 }, to: { x: 10, y: 10 } })
 const text = (id: string, value: string): Shape => ({ id, kind: 'text', color: '#fff', width: 20, at: { x: 1, y: 1 }, text: value, fontSize: 20, bg: null })
@@ -60,5 +60,20 @@ describe('shapesNotInSnapshot (A-62)', () => {
     const snap = snapshotSaved([line('a'), line('b')])
     const left = shapesNotInSnapshot(snap, [line('a'), line('b', 5), line('c')])
     expect(left.map((s) => s.id)).toEqual(['b', 'c'])
+  })
+})
+
+describe('mergeSavedShapes (V-4)', () => {
+  it('puts saved shapes first and keeps early-drawn ones', () => {
+    expect(mergeSavedShapes([line('a')], [line('b')]).map((s) => s.id)).toEqual(['a', 'b'])
+  })
+  it('does not duplicate an id that is already drawn', () => {
+    expect(mergeSavedShapes([line('a'), line('b')], [line('b', 9)]).map((s) => s.id)).toEqual(['a', 'b'])
+    expect(mergeSavedShapes([line('a'), line('a')], []).map((s) => s.id)).toEqual(['a'])
+  })
+  it('keeps the on-screen version of a shape that was edited before the load', () => {
+    const merged = mergeSavedShapes([line('a')], [line('a', 7)])
+    expect(merged).toHaveLength(1)
+    expect(JSON.stringify(merged[0])).toBe(JSON.stringify(line('a', 7)))
   })
 })

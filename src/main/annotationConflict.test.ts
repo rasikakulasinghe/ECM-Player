@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { annotationSaveConflict, parseSaveAnnotatedOptions } from './annotationConflict'
+import { annotationSaveConflict, parseSaveAnnotatedOptions, planAnnotatedSave } from './annotationConflict'
 
 const T1 = '2026-12-01T10:00:00.000Z'
 const T2 = '2026-12-01T10:00:05.123Z'
@@ -56,5 +56,29 @@ describe('parseSaveAnnotatedOptions', () => {
     expect(parseSaveAnnotatedOptions(null)).toEqual(none)
     expect(parseSaveAnnotatedOptions('x')).toEqual(none)
     expect(parseSaveAnnotatedOptions({ expectedUpdatedAt: 5, asNewCopy: 'yes' })).toEqual(none)
+  })
+})
+
+describe('planAnnotatedSave (V-2)', () => {
+  const stored = { updatedAt: 'T1' }
+  const plan = (over: Partial<Parameters<typeof planAnnotatedSave>[0]>): ReturnType<typeof planAnnotatedSave> =>
+    planAnnotatedSave({ kind: 'image', stored, compositedFromBase: true, options: { expectedUpdatedAt: 'T1', asNewCopy: false }, ...over })
+
+  it('overwrites an annotated picture in place when the version matches', () => {
+    expect(plan({})).toBe('overwrite')
+  })
+  it('refuses a save composited onto the burned-in file, or on a stale version', () => {
+    expect(plan({ compositedFromBase: false })).toBe('refuse-loading')
+    expect(plan({ options: { expectedUpdatedAt: 'T0', asNewCopy: false } })).toBe('refuse-stale')
+    expect(plan({ options: { expectedUpdatedAt: null, asNewCopy: false } })).toBe('refuse-stale')
+  })
+  it('"Save as new picture" is allowed on a stale version but not while loading', () => {
+    expect(plan({ options: { expectedUpdatedAt: 'T0', asNewCopy: true } })).toBe('copy-of-annotated')
+    expect(plan({ compositedFromBase: false, options: { expectedUpdatedAt: 'T0', asNewCopy: true } })).toBe('refuse-loading')
+  })
+  it('a picture with no annotation becomes a new picture; a video frame is saved with its own base', () => {
+    expect(plan({ stored: null })).toBe('new-picture')
+    expect(plan({ kind: 'video', stored: null })).toBe('video')
+    expect(plan({ kind: 'video', stored })).toBe('video')
   })
 })
