@@ -232,36 +232,36 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 
 ## WP-5: Import
 
-**A-12 / E-26: Anonymised packages merge unrelated patients** (`src/main/import.ts:258-266, 483-497`) *(carried over)*
+**A-12 / E-26: Anonymised packages merge unrelated patients** **FIXED (43de11e)** (`src/main/import.ts:258-266, 483-497`) *(carried over)*
 - **Problem:** Every names-hidden export uses ids P01, P02… named "Patient 01"… `detectConflicts` flags only a differing name, so P01 from two different packages merges silently.
 - **Fix:** Namespace the ids of hidden-names packages, for example `${exportId.slice(0,8)}-P01`, or treat every id collision as a conflict.
 - **Consequence:** Recordings, notes and bookmarks of different patients are combined. This is a clinical mix-up risk.
 
-**A-13 / E-27: Assessment folders are keyed by name, and keep-separate re-imports create duplicates** (`src/main/import.ts:407-410, 488-506`) *(carried over and extended)*
+**A-13 / E-27: Assessment folders are keyed by name, and keep-separate re-imports create duplicates** **FIXED (43de11e)** (`src/main/import.ts:407-410, 488-506`) *(carried over and extended)*
 - **Problem:** Two patients with the same name share `<copyTo>/<exportId>/<name>`, and `ON CONFLICT(folder_path) … SET patient_id` moves the assessment between them. Re-importing with "keep separate" creates another `<id>-N` patient each time.
 - **Fix:** Key the folder by exported patient id. On re-import, reuse the local patient that the previous import of this `exportId` produced.
 
-**E-29: Linked-folder playlist items are not imported** (`src/main/import.ts`) *(carried over)*
+**E-29: Linked-folder playlist items are not imported** **FIXED (43de11e)** (`src/main/import.ts`) *(carried over)*
 - **Fix:** Import `linked_folder` items, which export writes with their children, as a group plus its children.
 
-**E-66: A corrupt `imported_packages` setting breaks relink and the missing-file refresh** (`src/main/import.ts:630-636, 663-669`)
+**E-66: A corrupt `imported_packages` setting breaks relink and the missing-file refresh** **FIXED (aa57227)** (`src/main/import.ts:630-636, 663-669`)
 - **Problem:** These two places use a raw `JSON.parse` cast instead of `parseImportedPackages`.
 - **Fix:** Use `parseImportedPackages(getSetting('imported_packages'))`.
 - **Consequence:** Relink throws, and the startup refresh fails silently.
 
-**E-67: `patients.json`, `notes.json`, `bookmarks.json` and `annotations.json` are read without the symlink check** (`src/main/import.ts:158-162, 207`) *(checked by hand)*
+**E-67: `patients.json`, `notes.json`, `bookmarks.json` and `annotations.json` are read without the symlink check** **FIXED (43de11e)** (`src/main/import.ts:158-162, 207`) *(checked by hand)*
 - **Problem:** `readJsonList` and `readAnnotations` use `join(folderPath, name)`, while playlists and media go through `packageFile()`.
 - **Fix:** `const path = packageFile(folderPath, fileName); if (!path) throw new Error(UNSAFE_PACKAGE_MESSAGE)`.
 
-**E-68: The renderer can overwrite `importedPackages`** (`src/main/settings.ts:40, 60`)
+**E-68: The renderer can overwrite `importedPackages`** **FIXED (43de11e)** (`src/main/settings.ts:40, 60`)
 - **Problem:** A `settings:update` from the renderer can race `runImport`'s upsert (`import.ts:614-621`), and its value is not validated.
 - **Fix:** Drop `importedPackages` from `SETTABLE_KEYS`, and expose a dedicated main-side remove and relink call.
 
-**E-69: Choosing a different package folder keeps the old verification** (`src/renderer/src/components/Import/index.tsx:70-78`)
+**E-69: Choosing a different package folder keeps the old verification** **FIXED (43de11e)** (`src/renderer/src/components/Import/index.tsx:70-78`)
 - **Fix:** When a folder is picked, `setVerifyResult(null); setConflicts(null)` before `setFolder(picked)`.
 - **Consequence:** An unverified package is imported under the old "verified" result.
 
-**A-15: Import and export hash whole files synchronously** (`src/main/import.ts`, `src/main/export.ts`, hashing helpers) *(carried over)*
+**A-15: Import and export hash whole files synchronously** **FIXED (43de11e)** (`src/main/import.ts`, `src/main/export.ts`, hashing helpers) *(carried over)*
 - **Fix:** Hash with a stream: `createReadStream(p).pipe(createHash('sha1'))`.
 
 ---
