@@ -42,10 +42,36 @@ export function getRecordingById(id: number): Recording | null {
 }
 
 export function getRecordingByPath(filePath: string): Recording | null {
-  const row = getDb().prepare('SELECT * FROM recordings WHERE file_path = ?').get(filePath) as
+  // Windows paths differing only by case are the same file (E-33). Compared
+  // case-insensitively on win32 only; the stored path is left as it was.
+  const where = process.platform === 'win32' ? 'file_path = ? COLLATE NOCASE' : 'file_path = ?'
+  const row = getDb().prepare(`SELECT * FROM recordings WHERE ${where} ORDER BY id LIMIT 1`).get(filePath) as
     | RecordingRow
     | undefined
   return row ? toRecording(row) : null
+}
+
+/**
+ * Sync insert-or-get for a library-independent recording (A-21 / E-18): a
+ * concurrent caller that inserted the same path between lookup and insert
+ * leaves this a no-op, and the existing row is returned.
+ */
+export function insertRecordingIfMissing(
+  filePath: string,
+  fileName: string,
+  kind: 'video' | 'image',
+  probed: ProbeAndThumbnailResult
+): Recording {
+  const existing = getRecordingByPath(filePath)
+  if (existing) return existing
+  getDb()
+    .prepare(
+      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
+       VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
+       ON CONFLICT(file_path) DO NOTHING`
+    )
+    .run(filePath, fileName, kind, probed.fps, probed.frameCount, probed.duration, probed.codec, probed.thumbPath)
+  return getRecordingByPath(filePath)!
 }
 
 export interface ProbeAndThumbnailResult {
@@ -96,16 +122,8 @@ export async function ensureRecordingForFile(filePath: string, fileName: string,
   const existing = getRecordingByPath(filePath)
   if (existing) return existing
 
-  const { fps, frameCount, duration, codec, thumbPath } = await probeAndThumbnail(filePath, kind)
-
-  const info = getDb()
-    .prepare(
-      `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
-       VALUES (NULL, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
-    )
-    .run(filePath, fileName, kind, fps, frameCount, duration, codec, thumbPath)
-
-  return getRecordingById(Number(info.lastInsertRowid))!
+  const probed = await probeAndThumbnail(filePath, kind)
+  return insertRecordingIfMissing(filePath, fileName, kind, probed)
 }
 
 /**

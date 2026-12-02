@@ -4,7 +4,7 @@ import { join } from 'node:path'
 import initSqlJs, { type Database as SqlJsDatabase, type SqlJsStatic } from 'sql.js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { writeDbFileAtomic } from './dbFile'
-import { ASYNC_TRANSACTION_MESSAGE, wrap, type Db } from './dbWrap'
+import { ASYNC_TRANSACTION_MESSAGE, PersistFailedError, wrap, type Db } from './dbWrap'
 
 let SQL: SqlJsStatic
 beforeAll(async () => {
@@ -120,7 +120,7 @@ describe('transaction', () => {
     const failing = wrap(raw, () => {
       throw new Error('disk full')
     })
-    expect(() => failing.transaction(() => failing.prepare('INSERT INTO t (v) VALUES (?)').run('a'))).toThrow('disk full')
+    expect(() => failing.transaction(() => failing.prepare('INSERT INTO t (v) VALUES (?)').run('a'))).toThrow(PersistFailedError)
   })
 })
 
@@ -150,5 +150,61 @@ describe('transaction + atomic file persist (V-7)', () => {
     expect(readFileSync(file).equals(onDisk)).toBe(true)
     const reopened = new SQL.Database(readFileSync(file))
     expect(reopened.exec('SELECT v FROM t')[0].values).toEqual([['kept']])
+  })
+})
+
+describe('failed persist (E-63)', () => {
+  let failing: boolean
+  let flushed: number[]
+  beforeEach(() => {
+    failing = false
+    flushed = []
+    db = wrap(raw, () => {
+      if (failing) throw new Error('disk full')
+      flushed.push(count())
+    })
+  })
+
+  it('keeps the row in memory, throws PersistFailedError and marks dirty', () => {
+    failing = true
+    expect(() => db.prepare('INSERT INTO t (v) VALUES (?)').run('a')).toThrow(PersistFailedError)
+    expect(count()).toBe(1)
+    expect(db.isDirty()).toBe(true)
+  })
+
+  it('writes both rows on the next successful write and clears dirty', () => {
+    failing = true
+    expect(() => db.prepare('INSERT INTO t (v) VALUES (?)').run('a')).toThrow(PersistFailedError)
+    failing = false
+    db.prepare('INSERT INTO t (v) VALUES (?)').run('b')
+    expect(flushed).toEqual([2])
+    expect(db.isDirty()).toBe(false)
+  })
+
+  it('flush() retries, and is a no-op when clean', () => {
+    db.flush()
+    expect(flushed).toEqual([])
+    failing = true
+    expect(() => db.exec("INSERT INTO t (v) VALUES ('a')")).toThrow(PersistFailedError)
+    expect(() => db.flush()).toThrow(PersistFailedError)
+    failing = false
+    db.flush()
+    expect(flushed).toEqual([1])
+    expect(db.isDirty()).toBe(false)
+  })
+
+  it('a failed COMMIT persist keeps the committed rows and marks dirty', () => {
+    failing = true
+    expect(() =>
+      db.transaction(() => {
+        db.prepare('INSERT INTO t (v) VALUES (?)').run('a')
+        db.prepare('INSERT INTO t (v) VALUES (?)').run('b')
+      })
+    ).toThrow(PersistFailedError)
+    expect(count()).toBe(2)
+    expect(db.isDirty()).toBe(true)
+    failing = false
+    db.flush()
+    expect(flushed).toEqual([2])
   })
 })

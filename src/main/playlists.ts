@@ -1,8 +1,17 @@
-import { existsSync, readdirSync, type Dirent } from 'node:fs'
+import { existsSync, readdirSync, realpathSync, type Dirent } from 'node:fs'
 import { basename, extname, join, relative } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
-import { ensureRecordingForFile, getRecordingById, getRecordingByPath, toRecording, type RecordingRow } from './recordings'
+import {
+  getRecordingById,
+  getRecordingByPath,
+  insertRecordingIfMissing,
+  probeAndThumbnail,
+  toRecording,
+  type ProbeAndThumbnailResult,
+  type RecordingRow
+} from './recordings'
+import { pathKey } from './pathKey'
 import type {
   FolderPreviewResult,
   LinkedFolderScanResult,
@@ -177,24 +186,27 @@ export function insertRecordingAfter(playlistId: number, afterRecordingId: numbe
     addRecordingToPlaylist(playlistId, recordingId, null)
     return
   }
-  if (anchor.parent_group_id === null) {
-    db.prepare('UPDATE playlist_items SET position = position + 1 WHERE playlist_id = ? AND parent_group_id IS NULL AND position > ?').run(playlistId, anchor.position)
-  } else {
-    db.prepare('UPDATE playlist_items SET position = position + 1 WHERE playlist_id = ? AND parent_group_id = ? AND position > ?').run(
+  // Shift and insert commit together, so a failed insert leaves no position gap (E-64).
+  db.transaction(() => {
+    if (anchor.parent_group_id === null) {
+      db.prepare('UPDATE playlist_items SET position = position + 1 WHERE playlist_id = ? AND parent_group_id IS NULL AND position > ?').run(playlistId, anchor.position)
+    } else {
+      db.prepare('UPDATE playlist_items SET position = position + 1 WHERE playlist_id = ? AND parent_group_id = ? AND position > ?').run(
+        playlistId,
+        anchor.parent_group_id,
+        anchor.position
+      )
+    }
+    // `added_at` marks it NEW in the tree -- it was added for the user, not by them.
+    db.prepare('INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, added_at) VALUES (?, ?, ?, ?, ?, ?)').run(
       playlistId,
       anchor.parent_group_id,
-      anchor.position
+      anchor.position + 1,
+      'recording',
+      recordingId,
+      new Date().toISOString()
     )
-  }
-  // `added_at` marks it NEW in the tree -- it was added for the user, not by them.
-  db.prepare('INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, added_at) VALUES (?, ?, ?, ?, ?, ?)').run(
-    playlistId,
-    anchor.parent_group_id,
-    anchor.position + 1,
-    'recording',
-    recordingId,
-    new Date().toISOString()
-  )
+  })
 }
 
 export function addGroup(playlistId: number, parentGroupId: number | null, name: string): PlaylistItemNode {
@@ -293,7 +305,6 @@ async function syncFolderChildren(
   folderPath: string,
   isRescan: boolean
 ): Promise<LinkedFolderScanResult> {
-  let added = 0
   const skipped: string[] = []
   const addedAt = isRescan ? new Date().toISOString() : null
 
@@ -304,60 +315,102 @@ async function syncFolderChildren(
     return { added: 0, skipped: [`${folderPath}: ${(err as Error).message}`] }
   }
 
-  const existingChildren = getDb()
-    .prepare('SELECT * FROM playlist_items WHERE parent_group_id = ?')
-    .all(parentItemId) as PlaylistItemRow[]
-  const existingByRecordingId = new Map<number, number>()
-  for (const child of existingChildren) {
-    if (child.kind === 'recording' && child.recording_id !== null) existingByRecordingId.set(child.recording_id, child.id)
-  }
-  const existingFolderByPath = new Map<string, number>()
-  for (const child of existingChildren) {
-    if (child.kind === 'linked_folder' && child.folder_path !== null) existingFolderByPath.set(child.folder_path, child.id)
-  }
+  type Planned =
+    | { type: 'dir'; name: string; fullPath: string }
+    | { type: 'file'; name: string; fullPath: string; kind: 'video' | 'image'; probed: ProbeAndThumbnailResult | null }
+  const planned: Planned[] = []
 
+  // Probe first (slow, async, no DB writes), so the write below is one short transaction.
   for (const entry of entries.sort((a, b) => a.name.localeCompare(b.name))) {
     const fullPath = join(folderPath, entry.name)
-
     if (entry.isDirectory()) {
-      let childItemId = existingFolderByPath.get(fullPath)
-      if (childItemId === undefined) {
-        const position = nextPosition(playlistId, parentItemId)
-        const info = getDb()
-          .prepare(
-            'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, name, folder_path, linked_at, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
-          )
-          .run(playlistId, parentItemId, position, 'linked_folder', entry.name, fullPath, new Date().toISOString(), addedAt)
-        childItemId = Number(info.lastInsertRowid)
-        added++
-      }
-      const sub = await syncFolderChildren(playlistId, childItemId, fullPath, isRescan)
-      added += sub.added
-      skipped.push(...sub.skipped)
+      planned.push({ type: 'dir', name: entry.name, fullPath })
       continue
     }
-
     if (!entry.isFile()) continue
     const kind = classify(extname(entry.name))
     if (kind === 'other') continue
-
     try {
-      const recording = await ensureRecordingForFile(fullPath, entry.name, kind)
-      if (!existingByRecordingId.has(recording.id)) {
-        const position = nextPosition(playlistId, parentItemId)
-        getDb()
-          .prepare(
-            'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, added_at) VALUES (?, ?, ?, ?, ?, ?)'
-          )
-          .run(playlistId, parentItemId, position, 'recording', recording.id, addedAt)
-        added++
-      }
+      const probed = getRecordingByPath(fullPath) ? null : await probeAndThumbnail(fullPath, kind)
+      planned.push({ type: 'file', name: entry.name, fullPath, kind, probed })
     } catch (err) {
       skipped.push(`${fullPath}: ${(err as Error).message}`)
     }
   }
 
-  return { added, skipped }
+  // One transaction, one persist for this folder level. Children are re-read
+  // inside it, so a scan that finished meanwhile is never duplicated (A-50).
+  const subfolders: { id: number; fullPath: string }[] = []
+  const added = getDb().transaction(() => {
+    let count = 0
+    const existingChildren = getDb()
+      .prepare('SELECT * FROM playlist_items WHERE parent_group_id = ?')
+      .all(parentItemId) as PlaylistItemRow[]
+    const existingByRecordingId = new Set<number>()
+    const existingFolderByPath = new Map<string, number>()
+    for (const child of existingChildren) {
+      if (child.kind === 'recording' && child.recording_id !== null) existingByRecordingId.add(child.recording_id)
+      if (child.kind === 'linked_folder' && child.folder_path !== null) existingFolderByPath.set(pathKey(child.folder_path), child.id)
+    }
+
+    for (const item of planned) {
+      if (item.type === 'dir') {
+        let childItemId = existingFolderByPath.get(pathKey(item.fullPath))
+        if (childItemId === undefined) {
+          const position = nextPosition(playlistId, parentItemId)
+          const info = getDb()
+            .prepare(
+              'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, name, folder_path, linked_at, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
+            )
+            .run(playlistId, parentItemId, position, 'linked_folder', item.name, item.fullPath, new Date().toISOString(), addedAt)
+          childItemId = Number(info.lastInsertRowid)
+          count++
+        }
+        subfolders.push({ id: childItemId, fullPath: item.fullPath })
+        continue
+      }
+      try {
+        const existing = getRecordingByPath(item.fullPath)
+        const recording =
+          existing ?? (item.probed ? insertRecordingIfMissing(item.fullPath, item.name, item.kind, item.probed) : null)
+        if (!recording) {
+          // Row vanished between probe and write; picked up on the next rescan.
+          skipped.push(`${item.fullPath}: recording went missing during scan`)
+          continue
+        }
+        if (!existingByRecordingId.has(recording.id)) {
+          const position = nextPosition(playlistId, parentItemId)
+          getDb()
+            .prepare(
+              'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, added_at) VALUES (?, ?, ?, ?, ?, ?)'
+            )
+            .run(playlistId, parentItemId, position, 'recording', recording.id, addedAt)
+          existingByRecordingId.add(recording.id)
+          count++
+        }
+      } catch (err) {
+        skipped.push(`${item.fullPath}: ${(err as Error).message}`)
+      }
+    }
+    return count
+  })
+
+  let total = added
+  for (const sub of subfolders) {
+    const res = await syncFolderChildren(playlistId, sub.id, sub.fullPath, isRescan)
+    total += res.added
+    skipped.push(...res.skipped)
+  }
+  return { added: total, skipped }
+}
+
+/** A linked folder's root path as the OS spells it (case, junctions), so case variants compare equal (E-33). */
+function canonicalFolder(p: string): string {
+  try {
+    return realpathSync.native(p)
+  } catch {
+    return p
+  }
 }
 
 export async function addLinkedFolder(
@@ -365,6 +418,7 @@ export async function addLinkedFolder(
   parentGroupId: number | null,
   folderPath: string
 ): Promise<LinkedFolderScanResult> {
+  folderPath = canonicalFolder(folderPath)
   const position = nextPosition(playlistId, parentGroupId)
   const info = getDb()
     .prepare(
@@ -393,11 +447,37 @@ export async function relinkFolder(itemId: number, newFolderPath: string): Promi
     throw new Error(`Playlist item ${itemId} is not a linked folder`)
   }
   if (!existsSync(newFolderPath)) throw new Error('That folder does not exist.')
+  newFolderPath = canonicalFolder(newFolderPath)
   getDb().prepare('UPDATE playlist_items SET folder_path = ? WHERE id = ?').run(newFolderPath, itemId)
   return rescanLinkedFolder(itemId)
 }
 
-export async function rescanLinkedFolder(itemId: number): Promise<LinkedFolderScanResult> {
+// One rescan at a time per linked folder item (A-50). Same path in flight: share
+// its promise. A different path (relink) waits for the running scan to finish.
+const rescans = new Map<number, { path: string; promise: Promise<LinkedFolderScanResult> }>()
+
+export function rescanLinkedFolder(itemId: number): Promise<LinkedFolderScanResult> {
+  const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
+    | PlaylistItemRow
+    | undefined
+  if (!item || item.kind !== 'linked_folder' || !item.folder_path) {
+    return Promise.reject(new Error(`Playlist item ${itemId} is not a linked folder`))
+  }
+  const path = item.folder_path
+  const current = rescans.get(itemId)
+  if (current && pathKey(current.path) === pathKey(path)) return current.promise
+
+  const previous = current ? current.promise.catch(() => undefined) : Promise.resolve()
+  const promise: Promise<LinkedFolderScanResult> = previous
+    .then(() => runRescan(itemId))
+    .finally(() => {
+      if (rescans.get(itemId)?.promise === promise) rescans.delete(itemId)
+    })
+  rescans.set(itemId, { path, promise })
+  return promise
+}
+
+async function runRescan(itemId: number): Promise<LinkedFolderScanResult> {
   const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
     | PlaylistItemRow
     | undefined

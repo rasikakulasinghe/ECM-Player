@@ -22,6 +22,24 @@ export interface Db {
    * transaction, so an outer callback must not swallow an inner failure.
    */
   transaction: <T>(fn: () => T) => T
+  /**
+   * True when memory holds changes the disk file does not (a persist failed).
+   * A failed persist does not roll memory back (sql.js cannot export inside an
+   * open transaction); the change stays, is flagged, and every later successful
+   * write or `flush()` writes it all out.
+   */
+  isDirty: () => boolean
+  /** Retries a pending persist. No-op when clean; throws `PersistFailedError` if it fails again. */
+  flush: () => void
+}
+
+/** The change is in memory but could not be written to disk; it is retried on the next change and at quit. */
+export class PersistFailedError extends Error {
+  constructor(cause?: unknown) {
+    super('Saved in memory, not on disk. It will be retried on the next change.')
+    this.name = 'PersistFailedError'
+    if (cause !== undefined) (this as { cause?: unknown }).cause = cause
+  }
 }
 
 export function rowsFromExec(result: ReturnType<SqlJsDatabase['exec']>): Record<string, unknown>[] {
@@ -53,9 +71,22 @@ export const ASYNC_TRANSACTION_MESSAGE = 'db.transaction callback must be synchr
  */
 export function wrap(sqlDb: SqlJsDatabase, persist: () => void): Db {
   let depth = 0
+  let dirty = false
+
+  // One place that sets and clears the flag. A write already happened in memory
+  // before this is called, so a failure marks the DB dirty rather than undoing it.
+  function persistNow(): void {
+    dirty = true
+    try {
+      persist()
+    } catch (err) {
+      throw new PersistFailedError(err)
+    }
+    dirty = false
+  }
 
   function persistUnlessInTransaction(): void {
-    if (depth === 0) persist()
+    if (depth === 0) persistNow()
   }
 
   function transaction<T>(fn: () => T): T {
@@ -96,8 +127,8 @@ export function wrap(sqlDb: SqlJsDatabase, persist: () => void): Db {
       throw err
     }
     // sql.js refuses export() while a transaction is open, so persist only now.
-    // If this throws, the on-disk file stays the last good version.
-    persist()
+    // If this throws, the on-disk file stays the last good version and the DB is dirty.
+    persistNow()
     return result
   }
 
@@ -137,6 +168,10 @@ export function wrap(sqlDb: SqlJsDatabase, persist: () => void): Db {
         }
       }
     },
-    transaction
+    transaction,
+    isDirty: () => dirty,
+    flush(): void {
+      if (dirty && depth === 0) persistNow()
+    }
   }
 }

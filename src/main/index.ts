@@ -163,7 +163,20 @@ function showRecoveryNotice(recovery: DbRecovery): void {
   else show()
 }
 
+// A second instance would load the same DB file and overwrite the first one's
+// writes (A-4): it quits and the first window is brought forward instead.
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) app.quit()
+app.on('second-instance', () => {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+})
+
 app.whenReady().then(async () => {
+  if (!gotSingleInstanceLock) return
   try {
     await initDb()
     try {
@@ -218,6 +231,15 @@ app.whenReady().then(async () => {
 // stop converter jobs and give them up to 10 s to settle -- each run removes
 // its own partial copy -- then remove any partial still registered (e.g. an
 // export folder mid-copy). Anything still locked is removed at next startup.
+/** E-63: a persist that failed earlier gets one last try before the process ends. */
+function flushDb(): void {
+  try {
+    getDb().flush()
+  } catch (err) {
+    console.error('[db] final save failed:', err)
+  }
+}
+
 let quitCleanupStarted = false
 let quitCleanupDone = false
 app.on('before-quit', (e) => {
@@ -230,6 +252,7 @@ app.on('before-quit', (e) => {
   }
   if (!converterBusy) {
     quitCleanupDone = true
+    flushDb()
     try {
       sweepPartials()
     } catch {
@@ -249,6 +272,7 @@ app.on('before-quit', (e) => {
       // Window gone / persist failed -- the runs are still aborted.
     }
     await settleAll(10000)
+    flushDb()
     try {
       sweepPartials()
     } catch {
