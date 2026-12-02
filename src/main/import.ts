@@ -631,8 +631,7 @@ export async function runImport(
 
 export function relinkImportedPackage(packageId: string, newFolderPath: string): void {
   if (!existsSync(newFolderPath)) throw new Error('That folder does not exist.')
-  const raw = getSetting('imported_packages')
-  const list: ImportedPackageStatus[] = raw ? (JSON.parse(raw) as ImportedPackageStatus[]) : []
+  const list = parseImportedPackages(getSetting('imported_packages'))
   const next = list.map((p) => (p.id === packageId ? { ...p, folderPath: newFolderPath, missing: false } : p))
   setSetting('imported_packages', JSON.stringify(next))
 }
@@ -663,9 +662,8 @@ export function findRelinkCandidates(deadPath: string): RelinkResult {
 }
 
 export function markImportedPackagesMissing(): void {
-  const raw = getSetting('imported_packages')
-  if (!raw) return
-  const list: ImportedPackageStatus[] = JSON.parse(raw) as ImportedPackageStatus[]
+  const list = parseImportedPackages(getSetting('imported_packages'))
+  if (list.length === 0) return
   const next = list.map((p) => ({ ...p, missing: !existsSync(p.folderPath) }))
   setSetting('imported_packages', JSON.stringify(next))
 }

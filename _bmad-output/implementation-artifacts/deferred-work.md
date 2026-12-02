@@ -107,10 +107,6 @@
   evidence: User decision on 2026-11-30 to narrow the re-import fix; `importDestRoot` keys the copy folder by exportId, and export.ts gives every export a `randomUUID()`.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
-  summary: `relinkImportedPackage` and `markImportedPackagesMissing` still read `imported_packages` with a bare `JSON.parse`; switch them to `parseImportedPackages`.
-  evidence: Implementation report for the re-import fix; these were outside its scope.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
   summary: The re-import paths still untested: `insertImportedRecording`'s `added` flag (recordings count) and `detectConflicts.alreadyImportedAt` (id match against `imported_packages`).
   evidence: Verification-gap review. import.ts imports electron; extract a pure `findPreviousImport(list, exportId)` and the recording upsert taking a `Db`.
 
