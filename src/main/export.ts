@@ -305,7 +305,7 @@ export async function runExport(
           .prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${placeholders})`)
           .all(...recordingIds) as { recording_id: number; frame: number; note: string }[]
         // Every copy is its own recording on the other computer, so each gets the note.
-        notesOut = noteRows.flatMap((r) => (copiesByRecordingId.get(r.recording_id) ?? []).map((mediaPath) => ({ mediaPath, frame: r.frame, note: r.note })))
+        notesOut = noteRows.flatMap((r) => (copiesByRecordingId.get(r.recording_id) ?? []).map((mediaPath) => ({ mediaPath, frame: r.frame, note: hidePatientNames ? namer.text(r.note) : r.note })))
       }
 
       if (includeBookmarks) {
@@ -313,7 +313,7 @@ export async function runExport(
         const markRows = getDb()
           .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders})`)
           .all(...recordingIds.map(String)) as { ref_id: string; note: string }[]
-        bookmarksOut = markRows.flatMap((m) => (copiesByRecordingId.get(Number(m.ref_id)) ?? []).map((mediaPath) => ({ mediaPath, note: m.note })))
+        bookmarksOut = markRows.flatMap((m) => (copiesByRecordingId.get(Number(m.ref_id)) ?? []).map((mediaPath) => ({ mediaPath, note: hidePatientNames ? namer.text(m.note) : m.note })))
       }
     }
     // Patient bookmarks of every exported patient, keyed by the exported id (the P01 label with names hidden).

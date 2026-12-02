@@ -1,3 +1,4 @@
+import Masked from './components/Masked'
 import { useEffect, useMemo } from 'react'
 import { useAppStore } from './state/store'
 import TitleBar from './components/TitleBar'
@@ -177,7 +178,7 @@ export default function App(): JSX.Element {
       >
         <span style={{ width: 8, height: 8, borderRadius: '50%', background: settings.rootFolder ? '#1f9d55' : '#9fb0c0' }} />
         <span>{settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}</span>
-        <span>&middot; Folder: {settings.rootFolder ?? '—'}</span>
+        <span>&middot; Folder: {settings.rootFolder ? <Masked text={settings.rootFolder} /> : '—'}</span>
         <span style={{ flex: 1 }} />
         <span>{statusHint}</span>
       </div>

@@ -2211,7 +2211,7 @@ export default function Stage(): JSX.Element {
                 <img
                   ref={imgRef}
                   src={imageSrc ?? undefined}
-                  alt={selectedRecording.fileName}
+                  alt={mask(selectedRecording.fileName)}
                   draggable={false}
                   onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
                   style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}

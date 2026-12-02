@@ -7,8 +7,8 @@
  *
  * Matching (fails closed -- over-hiding beats leaking a name on a projector):
  * the full name in either word order, ignoring case, accents, spacing and
- * punctuation; or any single distinctive word of the name (4+ letters, e.g. a
- * surname on its own) as a whole word. A one-word name only ever matches as a
+ * punctuation; or any single word of the name (4+ letters, or 2+ letters when
+ * the name has several words, e.g. "YU" of "YU LI") as a whole word. A one-word name only ever matches as a
  * whole word, so "Ann" never hides "Annotations". The NAME part of a
  * conventional `id_code_NAME_date` name is always hidden, however short.
  *
@@ -44,7 +44,8 @@ function namePatterns(name: string): RegExp[] {
     patterns.push(bounded([...words].reverse().map(escapeRe).join(SEP)))
   }
   // Single distinctive words (or the whole one-word name, if it's long enough).
-  for (const w of words) if (w.length >= MIN_WORD || (words.length === 1 && w.length >= 3)) patterns.push(bounded(escapeRe(w)))
+  // In a multi-word name every word of 2+ letters counts ('YU' of 'YU LI'), always as a whole word.
+  for (const w of words) if (w.length >= MIN_WORD || (words.length === 1 && w.length >= 3) || (words.length >= 2 && w.length >= 2)) patterns.push(bounded(escapeRe(w)))
   return patterns
 }
 

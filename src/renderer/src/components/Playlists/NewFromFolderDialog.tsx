@@ -4,7 +4,7 @@ import { trapTabKey } from '../../lib/trapTabKey'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { FolderPreviewResult } from '@shared/types'
-import { usePatientMask } from '../../lib/usePatientMask'
+import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
 
 function basenameOf(path: string): string {
   return path.split(/[\\/]/).filter(Boolean).pop() ?? 'New playlist'
@@ -23,7 +23,7 @@ interface Props {
  */
 export default function NewFromFolderDialog({ initialFolderPath, onClose }: Props): JSX.Element {
   const [folderPath, setFolderPath] = useState(initialFolderPath)
-  const [name, setName] = useState(basenameOf(initialFolderPath))
+  const [name, setName] = useState(() => maskForDisplay(basenameOf(initialFolderPath)))
   const [preview, setPreview] = useState<FolderPreviewResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [previewError, setPreviewError] = useState<string | null>(null)
@@ -78,7 +78,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     const folder = await window.api.playlists.selectFolder()
     if (!folder) return
     setFolderPath(folder)
-    setName(basenameOf(folder))
+    setName(maskForDisplay(basenameOf(folder)))
   }
 
   /** Summary of a link result; an unreadable folder comes back as "0 added" with skips rather than an error. */

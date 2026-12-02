@@ -286,7 +286,7 @@ export default function Converter(): JSX.Element {
               <div style={{ maxHeight: 160, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 8, padding: 6 }}>
                 {playlists.map((p) => (
                   <button key={p.id} onClick={() => void addFromPlaylist(p.id)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', background: 'none', border: 'none', color: 'var(--text)', fontSize: 13, borderRadius: 6 }}>
-                    {p.name}
+                    {mask(p.name)}
                   </button>
                 ))}
               </div>

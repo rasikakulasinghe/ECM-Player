@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { isTypingTarget } from '../../lib/isTypingTarget'
+import Masked from '../Masked'
+import { maskForDisplay } from '../../lib/usePatientMask'
 import PlaylistTree from './PlaylistTree'
 import AddVideosModal from './AddVideosModal'
 import ExportModal from './ExportModal'
@@ -185,7 +187,7 @@ export default function Playlists(): JSX.Element {
                       : '1px solid var(--border)'
               }}
             >
-              <div style={{ fontSize: 15, fontWeight: 600 }}>{p.name}</div>
+              <div style={{ fontSize: 15, fontWeight: 600 }}><Masked text={p.name} /></div>
               <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                 {p.itemCount} video{p.itemCount === 1 ? '' : 's'} &middot; {formatDuration(p.totalDuration)}
               </div>
@@ -223,7 +225,7 @@ export default function Playlists(): JSX.Element {
                     setRenamingTitle(true)
                   }}
                 >
-                  {playlistDetail.name}
+                  <Masked text={playlistDetail.name} />
                 </div>
               )}
               <button
@@ -302,7 +304,7 @@ export default function Playlists(): JSX.Element {
         <div
           ref={ctxMenuRef}
           role="menu"
-          aria-label={ctxMenu.name}
+          aria-label={maskForDisplay(ctxMenu.name)}
           onKeyDown={onCtxMenuKeyDown}
           style={{
             position: 'fixed',
@@ -331,7 +333,7 @@ export default function Playlists(): JSX.Element {
               textOverflow: 'ellipsis'
             }}
           >
-            {ctxMenu.name}
+            <Masked text={ctxMenu.name} />
           </div>
           <button
             role="menuitem"

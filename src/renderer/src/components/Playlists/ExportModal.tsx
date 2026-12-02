@@ -301,7 +301,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                       >
                         <input type="checkbox" checked={selected.has(o.id)} disabled={exporting} onChange={() => toggle(o.id)} />
                         <div style={{ flex: 1 }}>
-                          <div style={{ fontSize: 14, fontWeight: 600 }}>{o.name}</div>
+                          <div style={{ fontSize: 14, fontWeight: 600 }}><Masked text={o.name} /></div>
                           <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                             {o.itemCount} item{o.itemCount === 1 ? '' : 's'} &middot; {formatBytes(o.estimatedBytes)}
                           </div>

@@ -595,7 +595,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
               <img
                 ref={imgRef}
                 src={baseImagePath ? toFileUrl(baseImagePath) : toFileUrl(playbackPath, thumbVersion)}
-                alt={compareRecording.fileName}
+                alt={maskForDisplay(compareRecording.fileName)}
                 draggable={false}
                 onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
                 style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}

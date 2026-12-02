@@ -114,11 +114,25 @@ describe('exportMasker', () => {
     expect(m('LI')).toBe('Patient')
     expect(m('Bo review')).toBe('Patient review')
     expect(m('Bottle review')).toBe('Bottle review')
-    // The in-app rule is unchanged: a short word alone stays.
-    expect(maskText('YU follow-up', [{ id: '05001', name: 'YU LI' }])).toBe('YU follow-up')
+    // The in-app rule now hides short words of multi-word names too (E-65).
+    expect(maskText('YU follow-up', [{ id: '05001', name: 'YU LI' }])).toBe('Patient #05001 follow-up')
   })
 
   it('with no patients, only the conventional rule applies', () => {
     expect(exportMasker([])('Jane Doe 05996_26_X_20260101')).toBe('Jane Doe Patient_20260101')
+  })
+})
+
+describe('short names outside conventional form (E-65)', () => {
+  const yuLi = [{ id: '05001', name: 'YU LI' }]
+  it('masks a short word of a multi-word name as a whole word', () => {
+    expect(segmentHasName('YU follow-up', 'YU LI')).toBe(true)
+    expect(maskText('li review', yuLi)).toBe('Patient #05001 review')
+    expect(maskText('Yuma review', yuLi)).toBe('Yuma review')
+  })
+  it('keeps one-word names whole-word', () => {
+    expect(segmentHasName('Annotations', 'Ann')).toBe(false)
+    expect(segmentHasName('Ann follow-up', 'Ann')).toBe(true)
+    expect(segmentHasName('Al follow-up', 'Al')).toBe(false)
   })
 })

@@ -8,6 +8,8 @@ interface Props {
   onStop: () => void
 }
 
+import Masked from './Masked'
+
 export default function PlayAllBanner(props: Props): JSX.Element {
   return (
     <div
@@ -21,7 +23,7 @@ export default function PlayAllBanner(props: Props): JSX.Element {
         flex: 'none'
       }}
     >
-      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-light)' }}>▶ Playing: {props.playlistName}</span>
+      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-light)' }}>▶ Playing: <Masked text={props.playlistName} /></span>
       <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
         {props.position} of {props.total}
       </span>

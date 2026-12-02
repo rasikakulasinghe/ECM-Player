@@ -4,6 +4,7 @@ import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import type { Recording, StudyType } from '@shared/types'
 import Masked from './Masked'
+import { maskForDisplay } from '../lib/usePatientMask'
 import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
 
 type Kind = 'all' | 'video' | 'image'
@@ -540,7 +541,7 @@ export default function FileListPanel(): JSX.Element | null {
               }}
             >
               {r.thumbPath ? (
-                <img src={toFileUrl(r.thumbPath, thumbVersion)} alt={r.fileName} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                <img src={toFileUrl(r.thumbPath, thumbVersion)} alt={maskForDisplay(r.fileName)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
               ) : (
                 <span style={{ color: 'var(--text-faint)', fontSize: 11 }}>No preview</span>
               )}

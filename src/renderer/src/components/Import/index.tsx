@@ -11,6 +11,7 @@ import type {
   PlaylistConflictResolution
 } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
+import { maskedPatientName } from '@shared/patientMask'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
 
@@ -38,6 +39,9 @@ export default function ImportModal(): JSX.Element | null {
   const [patientChoices, setPatientChoices] = useState<Record<string, PatientConflictResolution>>({})
   const [playlistChoices, setPlaylistChoices] = useState<Record<string, PlaylistConflictResolution>>({})
   const mask = usePatientMask()
+  const hideNames = useAppStore((s) => s.settings.hidePatientNames)
+  // Package names aren't in the local library, so with names hidden both sides show the id label.
+  const patientLabel = (id: string, name: string): string => (hideNames ? maskedPatientName(id) : name)
   const [runResult, setRunResult] = useState<ImportRunResult | null>(null)
   // Guide §15 "Copy files to": keep the suggested folder or pick another (null = suggested).
   const [copyTo, setCopyTo] = useState<string | null>(null)
@@ -264,7 +268,7 @@ export default function ImportModal(): JSX.Element | null {
               {conflicts?.patientConflicts.map((c) => (
                 <div key={c.importedId} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 13.5 }}>
-                    Patient ID <b>{c.importedId}</b> is already used locally as <b>{c.localName}</b>, but this package has it as <b>{c.importedName}</b>.
+                    Patient ID <b>{c.importedId}</b> is already used locally as <b>{patientLabel(c.importedId, c.localName)}</b>, but this package has it as <b>{patientLabel(c.importedId, c.importedName)}</b>.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
@@ -279,7 +283,7 @@ export default function ImportModal(): JSX.Element | null {
                       style={patientChoices[c.importedId] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
                       onClick={() => setPatientChoices((prev) => ({ ...prev, [c.importedId]: 'merge' }))}
                     >
-                      Merge into {c.localName}
+                      Merge into {patientLabel(c.importedId, c.localName)}
                     </button>
                   </div>
                 </div>
@@ -287,7 +291,7 @@ export default function ImportModal(): JSX.Element | null {
               {conflicts?.playlistConflicts.map((c) => (
                 <div key={c.importedName} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 13.5 }}>
-                    A local playlist is already named <b>{c.importedName}</b>.
+                    A local playlist is already named <b>{mask(c.importedName)}</b>.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
