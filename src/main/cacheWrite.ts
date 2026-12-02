@@ -1,5 +1,6 @@
 import { createHash } from 'node:crypto'
-import { existsSync, readdirSync, renameSync, rmSync, statSync } from 'node:fs'
+import { renameWithRetry } from './renameRetry'
+import { existsSync, readdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 
 // Electron-free helpers behind `ffmpeg.ts`'s proxy / thumbnail cache, so they can be unit-tested.
@@ -80,7 +81,7 @@ export function createCachedWriter(): CachedWriter {
       try {
         await write(partPath, controller.signal)
         if (controller.signal.aborted) throw abortError()
-        renameSync(partPath, outPath)
+        renameWithRetry(partPath, outPath)
         return outPath
       } catch (err) {
         try {

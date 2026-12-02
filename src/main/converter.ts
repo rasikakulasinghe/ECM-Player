@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { basename as basenameOf, dirname, extname, join } from 'node:path'
-import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, renameSync, rmSync, type Dirent } from 'node:fs'
+import { accessSync, constants as fsConstants, existsSync, mkdirSync, readdirSync, rmSync, type Dirent } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert, listEncoders } from './ffmpeg'
 import { decodeSeriesToMp4, seriesFiles } from './dicom'
@@ -13,6 +13,7 @@ import type { ConverterFormat, ConverterJobOptions, ConverterJobState, Converter
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
+import { renameWithRetry } from './renameRetry'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
@@ -362,7 +363,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // stop, so this copy is discarded by `runJob` and never linked or marked done.
   if (stopRequested()) return
   try {
-    renameSync(partialPath, outputPath)
+    renameWithRetry(partialPath, outputPath)
   } catch (err) {
     throw new Error(`Could not save the converted copy: ${(err as Error).message}`)
   }

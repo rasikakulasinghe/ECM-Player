@@ -70,14 +70,6 @@
   summary: Crash/quit leftovers of DICOM decoding (`dicom-<uid>-<ts>` work folders in cacheDir, `.dicom-intermediate-*.mp4` in converter scratch) are not swept at startup.
   evidence: Pre-existing; same crash cases as this hotspot; they hold decoded patient images.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
-  summary: Converter/cache final `renameSync` has no retry on transient Windows EPERM/EBUSY, so a finished conversion can be thrown away (unverified, medium).
-  evidence: To verify: rename a large PNG-sequence folder while Defender/indexer scans it; fix with a short retry loop.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-partial-output-files-hotspot.md`
-  summary: If saving `partial-outputs.json` fails while unregistering a finished export, the next startup deletes the completed export (unverified, high).
-  evidence: `persist()` swallows errors. To verify: make the registry file read-only and run an export; fix by keeping a completion marker or retrying the persist.
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-projector-hotspot.md`
   summary: The compare right side and the projector still call `ensurePlayable` without a signal, so quickly changing the right-side recording (or a projector Swap) starts transcodes that can't be stopped.
   evidence: Review of the compare/projector hotspot. Only the chooser preview uses the abortable `playback.preview`; the cached writer already supports per-caller signals.
@@ -161,10 +153,6 @@
 - source_spec: none
   summary: BUG-REVIEW.md (2026-12-01) dead-code cleanup (D-1 to D-4) and UI alignment (UI-1, UI-8, UI-9).
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
-  summary: partials.ts persist() writes partial-outputs.json.tmp and renames it without fsync, so after a power loss the registry can be empty or stale and orphan partials (DICOM work folders, intermediates, .part copies) are never swept.
-  evidence: Blind-hunter review of WP-1; pre-existing in persist(). dbFile.ts already shows the fsync pattern (nodeDbFileIo.writeAndSync).
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-wp-1-partial-files-atomic-writes.md`
   summary: runExport's wiring of reservePartFolder → withRegisteredPartial → renamePartFolderToFinal (register only the .part, rename before unregister, return the final path) has no test.

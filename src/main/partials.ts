@@ -1,4 +1,4 @@
-import { readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs'
+import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { runOrUndo } from '@shared/exportContents'
 
@@ -67,7 +67,14 @@ function persist(): boolean {
   if (!registryFile) return false
   try {
     const tmp = `${registryFile}.tmp`
-    writeFileSync(tmp, JSON.stringify(entries))
+    // fsync before the rename, so a power loss leaves the old or the new registry, never an empty one.
+    const fd = openSync(tmp, 'w')
+    try {
+      writeSync(fd, JSON.stringify(entries))
+      fsyncSync(fd)
+    } finally {
+      closeSync(fd)
+    }
     renameSync(tmp, registryFile)
     dirty = false
     return true
