@@ -481,41 +481,41 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 
 Each gap names logic to extract into a pure module and the test that pins it. Until then, a regression would not fail any test.
 
-**V-1: Schema migration and FK repair** (`src/main/db.ts:140, 167+`) *(carried over)*
+**V-1: Schema migration and FK repair** **FIXED (091a0ac)** (`src/main/db.ts:140, 167+`) *(carried over)*
 - **Test:** Make `migrate(db)` take the DB as a parameter. Seed the Phase-1 schema with rows, run the migration, then assert that the FK targets, the row counts, `source='converted'` and the cascades are all correct.
 
-**V-2: The `library:saveAnnotatedFrame` branches** (`src/main/ipc/library.ts`) *(carried over)*
+**V-2: The `library:saveAnnotatedFrame` branches** **FIXED (091a0ac)** (`src/main/ipc/library.ts`) *(carried over)*
 - **Test:** Extract `planAnnotatedSave({ kind, hasAnnotation, compositedFromBase, baseWritten, newRecordingId })`, which returns `'refuse'|'overwrite'|'copy-base'|'video'` plus warnings, and test it.
 
-**V-3: `refreshThumbnail`** (`src/main/annotations.ts`) *(carried over)*
+**V-3: `refreshThumbnail`** **FIXED (091a0ac)** (`src/main/annotations.ts`) *(carried over)*
 - **Test:** The stale cache file is deleted before the thumbnail is regenerated, and `thumb_path` is never set to NULL.
 
-**V-4: Annotation merge and staleness guard** (`Stage.tsx`, `store.ts`) *(carried over)*
+**V-4: Annotation merge and staleness guard** **FIXED (091a0ac)** (`Stage.tsx`, `store.ts`) *(carried over)*
 - **Test:** Move the merge into `lib/annotationDiff.ts` as `mergeSavedShapes(saved, prev)`. Assert that early-drawn shapes survive, that ids are not duplicated, and that an erased shape is not added back.
 
-**V-9: Inline import rules** (`src/main/import.ts:419, 433-438, 458-466`) *(carried over and extended)*
+**V-9: Inline import rules** **FIXED (091a0ac)** (`src/main/import.ts:419, 433-438, 458-466`) *(carried over and extended)*
 - **Test:** Extract `mediaKeysToImport(checksums)`, `matchImportedPatient(relativePath, manifest, patients)` and `isValidShapesJson(text)` into `importShape.ts`. Assert that:
   - `annotations/*.png` is never imported as media;
   - a v3 `mediaPatients` entry wins over the folder segment;
   - a hidden-names package matches by `slug(id)`;
   - malformed shapes are rejected.
 
-**V-14: The anonymised label, folder and id choice in export** (`src/main/export.ts:179-189, 222, 226`) *(guards A-11 / V-11 / E-40)*
+**V-14: The anonymised label, folder and id choice in export** **FIXED (091a0ac)** (`src/main/export.ts:179-189, 222, 226`) *(guards A-11 / V-11 / E-40)*
 - **Test:** Move `labelFor` into `exportNaming.ts` as `createPatientLabeler(hidePatientNames)`. Assert that:
   - it returns `P01` / "Patient 01" / `P01`, then `P02`;
   - repeat calls give the same label;
   - `${slug(folderName)}/${namer.mediaFileName(rec, id)}` contains no real name or id.
 
-**V-15: The export bookmark and note queries** (`src/main/export.ts:278, 303, 312`) *(guards A-26 / E-36)*
+**V-15: The export bookmark and note queries** **FIXED (091a0ac)** (`src/main/export.ts:278, 303, 312`) *(guards A-26 / E-36)*
 - **Test:** Extract `exportMarkRows(db, recordingIds, patientIds)` and test it on sql.js, in the style of `importDedupe.ts`. An empty-note mark, an empty-note video note and a patient mark must all be returned.
 
-**V-16: The converter stops before rename and link when a job is canceled** (`src/main/converter.ts:338`, `finally` at `:260-266`) *(guards E-35)*
+**V-16: The converter stops before rename and link when a job is canceled** **FIXED (091a0ac)** (`src/main/converter.ts:338`, `finally` at `:260-266`) *(guards E-35)*
 - **Test:** Give `convertJob` injected `convert`, `rename` and `link` steps, or extract a step plan. A cancel that arrives during `convert` must never call `link`, and must end as `canceled` with `outputPath` null.
 
-**V-17: De-identify strips metadata** (`src/main/ffmpeg.ts:257`, `src/main/converter.ts:334`) *(guards A-25)*
+**V-17: De-identify strips metadata** **FIXED (091a0ac)** (`src/main/ffmpeg.ts:257`, `src/main/converter.ts:334`) *(guards A-25)*
 - **Test:** Move the convert argument building into `ffmpegExec.ts` as `convertArgs(input, output, options)`. Assert that `stripMetadata: true` adds `-map_metadata -1` before the output, and also cover the format, scale and `partContainerArgs` branches.
 
-**V-18: The staleness guards in `loadPlayback` and `loadVideoNotes`** (`src/renderer/src/state/store.ts:566-578, 644-653`) *(guards E-16 / E-17 / V-13)*
+**V-18: The staleness guards in `loadPlayback` and `loadVideoNotes`** **FIXED (091a0ac)** (`src/renderer/src/state/store.ts:566-578, 644-653`) *(guards E-16 / E-17 / V-13)*
 - **Test:** Extract `playbackSettle(...)` and `videoNotesAfterLoad(...)` into `lib/`. Assert that:
   - an older request never clears `playbackLoading`;
   - a rejection for a recording that is no longer selected sets no error;
