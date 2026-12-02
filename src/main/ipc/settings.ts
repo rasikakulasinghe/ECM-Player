@@ -57,7 +57,6 @@ const SETTABLE_KEYS: Record<keyof AppSettingsUpdate, string> = {
   rememberPosition: 'remember_position',
   recentExportFolders: 'recent_export_folders',
   recentImportFolders: 'recent_import_folders',
-  importedPackages: 'imported_packages',
   rememberLastExportFolder: 'remember_last_export_folder',
   compareSearchFolders: 'compare_search_folders'
 }

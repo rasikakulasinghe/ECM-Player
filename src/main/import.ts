@@ -1,4 +1,4 @@
-import { randomUUID, createHash } from 'node:crypto'
+import { randomUUID } from 'node:crypto'
 import { app } from 'electron'
 import {
   accessSync,
@@ -16,7 +16,8 @@ import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
 import { probeAndThumbnail } from './recordings'
-import { copyViaPart } from './partFiles'
+import { copyViaPart, sha1Stream } from './partFiles'
+import { assessmentFolderNames, localPatientIdFor } from './importIds'
 import * as playlists from './playlists'
 import type {
   ImportConflicts,
@@ -91,12 +92,9 @@ interface ExportedBookmark {
   note: string
 }
 
-function sha1File(filePath: string): string {
-  try {
-    return createHash('sha1').update(readFileSync(filePath)).digest('hex')
-  } catch {
-    return ''
-  }
+/** Streamed SHA-1 (A-15); '' when unreadable. */
+async function sha1File(filePath: string): Promise<string> {
+  return sha1Stream(filePath).catch(() => '')
 }
 
 function readManifest(folderPath: string): ExportManifest {
@@ -157,7 +155,8 @@ function readPlaylist(folderPath: string, fileName: string): unknown {
 }
 
 function readJsonList(folderPath: string, fileName: string): unknown {
-  const path = join(folderPath, fileName)
+  const path = packageFile(folderPath, fileName)
+  if (!path) throw new Error(UNSAFE_PACKAGE_MESSAGE)
   if (!existsSync(path)) return []
   return JSON.parse(readFileSync(path, 'utf8'))
 }
@@ -204,8 +203,11 @@ function readPackageContents(folderPath: string): PackageContents {
 }
 
 function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: string; basePath: string }[] {
+  // A link inside the package that leads outside it is refused like any other unsafe path (E-67).
+  const path = packageFile(folderPath, 'annotations.json')
+  if (!path) throw new Error(UNSAFE_PACKAGE_MESSAGE)
   try {
-    const parsed: unknown = JSON.parse(readFileSync(join(folderPath, 'annotations.json'), 'utf-8'))
+    const parsed: unknown = JSON.parse(readFileSync(path, 'utf-8'))
     return Array.isArray(parsed)
       ? (parsed as { mediaPath: unknown; shapesJson: unknown; basePath: unknown }[]).filter(
           (a): a is { mediaPath: string; shapesJson: string; basePath: string } =>
@@ -217,15 +219,20 @@ function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: s
   }
 }
 
-export function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void): ImportVerifyResult {
+export async function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void): Promise<ImportVerifyResult> {
   const emit = onProgress ?? (() => {})
   // Same read + shape check as runImport, so a damaged package is refused here, before conflict choices.
   const { manifest, patients } = readPackageContents(folderPath)
   const playlistNames = manifest.playlists.map((p) => p.name)
 
   const relativePaths = Object.keys(manifest.checksums ?? {})
-  const files = relativePaths.map((relativePath, i) => {
+  const files: ImportVerifyResult['files'] = []
+  for (let i = 0; i < relativePaths.length; i++) {
+    const relativePath = relativePaths[i]
     emit({ phase: 'verifying', current: i + 1, total: relativePaths.length, label: relativePath })
+    files.push(await verifyOne(relativePath))
+  }
+  async function verifyOne(relativePath: string): Promise<ImportVerifyResult['files'][number]> {
     // No recorded checksum (a legacy package, or an export-side hash-read
     // failure that wrote an empty string) means there's nothing to verify
     // against -- that must never read as "ok".
@@ -235,10 +242,10 @@ export function verifyImportPackage(folderPath: string, onProgress?: (p: ImportP
     const fullPath = packageFile(folderPath, relativePath)
     if (!fullPath) return { relativePath, status: 'mismatch' as const }
     if (!existsSync(fullPath)) return { relativePath, status: 'missing' as const }
-    const actual = sha1File(fullPath)
+    const actual = await sha1File(fullPath)
     if (actual !== expected) return { relativePath, status: 'mismatch' as const }
     return { relativePath, status: 'ok' as const }
-  })
+  }
 
   const badFileCount = files.filter((f) => f.status !== 'ok').length
   emit({ phase: 'done', current: relativePaths.length, total: relativePaths.length, label: 'Verified' })
@@ -260,7 +267,7 @@ export function detectConflicts(folderPath: string): ImportConflicts {
   const localPatientById = new Map(localPatients.map((p) => [p.id, p.name]))
   const patientConflicts: PatientConflict[] = []
   for (const p of importedPatients) {
-    const localName = localPatientById.get(p.id)
+    const localName = localPatientById.get(localPatientIdFor(manifest, p.id))
     if (localName !== undefined && localName !== p.name) {
       patientConflicts.push({ importedId: p.id, importedName: p.name, localName })
     }
@@ -405,8 +412,9 @@ export async function runImport(
   mkdirSync(destRoot, { recursive: true })
 
   const assessmentFolderByImportedPatientId = new Map<string, string>()
+  const folderNames = assessmentFolderNames(importedPatients)
   for (const p of importedPatients) {
-    const assessmentFolder = join(destRoot, safeFolderName(p.name))
+    const assessmentFolder = join(destRoot, folderNames.get(p.id) ?? safeFolderName(p.name))
     mkdirSync(assessmentFolder, { recursive: true })
     assessmentFolderByImportedPatientId.set(p.id, assessmentFolder)
   }
@@ -456,7 +464,7 @@ export async function runImport(
     const source = packageFile(folderPath, a.basePath)
     // Only bases the package itself lists (and checksums), and only well-formed shape lists.
     if (!importedMediaPaths.has(a.mediaPath) || !source || !manifest.checksums?.[a.basePath] || !existsSync(source)) continue
-    if (manifest.checksums[a.basePath] !== sha1File(source)) continue
+    if (manifest.checksums[a.basePath] !== (await sha1File(source))) continue
     let shapesOk = false
     try {
       const parsed: unknown = JSON.parse(a.shapesJson)
@@ -483,22 +491,30 @@ export async function runImport(
     const localPatientIdByImportedPatientId = new Map<string, string>()
     let patientCount = 0
     for (const p of importedPatients) {
-      const localExists = !!getDb().prepare('SELECT 1 FROM patients WHERE id = ?').get(p.id)
+      const assessmentFolder = assessmentFolderByImportedPatientId.get(p.id)!
+      const desiredId = localPatientIdFor(manifest, p.id)
+      const localExists = !!getDb().prepare('SELECT 1 FROM patients WHERE id = ?').get(desiredId)
       const resolution = resolutions.patients[p.id]
-      let localPatientId = p.id
+      // A re-import of this package: its folder already belongs to the patient the earlier import chose
+      // (merged, kept separate or new), so that patient is reused instead of making another one (E-27).
+      const earlier = getDb().prepare('SELECT patient_id FROM assessments WHERE folder_path = ?').get(assessmentFolder) as
+        | { patient_id: string }
+        | undefined
+      let localPatientId = desiredId
 
-      if (localExists && resolution === 'keep-separate') {
-        localPatientId = uniquePatientId(p.id)
+      if (earlier) {
+        localPatientId = earlier.patient_id
+      } else if (localExists && resolution === 'keep-separate') {
+        localPatientId = uniquePatientId(desiredId)
         getDb().prepare('INSERT INTO patients (id, name) VALUES (?, ?)').run(localPatientId, p.name)
         patientCount++
       } else if (!localExists) {
-        getDb().prepare('INSERT INTO patients (id, name) VALUES (?, ?)').run(p.id, p.name)
+        getDb().prepare('INSERT INTO patients (id, name) VALUES (?, ?)').run(desiredId, p.name)
         patientCount++
       }
       // else: merge -- reuse the existing local patient as-is.
       localPatientIdByImportedPatientId.set(p.id, localPatientId)
 
-      const assessmentFolder = assessmentFolderByImportedPatientId.get(p.id)!
       const info = getDb()
         .prepare(
           `INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)

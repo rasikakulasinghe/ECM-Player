@@ -155,8 +155,9 @@ export interface LibraryAddResult {
   borrowed?: BorrowedRecording[]
 }
 
+/** `importedPackages` is written only by the main process (Import, relink): a renderer update could race it (E-68). */
 export type AppSettingsUpdate = Partial<
-  Omit<AppSettings, 'rootFolder' | 'lastRecordingId' | 'lastPositionSeconds'>
+  Omit<AppSettings, 'rootFolder' | 'lastRecordingId' | 'lastPositionSeconds' | 'importedPackages'>
 >
 
 // Converter -----------------------------------------------------------------

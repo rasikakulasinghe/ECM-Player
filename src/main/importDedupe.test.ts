@@ -138,7 +138,7 @@ describe('mergeExportedItems', () => {
       name: 'Outer',
       children: [{ kind: 'recording', mediaPath: 'b.mp4' }, { kind: 'group', name: 'Inner', children: [{ kind: 'recording', mediaPath: 'c.mp4' }] }]
     },
-    { kind: 'linked_folder', name: 'Ignored' },
+    { kind: 'linked_folder', name: 'Linked', children: [{ kind: 'recording', mediaPath: 'a.mp4' }] },
     { kind: 'recording', mediaPath: 'missing.mp4' }
   ]
 
@@ -149,15 +149,15 @@ describe('mergeExportedItems', () => {
 
   it('creates the nested tree, then merging it again adds nothing', () => {
     mergeExportedItems(db, 1, nested, deps(false))
-    expect(count('playlist_items')).toBe(5)
+    expect(count('playlist_items')).toBe(7)
     mergeExportedItems(db, 1, nested, deps(true))
-    expect(count('playlist_items')).toBe(5)
+    expect(count('playlist_items')).toBe(7)
   })
 
   it('merging fills in only what is missing from an existing group', () => {
     deps(false).addGroup(1, null, 'Outer')
     mergeExportedItems(db, 1, nested, deps(true))
-    expect(count('playlist_items')).toBe(5)
+    expect(count('playlist_items')).toBe(7)
     expect(Number((db.prepare("SELECT count(*) AS n FROM playlist_items WHERE kind = 'group' AND name = 'Outer'").get() as { n: number }).n)).toBe(1)
   })
 
@@ -213,7 +213,7 @@ describe('mergeExportedItems', () => {
   it('does not dedupe against another playlist', () => {
     mergeExportedItems(db, 1, nested, deps(false))
     mergeExportedItems(db, 2, nested, deps(true))
-    expect(count('playlist_items')).toBe(10)
+    expect(count('playlist_items')).toBe(14)
   })
 })
 

@@ -105,8 +105,8 @@ export interface MergeDeps {
  * dedupes only against rows that existed before this call: rows the call creates
  * itself are never reused, so duplicates inside the export (two sibling groups both
  * named "Group", the same recording twice) survive. Each pre-existing row is matched
- * at most once, so the nth exported duplicate pairs with the nth local one, by position. linked_folder items aren't
- * recreated, because the source folder belongs to the exporter's machine.
+ * at most once, so the nth exported duplicate pairs with the nth local one, by position. A linked_folder item
+ * becomes a group of its children (the source folder belongs to the exporter's machine).
  */
 export function mergeExportedItems(db: Db, playlistId: number, items: MergeItem[], deps: MergeDeps): void {
   // playlist_items.id is AUTOINCREMENT, so every row created from here on has a larger id.
@@ -125,8 +125,10 @@ export function mergeExportedItems(db: Db, playlistId: number, items: MergeItem[
           continue
         }
         deps.addRecording(playlistId, recordingId, parentGroupId)
-      } else if (item.kind === 'group') {
-        const name = item.name ?? 'Group'
+      } else if (item.kind === 'group' || item.kind === 'linked_folder') {
+        // A linked folder is recreated as a plain group of its exported children: the folder itself
+        // belongs to the exporter's machine, but what it listed is in the package (E-29).
+        const name = item.name ?? (item.kind === 'group' ? 'Group' : 'Folder')
         const reused = deps.merge ? findGroup(db, playlistId, parentGroupId, name, existedUpTo, matched) : null
         if (reused !== null) matched.add(reused)
         walk(reused ?? deps.addGroup(playlistId, parentGroupId, name), item.children ?? [])

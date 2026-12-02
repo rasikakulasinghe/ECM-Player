@@ -3,10 +3,6 @@
   evidence: Narrowed on 2026-11-30 after export v3.
 
 - source_spec: none
-  summary: BUG-REVIEW.md import-correctness leftovers (non-security) — namespaced anonymised patient ids, same-name patients collapsing, linked_folder items, truncated reused copies (A-12, E-26, A-13, E-27, E-29, E-43). Re-import duplicates and post-import reload failures (A-14, E-30, V-8, E-44) were fixed in spec-reimport-duplicates-hotspot.md.
-  evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md; only the path-traversal subset was built.
-
-- source_spec: none
   summary: BUG-REVIEW.md Electron hardening — single-instance lock, openExternal allow-list, will-navigate guard, CSP, sandbox, IPC sender checks, reduced projector preload, frame/pngData validation (A-4, A-16, A-43, A-44). Without the lock a second instance's startup partial-file sweep also deletes the first instance's in-progress partials, and the two sql.js DBs clobber each other.
   evidence: Split on 2026-11-30 from the bmad-build run over BUG-REVIEW.md.
 
@@ -62,10 +58,6 @@
   summary: The re-import paths still untested: `insertImportedRecording`'s `added` flag (recordings count) and `detectConflicts.alreadyImportedAt` (id match against `imported_packages`).
   evidence: Verification-gap review. import.ts imports electron; extract a pure `findPreviousImport(list, exportId)` and the recording upsert taking a `Db`.
 
-- source_spec: `_bmad-output/implementation-artifacts/spec-reimport-duplicates-hotspot.md`
-  summary: Re-importing a package whose patient was first imported as "different patient" (keep separate) creates another suffixed patient and moves the shared assessment folder to it through `ON CONFLICT(folder_path) DO UPDATE SET patient_id`.
-  evidence: Edge-case review. Pre-existing patient-conflict logic in runImport; same area as A-13/E-27 (key assessment folders by patient id).
-
 - source_spec: `_bmad-output/implementation-artifacts/spec-compare-swap-drawings-travel.md`
   summary: The store's Swap wiring has no test. Nothing checks that `swapSides` skips `guardRightDrawings` or that `selectRecording` skips the navigation guard while `swapping` is set. Nothing checks that `snapshotSide('left'/'right')` are filed under left.id/right.id either.
   evidence: Verification-gap review. store.ts uses `window.api` and zustand; only the pure `swapHandoffEntries` and `restoreFromHandoff` are tested. Covering it needs the swap decision extracted into a pure "swap plan" (entries + skip guard) or a store test harness.
@@ -88,10 +80,6 @@
 
 - source_spec: none
   summary: BUG-REVIEW.md (2026-12-01) WP-3 PHI leaks under Hide patient names / De-identify (A-11 rest, A-51, A-52, A-53, A-54, A-55, E-65).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-5 Import (A-12/E-26, A-13/E-27, E-29, E-66, E-67, E-68, E-69, A-15).
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: none

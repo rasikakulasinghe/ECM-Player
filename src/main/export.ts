@@ -8,14 +8,11 @@ import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded } from '@shared/exportContents'
 import { createExportNamer, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
-import { renamePartFolderToFinal, reservePartFolder } from './partFiles'
+import { renamePartFolderToFinal, reservePartFolder, sha1Stream } from './partFiles'
 
-function sha1File(filePath: string): string {
-  try {
-    return createHash('sha1').update(readFileSync(filePath)).digest('hex')
-  } catch {
-    return ''
-  }
+/** Streamed SHA-1 (A-15: never the whole file in memory); '' when unreadable, which Import reports as damaged. */
+async function sha1File(filePath: string): Promise<string> {
+  return sha1Stream(filePath).catch(() => '')
 }
 
 interface PatientRow {
@@ -233,7 +230,7 @@ export async function runExport(
       totalBytes += fileSize(destPath)
 
       const relative = destPath.slice(root.length + 1).replace(/\\/g, '/')
-      checksums[relative] = sha1File(destPath)
+      checksums[relative] = await sha1File(destPath)
       // The exported patient id (the anonymised label when names are hidden), so Import matches by id.
       mediaPatients[relative] = identity.id
       copiesByKey.set(key, relative)
@@ -340,7 +337,7 @@ export async function runExport(
         await fsp.copyFile(row.base_path, join(root, baseRel))
         fileCount++
         totalBytes += fileSize(join(root, baseRel))
-        checksums[baseRel] = sha1File(join(root, baseRel))
+        checksums[baseRel] = await sha1File(join(root, baseRel))
         for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? []) annotationsOut.push({ mediaPath, shapesJson: row.shapes_json, basePath: baseRel })
       }
     }

@@ -78,7 +78,12 @@ export default function ImportModal(): JSX.Element | null {
 
   async function pickFolder(): Promise<void> {
     const picked = await window.api.import.selectPackageFolder()
-    if (picked) setFolder(picked)
+    if (picked) {
+      // The previous package's verification and conflicts must not carry over to the new folder (E-69).
+      setVerifyResult(null)
+      setConflicts(null)
+      setFolder(picked)
+    }
   }
 
   async function runVerify(path: string): Promise<void> {

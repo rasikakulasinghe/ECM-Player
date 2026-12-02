@@ -66,7 +66,7 @@ export async function renamePartFolderToFinal(
 }
 
 /** SHA-1 of a file, streamed (never the whole file in memory, never blocking the main thread). */
-function sha1Stream(path: string): Promise<string> {
+export function sha1Stream(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha1')
     const stream = createReadStream(path)
