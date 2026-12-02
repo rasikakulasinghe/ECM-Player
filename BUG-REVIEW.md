@@ -552,12 +552,12 @@ Each candidate was confirmed with a grep across `src/` at `2262c71`. Remove them
 
 Commit `4ca44ec` did UI-2 to UI-6: the header without buttons, the hover tool overlay, the info line, zoom mode with the mini-map, and the one-row play bar. These items remain:
 
-**UI-1: Top bar: split into a title strip and a navigation row** (`components/TitleBar.tsx`, `components/TabBar.tsx`)
+**UI-1: Top bar: split into a title strip and a navigation row** **FIXED (532ac86)** (`components/TitleBar.tsx`, `components/TabBar.tsx`)
 - **Row 1, about 28 px:** the logo, **ECM Player**, the muted tagline "· Every loop, every frame, every detail.", and the window buttons. This row is the drag region.
 - **Row 2, about 46 px:** the tabs (26 px icon tiles, accent-filled when active, with a 2 px underline), then **Search everything… [Ctrl K]** straight after the Converter tab, a gap, the outlined **Import…** and **Export…** buttons, a divider, and the gear.
 - Add `--navbar-height` in `styles/theme.css`. Set `no-drag` on every control.
 
-**UI-8: Status bar** (`App.tsx:179-180`)
+**UI-8: Status bar** **FIXED (532ac86)** (`App.tsx:179-180`)
 - On the left, show the *selected recording's* folder, masked (this also covers A-55), falling back to the root folder.
 - Drop "ecm-player.sqlite connected", or move it to a tooltip.
 - Change the player hint to `Space play · ←/→ frame · C capture · Ctrl+D compare · Ctrl+K search · ? shortcuts`.
