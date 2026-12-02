@@ -202,29 +202,29 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 
 ## WP-4: Electron hardening and untrusted input
 
-**A-16: `openExternal` accepts any scheme, the sandbox is off, and the projector has no navigation guards** (`src/main/index.ts:26-29, 117-120`, `src/main/ipc/projector.ts:279-286`, `src/renderer/index.html`) *(checked by hand; carried over)*
+**A-16: `openExternal` accepts any scheme, the sandbox is off, and the projector has no navigation guards** **FIXED (cbbd0f7)** (`src/main/index.ts:26-29, 117-120`, `src/main/ipc/projector.ts:279-286`, `src/renderer/index.html`) *(checked by hand; carried over)*
 - **Fix:**
   - Allow only `https:` and `mailto:` in `openExternal`.
   - Add a `will-navigate` deny and a window-open handler to both windows.
   - Add a CSP.
   - Set `sandbox: true`.
 
-**A-44: Window and projector IPC accept any sender** (`src/main/index.ts:137-143`, `src/main/ipc/projector.ts:315-340`) *(carried over)*
+**A-44: Window and projector IPC accept any sender** **FIXED (cbbd0f7)** (`src/main/index.ts:137-143`, `src/main/ipc/projector.ts:315-340`) *(carried over)*
 - **Problem:** `window:minimize|maximize|close` and `projector:toggle|setBlank|sync` don't check the sender. The projector window loads the full preload.
 - **Fix:**
   - Check `event.sender === mainWindow.webContents`, as the close-guard channels already do.
   - Give the projector a reduced preload that exposes only `projector.onSync`, `library.getRecording` and `playback.ensurePlayable`.
 
-**A-43: The renderer-supplied `frame` and `pngData` are not checked** (`src/main/ipc/library.ts`, capture and save handlers) *(carried over)*
+**A-43: The renderer-supplied `frame` and `pngData` are not checked** **FIXED (cbbd0f7)** (`src/main/ipc/library.ts`, capture and save handlers) *(carried over)*
 - **Fix:** Throw unless `Number.isInteger(frame) && frame >= 0`. Check that `pngData` is an `ArrayBuffer` that starts with the PNG signature.
 
-**V-12: DICOMDIR path traversal using forward slashes** (`src/main/dicom.ts:65-71`) *(checked by hand; carried over)*
+**V-12: DICOMDIR path traversal using forward slashes** **FIXED (cbbd0f7)** (`src/main/dicom.ts:65-71`) *(checked by hand; carried over)*
 - **Problem:** `ReferencedFileID` is split only on `\`, and only a segment equal to `..` is rejected.
 - **Fix:** Split on `/[\\/]/`, reject segments made only of dots or spaces, and require `!isOutside(dicomDirFolder, joined)` (`packagePaths.isOutside`).
 - **Test:** Inputs `..`, `a/../..` and `C:`.
 - **Consequence:** A crafted disc makes the Converter read local files from outside the disc.
 
-**A-56: `annotations:update` is still exposed and bypasses the save-conflict guard** (`src/main/ipc/annotations.ts:259-263`, `src/preload/index.ts:133-134`, `src/shared/types.ts`) *(adversarial)*
+**A-56: `annotations:update` is still exposed and bypasses the save-conflict guard** **FIXED (cbbd0f7)** (`src/main/ipc/annotations.ts:259-263`, `src/preload/index.ts:133-134`, `src/shared/types.ts`) *(adversarial)*
 - **Problem:** No renderer code calls it. It rewrites `shapes_json` without re-compositing the picture and without the `annotationConflict.ts` checks.
 - **Fix:** Remove the handler, the preload binding and the `PreloadApi` entry. Keep `updateAnnotationShapes`, which `ipc/library.ts` uses. This replaces the first row of D-1.
 
