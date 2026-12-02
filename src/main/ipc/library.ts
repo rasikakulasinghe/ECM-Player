@@ -13,6 +13,7 @@ import { searchFolders } from '../folderSearch'
 import { pictureFolderCandidates } from '../pictureFolders'
 import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
+import { assertFrame, assertPngData } from '../captureInput'
 import { annotationSaveConflict, parseSaveAnnotatedOptions } from '../annotationConflict'
 import {
   createAnnotation,
@@ -302,6 +303,8 @@ export function registerLibraryHandlers(): void {
       if (!recording) {
         throw new Error('Recording not found.')
       }
+      assertFrame(frame)
+      assertPngData(pngData)
       const outPath = await writeNewPicture(recording, `_f${frame}`, pngData)
       try {
         let inserted
@@ -425,6 +428,8 @@ export function registerLibraryHandlers(): void {
       if (!recording) {
         throw new Error('Recording not found.')
       }
+      assertFrame(frame)
+      assertPngData(pngData)
       const options = parseSaveAnnotatedOptions(rawOptions)
       const existing = getAnnotation(recording.id)
 
@@ -549,6 +554,8 @@ export function registerLibraryHandlers(): void {
       if (!recording) {
         throw new Error('Recording not found.')
       }
+      assertFrame(frame)
+      assertPngData(pngData)
       const outPath = await writeNewPicture(recording, `_f${frame}_compare`, pngData)
       try {
         let inserted

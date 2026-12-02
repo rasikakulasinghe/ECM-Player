@@ -1,5 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { isAllowedExternalUrl, isOwnPage } from './navGuard'
 import { is } from './is-dev'
 import { getDb, getStartupRecovery, initDb, type DbRecovery } from './db'
 import { releaseAllBorrowed } from './borrowed'
@@ -27,7 +29,7 @@ function createWindow(): void {
     backgroundColor: '#0e1621',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false,
+      sandbox: true,
       // Dev only: the renderer is served from http://localhost, and Chromium refuses
       // to load file:// media (<video>/<img>) from an http origin. The packaged app
       // loads index.html from disk, so it keeps full web security.
@@ -121,8 +123,14 @@ function createWindow(): void {
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (isAllowedExternalUrl(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+
+  // A-16: the window may only ever show the app's own page; links go to the OS only if https/mailto.
+  const ownIndex = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isOwnPage(url, process.env['ELECTRON_RENDERER_URL'], ownIndex)) event.preventDefault()
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -140,13 +148,22 @@ function isWorkRunning(): boolean {
   }
 }
 
-ipcMain.on('window:minimize', () => mainWindow?.minimize())
-ipcMain.on('window:maximize', () => {
-  if (!mainWindow) return
+/** A-44: window controls only answer the main window's own renderer. */
+function fromMainWindow(event: Electron.IpcMainEvent): boolean {
+  return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
+}
+
+ipcMain.on('window:minimize', (event) => {
+  if (fromMainWindow(event)) mainWindow?.minimize()
+})
+ipcMain.on('window:maximize', (event) => {
+  if (!mainWindow || !fromMainWindow(event)) return
   if (mainWindow.isMaximized()) mainWindow.unmaximize()
   else mainWindow.maximize()
 })
-ipcMain.on('window:close', () => mainWindow?.close())
+ipcMain.on('window:close', (event) => {
+  if (fromMainWindow(event)) mainWindow?.close()
+})
 
 /** Tells the user, without blocking, that the library file was damaged and what was loaded instead. */
 function showRecoveryNotice(recovery: DbRecovery): void {

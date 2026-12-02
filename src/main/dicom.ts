@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import { dirname, join, sep } from 'node:path'
 import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequenceToMp4, encodeRawVideoToMp4 } from './ffmpeg'
+import { isOutside, isSafeRelativePath } from './packagePaths'
 import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
 
@@ -69,12 +70,13 @@ function resolveReferencedFile(dicomDirFolder: string, dataSet: dicomParser.Data
   if (!raw) return null
   // Multi-valued VR components are backslash-joined per the DICOM standard,
   // regardless of host OS path separator conventions.
-  const parts = raw.split('\\').filter(Boolean)
+  // Split on both separators (a crafted value may use `/`) and refuse a reference that is not a
+  // plain relative path, or that resolves outside the disc/folder (V-12).
+  if (!isSafeRelativePath(raw)) return null
+  const parts = raw.split(/[\\/]/).filter(Boolean)
   if (parts.length === 0) return null
-  // Reject any `..` segment so a crafted DICOMDIR can't reference a file
-  // outside the mounted disc/folder.
-  if (parts.some((p) => p === '..')) return null
   const joined = join(dicomDirFolder, ...parts)
+  if (isOutside(dicomDirFolder, joined)) return null
   if (existsSync(joined)) return joined
   // Some burned media use the opposite case for the file name.
   const altDir = dirname(joined)

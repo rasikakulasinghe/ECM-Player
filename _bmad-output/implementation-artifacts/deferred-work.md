@@ -91,10 +91,6 @@
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 
 - source_spec: none
-  summary: BUG-REVIEW.md (2026-12-01) WP-4 Electron hardening and untrusted input (A-16, A-44, A-43, V-12, A-56).
-  evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
-
-- source_spec: none
   summary: BUG-REVIEW.md (2026-12-01) WP-5 Import (A-12/E-26, A-13/E-27, E-29, E-66, E-67, E-68, E-69, A-15).
   evidence: Split on 2026-12-01 from the bmad-build run over BUG-REVIEW.md; only WP-1 was built.
 

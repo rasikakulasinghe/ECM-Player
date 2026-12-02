@@ -1,5 +1,7 @@
 import { BrowserWindow, ipcMain, screen } from 'electron'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { isOwnPage } from '../navGuard'
 import { is } from '../is-dev'
 import type { ProjectorSyncPayload } from '@shared/types'
 
@@ -55,14 +57,21 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
         // out/main/index.js (confirmed via `npm run build`), so __dirname
         // here is out/main/ at runtime regardless of this file's position
         // in the source tree -- same single `../` as src/main/index.ts.
-        preload: join(__dirname, '../preload/index.js'),
-        sandbox: false,
+        // The reduced preload: only what the projector page calls (A-44).
+        preload: join(__dirname, '../preload/projector.js'),
+        sandbox: true,
         // Dev only: the renderer is served from http://localhost, and Chromium refuses
         // to load file:// media (<video>/<img>) from an http origin. The packaged app
         // loads index.html from disk, so it keeps full web security.
         webSecurity: !(is.dev && !!process.env['ELECTRON_RENDERER_URL'])
       }
     })
+    // A-16: the projector only ever shows the app's own page.
+    const ownIndex = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()
+    projectorWindow.webContents.on('will-navigate', (event, url) => {
+      if (!isOwnPage(url, process.env['ELECTRON_RENDERER_URL'], ownIndex)) event.preventDefault()
+    })
+    projectorWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     projectorWindow.on('closed', () => {
       projectorWindow = null
       for (const l of closedListeners) {
@@ -90,7 +99,14 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
 
   // `U` in the Stage toolbar: close an already-open projector instead of
   // always recreating it (matches the mockup's openProj() toggle semantics).
-  ipcMain.on('projector:toggle', (_event, recordingId: number) => {
+  // A-44: only the main window drives the projector.
+  const fromMain = (event: Electron.IpcMainEvent): boolean => {
+    const main = getMainWindow()
+    return !!main && !main.isDestroyed() && event.sender === main.webContents
+  }
+
+  ipcMain.on('projector:toggle', (event, recordingId: number) => {
+    if (!fromMain(event)) return
     if (projectorWindow) {
       projectorWindow.close()
     } else {
@@ -98,7 +114,8 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
     }
   })
 
-  ipcMain.on('projector:setBlank', (_event, blank: boolean) => {
+  ipcMain.on('projector:setBlank', (event, blank: boolean) => {
+    if (!fromMain(event)) return
     projectorBlank = blank
     if (projectorWindow && !projectorWindow.isDestroyed() && projectorSync) {
       projectorWindow.webContents.send('projector:sync', { ...projectorSync, blank: projectorBlank })
@@ -107,7 +124,8 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
 
   // One-way, high-frequency broadcast from the main renderer's Stage -- not an
   // invoke/response round trip, matching the `projector:open`-style precedent.
-  ipcMain.on('projector:sync', (_event, payload: ProjectorSyncPayload) => {
+  ipcMain.on('projector:sync', (event, payload: ProjectorSyncPayload) => {
+    if (!fromMain(event)) return
     projectorSync = payload
     // A sync can arrive in the gap between `.close()` being called and the
     // 'closed' event actually firing (which is when `projectorWindow` is

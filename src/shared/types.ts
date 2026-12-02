@@ -591,7 +591,6 @@ export interface PreloadApi {
   }
   annotations: {
     get: (recordingId: number) => Promise<Annotation | null>
-    update: (recordingId: number, shapesJson: string) => Promise<Annotation | null>
   }
   playlists: {
     list: () => Promise<PlaylistSummary[]>

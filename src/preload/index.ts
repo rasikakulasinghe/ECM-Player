@@ -129,9 +129,7 @@ const api: PreloadApi = {
     setFrame: (id, frame) => ipcRenderer.invoke('videoNotes:setFrame', id, frame) as Promise<void>
   },
   annotations: {
-    get: (recordingId) => ipcRenderer.invoke('annotations:get', recordingId) as Promise<Annotation | null>,
-    update: (recordingId, shapesJson) =>
-      ipcRenderer.invoke('annotations:update', recordingId, shapesJson) as Promise<Annotation | null>
+    get: (recordingId) => ipcRenderer.invoke('annotations:get', recordingId) as Promise<Annotation | null>
   },
   playlists: {
     list: () => ipcRenderer.invoke('playlists:list') as Promise<PlaylistSummary[]>,
