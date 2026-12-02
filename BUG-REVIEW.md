@@ -333,7 +333,7 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 **E-57: The Lossless preset stays selected after every DICOM source is removed** **FIXED (1da064f)** (`src/renderer/src/components/Converter/index.tsx:71-79`) *(carried over)*
 - **Fix:** Fall back to `visually-lossless`. See also A-57.
 
-**E-58 (remaining part): The converter fails when the root folder's drive is gone** (`src/main/converter.ts`) *(partly fixed: `usedFallback` exists at `:285`)*
+**E-58 (remaining part): The converter fails when the root folder's drive is gone** **FIXED (1da064f)** (`src/main/converter.ts`) *(partly fixed: `usedFallback` exists at `:285`)*
 - **Fix:** Fall back to `userData` when the root folder doesn't exist.
 
 ---
