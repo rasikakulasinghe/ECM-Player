@@ -387,65 +387,65 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 
 ## WP-8: Renderer: drawings, navigation and state
 
-**A-61: Switching tabs drops the left side's unsaved drawings** (`src/renderer/src/state/store.ts:439-443` `setTab`, `src/renderer/src/App.tsx:143-163`) *(E-49 is not fully fixed)*
+**A-61: Switching tabs drops the left side's unsaved drawings** **FIXED (7fde272)** (`src/renderer/src/state/store.ts:439-443` `setTab`, `src/renderer/src/App.tsx:143-163`) *(E-49 is not fully fixed)*
 - **Problem:** `setTab` only runs `guardRightDrawings`. `<Stage>` unmounts when the tab isn't `player`, which throws away its shapes, undo stack and text editor and clears `navigationGuard` (`Stage.tsx:370`).
 - **Fix:** When leaving `player`, call `get().navigationGuard?.(() => set({ tab }))` first, and return if it holds. Alternatively keep Stage mounted but hidden.
 
-**A-62: After Ctrl+S on a video, the left side still counts the drawings as unsaved** (`src/renderer/src/components/Stage.tsx:1100-1117, 342-348`; compare `:958-959`)
+**A-62: After Ctrl+S on a video, the left side still counts the drawings as unsaved** **FIXED (7fde272)** (`src/renderer/src/components/Stage.tsx:1100-1117, 342-348`; compare `:958-959`)
 - **Problem:** `savedShapeIds` comes only from `annotation`, which is null for a video. The right side calls `markSaved`, but the left side doesn't.
 - **Fix:** After a successful save that isn't in place, record the saved ids and leave them out of `unsavedShapes` and `hasUnsavedDrawingsRef`.
 - **Test:** Put the rule in `lib/annotationDiff.ts`.
 - **Consequence:** A false "unsaved drawings" prompt. Choosing Save there writes a second, duplicate picture, and Play all stops for no reason.
 
-**A-63: A resume position is applied to the wrong recording** (`src/renderer/src/state/store.ts:1058-1063`, `Stage.tsx:437-444`) *(adversarial + edge-case)*
+**A-63: A resume position is applied to the wrong recording** **FIXED (7fde272)** (`src/renderer/src/state/store.ts:1058-1063`, `Stage.tsx:437-444`) *(adversarial + edge-case)*
 - **Problem:** `resumeSeekSeconds` is set before `selectRecording`. If the navigation guard holds and the user cancels, or the recording is a picture, the value stays set, and the next video's `loadedmetadata` uses it.
 - **Fix:** Store `{ recordingId, seconds }`, and seek only when it matches the loaded video. Alternatively set it in `onSelected`, for videos only.
 
-**A-64: A fast playlist switch shows the wrong playlist's items** (`src/renderer/src/state/store.ts:773-789`) *(adversarial + edge-case)*
+**A-64: A fast playlist switch shows the wrong playlist's items** **FIXED (7fde272)** (`src/renderer/src/state/store.ts:773-789`) *(adversarial + edge-case)*
 - **Fix:** After `await getTree(id)`, add `if (get().activePlaylistId !== id) return`. Catch the rejection and show it (callers at `Playlists/index.tsx:165` and `Lists.tsx` use `void`).
 - **Consequence:** Rename, remove and move act on the wrong playlist.
 
-**E-81: A failed annotation re-read clears the saved state** (`src/renderer/src/state/store.ts:588-597`, `ComparePanel.tsx:135-140`)
+**E-81: A failed annotation re-read clears the saved state** **FIXED (7fde272)** (`src/renderer/src/state/store.ts:588-597`, `ComparePanel.tsx:135-140`)
 - **Problem:** When the re-read after an in-place save rejects, it sets `annotation = null`. The saved shapes then draw twice over the composite and count as unsaved.
 - **Fix:** On failure, keep the previous annotation for the same recording.
 
-**E-82: A repeated toast is dismissed early** (`src/renderer/src/state/store.ts:676-681`)
+**E-82: A repeated toast is dismissed early** **FIXED (7fde272)** (`src/renderer/src/state/store.ts:676-681`)
 - **Problem:** When the same toast text is shown twice within its duration, the first timer dismisses the second.
 - **Fix:** Use a toast sequence id, and clear only when it still matches.
 
-**E-83: Removing the playing item during Play all resets the queue to the start** (`src/renderer/src/state/store.ts:858-867`)
+**E-83: Removing the playing item during Play all resets the queue to the start** **FIXED (7fde272)** (`src/renderer/src/state/store.ts:858-867`)
 - **Fix:** When there is no match, clamp to `latest.index` instead of 0.
 
-**E-84: Undoing an on-screen capture leaves stale state** (`src/renderer/src/components/Stage.tsx:768-773`)
+**E-84: Undoing an on-screen capture leaves stale state** **FIXED (7fde272)** (`src/renderer/src/components/Stage.tsx:768-773`)
 - **Problem:** The next item opens without its patient, or the cleared stage keeps the annotation and notes.
 - **Fix:** `selectRecording(next, patientIdFor(next))`. When there is no next item, clear `selectedRecording`, `playbackPath`, `annotation`, `videoNotes` and `selectedPatientId`.
 
-**E-85: The compare chooser drops recordings that exist only in a linked folder** (`src/renderer/src/components/CompareChooser.tsx:156-161`)
+**E-85: The compare chooser drops recordings that exist only in a linked folder** **FIXED (7fde272)** (`src/renderer/src/components/CompareChooser.tsx:156-161`)
 - **Fix:** Use the playlist's `Recording` objects from `getTree` instead of looking them up in the patient tree.
 
-**E-86: An Infinite duration throws in linked compare** (`src/renderer/src/components/ComparePanel.tsx:265-272`)
+**E-86: An Infinite duration throws in linked compare** **FIXED (7fde272)** (`src/renderer/src/components/ComparePanel.tsx:265-272`)
 - **Fix:** `if (!Number.isFinite(duration) || !Number.isFinite(mainDuration)) return`.
 
-**E-87: Linking a picture with a video disables the right video** (`src/renderer/src/components/ComparePanel.tsx:275-281, 668-693`)
+**E-87: Linking a picture with a video disables the right video** **FIXED (7fde272)** (`src/renderer/src/components/ComparePanel.tsx:275-281, 668-693`)
 - **Fix:** Treat linking as active only when both sides are videos.
 - **Test:** Add the rule to `lib/compareRules.ts`.
 
-**E-88: Playlist actions fail silently** (`Playlists/index.tsx:111-114, 213`, `Playlists/PlaylistTree.tsx:93-95, 182, 217, 269`)
+**E-88: Playlist actions fail silently** **FIXED (7fde272)** (`Playlists/index.tsx:111-114, 213`, `Playlists/PlaylistTree.tsx:93-95, 182, 217, 269`)
 - **Problem:** Unhandled rejections and no message to the user.
 - **Fix:** `.catch(err => showToast(cleanIpcError(err)))`.
 
-**A-65: One startup failure silently stops the rest** (`src/renderer/src/App.tsx:45-55`)
+**A-65: One startup failure silently stops the rest** **FIXED (7fde272)** (`src/renderer/src/App.tsx:45-55`)
 - **Problem:** `loadSettings → loadPatients → loadMarks → loadPlaylists` is a single `void (async …)()` with no catch, so one rejection stops all the later loads, `openSettings` and `checkResumePrompt`.
 - **Fix:** Use a try/catch per step, or `Promise.allSettled` after `loadSettings`, plus a visible error.
 
-**E-54: The bookmark note box drops characters and rewrites the DB on every keystroke** (`src/renderer/src/components/SidePanel/Bookmarks.tsx:146`) *(carried over)*
+**E-54: The bookmark note box drops characters and rewrites the DB on every keystroke** **FIXED (7fde272)** (`src/renderer/src/components/SidePanel/Bookmarks.tsx:146`) *(carried over)*
 - **Fix:** Keep a local draft and debounce `marks.update`, as VideoNotes does.
 
-**E-55: VideoNotes loses edits on unmount and on delete** (`src/renderer/src/components/SidePanel/VideoNotes.tsx`) *(carried over)*
+**E-55: VideoNotes loses edits on unmount and on delete** **FIXED (7fde272)** (`src/renderer/src/components/SidePanel/VideoNotes.tsx`) *(carried over)*
 - **Problem:** A pending save can run twice and set state after unmount, and Undo of a delete loses the text just typed.
 - **Fix:** Flush and clear the timers on unmount. In `handleRemove`, cancel the pending save and use `drafts[n.id] ?? n.note` for Undo.
 
-**V-6: The compare chooser thumbnails have no cache-busting version** (`src/renderer/src/components/CompareChooser.tsx`) *(carried over)*
+**V-6: The compare chooser thumbnails have no cache-busting version** **FIXED (7fde272)** (`src/renderer/src/components/CompareChooser.tsx`) *(carried over)*
 - **Fix:** Pass `thumbVersion`, or add a shared `thumbUrl(path)` helper.
 
 ---
