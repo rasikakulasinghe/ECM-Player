@@ -340,47 +340,47 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 
 ## WP-7: Library, scan, recordings and playlists (main)
 
-**A-20 / E-19 / E-20: A failed probe on rescan wipes good metadata** (`src/main/scan.ts:62-73, 147-158`) *(carried over)*
+**A-20 / E-19 / E-20: A failed probe on rescan wipes good metadata** **FIXED (6b1ca6d)** (`src/main/scan.ts:62-73, 147-158`) *(carried over)*
 - **Fix:** Use `COALESCE(excluded.x, recordings.x)` for fps, frame_count, duration, codec and thumb_path. Use `assessment_id = COALESCE(recordings.assessment_id, excluded.assessment_id)`.
 
-**A-60: A reused capture path keeps the old row's kind, source and thumbnail** (`src/main/recordings.ts:376-382`, `src/main/ipc/library.ts:394`)
+**A-60: A reused capture path keeps the old row's kind, source and thumbnail** **FIXED (6b1ca6d)** (`src/main/recordings.ts:376-382`, `src/main/ipc/library.ts:394`)
 - **Problem:** `ON CONFLICT(file_path) DO UPDATE SET assessment_id` keeps the earlier row's other fields. This happens when a file was deleted outside the app but its row stayed.
 - **Fix:** On conflict, also set `kind='image'`, `source='capture'`, `study_type`, `captured_at` and `thumb_path` from `excluded`, and clear `fps`, `frame_count`, `duration` and `codec`.
 - **Consequence:** The capture shows a stale thumbnail and the old study type, and Undo refuses with "Only saved captures can be undone".
 
-**A-33: Undoing a capture leaves orphaned file bookmarks** (`src/main/ipc/library.ts:391-406`) *(carried over)*
+**A-33: Undoing a capture leaves orphaned file bookmarks** **FIXED (6b1ca6d)** (`src/main/ipc/library.ts:391-406`) *(carried over)*
 - **Fix:** In the same transaction, `DELETE FROM marks WHERE kind='file' AND ref_id = ?` with `String(recordingId)`.
 
-**A-41: The scan reports the app's own `Converted` and `_Imported` folders as skipped** (`src/main/scan.ts:90-91`) *(carried over)*
+**A-41: The scan reports the app's own `Converted` and `_Imported` folders as skipped** **FIXED (6b1ca6d)** (`src/main/scan.ts:90-91`) *(carried over)*
 - **Fix:** Exempt `images`, `converted` and `_imported`, compared case-insensitively.
 
-**E-77: An unreadable visit folder fails the whole patient tree** (`src/main/ipc/library.ts:130-132`)
+**E-77: An unreadable visit folder fails the whole patient tree** **FIXED (6b1ca6d)** (`src/main/ipc/library.ts:130-132`)
 - **Fix:** `try { entries = readdirSync(…) } catch { return [] }`.
 
-**E-78: Impossible dates are accepted from folder and file names** (`src/main/scan.ts:26-29`)
+**E-78: Impossible dates are accepted from folder and file names** **FIXED (6b1ca6d)** (`src/main/scan.ts:26-29`)
 - **Problem:** For example `20261399` becomes 2026-13-99.
 - **Fix:** Check that the month is 01–12 and that the day fits the month, and return `null` otherwise.
 - **Test:** Extract the date parser into a pure module and test it.
 
-**E-79: A NaN or Infinity resume position is stored** (`src/main/ipc/settings.ts:92-96`)
+**E-79: A NaN or Infinity resume position is stored** **FIXED (6b1ca6d)** (`src/main/ipc/settings.ts:92-96`)
 - **Fix:** `if (!Number.isFinite(positionSeconds)) return`.
 
 **E-80: "Don't add" after a compare borrow leaves the created visit or patient behind** (`src/main/diskImport.ts:273-275`)
 - **Fix:** Register any visit or patient the borrow created, and release it on "Don't add".
 
-**A-32: A bookmark to a recording that exists only in a linked folder can't be opened** (`src/renderer/src/components/SidePanel/Bookmarks.tsx:32-61`) *(carried over)*
+**A-32: A bookmark to a recording that exists only in a linked folder can't be opened** **FIXED (6b1ca6d)** (`src/renderer/src/components/SidePanel/Bookmarks.tsx:32-61`) *(carried over)*
 - **Fix:** In `labelFor` and `openMark`, fall back to `window.api.library.getRecording(Number(refId))`.
 
-**A-38: `library:getPatientTree` runs N+1 queries plus a `readdirSync` per visit** (`src/main/ipc/library.ts`) *(performance; carried over)*
+**A-38: `library:getPatientTree` runs N+1 queries plus a `readdirSync` per visit** **FIXED (6b1ca6d)** (`src/main/ipc/library.ts`) *(performance; carried over)*
 - **Fix:** Cache `otherFiles` and refresh it on scan, and use one JOIN query. Add `library:getPatientForRecording(id)` for the projector.
 
-**A-39: Synchronous, unbounded folder walks** (`src/main/converter.ts` `listFolderMedia`, `src/main/playlists.ts` `previewFolder`) *(performance; carried over)*
+**A-39: Synchronous, unbounded folder walks** **FIXED (6b1ca6d)** (`src/main/converter.ts` `listFolderMedia`, `src/main/playlists.ts` `previewFolder`) *(performance; carried over)*
 - **Fix:** Walk asynchronously with `fs.promises.opendir`, add depth and count caps, and allow cancelling.
 
-**A-19 / E-23: A playlist group can be moved into itself or one of its descendants** (`src/main/playlists.ts`, `PlaylistTree.tsx`) *(carried over)*
+**A-19 / E-23: A playlist group can be moved into itself or one of its descendants** **FIXED (6b1ca6d)** (`src/main/playlists.ts`, `PlaylistTree.tsx`) *(carried over)*
 - **Fix:** Walk up the parent chain and refuse the move. Validate the drop payload type.
 
-**E-24: `relinkFolder` doesn't rewrite the descendants' paths** (`src/main/playlists.ts:388`) *(carried over)*
+**E-24: `relinkFolder` doesn't rewrite the descendants' paths** **FIXED (6b1ca6d)** (`src/main/playlists.ts:388`) *(carried over)*
 - **Fix:** Rewrite the descendants' `folder_path` prefixes before rescanning.
 
 ---
