@@ -268,7 +268,7 @@ Use `usePatientMask()` / `<Masked>` / `maskForDisplay` in the renderer and `src/
 
 ## WP-6: Converter, DICOM and ffmpeg
 
-**A-9 / E-12: Destination and options are module globals** (`src/main/converter.ts:52-53, 284, 382-391, 423-424`) *(adversarial; carried over)*
+**A-9 / E-12: Destination and options are module globals** **FIXED (1da064f)** (`src/main/converter.ts:52-53, 284, 382-391, 423-424`) *(adversarial; carried over)*
 - **Problem:** Each `enqueue()` overwrites `destinationFolder` and `activeOptions`, and jobs queued earlier pick them up when they start.
 - **Fix:** Store `destination` and `options` on each `ConverterJobState` at enqueue time, and pass them to `runJob` and `destinationForJob`.
 - **Test:** Extend `converterSchedule.test.ts` or a new pure module so that a job keeps its own options.
