@@ -1,6 +1,7 @@
 import type { CSSProperties } from 'react'
 import { useAppStore } from '../state/store'
 import TabBar from './TabBar'
+import { projectorToggle } from '../lib/projectorMirror'
 
 const noDrag = { WebkitAppRegion: 'no-drag' } as CSSProperties
 
@@ -10,6 +11,9 @@ export default function TitleBar(): JSX.Element {
   const openImport = useAppStore((s) => s.openImport)
   const openExport = useAppStore((s) => s.openExport)
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)
+  const projectorOpen = useAppStore((s) => s.projectorOpen)
+  const hasRecording = useAppStore((s) => !!s.selectedRecording)
+  const toggleProjector = useAppStore((s) => s.toggleProjector)
 
   return (
     <div style={{ flex: 'none', display: 'flex', flexDirection: 'column' }}>
@@ -129,6 +133,19 @@ export default function TitleBar(): JSX.Element {
         </div>
         <div style={{ flex: 1 }} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, ...noDrag }}>
+          <button
+            type="button"
+            className={`nav-toggle${projectorOpen ? ' is-on' : ''}`}
+            onClick={toggleProjector}
+            disabled={projectorToggle(projectorOpen, hasRecording) === null}
+            title={projectorOpen ? 'Close the projector window (U)' : hasRecording ? 'Open the projector window (U)' : 'Projector: open a recording first'}
+            aria-label="Projector (U)"
+            aria-pressed={projectorOpen}
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 5h18v12H3zM8 21h8M12 17v4" />
+            </svg>
+          </button>
           <div data-tour="import-export" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
             <button className="btn" onClick={() => openImport()} title="Import an export folder" style={{ height: 32, padding: '0 12px', fontSize: 13.5 }}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">

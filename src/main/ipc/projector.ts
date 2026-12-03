@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isOwnPage } from '../navGuard'
 import { is } from '../is-dev'
+import { createProjectorRelay } from '../projectorRelay'
 import type { ProjectorSyncPayload } from '@shared/types'
 
 /**
@@ -32,15 +33,17 @@ export function onProjectorClosed(listener: () => void): void {
 }
 
 export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | null): void {
-  // Last payload pushed by the main renderer via `projector:sync`, and the
-  // current blank-screen flag set via `projector:setBlank` -- merged together
-  // whenever either changes and forwarded to the projector window, so toggling
-  // blank doesn't have to wait for the next sync tick, and a fresh sync push
-  // doesn't clobber an active blank. Both reset when the window closes.
-  let projectorSync: ProjectorSyncPayload | null = null
-  let projectorBlank = false
+  // Merges the main renderer's syncs with the blank flag. Reset when a window opens or closes.
+  const relay = createProjectorRelay((payload) => {
+    // A sync can arrive in the gap between `.close()` being called and the
+    // 'closed' event actually firing (which is when `projectorWindow` is
+    // nulled) -- guard against sending into an already-destroyed window.
+    if (projectorWindow && !projectorWindow.isDestroyed()) projectorWindow.webContents.send('projector:sync', payload)
+  })
 
   function createProjectorWindow(recordingId: number): void {
+    // A new window starts clean: nothing pushed for an earlier one is replayed into it.
+    relay.reset()
     const displays = screen.getAllDisplays()
     const external = displays.find((d) => d.id !== screen.getPrimaryDisplay().id) ?? displays[0]
 
@@ -72,6 +75,8 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
       if (!isOwnPage(url, process.env['ELECTRON_RENDERER_URL'], ownIndex)) event.preventDefault()
     })
     projectorWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
+    // Syncs sent while the page was still loading never reached it: repeat the latest.
+    projectorWindow.webContents.on('did-finish-load', relay.replay)
     projectorWindow.on('closed', () => {
       projectorWindow = null
       for (const l of closedListeners) {
@@ -81,8 +86,7 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
           // A listener failing must not break closing the projector.
         }
       }
-      projectorSync = null
-      projectorBlank = false
+      relay.reset()
       getMainWindow()?.webContents.send('projector:closed')
     })
 
@@ -129,22 +133,13 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
 
   ipcMain.on('projector:setBlank', (event, blank: boolean) => {
     if (!fromMain(event)) return
-    projectorBlank = blank
-    if (projectorWindow && !projectorWindow.isDestroyed() && projectorSync) {
-      projectorWindow.webContents.send('projector:sync', { ...projectorSync, blank: projectorBlank })
-    }
+    relay.setBlank(blank)
   })
 
   // One-way, high-frequency broadcast from the main renderer's Stage -- not an
   // invoke/response round trip, matching the `projector:open`-style precedent.
   ipcMain.on('projector:sync', (event, payload: ProjectorSyncPayload) => {
     if (!fromMain(event)) return
-    projectorSync = payload
-    // A sync can arrive in the gap between `.close()` being called and the
-    // 'closed' event actually firing (which is when `projectorWindow` is
-    // nulled) -- guard against sending into an already-destroyed window.
-    if (projectorWindow && !projectorWindow.isDestroyed()) {
-      projectorWindow.webContents.send('projector:sync', { ...payload, blank: projectorBlank })
-    }
+    relay.sync(payload)
   })
 }

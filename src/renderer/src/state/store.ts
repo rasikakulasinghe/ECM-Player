@@ -9,6 +9,7 @@ import type {
   PlaylistDetail,
   PlaylistItemNode,
   PlaylistSummary,
+  ProjectorSyncPayload,
   Recording,
   VideoNote
 } from '@shared/types'
@@ -18,7 +19,8 @@ import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
-import { leaveGuardApplies, reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
 
@@ -300,12 +302,13 @@ interface AppState {
   compareRightTime: number
   /** Seconds the next right-side recording should start at (Swap keeps each side where it was). */
   compareStartTime: number | null
-  /** Set by Swap to the id moving to the left: Stage keeps the projector open for that change (and clears it). */
-  compareSwapTo: number | null
+  /** Linked playback keeps this gap: right time = left time + offset (seconds). A new file on either side resets it. */
+  compareOffset: number
   /** Asked before an action would drop the right side's unsaved drawings. */
   compareDiscardPrompt: { proceed: () => void } | null
   resolveCompareDiscard: (discard: boolean) => void
-  toggleCompareLink: () => void
+  /** L / the Linked button. Linking again keeps the gap between `times` (where the two sides stand), when given. */
+  toggleCompareLink: (times?: { left: number; right: number } | null) => void
   setCompareActivePane: (pane: 0 | 1) => void
   /** Guide §7: files the chooser added from This PC as borrowed (asked about, or released, when compare closes). */
   compareBorrowed: BorrowedRecording[]
@@ -318,6 +321,16 @@ interface AppState {
   /** `null` = "Don't add" for all (also Esc/backdrop). Unticked files are declined too. */
   resolveCompareKeep: (decision: { add: { recordingId: number; patientId: string | null }[]; playlistId: number | null } | null) => Promise<void>
 
+  /** The projector window: toggled from the top toolbar or U; it follows whichever file is opened. */
+  projectorOpen: boolean
+  projectorBlank: boolean
+  /** Closes it when open; otherwise opens it on the selected recording (nothing without one). */
+  toggleProjector: () => void
+  /** K: black screen on / off (only while open). */
+  toggleProjectorBlank: () => void
+  /** The window's real state, from the main process (it closed, or this renderer just started). */
+  setProjectorOpen: (open: boolean) => void
+
   resumePrompt: { recording: Recording; patientId: string | null; positionSeconds: number } | null
   checkResumePrompt: () => void
   dismissResumePrompt: () => void
@@ -328,6 +341,12 @@ interface AppState {
   consumeResumeSeek: (recordingId: number | null | undefined) => number | null
   saveResumePoint: (recordingId: number, positionSeconds: number) => void
 }
+
+/** Syncs to the open projector window; the last one is what it freezes on while another tab is open. */
+export const projectorMemory = createSyncMemory(
+  (payload) => window.api.projector.pushSync(payload),
+  () => useAppStore.getState().projectorOpen
+)
 
 /** Runs `proceed` now, or after the user agrees to drop the right side's unsaved drawings. */
 function guardRightDrawings(proceed: () => void): void {
@@ -357,12 +376,13 @@ function swapSides(then?: () => void): void {
   setHandoff(swapHandoffEntries(left.id, right.id, snapshotSide('left'), snapshotSide('right')))
   // Each side keeps its place: the left frame becomes the right start time and vice versa.
   const plan = swapPlan(left, right, get().currentFrame, get().compareRightTime)
+  const offset = get().compareOffset
   swapping = true
   try {
     get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
       set({
         compareRecording: left,
-        ...(plan.compareSwapTo !== undefined ? { compareSwapTo: plan.compareSwapTo } : {}),
+        compareOffset: swapOffset(offset),
         ...(plan.compareStartTime !== undefined ? { compareStartTime: plan.compareStartTime } : {})
       })
       if (plan.seekFrame !== undefined) get().requestSeekToFrame(plan.seekFrame, right.id)
@@ -544,8 +564,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       swapSides(onSelected)
       return
     }
+    // Read now: `swapping` is only set during the synchronous call.
+    const isSwap = swapping
     const doSelect = (): void => {
       onSelected?.()
+      // A new file on the left starts linked playback level again (Swap sets its own offset).
+      set({ compareOffset: offsetAfterLeftSelect(get().compareOffset, get().selectedRecording?.id ?? null, recording.id, isSwap) })
       // A jump queued for some other recording must not fire later, out of the blue.
       const pending = get().seekRequest
       if (pending && pending.recordingId !== recording.id) set({ seekRequest: null })
@@ -971,7 +995,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const state = get()
     if (state.compareOpen) {
       guardRightDrawings(() => {
-        set({ compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0 })
+        set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0 })
         void settleCompareBorrows()
       })
       return
@@ -994,6 +1018,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const apply = (): void =>
       set((state) => ({
         compareRecording: recording,
+        compareOffset: offsetAfterRightSelect(state.compareOffset, state.compareRecording?.id ?? null, recording.id),
         compareOpen: true,
         compareChooser: null,
         compareShownIds: markShown(state.compareShownIds, recording.id)
@@ -1005,15 +1030,18 @@ export const useAppStore = create<AppState>((set, get) => ({
   compareRightUnsaved: 0,
   compareRightTime: 0,
   compareStartTime: null,
-  compareSwapTo: null,
+  compareOffset: 0,
   compareDiscardPrompt: null,
   resolveCompareDiscard: (discard) => {
     const prompt = get().compareDiscardPrompt
     set({ compareDiscardPrompt: null })
     if (discard && prompt) prompt.proceed()
   },
-  toggleCompareLink: () => {
-    set((state) => ({ compareLinked: !state.compareLinked }))
+  toggleCompareLink: (times) => {
+    set((state) => ({
+      compareLinked: !state.compareLinked,
+      compareOffset: offsetAfterLinkToggle(state.compareLinked, state.compareOffset, times)
+    }))
     get().showToast(get().compareLinked ? 'Panes linked.' : 'Panes unlinked.')
   },
   setCompareActivePane: (pane) => set({ compareActivePane: pane }),
@@ -1068,6 +1096,31 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     await get().refreshAfterLibrarySave()
     if (messages.length) get().showToast(messages.join(' '), 5000)
+  },
+
+  projectorOpen: false,
+  projectorBlank: false,
+  toggleProjector: () => {
+    const { projectorOpen, selectedRecording, setProjectorOpen } = get()
+    // Explicit open / close (A-68), never a blind toggle.
+    const action = projectorToggle(projectorOpen, !!selectedRecording)
+    if (action === 'close') {
+      window.api.projector.close()
+      setProjectorOpen(false)
+    } else if (action === 'open' && selectedRecording) {
+      window.api.projector.open(selectedRecording.id)
+      setProjectorOpen(true)
+    }
+  },
+  toggleProjectorBlank: () => {
+    const next = blankToggle(get().projectorOpen, get().projectorBlank)
+    if (next === null) return
+    set({ projectorBlank: next })
+    window.api.projector.setBlank(next)
+  },
+  setProjectorOpen: (open) => {
+    if (!open) projectorMemory.forget()
+    set(projectorOpenPatch(open))
   },
 
   resumePrompt: null,

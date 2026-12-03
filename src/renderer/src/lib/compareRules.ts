@@ -27,12 +27,6 @@ export function tabChangeNeedsRightGuard(from: string, to: string, compareOpen: 
   return from === 'player' && to !== 'player' && compareOpen
 }
 
-/** E-47: the projector closes when the left recording changes, except for the change Swap made (it follows the sync's `recordingId`). */
-export function projectorClosesOnChange(prevId: number | null, currentId: number | null, projectorOpen: boolean, swapTo: number | null): boolean {
-  if (prevId === currentId || !projectorOpen) return false
-  return !(swapTo !== null && swapTo === currentId)
-}
-
 /** E-52: the laser after a fade tick -- the same array when nothing expired, so consumers keyed on it don't re-render. */
 export function expireLaser(prev: Shape[], now: number, fadeMs: number): Shape[] {
   const next = prev.filter((s) => s.kind === 'laser' && now - s.createdAt < fadeMs)
@@ -40,21 +34,18 @@ export function expireLaser(prev: Shape[], now: number, fadeMs: number): Shape[]
 }
 
 /**
- * E-47/E-48 Swap: what to set once the right recording is selected on the left.
- * Start time and `compareSwapTo` only when the ids differ (same id: nothing would
- * consume or clear them); a seek only when the right side has a position to keep.
+ * E-48 Swap: what to set once the right recording is selected on the left.
+ * A start time only when the ids differ (same id: nothing would consume it);
+ * a seek only when the right side has a position to keep.
  */
 export function swapPlan(
   left: { id: number; fps: number | null },
   right: { id: number; fps: number | null },
   currentFrame: number,
   rightTime: number
-): { compareStartTime?: number; compareSwapTo?: number; seekFrame?: number } {
-  const plan: { compareStartTime?: number; compareSwapTo?: number; seekFrame?: number } = {}
-  if (left.id !== right.id) {
-    plan.compareStartTime = left.fps ? currentFrame / left.fps : 0
-    plan.compareSwapTo = right.id
-  }
+): { compareStartTime?: number; seekFrame?: number } {
+  const plan: { compareStartTime?: number; seekFrame?: number } = {}
+  if (left.id !== right.id) plan.compareStartTime = left.fps ? currentFrame / left.fps : 0
   if (right.fps && rightTime > 0) plan.seekFrame = Math.round(rightTime * right.fps)
   return plan
 }
@@ -65,4 +56,75 @@ export function swapPlan(
  */
 export function leaveGuardApplies(input: { swapping: boolean; hasGuard: boolean; currentId: number | null; nextId: number }): boolean {
   return !input.swapping && input.hasGuard && input.currentId !== null && input.currentId !== input.nextId
+}
+
+// Linked playback (guide §7): the right side keeps a time offset, right = left + offset.
+
+/** While both sides play, the right one is corrected only when it drifts this far. */
+const LINK_DRIFT_SECONDS = 0.2
+/** While paused, the right side lands exactly (well under one frame). */
+const LINK_PAUSED_TOLERANCE_SECONDS = 0.005
+/** This close to the end there is nothing left to play: the right side holds its last frame. */
+const LINK_END_SECONDS = 0.05
+
+/** The right side's time for a left time: left + offset, held on its first or last frame outside its range. */
+export function linkedRightTime(leftTime: number, offset: number, rightDuration: number): number {
+  return Math.max(0, Math.min(rightDuration, leftTime + offset))
+}
+
+/** The offset to keep when the sides are linked again where they stand. */
+export function relinkOffset(leftTime: number, rightTime: number): number {
+  return rightTime - leftTime
+}
+
+/** Swap exchanges the sides, so the gap changes sign. */
+export function swapOffset(offset: number): number {
+  return offset === 0 ? 0 : -offset
+}
+
+/** The offset after a recording is selected on the left: a new file starts level again; Swap has set its own. */
+export function offsetAfterLeftSelect(offset: number, prevId: number | null, nextId: number, isSwap: boolean): number {
+  return isSwap || prevId === nextId ? offset : 0
+}
+
+/** The offset after a recording is put on the right side. */
+export function offsetAfterRightSelect(offset: number, prevId: number | null, nextId: number): number {
+  return prevId === nextId ? offset : 0
+}
+
+/** The offset after L / the Linked button: linking again takes the gap the sides stand at, when known. */
+export function offsetAfterLinkToggle(wasLinked: boolean, offset: number, times?: { left: number; right: number } | null): number {
+  return !wasLinked && times ? relinkOffset(times.left, times.right) : offset
+}
+
+export interface LinkFollowInput {
+  leftTime: number
+  leftPlaying: boolean
+  offset: number
+  rightDuration: number
+  rightTime: number
+  rightPaused: boolean
+  rightEnded: boolean
+}
+
+/** What the linked right video should do now: `seekTo` (or leave it), and play (true) / pause (false) / leave (null). */
+export function planLinkedFollow(input: LinkFollowInput): { seekTo: number | null; play: boolean | null } {
+  const { leftTime, leftPlaying, offset, rightDuration, rightTime, rightPaused, rightEnded } = input
+  const wanted = leftTime + offset
+  const target = linkedRightTime(leftTime, offset, rightDuration)
+  const off = Math.abs(rightTime - target)
+  if (leftPlaying && wanted >= 0 && wanted < rightDuration - LINK_END_SECONDS) {
+    // It got to its end a moment ahead of the left: playing it again would restart it from the top.
+    if (rightEnded && rightDuration - target <= LINK_DRIFT_SECONDS) return { seekTo: null, play: null }
+    return { seekTo: rightEnded || off > LINK_DRIFT_SECONDS ? target : null, play: rightPaused ? true : null }
+  }
+  return { seekTo: off > LINK_PAUSED_TOLERANCE_SECONDS ? target : null, play: rightPaused ? null : false }
+}
+
+/** The compare toolbar's status text: the kept offset while linked, else which side is active. Empty when linked but a picture makes linking meaningless. */
+export function compareStatusText(linked: boolean, offset: number, activePane: 0 | 1, applies = true): string {
+  if (!linked) return `${activePane === 1 ? 'Right' : 'Left'} side active`
+  if (!applies) return ''
+  const rounded = Math.round((Number.isFinite(offset) ? offset : 0) * 100) / 100
+  return `Offset ${rounded < 0 ? '-' : '+'}${Math.abs(rounded).toFixed(2)} s`
 }

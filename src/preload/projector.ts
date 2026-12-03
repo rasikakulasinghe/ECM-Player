@@ -1,5 +1,11 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { createLatch } from './syncLatch'
 import type { AppSettings, PatientTreeNode, PlayableResult, ProjectorSyncPayload, Recording } from '@shared/types'
+
+// The latest sync, kept from the start: one sent before the page subscribed (the window was still
+// loading while the user opened another file or blanked the screen) must not be lost.
+const syncLatch = createLatch<ProjectorSyncPayload>()
+ipcRenderer.on('projector:sync', (_event, payload: ProjectorSyncPayload) => syncLatch.push(payload))
 
 // The projector window shows patient media to an audience, so it gets only the few calls it needs
 // (BUG-REVIEW A-44) -- not the full `window.api` of the main window.
@@ -17,11 +23,7 @@ const api = {
     cancelPreview: (token: string) => ipcRenderer.send('playback:cancelPreview', token)
   },
   projector: {
-    onSync: (cb: (payload: ProjectorSyncPayload) => void) => {
-      const listener = (_event: Electron.IpcRendererEvent, payload: ProjectorSyncPayload): void => cb(payload)
-      ipcRenderer.on('projector:sync', listener)
-      return () => ipcRenderer.removeListener('projector:sync', listener)
-    }
+    onSync: (cb: (payload: ProjectorSyncPayload) => void) => syncLatch.subscribe(cb)
   }
 }
 

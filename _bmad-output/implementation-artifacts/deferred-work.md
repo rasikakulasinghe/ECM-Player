@@ -45,3 +45,27 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-search-tab-videos-not-playing.md`
   summary: The library scan returns a list of skipped and unreadable folders that the app never shows to the user.
   evidence: The scan call in src/renderer/src/state/store.ts ignores the ScanResult, so a folder the scan could not read or match fails silently.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-projector-compare-refresh.md`
+  summary: Add an automated check for the projector window wiring (freeze on tab leave, replay on load, U/K with nothing selected, blank overlay).
+  evidence: Review (verification gap): changing the freeze layout effect or removing did-finish-load replay fails no test; needs an Electron or DOM harness the repo does not have.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-projector-compare-refresh.md`
+  summary: Show in the main window that the projector is blanked.
+  evidence: Review: projectorBlank is read by no component, and blank now persists across file switches.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-projector-compare-refresh.md`
+  summary: Apply the playback speed setting to the compare right video and the projector videos.
+  evidence: Review: playbackRate is set only on the Stage left video, so at other speeds the others drift and re-seek.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-projector-compare-refresh.md`
+  summary: Keep the projector picture and view when returning to the Video Player tab.
+  evidence: Review: the Stage remounts at the start with default view and syncs that to the audience.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-projector-compare-refresh.md`
+  summary: Make file list cards keyboard-activatable and expose the Ctrl-picked state to assistive technology.
+  evidence: Review: role=button items have no onKeyDown; Space falls through to play/pause.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-file-list-projector-compare-refresh.md`
+  summary: Ignore auto-repeat for the U and K keys.
+  evidence: Review: holding U opens and closes the projector repeatedly; there is no e.repeat check.

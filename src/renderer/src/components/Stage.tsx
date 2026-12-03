@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
-import { patientIdForRecording, useAppStore } from '../state/store'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type MouseEvent as ReactMouseEvent } from 'react'
+import { patientIdForRecording, projectorMemory, useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
@@ -7,12 +7,14 @@ import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
 import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
-import { stageInfoLine } from '../lib/playerChrome'
+import { formatTime, stageInfoLine } from '../lib/playerChrome'
+import { frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
-import ComparePanel, { ActiveTag, type ComparePanelHandle, type CompareSideState } from './ComparePanel'
+import ComparePanel, { type ComparePanelHandle, type CompareSideState } from './ComparePanel'
+import CompareToolbar, { ComparePaneHeader } from './CompareToolbar'
 import UnpreviewablePlaceholder from './UnpreviewablePlaceholder'
 import DrawToolbar, {
   DEFAULT_DRAW_COLOR,
@@ -33,7 +35,7 @@ import LeaveDrawingsDialog from './LeaveDrawingsDialog'
 import SaveConflictDialog from './SaveConflictDialog'
 import { cleanIpcError, isStaleAnnotationError } from '../lib/ipcError'
 import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
-import { projectorClosesOnChange } from '../lib/compareRules'
+import { compareStatusText, linkApplies } from '../lib/compareRules'
 import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, type DrawingSnapshot } from '../lib/drawingHandoff'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
@@ -99,6 +101,11 @@ export default function Stage(): JSX.Element {
   const compareRecording = useAppStore((s) => s.compareRecording)
   const compareLinked = useAppStore((s) => s.compareLinked)
   const compareActivePane = useAppStore((s) => s.compareActivePane)
+  const compareOffset = useAppStore((s) => s.compareOffset)
+  const swapCompare = useAppStore((s) => s.swapCompare)
+  const projectorOpen = useAppStore((s) => s.projectorOpen)
+  const toggleProjector = useAppStore((s) => s.toggleProjector)
+  const toggleProjectorBlank = useAppStore((s) => s.toggleProjectorBlank)
   const toggleCompare = useAppStore((s) => s.toggleCompare)
   const toggleCompareLink = useAppStore((s) => s.toggleCompareLink)
   const setCompareActivePane = useAppStore((s) => s.setCompareActivePane)
@@ -149,8 +156,8 @@ export default function Stage(): JSX.Element {
   const [bcOpen, setBcOpen] = useState(false)
   // The popover opens upward from the sun button in the stage's tool row.
   // `position: fixed` (from the button's rect) so the stage's overflow:hidden
-  // can't clip it on a short stage.
-  const [bcPos, setBcPos] = useState<{ bottom: number; right: number } | null>(null)
+  // can't clip it on a short stage. While comparing it opens downward from the compare toolbar.
+  const [bcPos, setBcPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null)
   const bcPopoverRef = useRef<HTMLDivElement>(null)
 
   const [isFullscreen, setIsFullscreen] = useState(false)
@@ -205,6 +212,8 @@ export default function Stage(): JSX.Element {
   const [conflictSaving, setConflictSaving] = useState(false)
   const hasUnsavedDrawingsRef = useRef(false)
   const leavePromptOpenRef = useRef(false)
+  // The left side's unsaved drawings were just discarded: a Stage about to unmount must not freeze them on the projector.
+  const discardedLeftRef = useRef(false)
   // Latest saveAnnotatedFrame (it closes over current shapes), for the deferred Save above.
   const saveAnnotatedFrameRef = useRef<((onDone?: (ok: boolean) => void) => void) | null>(null)
   const hidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
@@ -227,10 +236,11 @@ export default function Stage(): JSX.Element {
   // Bumped when the right side's time/drawings change -- only while the projector shows it.
   const [compareMirrorTick, setCompareMirrorTick] = useState(0)
   const projectorOpenRef = useRef(false)
-  const [projectorOpen, setProjectorOpen] = useState(false)
-  const [projectorBlank, setProjectorBlank] = useState(false)
   const syncStateRef = useRef<ProjectorSyncPayload | null>(null)
-  const syncScheduledRef = useRef(false)
+  const syncFrameRef = useRef<number | null>(null)
+  // The recording the view state below (zoom, sun, drawings, position) belongs to. It catches up with
+  // a switch in the same update that resets that state, so no projector sync mixes two files.
+  const [viewOwnerId, setViewOwnerId] = useState<number | null>(selectedRecording?.id ?? null)
   // Bumped when the stage pane resizes while projecting: the pan sent over (media px) depends on its size.
   const [stagePaneTick, setStagePaneTick] = useState(0)
 
@@ -258,6 +268,15 @@ export default function Stage(): JSX.Element {
   useEffect(() => {
     const key = selectedRecording?.id ?? null
     const restored = restoreFromHandoff(key !== null ? takeHandoff(key) : null, key)
+    setViewOwnerId(key)
+    discardedLeftRef.current = false
+    setPlaying(false)
+    setCurrentTime(0)
+    setDuration(0)
+    setZoom(1)
+    setPan({ x: 0, y: 0 })
+    setBrightness(BRIGHTNESS_DEFAULT)
+    setContrast(CONTRAST_DEFAULT)
     setShapes(restored.shapes)
     setUndoStack(restored.undoStack)
     setRedoStack(restored.redoStack)
@@ -790,6 +809,14 @@ export default function Stage(): JSX.Element {
       'success',
       `capture:${recordingId}`
     )
+  }
+
+  /** L / the Linked button: linking again keeps the time gap the two videos stand at. */
+  function toggleLink(): void {
+    const left = videoRef.current
+    const right = comparePanelRef.current?.getCaptureSource()
+    const ready = linkApplies(selectedRecording?.kind, compareRecording?.kind) && !!left && left.readyState > 0 && !!right
+    toggleCompareLink(ready ? { left: left!.currentTime, right: right!.currentTime } : null)
   }
 
   // Guide §7: "Magnifier, sun and Draw work on the active side. Each side keeps its own drawings."
@@ -1608,61 +1635,19 @@ export default function Stage(): JSX.Element {
 
   // Draw/Annotate: projector ----------------------------------------------
 
-  function toggleProjectorWindow(): void {
-    if (!selectedRecording) return
-    // Explicit open / close (A-68), never a blind toggle.
-    if (projectorOpen) {
-      window.api.projector.close()
-      setProjectorOpen(false)
-      setProjectorBlank(false)
-    } else {
-      window.api.projector.open(selectedRecording.id)
-      setProjectorOpen(true)
-    }
-  }
-
-  function toggleBlank(): void {
-    const next = !projectorBlank
-    setProjectorBlank(next)
-    window.api.projector.setBlank(next)
-  }
-
-  useEffect(() => {
-    const off = window.api.projector.onClosed(() => {
-      setProjectorOpen(false)
-      setProjectorBlank(false)
-    })
-    // The Stage remounts on a tab switch: take the real state from the main process (A-68).
-    void window.api.projector.isOpen().then(setProjectorOpen).catch(() => undefined)
-    return off
-  }, [])
-
-  // The projector has no way to know the selected recording changed on its
-  // own -- it would otherwise keep mirroring frame/zoom/shape data computed
-  // for the new recording onto a window still showing the old one's video.
-  // Close it instead of trying to re-point it at the new recording -- except
-  // for Swap, where the projector follows the sync payload's `recordingId`.
-  const prevRecordingIdRef = useRef<number | null>(selectedRecording?.id ?? null)
-  useEffect(() => {
-    const prevId = prevRecordingIdRef.current
-    const currentId = selectedRecording?.id ?? null
-    prevRecordingIdRef.current = currentId
-    if (prevId === currentId) return
-    const swapTo = useAppStore.getState().compareSwapTo
-    if (swapTo !== null) useAppStore.setState({ compareSwapTo: null })
-    if (!projectorClosesOnChange(prevId, currentId, projectorOpen, swapTo)) return
-    window.api.projector.close()
-    setProjectorOpen(false)
-    setProjectorBlank(false)
-    showToast('Projector closed because the recording changed.')
-  }, [selectedRecording?.id, projectorOpen, showToast])
-
   // Throttled live sync push -- coalesces bursts of state changes (e.g. an
   // in-progress freehand stroke) into at most one `pushSync` per animation
   // frame, never one per uncoalesced pointermove tick.
-  useEffect(() => {
-    if (!projectorOpen || !selectedRecording) return
-    syncStateRef.current = {
+  // The window follows whichever recording is selected: each sync names it.
+  function buildSync(): ProjectorSyncPayload {
+    const hide = useAppStore.getState().settings.hidePatientNames
+    if (!selectedRecording) return idlePayload(hide)
+    // Guide §7: "the projector shows both sides."
+    const compare =
+      compareOpen && compareRecording ? { recordingId: compareRecording.id, ...(comparePanelRef.current?.getMirror() ?? { time: 0, shapes: [] }) } : null
+    // Just switched: the view state still belongs to the previous file.
+    const still = { ...stillPayload({ recordingId: selectedRecording.id, frame: 0, hidePatientNames: hide, imageVersion: thumbVersion }), compare }
+    return whenOwned<ProjectorSyncPayload>(viewOwnerId, selectedRecording.id, () => ({
       recordingId: selectedRecording.id,
       frame: currentFrame,
       zoom,
@@ -1681,20 +1666,46 @@ export default function Stage(): JSX.Element {
       playing,
       time: currentTime,
       imageVersion: thumbVersion,
-      hidePatientNames: useAppStore.getState().settings.hidePatientNames,
-      // Guide §7 "Screen button: the projector shows both sides."
-      compare:
-        compareOpen && compareRecording
-          ? { recordingId: compareRecording.id, ...(comparePanelRef.current?.getMirror() ?? { time: 0, shapes: [] }) }
-          : null
-    }
-    if (syncScheduledRef.current) return
-    syncScheduledRef.current = true
-    requestAnimationFrame(() => {
-      syncScheduledRef.current = false
-      if (syncStateRef.current) window.api.projector.pushSync(syncStateRef.current)
+      hidePatientNames: hide,
+      compare
+    }), still)
+  }
+
+  useEffect(() => {
+    if (!projectorOpen) return
+    syncStateRef.current = buildSync()
+    if (syncFrameRef.current !== null) return
+    syncFrameRef.current = requestAnimationFrame(() => {
+      syncFrameRef.current = null
+      if (syncStateRef.current) projectorMemory.send(syncStateRef.current)
     })
-  }, [projectorOpen, selectedRecording, currentFrame, playing, currentTime, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [projectorOpen, selectedRecording, viewOwnerId, currentFrame, playing, currentTime, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick])
+
+  // Leaving the Player tab freezes the projector, paused where both sides stand. A layout effect:
+  // its cleanup runs while the video and the compare panel are still there to be read.
+  useLayoutEffect(
+    () => () => {
+      if (syncFrameRef.current !== null) cancelAnimationFrame(syncFrameRef.current)
+      syncFrameRef.current = null
+      const last = syncStateRef.current
+      const { projectorOpen: open, selectedRecording: shown } = useAppStore.getState()
+      if (!open || !last) return
+      const video = videoRef.current
+      const time = video && video.readyState > 0 && last.recordingId === shown?.id ? video.currentTime : undefined
+      projectorMemory.send(
+        frozenPayload(last, {
+          discardLeft: discardedLeftRef.current,
+          // Still counted here: the compare panel clears it only after this cleanup.
+          discardRight: useAppStore.getState().compareRightUnsaved > 0,
+          time,
+          frame: time !== undefined && shown?.fps ? Math.round(time * shown.fps) : undefined,
+          compareTime: comparePanelRef.current?.getCaptureSource()?.currentTime
+        })
+      )
+    },
+    []
+  )
 
   // The stage's size, for the zoom mini-map.
   useEffect(() => {
@@ -1755,11 +1766,22 @@ export default function Stage(): JSX.Element {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      if (tab !== 'player' || !selectedRecording || isTypingTarget(e.target)) return
+      if (tab !== 'player' || isTypingTarget(e.target)) return
       // The leave prompt is modal: no stage shortcuts (Ctrl+S, Ctrl+Z, Space…) behind it.
       if (leavePromptOpenRef.current) return
       // Nor behind any other modal dialog (e.g. the Compare chooser).
       if (useAppStore.getState().compareChooser || document.querySelector('[aria-modal="true"]')) return
+
+      // The projector keys work with nothing selected too: the window stays open (black) then.
+      if (!e.ctrlKey && !e.metaKey && (e.key === 'u' || e.key === 'U')) {
+        toggleProjector()
+        return
+      }
+      if (!e.ctrlKey && !e.metaKey && (e.key === 'k' || e.key === 'K')) {
+        toggleProjectorBlank()
+        return
+      }
+      if (!selectedRecording) return
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
@@ -1830,7 +1852,7 @@ export default function Stage(): JSX.Element {
         case 'L':
           if (!e.ctrlKey && !e.metaKey && compareOpen) {
             if (!compareRecording) showToast('Pick a file to compare first.')
-            else toggleCompareLink()
+            else toggleLink()
           }
           break
         case '[':
@@ -1854,14 +1876,6 @@ export default function Stage(): JSX.Element {
         case 's':
         case 'S':
           if (!e.ctrlKey && !e.metaKey) seekTo(0)
-          break
-        case 'u':
-        case 'U':
-          if (!e.ctrlKey && !e.metaKey) toggleProjectorWindow()
-          break
-        case 'k':
-        case 'K':
-          if (!e.ctrlKey && !e.metaKey && projectorOpen) toggleBlank()
           break
         case '1':
         case '2':
@@ -1895,8 +1909,6 @@ export default function Stage(): JSX.Element {
     shapes,
     undoStack,
     redoStack,
-    projectorOpen,
-    projectorBlank,
     compareOpen,
     compareRecording,
     compareActivePane,
@@ -2011,6 +2023,9 @@ export default function Stage(): JSX.Element {
     return () => window.removeEventListener('mousedown', onClickOutside)
   }, [drawMenu])
 
+  // The popover belongs to whichever tool row opened it.
+  useEffect(() => setBcOpen(false), [compareOpen, isFullscreen])
+
   // Brightness/contrast popover: a mousedown outside it closes it.
   useEffect(() => {
     if (!bcOpen) return
@@ -2120,7 +2135,11 @@ export default function Stage(): JSX.Element {
   const stopToStage = (e: { stopPropagation: () => void }): void => e.stopPropagation()
 
   // Stage overlay (guide §4): info line, lit magnifier, mini-map while zoomed.
-  const infoLine = selectedRecording ? mask(stageInfoLine({ patientId: patient?.id, isImage, frame: currentFrame, frameCount, fps })) : ''
+  // While comparing, the pane header names the patient: the line keeps to the frame and rate.
+  const infoLine = selectedRecording ? mask(stageInfoLine({ patientId: compareOpen ? null : patient?.id, isImage, frame: currentFrame, frameCount, fps })) : ''
+  const overlayLeft = drawMode || unsavedChangeCount > 0 ? 64 : compareOpen ? 10 : 12
+  // The compare toolbar takes over from the hover tools -- except in full screen, where it can't be seen.
+  const showStageTools = !compareOpen || isFullscreen
   const magnifierOn = rightDrawActive ? rightView.zoom > ZOOM_MIN : zoomMode || zoom > ZOOM_MIN
   // The media's on-screen size at 1x (contained, never upscaled -- like the <video>/<img> styles below).
   const fitScale = mediaDisplayScale({ width: stageSize.w, height: stageSize.h }, mediaSize?.w, mediaSize?.h, false)
@@ -2141,6 +2160,98 @@ export default function Stage(): JSX.Element {
     const r = e.currentTarget.getBoundingClientRect()
     if (r.width <= 0 || r.height <= 0) return
     setPan(panForMapPoint(mainView(), { x: (e.clientX - r.left) / r.width, y: (e.clientY - r.top) / r.height }, fitW, fitH))
+  }
+
+  /** The brightness / contrast button and its popover, in the stage's tool row or the compare toolbar. */
+  function brightnessControl(inToolbar: boolean): JSX.Element {
+    return (
+      <div ref={bcPopoverRef} style={{ display: 'flex' }}>
+        <button
+          type="button"
+          className={inToolbar ? 'cmp-btn' : `stage-tool${bcOpen ? ' is-on' : ''}`}
+          onClick={(e) => {
+            if (!bcOpen) {
+              const rect = e.currentTarget.getBoundingClientRect()
+              const right = Math.max(8, Math.min(window.innerWidth - 248, window.innerWidth - rect.right))
+              setBcPos(inToolbar ? { top: rect.bottom + 8, right } : { bottom: Math.max(8, window.innerHeight - rect.top + 8), right })
+            }
+            setBcOpen((v) => !v)
+          }}
+          aria-label="Brightness and contrast"
+          title="Brightness and contrast"
+          aria-haspopup="dialog"
+          aria-expanded={bcOpen}
+        >
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <circle cx="12" cy="12" r="4" />
+            <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
+          </svg>
+        </button>
+        {bcOpen && bcPos ? (
+          <div
+            role="dialog"
+            aria-label="Brightness and contrast"
+            style={{
+              position: 'fixed',
+              top: bcPos.top,
+              bottom: bcPos.bottom,
+              right: bcPos.right,
+              width: 240,
+              background: 'var(--bg-panel)',
+              border: '1px solid var(--border)',
+              borderRadius: 8,
+              boxShadow: '0 12px 28px rgba(0,0,0,.45)',
+              padding: 14,
+              zIndex: 30,
+              display: 'flex',
+              flexDirection: 'column',
+              gap: 10,
+              cursor: 'default'
+            }}
+          >
+            {compareOpen ? <div style={{ fontSize: 12.5, fontWeight: 600 }}>{rightDrawActive ? 'Right side' : 'Left side'}</div> : null}
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Brightness {bcValues.brightness}%
+              <input
+                type="range"
+                min={BRIGHTNESS_MIN}
+                max={BRIGHTNESS_MAX}
+                value={bcValues.brightness}
+                onChange={(e) => {
+                  const v = Number(e.target.value)
+                  if (rightDrawActive) setRightView((r) => ({ ...r, brightness: v }))
+                  else setBrightness(v)
+                }}
+              />
+            </label>
+            <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
+              Contrast {bcValues.contrast}%
+              <input
+                type="range"
+                min={CONTRAST_MIN}
+                max={CONTRAST_MAX}
+                value={bcValues.contrast}
+                onChange={(e) => {
+                  const v = Number(e.target.value)
+                  if (rightDrawActive) setRightView((r) => ({ ...r, contrast: v }))
+                  else setContrast(v)
+                }}
+              />
+            </label>
+            <button
+              className="btn"
+              onClick={() => {
+                if (rightDrawActive) setRightView((r) => ({ ...r, brightness: BRIGHTNESS_DEFAULT, contrast: CONTRAST_DEFAULT }))
+                else resetBrightnessContrast()
+              }}
+              style={{ alignSelf: 'flex-start' }}
+            >
+              Reset
+            </button>
+          </div>
+        ) : null}
+      </div>
+    )
   }
 
   return (
@@ -2175,11 +2286,40 @@ export default function Stage(): JSX.Element {
         />
       ) : null}
 
+      {compareOpen ? (
+        <CompareToolbar
+          linked={compareLinked}
+          hasRight={!!compareRecording}
+          status={compareStatusText(compareLinked, compareOffset, compareActivePane, !compareRecording || linkApplies(selectedRecording?.kind, compareRecording.kind))}
+          onToggleLink={toggleLink}
+          onSwap={swapCompare}
+          hasLeft={!!selectedRecording}
+          zoomOn={magnifierOn}
+          onZoom={magnifierAction}
+          brightness={isFullscreen ? null : brightnessControl(true)}
+          drawOn={drawMode}
+          onDraw={toggleDrawMode}
+          canCapture={rightDrawActive || !!playbackPath}
+          onCapture={captureFrame}
+          canCaptureBoth={!!playbackPath && !!compareRecording}
+          onCaptureBoth={saveCombinedComparePng}
+          onClose={toggleCompare}
+        />
+      ) : null}
+
       <div style={{ flex: 1, display: 'flex', gap: 8, minHeight: 0, minWidth: 0, padding: '0 16px' }}>
-        <div className="stage-frame">
+        {/* The same elements with and without compare, so the video is never remounted. */}
+        <div
+          className={compareOpen ? `cmp-pane${compareActivePane === 0 ? ' is-active' : ''}${compareLinked ? '' : ' is-unlinked'}` : 'stage-frame'}
+          role={compareOpen ? 'group' : undefined}
+          aria-label={compareOpen ? (compareActivePane === 0 ? 'Left side (active)' : 'Left side') : undefined}
+          // Guide §7: "Click a side" makes it active (its header and edges count too).
+          onMouseDown={compareOpen ? () => setCompareActivePane(0) : undefined}
+        >
+        {compareOpen ? <ComparePaneHeader recording={selectedRecording} side="Left" active={!compareLinked && compareActivePane === 0} /> : null}
         <div
           ref={stageContainerRef}
-          className="stage-surface"
+          className={`stage-surface${compareOpen ? ' cmp-surface' : ''}`}
           style={{
             flex: 1,
             background: '#000',
@@ -2189,9 +2329,7 @@ export default function Stage(): JSX.Element {
             alignItems: 'center',
             justifyContent: 'center',
             minHeight: 0,
-            minWidth: 0,
-            outline: compareOpen && compareActivePane === 0 ? '2px solid var(--accent)' : 'none',
-            outlineOffset: -2
+            minWidth: 0
           }}
           onMouseDown={onStageMouseDown}
           onMouseMove={onStageMouseMove}
@@ -2203,7 +2341,6 @@ export default function Stage(): JSX.Element {
             if (!drawMode && !zoomMode) void toggleFullscreen()
           }}
         >
-          {compareOpen && compareActivePane === 0 ? <ActiveTag /> : null}
           {selectedRecording ? (
             <div
               style={{
@@ -2383,6 +2520,7 @@ export default function Stage(): JSX.Element {
               }}
               onDiscard={() => {
                 const { proceed } = leavePrompt
+                discardedLeftRef.current = true
                 if (textEditor) cancelledTextIdRef.current = textEditor.id
                 setLeavePrompt(null)
                 proceed()
@@ -2517,7 +2655,7 @@ export default function Stage(): JSX.Element {
           ) : null}
 
           {selectedRecording ? (
-            <div style={{ position: 'absolute', top: 10, left: drawMode || unsavedChangeCount > 0 ? 64 : 12, display: 'flex', flexDirection: 'column', gap: 4, pointerEvents: 'none', zIndex: 15 }}>
+            <div style={{ position: 'absolute', top: 10, left: overlayLeft, display: 'flex', flexDirection: 'column', gap: 4, pointerEvents: 'none', zIndex: 15 }}>
               {infoLine ? <div className="stage-info">{infoLine}</div> : null}
               {zoom > ZOOM_MIN ? (
                 <div
@@ -2541,9 +2679,15 @@ export default function Stage(): JSX.Element {
                     1:1
                   </button>
                 </div>
-              ) : (
+              ) : compareOpen ? null : (
                 <div className="stage-info">Zoom 100%</div>
               )}
+            </div>
+          ) : null}
+
+          {compareOpen && selectedRecording && !isImage ? (
+            <div className="cmp-time" style={{ left: overlayLeft }}>
+              {formatTime(currentTime)} / {formatTime(duration)}
             </div>
           ) : null}
 
@@ -2573,7 +2717,7 @@ export default function Stage(): JSX.Element {
               role="img"
               aria-label={`Visible part of the picture at ${Math.round(zoom * 100)}%; click or drag here to move`}
               title="Click or drag to move"
-              style={{ left: drawMode || unsavedChangeCount > 0 ? 64 : 12, width: minimap.w, height: minimap.h }}
+              style={{ left: overlayLeft, bottom: compareOpen ? 34 : undefined, width: minimap.w, height: minimap.h }}
               onMouseDown={stopToStage}
               onDoubleClick={stopToStage}
               onContextMenu={(e) => {
@@ -2604,7 +2748,7 @@ export default function Stage(): JSX.Element {
             </div>
           ) : null}
 
-          {selectedRecording ? (
+          {selectedRecording && showStageTools ? (
             <div
               data-stage-overlay=""
               role="group"
@@ -2658,103 +2802,7 @@ export default function Stage(): JSX.Element {
                   <circle cx="12" cy="13" r="4" />
                 </svg>
               </button>
-              <button
-                type="button"
-                className={`stage-tool${projectorOpen ? ' is-on' : ''}`}
-                onClick={toggleProjectorWindow}
-                aria-label="Projector (U)"
-                title="Projector (U)"
-                aria-pressed={projectorOpen}
-              >
-                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                  <rect x="3" y="4" width="18" height="12" rx="1" />
-                  <path d="M8 20h8M12 16v4" />
-                </svg>
-              </button>
-              <div ref={bcPopoverRef} style={{ display: 'flex' }}>
-                <button
-                  type="button"
-                  className={`stage-tool${bcOpen ? ' is-on' : ''}`}
-                  onClick={(e) => {
-                    if (!bcOpen) {
-                      const rect = e.currentTarget.getBoundingClientRect()
-                      setBcPos({ bottom: Math.max(8, window.innerHeight - rect.top + 8), right: Math.max(8, window.innerWidth - rect.right) })
-                    }
-                    setBcOpen((v) => !v)
-                  }}
-                  aria-label="Brightness and contrast"
-                  title="Brightness and contrast"
-                  aria-haspopup="dialog"
-                  aria-expanded={bcOpen}
-                >
-                  <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-                    <circle cx="12" cy="12" r="4" />
-                    <path d="M12 2v3M12 19v3M4.2 4.2l2.1 2.1M17.7 17.7l2.1 2.1M2 12h3M19 12h3M4.2 19.8l2.1-2.1M17.7 6.3l2.1-2.1" />
-                  </svg>
-                </button>
-                {bcOpen && bcPos ? (
-                  <div
-                    role="dialog"
-                    aria-label="Brightness and contrast"
-                    style={{
-                      position: 'fixed',
-                      bottom: bcPos.bottom,
-                      right: bcPos.right,
-                      width: 240,
-                      background: 'var(--bg-panel)',
-                      border: '1px solid var(--border)',
-                      borderRadius: 8,
-                      boxShadow: '0 12px 28px rgba(0,0,0,.45)',
-                      padding: 14,
-                      zIndex: 30,
-                      display: 'flex',
-                      flexDirection: 'column',
-                      gap: 10,
-                      cursor: 'default'
-                    }}
-                  >
-                    {compareOpen ? <div style={{ fontSize: 12.5, fontWeight: 600 }}>{rightDrawActive ? 'Right side' : 'Left side'}</div> : null}
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                      Brightness {bcValues.brightness}%
-                      <input
-                        type="range"
-                        min={BRIGHTNESS_MIN}
-                        max={BRIGHTNESS_MAX}
-                        value={bcValues.brightness}
-                        onChange={(e) => {
-                          const v = Number(e.target.value)
-                          if (rightDrawActive) setRightView((r) => ({ ...r, brightness: v }))
-                          else setBrightness(v)
-                        }}
-                      />
-                    </label>
-                    <label style={{ display: 'flex', flexDirection: 'column', gap: 4, fontSize: 12.5, color: 'var(--text-muted)' }}>
-                      Contrast {bcValues.contrast}%
-                      <input
-                        type="range"
-                        min={CONTRAST_MIN}
-                        max={CONTRAST_MAX}
-                        value={bcValues.contrast}
-                        onChange={(e) => {
-                          const v = Number(e.target.value)
-                          if (rightDrawActive) setRightView((r) => ({ ...r, contrast: v }))
-                          else setContrast(v)
-                        }}
-                      />
-                    </label>
-                    <button
-                      className="btn"
-                      onClick={() => {
-                        if (rightDrawActive) setRightView((r) => ({ ...r, brightness: BRIGHTNESS_DEFAULT, contrast: CONTRAST_DEFAULT }))
-                        else resetBrightnessContrast()
-                      }}
-                      style={{ alignSelf: 'flex-start' }}
-                    >
-                      Reset
-                    </button>
-                  </div>
-                ) : null}
-              </div>
+              {brightnessControl(false)}
               <button
                 type="button"
                 className={`stage-tool${isFullscreen ? ' is-on' : ''}`}
@@ -2779,7 +2827,6 @@ export default function Stage(): JSX.Element {
             activePane={compareActivePane}
             mainCurrentTime={currentTime}
             mainPlaying={playing}
-            mainDuration={duration}
             drawMode={drawMode}
             drawSettings={{ tool, color, strokeWidthPx, textSizePx, textBg: textBgOn }}
             onStateChange={setCompareSide}

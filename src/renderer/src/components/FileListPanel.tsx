@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
-import { badgeFor } from '../lib/badge'
+import { captureChip, cardBadge, cardMeta, tileLabel } from '../lib/fileCard'
 import type { Recording, StudyType } from '@shared/types'
 import Masked from './Masked'
 import { maskForDisplay } from '../lib/usePatientMask'
@@ -48,16 +48,20 @@ function gapFor(layout: Layout, size: Size): number {
   return size === 's' ? 8 : 10
 }
 
+/** List-card thumbnail width (px) by size; the height follows at 4:3. */
+const LIST_THUMB_WIDTH: Record<Size, number> = { s: 56, m: 72, l: 96 }
+
 const LAYOUT_OPTIONS: { id: Layout; title: string; d: string }[] = [
-  { id: '1', title: 'Single column', d: 'M5 5h14v14H5z' },
-  { id: '2', title: 'Double column', d: 'M5 5h6v14H5zM13 5h6v14h-6z' },
-  { id: 'list', title: 'List', d: 'M5 6h14M5 12h14M5 18h14' }
+  { id: '1', title: 'Single column', d: 'M7 4h10v16H7z' },
+  { id: '2', title: 'Double column', d: 'M3 5h8v14H3zM13 5h8v14h-8z' },
+  { id: 'list', title: 'List', d: 'M4 5h5v5H4zM4 14h5v5H4zM13 7.5h7M13 16.5h7' }
 ]
 
-const SIZE_OPTIONS: { id: Size; title: string; label: string }[] = [
-  { id: 's', title: 'Small icons', label: 'S' },
-  { id: 'm', title: 'Medium icons', label: 'M' },
-  { id: 'l', title: 'Large icons', label: 'L' }
+// Three squares of growing size.
+const SIZE_OPTIONS: { id: Size; title: string; d: string }[] = [
+  { id: 's', title: 'Small icons', d: 'M9.5 9.5h5v5h-5z' },
+  { id: 'm', title: 'Medium icons', d: 'M7.5 7.5h9v9h-9z' },
+  { id: 'l', title: 'Large icons', d: 'M4.5 4.5h15v15h-15z' }
 ]
 
 const STUDY_FILTERS: { id: StudyFilter; label: string; dot?: string }[] = [
@@ -68,11 +72,12 @@ const STUDY_FILTERS: { id: StudyFilter; label: string; dot?: string }[] = [
 
 const KIND_FILTERS: { id: Kind; label: string; dot?: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'video', label: 'Videos', dot: 'var(--badge-video)' },
-  { id: 'image', label: 'Images', dot: 'var(--badge-img)' }
+  { id: 'image', label: 'Images', dot: 'var(--badge-img)' },
+  { id: 'video', label: 'Videos', dot: 'var(--text)' }
 ]
 
-function PillButton({
+/** One choice in a segmented control. */
+function SegButton({
   active,
   onClick,
   title,
@@ -80,66 +85,79 @@ function PillButton({
 }: {
   active: boolean
   onClick: () => void
-  title: string
+  title?: string
   children: ReactNode
 }): JSX.Element {
   return (
-    <button
-      onClick={onClick}
-      title={title}
-      aria-pressed={active}
-      style={{
-        width: 26,
-        height: 26,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        borderRadius: 6,
-        border: active ? '2px solid var(--accent-light)' : '2px solid transparent',
-        background: active ? 'var(--accent)' : 'var(--bg-button)',
-        color: active ? '#06222b' : 'var(--text-muted)',
-        fontSize: 11,
-        fontWeight: 700
-      }}
-    >
+    <button type="button" className="seg-btn" onClick={onClick} title={title} aria-label={title} aria-pressed={active}>
       {children}
     </button>
   )
 }
 
-function FilterButton({
-  active,
-  onClick,
+function IconSegments<T extends string>({
   label,
-  dot
+  options,
+  value,
+  onChange
 }: {
-  active: boolean
-  onClick: () => void
   label: string
-  dot?: string
+  options: { id: T; title: string; d: string }[]
+  value: T
+  onChange: (id: T) => void
 }): JSX.Element {
   return (
-    <button
-      onClick={onClick}
-      aria-pressed={active}
-      style={{
-        height: 28,
-        padding: '0 10px',
-        borderRadius: 6,
-        border: active ? '1px solid var(--accent-light)' : '1px solid var(--border)',
-        background: active ? 'var(--accent-bg)' : 'transparent',
-        color: active ? 'var(--accent-light)' : 'var(--text-muted)',
-        fontSize: 12,
-        fontWeight: active ? 700 : 600,
-        display: 'flex',
-        alignItems: 'center',
-        gap: 6
-      }}
-    >
-      {dot ? <span style={{ width: 7, height: 7, borderRadius: '50%', background: dot, flex: 'none' }} /> : null}
-      {active ? '✓ ' : null}
-      {label}
-    </button>
+    <div className="seg" role="group" aria-label={label}>
+      {options.map((opt) => (
+        <SegButton key={opt.id} active={value === opt.id} onClick={() => onChange(opt.id)} title={opt.title}>
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+            <path d={opt.d} />
+          </svg>
+        </SegButton>
+      ))}
+    </div>
+  )
+}
+
+function FilterSegments<T extends string>({
+  label,
+  options,
+  value,
+  onChange
+}: {
+  label: string
+  options: { id: T; label: string; dot?: string }[]
+  value: T
+  onChange: (id: T) => void
+}): JSX.Element {
+  return (
+    <div className="seg seg-fill" role="group" aria-label={label}>
+      {options.map((f) => (
+        <SegButton key={f.id} active={value === f.id} onClick={() => onChange(f.id)}>
+          {f.dot ? <span className="seg-dot" aria-hidden="true" style={{ background: f.dot }} /> : null}
+          {f.label}
+        </SegButton>
+      ))}
+    </div>
+  )
+}
+
+/** The play dot on the item that is playing. */
+function PlayDot(): JSX.Element {
+  return (
+    <span className="file-play-dot" aria-hidden="true">
+      <svg width="10" height="10" viewBox="0 0 24 24" fill="currentColor">
+        <path d="M7 5l12 7-12 7z" />
+      </svg>
+    </span>
+  )
+}
+
+function Thumb({ recording, version }: { recording: Recording; version: number }): JSX.Element {
+  return recording.thumbPath ? (
+    <img src={toFileUrl(recording.thumbPath, version)} alt={maskForDisplay(recording.fileName)} draggable={false} />
+  ) : (
+    <span className="file-no-thumb">No preview</span>
   )
 }
 
@@ -384,65 +402,34 @@ export default function FileListPanel(): JSX.Element | null {
 
   const width = PANEL_WIDTH[layout][size]
   const gap = gapFor(layout, size)
+  const visitDates = new Map(patient.assessments.map((a) => [a.id, a.date]))
 
   return (
     <div data-tour="file-list" style={{ width, flex: 'none', background: 'var(--bg-panel)', borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
-      <div style={{ padding: '14px 14px 6px', display: 'flex', alignItems: 'center', gap: 8 }}>
-        <div style={{ flex: 1, fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em' }}>
-          Folder
+      <div style={{ padding: '14px 12px 10px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
+        <div style={{ flex: 1, minWidth: 0 }}>
+          <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Patient folder</div>
+          <div title={patient.name} style={{ fontSize: 17, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+            {patient.name}
+          </div>
         </div>
-        <button
-          onClick={() => setCollapsed(true)}
-          title="Hide file list"
-          style={{
-            width: 26,
-            height: 26,
-            display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'center',
-            borderRadius: 6,
-            border: 'none',
-            background: 'var(--bg-button)',
-            color: 'var(--text-muted)'
-          }}
-        >
-          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+        <button type="button" className="icon-btn" onClick={() => setCollapsed(true)} title="Hide file list" aria-label="Hide file list" style={{ flex: 'none' }}>
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
             <path d="M9 18l6-6-6-6" />
           </svg>
         </button>
       </div>
 
-      <div style={{ padding: '0 14px 10px', display: 'flex', alignItems: 'center', gap: 10 }}>
-        <div style={{ display: 'flex', gap: 2 }}>
-          {LAYOUT_OPTIONS.map((opt) => (
-            <PillButton key={opt.id} active={layout === opt.id} onClick={() => setLayout(opt.id)} title={opt.title}>
-              <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-                <path d={opt.d} />
-              </svg>
-            </PillButton>
-          ))}
-        </div>
-        <div style={{ width: 1, height: 18, background: 'var(--border)' }} />
-        <div style={{ display: 'flex', gap: 2 }}>
-          {SIZE_OPTIONS.map((opt) => (
-            <PillButton key={opt.id} active={size === opt.id} onClick={() => setSize(opt.id)} title={opt.title}>
-              {opt.label}
-            </PillButton>
-          ))}
-        </div>
+      <div style={{ padding: '0 12px 8px', display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: 4 }}>
+        <IconSegments label="Layout" options={LAYOUT_OPTIONS} value={layout} onChange={setLayout} />
+        <IconSegments label="Size" options={SIZE_OPTIONS} value={size} onChange={setSize} />
       </div>
 
-      <div style={{ padding: '0 14px 10px', fontSize: 16, fontWeight: 600 }}>{patient.name}</div>
-
-      <div style={{ display: 'flex', gap: 6, padding: '0 14px 8px' }}>
-        {STUDY_FILTERS.map((f) => (
-          <FilterButton key={f.id} active={studyType === f.id} onClick={() => setStudyType(f.id)} label={f.label} dot={f.dot} />
-        ))}
+      <div style={{ padding: '0 12px 8px' }}>
+        <FilterSegments label="Study type" options={STUDY_FILTERS} value={studyType} onChange={setStudyType} />
       </div>
-      <div style={{ display: 'flex', gap: 6, padding: '0 14px 10px' }}>
-        {KIND_FILTERS.map((f) => (
-          <FilterButton key={f.id} active={kind === f.id} onClick={() => setKind(f.id)} label={f.label} dot={f.dot} />
-        ))}
+      <div style={{ margin: '0 12px', padding: '8px 0 10px', borderTop: '1px solid var(--border)' }}>
+        <FilterSegments label="File kind" options={KIND_FILTERS} value={kind} onChange={setKind} />
       </div>
 
       {filtersActive ? (
@@ -477,100 +464,67 @@ export default function FileListPanel(): JSX.Element | null {
         style={{
           flex: 1,
           overflow: 'auto',
-          padding: '0 10px 10px',
+          padding: '2px 12px 12px',
           display: layout === 'list' ? 'flex' : 'grid',
           flexDirection: layout === 'list' ? 'column' : undefined,
           gridTemplateColumns: layout === '2' ? 'repeat(2, minmax(0,1fr))' : layout === '1' ? 'minmax(0,1fr)' : undefined,
+          alignContent: 'start',
+          gridAutoRows: 'max-content',
           gap
         }}
       >
         {recordings.map((r) => {
           const active = selectedRecording?.id === r.id
-          const multiSelected = multiSelect.some((m) => m.id === r.id)
-          const badge = badgeFor(r)
+          const state = `${active ? ' is-playing' : ''}${multiSelect.some((m) => m.id === r.id) ? ' is-picked' : ''}`
+          const badge = cardBadge(r)
+          const chip = captureChip(r)
+          const itemProps = {
+            role: 'button',
+            tabIndex: 0,
+            'aria-current': active || undefined,
+            onClick: (e: React.MouseEvent) => onThumbnailClick(e, r),
+            onContextMenu: (e: React.MouseEvent<HTMLElement>) => openTypeMenu(e, r),
+            draggable: true,
+            onDragStart: (e: React.DragEvent) => startRecordingDrag(e, r)
+          }
           if (layout === 'list') {
+            const meta = cardMeta(r, r.assessmentId !== null ? visitDates.get(r.assessmentId) : null)
             return (
-              <div
-                key={r.id}
-                role="button"
-                tabIndex={0}
-                onClick={(e) => onThumbnailClick(e, r)}
-                onContextMenu={(e) => openTypeMenu(e, r)}
-                draggable
-                onDragStart={(e) => startRecordingDrag(e, r)}
-                style={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 8,
-                  padding: '6px 8px',
-                  borderRadius: 6,
-                  cursor: 'pointer',
-                  background: active ? 'rgba(47,163,191,.18)' : multiSelected ? 'rgba(127,224,168,.15)' : 'transparent',
-                  outline: multiSelected ? '1px dashed var(--mark-green)' : 'none'
-                }}
-              >
-                <span style={{ fontSize: 9, fontWeight: 700, padding: '2px 6px', borderRadius: 4, background: badge.color, color: '#fff', flex: 'none' }}>
-                  {badge.label}
-                </span>
-                <span style={{ flex: 1, minWidth: 0, fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><Masked text={r.fileName} /></span>
-                {r.duration ? <span style={{ fontSize: 11, color: 'var(--text-muted)', flex: 'none' }}>{r.duration.toFixed(1)}s</span> : null}
+              <div key={r.id} {...itemProps} className={`file-card${state}`}>
+                <div className="file-card-thumb" style={{ width: LIST_THUMB_WIDTH[size] }}>
+                  <Thumb recording={r} version={thumbVersion} />
+                  {active ? <PlayDot /> : null}
+                </div>
+                <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 3 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6, minWidth: 0 }}>
+                    <span className="file-badge" style={{ background: badge.color }}>
+                      {badge.label}
+                    </span>
+                    <span className="file-line" style={{ fontSize: 14, fontWeight: 600 }}>
+                      <Masked text={r.fileName} />
+                    </span>
+                  </div>
+                  <div className="file-line" style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                    {chip ? <span className="file-chip">{chip}</span> : null}
+                    {chip && meta ? ' · ' : null}
+                    {meta}
+                  </div>
+                </div>
               </div>
             )
           }
+          const label = tileLabel(r)
           return (
-            <div
-              key={r.id}
-              role="button"
-              tabIndex={0}
-              onClick={(e) => onThumbnailClick(e, r)}
-              onContextMenu={(e) => openTypeMenu(e, r)}
-              draggable
-              onDragStart={(e) => startRecordingDrag(e, r)}
-              style={{
-                borderRadius: 8,
-                overflow: 'hidden',
-                border: active ? '2px solid var(--accent)' : multiSelected ? '2px dashed var(--mark-green)' : '1px solid var(--border)',
-                background: '#000',
-                cursor: 'pointer',
-                aspectRatio: '4 / 3',
-                position: 'relative',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center'
-              }}
-            >
-              {r.thumbPath ? (
-                <img src={toFileUrl(r.thumbPath, thumbVersion)} alt={maskForDisplay(r.fileName)} style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
-              ) : (
-                <span style={{ color: 'var(--text-faint)', fontSize: 11 }}>No preview</span>
-              )}
-              {active ? (
-                <span style={{ position: 'absolute', top: 4, right: 4, width: 18, height: 18, borderRadius: '50%', background: 'var(--accent)', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                  <svg width="9" height="9" viewBox="0 0 24 24" fill="#06222b">
-                    <path d="M8 5v14l11-7z" />
-                  </svg>
+            <div key={r.id} {...itemProps} className={`file-tile${state}`}>
+              <Thumb recording={r} version={thumbVersion} />
+              <span style={{ position: 'absolute', top: 5, left: 5, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
+                <span className="file-badge" style={{ background: badge.color }}>
+                  {badge.label}
                 </span>
-              ) : null}
-              <span
-                style={{
-                  position: 'absolute',
-                  top: 4,
-                  left: 4,
-                  fontSize: 9,
-                  fontWeight: 700,
-                  padding: '1px 5px',
-                  borderRadius: 4,
-                  background: badge.color,
-                  color: '#fff'
-                }}
-              >
-                {badge.label}
+                {chip ? <span className="file-chip">{chip}</span> : null}
               </span>
-              {r.duration ? (
-                <span style={{ position: 'absolute', bottom: 4, right: 4, fontSize: 10, color: '#fff', background: 'rgba(0,0,0,.6)', padding: '1px 4px', borderRadius: 4 }}>
-                  {r.duration.toFixed(1)}s
-                </span>
-              ) : null}
+              {active ? <PlayDot /> : null}
+              {label ? <span className="file-tile-label">{label}</span> : null}
             </div>
           )
         })}

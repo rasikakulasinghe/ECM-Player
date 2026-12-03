@@ -154,10 +154,12 @@ Click the round **Play** button under the video, or press the **Space** bar. Pre
 
 **The file list on the right**
 
+- At the top it says **Patient folder** and the patient's name, with an arrow that hides the list.
 - Click any small picture (thumbnail) to play that recording. The one playing has a blue frame and a ▶ mark.
-- The buttons at the top change the layout: one column, two columns or a list, and small, medium or large pictures.
+- The buttons under the name change the layout (one column, two columns or a list) and the size (the three squares: small, medium or large pictures). Under them are **All / Echo / Cath** and **All / Images / Videos**.
+- In one or two columns each picture shows its label at the top left and its length, or "Picture", at the bottom right. In the list each line shows the file name with the date, length and frames per second (pictures: the date and "Picture").
 - Hold **Ctrl** and click two thumbnails, then click **Compare** to show them side by side (section 7).
-- A gold **CAPTURE** label marks a saved frame; a green **CONVERTED** label marks a copy made by the Converter.
+- A saved frame has the **IMG** label and a gold **CAPTURE** label with its frame number (for example **CAPTURE f96**); a green **CONVERTED** label marks a copy made by the Converter.
 
 **What the file list shows.** It shows the folder of the patient you clicked in the search list. Click a playlist, a group or a linked folder in the **Lists** panel and it shows just those files, with a **‹** link at the top to go back. The two rows of filter buttons work as described in section 2.
 
@@ -167,7 +169,7 @@ Click the round **Play** button under the video, or press the **Space** bar. Pre
 
 ## 4. Looking closely
 
-Move the mouse over the video and a row of buttons appears in its bottom-right corner. These change only what you see on screen, never the recording itself.
+Move the mouse over the video and a row of buttons appears in its bottom-right corner. These change only what you see on screen, never the recording itself. (While comparing, the compare toolbar takes their place; the projector button is in the top bar, section 13.)
 
 | Button | What it does | Key |
 | --- | --- | --- |
@@ -175,7 +177,6 @@ Move the mouse over the video and a row of buttons appears in its bottom-right c
 | Two boxes | Compare with another recording (section 7) | Ctrl + D |
 | Pen | Draw on the video (section 6) | D |
 | Camera | Save this frame as a picture (section 5) | C |
-| Screen | Open the projector window (section 13) | U |
 | Sun | Brightness and contrast | – |
 | Corners | Full screen | F |
 
@@ -290,14 +291,17 @@ Another way: in the file list, hold **Ctrl**, click two thumbnails, then click *
 
 *Picture 16 — Two recordings side by side. The right side is active and has its own drawing.*
 
-**The compare buttons above the two pictures**
+**The compare toolbar above the two pictures**
 
-- **Linked / Unlinked** (L). Linked: one Play button runs both, keeping the same time gap between them. Unlinked: each side has its own small play bar.
-- **Swap**: changes left and right. The small two-arrows button on the right picture opens the same window again to pick a different recording for the right side; the left side stays where it is.
-- **Active side.** The side with the blue border and the **Active** tag is the one your keys act on. Click a side, or press **\[** for left and **\]** for right.
+While comparing, one row of buttons above both pictures takes the place of the buttons on the video. Each picture has its own heading (label, file name and patient, **Left** or **Right**) and shows its frame number at the top and its time at the bottom. One play bar sits under both.
+
+- **Linked / Unlinked** (L). Linked: one Play button runs both, keeping the same time gap between them. The text beside the buttons shows that gap, for example "Offset +0.00 s". To set it, unlink, line the two sides up and link again. **Swap** turns the gap around, and opening another file on either side sets it back to zero. Where the right file has no matching moment, it holds its first or last frame.
+- **Unlinked**: the play bar below drives the left side, and the right side gets its own small play bar. The text reads "Left side active" or "Right side active".
+- **Swap**: changes left and right. The small two-arrows button in the right picture's heading opens the same window again to pick a different recording for the right side; the left side stays where it is.
+- **Active side.** The side with the blue border is the one your keys act on; while unlinked it also has an **Active** tag. Click a side, or press **\[** for left and **\]** for right.
 - **Magnifier, sun and Draw** work on the active side. Each side keeps its own drawings.
 - **C** saves the active side's frame; **Both** saves the two sides together as one picture (Shift + C).
-- **Screen button**: the projector shows both sides.
+- **The projector** (the screen button in the top bar, section 13) shows both sides.
 - **✕ Close compare** (or Esc, or Ctrl + D again) goes back to one recording.
 
 ## 8. Video notes
@@ -459,7 +463,7 @@ From then on, anything saved into that folder appears in the playlist automatica
 **Showing on a projector**
 
 1. Connect the projector or second screen as usual.
-2. Press **U** (or click the screen button on the video). A clean black window opens that shows only the picture.
+2. Open a recording, then click the **screen button in the top bar** (or press **U** on the Video Player). A clean black window opens that shows only the picture. The button stays lit while the window is open.
 3. Drag that window onto the projector screen, then double-click it to fill the screen.
 
 &#91;image: Picture 28\]
@@ -468,8 +472,10 @@ From then on, anything saved into that folder appears in the playlist automatica
 
 The projector copies what you see: the playing video, zoom, brightness, drawings and the laser pointer as you make them, and both sides in Compare. Menus and lists are never shown on it.
 
-- **Blank the projector:** press **K**, or click **Blank** next to the patient's name. The projector goes black while you look for the next case. Press **K** again to bring the picture back.
-- **Close the projector window:** press **U** again.
+- **Change files:** just open the next one. The window stays open and switches to it, whether it is another patient, a picture, a video, a playlist item or a side in Compare.
+- **Other tabs:** when you leave the Video Player, the projector pauses on its picture. With no recording selected it shows black.
+- **Blank the projector:** press **K**. The projector goes black while you look for the next case, and stays black as you change files. Press **K** again to bring the picture back.
+- **Close the projector window:** click the screen button again, press **U**, or close the window itself. It also closes when you close ECM Player.
 - If nothing opens, the computer may be blocking pop-up windows. Allow them for ECM Player.
 
 **Hiding patient names**

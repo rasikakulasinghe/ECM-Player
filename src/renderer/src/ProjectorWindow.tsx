@@ -3,7 +3,7 @@ import { viewFilterCss } from './lib/sideView'
 import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
-import { planMirror, recordingToSwitchTo } from './lib/projectorMirror'
+import { planMirror, shownRecordingId } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
@@ -40,12 +40,34 @@ function findPatient(patients: PatientTreeNode[], recordingId: number): PatientT
 }
 
 /**
- * A second, chrome-light window that live-mirrors the main Stage: the same
- * recording, played/seeked to the same frame, under the same zoom/pan/
- * brightness/contrast, with the same drawings on top (including the stroke
- * currently being drawn). It has no interactive controls of its own --
- * everything here follows `projector:sync` pushes from the Stage. The header
- * row is read-only identification (badge/patient/file), not a control.
+ * A second, chrome-light window that follows the main window: whichever file is
+ * opened there, or black when none is selected or the screen is blanked. It has
+ * no interactive controls of its own -- everything follows `projector:sync`.
+ */
+export default function ProjectorWindow({ recordingId: openedWithId }: { recordingId: number }): JSX.Element {
+  const [payload, setPayload] = useState<ProjectorSyncPayload | null>(null)
+  useEffect(() => window.api.projector.onSync(setPayload), [])
+  const shownId = shownRecordingId(openedWithId, payload)
+
+  return (
+    <>
+      {shownId === null ? (
+        <div style={{ width: '100vw', height: '100vh', background: '#000' }} />
+      ) : (
+        // Keyed: a switch starts from nothing, so no file ever shows another's picture, view or drawings.
+        <RecordingMirror key={shownId} recordingId={shownId} payload={payload} />
+      )}
+      {/* Blank covers the mirror instead of removing it, so unblanking shows the picture where it is. */}
+      {payload?.blank ? <div style={{ position: 'fixed', inset: 0, background: '#000', zIndex: 100 }} /> : null}
+    </>
+  )
+}
+
+/**
+ * One recording, live-mirroring the main Stage: played/seeked to the same
+ * frame, under the same zoom/pan/brightness/contrast, with the same drawings on
+ * top (including the stroke currently being drawn). The header row is read-only
+ * identification (badge/patient/file), not a control.
  *
  * The video/image file is loaded locally (same recordingId, same
  * `ensurePlayable`/local path as the main window) rather than streaming
@@ -54,17 +76,13 @@ function findPatient(patients: PatientTreeNode[], recordingId: number): PatientT
  * (`baseImagePath`) the Stage is showing, and `imageVersion` cache-busts the
  * file after an in-place re-save.
  */
-export default function ProjectorWindow({ recordingId: openedWithId }: { recordingId: number }): JSX.Element {
-  // The recording shown: the one the window opened with, then whatever the
-  // Stage's sync names (Swap moves the right side's recording here).
-  const [recordingId, setRecordingId] = useState(openedWithId)
+function RecordingMirror({ recordingId, payload }: { recordingId: number; payload: ProjectorSyncPayload | null }): JSX.Element {
   const [loadFailed, setLoadFailed] = useState(false)
   const [recording, setRecording] = useState<Recording | null>(null)
   const [patient, setPatient] = useState<PatientTreeNode | null>(null)
   const [allPatients, setAllPatients] = useState<PatientTreeNode[]>([])
   const [hideNamesAtOpen, setHideNamesAtOpen] = useState(false)
   const [path, setPath] = useState<string | null>(null)
-  const [payload, setPayload] = useState<ProjectorSyncPayload | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   const [loadedImageSrc, setLoadedImageSrc] = useState<string | null>(null)
   const [failedBaseSrc, setFailedBaseSrc] = useState<string | null>(null)
@@ -73,15 +91,8 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
   const [paneRef, paneSize] = usePaneSize()
 
   useEffect(() => {
-    // Swap: don't leave the old recording's patient header over "Loading…".
-    setRecording(null)
-    setPatient(null)
-    setPath(null)
-    setLoadFailed(false)
-    setMediaSize(null)
-    // A newer recording (Swap) must not be overwritten by this one's late result.
     let cancelled = false
-    // Abortable: a Swap to another recording stops a transcode nobody waits for any more.
+    // Abortable: a switch to another recording stops a transcode nobody waits for any more.
     const token = crypto.randomUUID()
     void (async () => {
       const [rec, patients, settings] = await Promise.all([
@@ -109,18 +120,7 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
   }, [recordingId])
 
   // A failed base image is forgotten when the picture or its version changes (E-90).
-  useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion, recordingId])
-
-  useEffect(() => {
-    const off = window.api.projector.onSync(setPayload)
-    return off
-  }, [])
-
-  const syncedRecordingId = payload?.recordingId
-  useEffect(() => {
-    const next = recordingToSwitchTo(recordingId, syncedRecordingId)
-    if (next !== null) setRecordingId(next)
-  }, [syncedRecordingId, recordingId])
+  useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion])
 
   // Follow the Stage: play and pause with it, correct drift, and land on its exact position when it is
   // paused. This window has no transport controls of its own (A-67).
@@ -132,10 +132,6 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
     if (plan.play === true) void el.play().catch(() => undefined)
     else if (plan.play === false) el.pause()
   }, [payload?.frame, payload?.time, payload?.playing, recording?.fps, path])
-
-  if (payload?.blank) {
-    return <div style={{ width: '100vw', height: '100vh', background: '#000' }} />
-  }
 
   const isImage = recording?.kind === 'image'
   // The Stage pushes the live setting with every sync; before the first push, use the value read at open.
@@ -175,7 +171,7 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
         {badge ? (
           <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badge.color, color: '#fff' }}>{badge.label}</span>
         ) : null}
-        <span style={{ fontSize: 15, fontWeight: 600 }}>{patientName ?? 'Linked file'}</span>
+        <span style={{ fontSize: 15, fontWeight: 600 }}>{recording ? patientName ?? 'Linked file' : ''}</span>
         <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{fileNameShown}</span>
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>ECM Player — Projector</span>

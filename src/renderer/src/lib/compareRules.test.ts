@@ -1,6 +1,21 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { expireLaser, leaveGuardApplies, linkApplies, projectorClosesOnChange, reopensRightSide, swapPlan, tabChangeNeedsRightGuard } from './compareRules'
+import {
+  compareStatusText,
+  expireLaser,
+  leaveGuardApplies,
+  linkApplies,
+  linkedRightTime,
+  offsetAfterLeftSelect,
+  offsetAfterLinkToggle,
+  offsetAfterRightSelect,
+  planLinkedFollow,
+  relinkOffset,
+  reopensRightSide,
+  swapOffset,
+  swapPlan,
+  tabChangeNeedsRightGuard
+} from './compareRules'
 
 const laser = (id: string, createdAt: number): Shape => ({ id, color: 'red', width: 2, kind: 'laser', points: [], createdAt })
 
@@ -28,20 +43,6 @@ describe('tabChangeNeedsRightGuard (E-49)', () => {
   })
 })
 
-describe('projectorClosesOnChange (E-47)', () => {
-  it('stays open for the change Swap made', () => {
-    expect(projectorClosesOnChange(1, 2, true, 2)).toBe(false)
-  })
-  it('closes on a normal change while open', () => {
-    expect(projectorClosesOnChange(1, 3, true, null)).toBe(true)
-    expect(projectorClosesOnChange(1, 3, true, 2)).toBe(true)
-  })
-  it('does nothing when closed or unchanged', () => {
-    expect(projectorClosesOnChange(1, 3, false, null)).toBe(false)
-    expect(projectorClosesOnChange(1, 1, true, null)).toBe(false)
-  })
-})
-
 describe('expireLaser (E-52)', () => {
   it('keeps the same array when nothing expired', () => {
     const prev = [laser('a', 1000), laser('b', 1500)]
@@ -55,16 +56,16 @@ describe('expireLaser (E-52)', () => {
   })
 })
 
-describe('swapPlan (E-47, E-48)', () => {
-  it('hands each side its place and marks the swap for the projector', () => {
-    expect(swapPlan({ id: 1, fps: 25 }, { id: 2, fps: 30 }, 50, 3)).toEqual({ compareStartTime: 2, compareSwapTo: 2, seekFrame: 90 })
+describe('swapPlan (E-48)', () => {
+  it('hands each side its place', () => {
+    expect(swapPlan({ id: 1, fps: 25 }, { id: 2, fps: 30 }, 50, 3)).toEqual({ compareStartTime: 2, seekFrame: 90 })
   })
-  it('sets no start time or swap marker when both sides show the same recording', () => {
+  it('sets no start time when both sides show the same recording', () => {
     expect(swapPlan({ id: 1, fps: 25 }, { id: 1, fps: 25 }, 50, 2)).toEqual({ seekFrame: 50 })
   })
   it('seeks only when the right side has fps and a position', () => {
-    expect(swapPlan({ id: 1, fps: null }, { id: 2, fps: null }, 50, 3)).toEqual({ compareStartTime: 0, compareSwapTo: 2 })
-    expect(swapPlan({ id: 1, fps: 25 }, { id: 2, fps: 30 }, 0, 0)).toEqual({ compareStartTime: 0, compareSwapTo: 2 })
+    expect(swapPlan({ id: 1, fps: null }, { id: 2, fps: null }, 50, 3)).toEqual({ compareStartTime: 0 })
+    expect(swapPlan({ id: 1, fps: 25 }, { id: 2, fps: 30 }, 0, 0)).toEqual({ compareStartTime: 0 })
   })
 })
 
@@ -87,5 +88,76 @@ describe('leaveGuardApplies', () => {
     expect(leaveGuardApplies({ ...base, hasGuard: false })).toBe(false)
     expect(leaveGuardApplies({ ...base, currentId: null })).toBe(false)
     expect(leaveGuardApplies({ ...base, nextId: 1 })).toBe(false)
+  })
+})
+
+describe('linked playback offset', () => {
+  it('targets left + offset, holding the first or last frame outside the range', () => {
+    expect(linkedRightTime(3, 0, 10)).toBe(3)
+    expect(linkedRightTime(3, 1.5, 10)).toBe(4.5)
+    expect(linkedRightTime(1, -2, 10)).toBe(0)
+    expect(linkedRightTime(9, 4, 10)).toBe(10)
+  })
+  it('keeps the gap on relink and negates it on swap', () => {
+    expect(relinkOffset(2, 5)).toBe(3)
+    expect(relinkOffset(5, 2)).toBe(-3)
+    expect(swapOffset(3)).toBe(-3)
+    expect(Object.is(swapOffset(0), 0)).toBe(true)
+  })
+})
+
+describe('offset transitions', () => {
+  it('resets for a new file on either side, but not for the same one or a Swap', () => {
+    expect(offsetAfterLeftSelect(3, 1, 2, false)).toBe(0)
+    expect(offsetAfterLeftSelect(3, 1, 1, false)).toBe(3)
+    expect(offsetAfterLeftSelect(-3, 1, 2, true)).toBe(-3)
+    expect(offsetAfterRightSelect(3, 2, 5)).toBe(0)
+    expect(offsetAfterRightSelect(3, 2, 2)).toBe(3)
+  })
+  it('takes the standing gap only when linking again with both times known', () => {
+    expect(offsetAfterLinkToggle(false, 0, { left: 2, right: 5 })).toBe(3)
+    expect(offsetAfterLinkToggle(true, 1, { left: 2, right: 5 })).toBe(1)
+    expect(offsetAfterLinkToggle(false, 1, null)).toBe(1)
+  })
+})
+
+describe('planLinkedFollow', () => {
+  const base = { leftTime: 2, leftPlaying: true, offset: 1, rightDuration: 10, rightTime: 3, rightPaused: false, rightEnded: false }
+  it('plays along and tolerates small drift', () => {
+    expect(planLinkedFollow({ ...base, rightTime: 3.15 })).toEqual({ seekTo: null, play: null })
+    expect(planLinkedFollow({ ...base, rightTime: 3.5 })).toEqual({ seekTo: 3, play: null })
+    expect(planLinkedFollow({ ...base, rightPaused: true })).toEqual({ seekTo: null, play: true })
+  })
+  it('lands exactly while paused, even for one frame', () => {
+    expect(planLinkedFollow({ ...base, leftPlaying: false, rightTime: 2.98 })).toEqual({ seekTo: 3, play: false })
+    expect(planLinkedFollow({ ...base, leftPlaying: false, rightPaused: true })).toEqual({ seekTo: null, play: null })
+  })
+  it('holds the first frame before the right file starts', () => {
+    expect(planLinkedFollow({ ...base, offset: -5, rightTime: 1 })).toEqual({ seekTo: 0, play: false })
+    expect(planLinkedFollow({ ...base, offset: -5, rightTime: 0, rightPaused: true })).toEqual({ seekTo: null, play: null })
+  })
+  it('holds the last frame past the right file end, without restarting it', () => {
+    expect(planLinkedFollow({ ...base, offset: 20, rightTime: 10, rightPaused: true, rightEnded: true })).toEqual({ seekTo: null, play: null })
+    expect(planLinkedFollow({ ...base, leftTime: 8.9, rightTime: 10, rightPaused: true, rightEnded: true })).toEqual({ seekTo: null, play: null })
+  })
+  it('restarts an ended right side when the left goes back (loop or seek)', () => {
+    expect(planLinkedFollow({ ...base, leftTime: 0, rightTime: 10, rightPaused: true, rightEnded: true })).toEqual({ seekTo: 1, play: true })
+  })
+})
+
+describe('compareStatusText', () => {
+  it('shows the offset while linked', () => {
+    expect(compareStatusText(true, 0, 0)).toBe('Offset +0.00 s')
+    expect(compareStatusText(true, -0.001, 0)).toBe('Offset +0.00 s')
+    expect(compareStatusText(true, 1.234, 1)).toBe('Offset +1.23 s')
+    expect(compareStatusText(true, -2.5, 0)).toBe('Offset -2.50 s')
+  })
+  it('shows no offset when a picture makes linking meaningless', () => {
+    expect(compareStatusText(true, 0, 0, false)).toBe('')
+    expect(compareStatusText(false, 0, 1, false)).toBe('Right side active')
+  })
+  it('names the active side while unlinked', () => {
+    expect(compareStatusText(false, 3, 0)).toBe('Left side active')
+    expect(compareStatusText(false, 3, 1)).toBe('Right side active')
   })
 })

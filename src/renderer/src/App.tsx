@@ -1,5 +1,6 @@
 import { useEffect, useMemo } from 'react'
-import { useAppStore } from './state/store'
+import { projectorMemory, useAppStore } from './state/store'
+import { awayPayload } from './lib/projectorMirror'
 import TitleBar from './components/TitleBar'
 import Masked from './components/Masked'
 import { MAIN_TABPANEL_ID, mainTabId } from './components/TabBar'
@@ -69,6 +70,38 @@ export default function App(): JSX.Element {
   useEffect(() => {
     document.documentElement.style.fontSize = `${TEXT_SIZE_PX[settings.textSize] ?? TEXT_SIZE_PX.medium}px`
   }, [settings.textSize])
+
+  // The projector window outlives the Stage, so its open state is followed here (App is always mounted).
+  const setProjectorOpen = useAppStore((s) => s.setProjectorOpen)
+  useEffect(() => {
+    const off = window.api.projector.onClosed(() => setProjectorOpen(false))
+    // After a renderer reload: take the real state from the main process (A-68).
+    void window.api.projector
+      .isOpen()
+      .then((open) => {
+        if (open) setProjectorOpen(true)
+      })
+      .catch(() => undefined)
+    return off
+  }, [setProjectorOpen])
+
+  // On another tab there is no Stage to mirror: the projector stays paused on its picture (black with
+  // no recording selected), and still follows the selection and Hide patient names.
+  const projectorOpen = useAppStore((s) => s.projectorOpen)
+  const projectedId = useAppStore((s) => s.selectedRecording?.id ?? null)
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
+  useEffect(() => {
+    if (!projectorOpen || tab === 'player') return
+    projectorMemory.send(
+      awayPayload({
+        last: projectorMemory.last(),
+        selectedId: projectedId,
+        frame: useAppStore.getState().currentFrame,
+        hidePatientNames: settings.hidePatientNames,
+        imageVersion: thumbVersion
+      })
+    )
+  }, [projectorOpen, tab, projectedId, settings.hidePatientNames, thumbVersion])
 
   // Closing the window runs the same unsaved-drawings guard as switching recordings.
   useEffect(() => {

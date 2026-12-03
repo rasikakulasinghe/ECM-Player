@@ -510,8 +510,10 @@ export interface ProjectorSyncPayload {
   imageVersion?: number
   /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */
   blank?: boolean
-  /** The recording on the main (left) side; the projector switches to it when it differs from the one it shows (Swap keeps it open). */
+  /** The recording on the main (left) side; the projector window follows it, whichever file is opened. */
   recordingId?: number
+  /** No recording is selected: the projector shows black. */
+  idle?: boolean
   /** Compare is open: the projector shows the right side too, at this time, with its own drawings (guide §7). */
   compare?: { recordingId: number; time: number; shapes: Shape[]; /** Set while drawing on an annotated picture: show its pristine base. */ baseImagePath?: string | null; /** That side's magnifier and sun; `pan` in native media px, like the main side's. */ view?: { zoom: number; pan: Point; brightness: number; contrast: number } } | null
 }
