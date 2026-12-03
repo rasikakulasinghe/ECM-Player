@@ -2,7 +2,7 @@
 title: 'Search tab: show the real patients so their videos play'
 type: 'bugfix'
 created: '2026-12-02'
-status: 'in-review'
+status: 'done'
 baseline_commit: '94af003bd9fc85f3e39544ed715927414a7f0170'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -59,7 +59,7 @@ context: []
 - [x] `src/main/diskImport.ts`, `src/main/playlists.ts` -- use `parsePatientFolder` for folder names.
 - [x] `src/shared/patientMask.ts` -- hide the NAME part of a dateless `id_code_NAME` path segment.
 - [x] `src/main/patientFolders.test.ts`, `src/main/nameParse.test.ts`, `src/shared/patientMask.test.ts` -- cover the matrix and dateless masking.
-- [ ] One-off, not shipped code -- with the app closed, back up `%APPDATA%/ecm-player/ecm-player.sqlite`, then delete only the patients whose visit folders are under the old temp directory, with their visits and recordings, after re-checking they have no playlist items, notes, drawings or bookmarks.
+- [x] One-off, not shipped code -- with the app closed, back up `%APPDATA%/ecm-player/ecm-player.sqlite`, then delete only the patients whose visit folders are under the old temp directory, with their visits and recordings, after re-checking they have no playlist items, notes, drawings or bookmarks.
 
 **Acceptance Criteria:**
 - Given the nested data folder, when the user rescans, then Search lists each real patient with their recordings and clicking a video plays it.
@@ -69,9 +69,9 @@ context: []
 
 ## Implementation Notes
 
-- Code tasks done; after review patches `npm test` (585 passed) and `npm run typecheck` clean. Status stays `in-review` until the live cleanup is applied.
+- Code tasks done; after review patches `npm test` (585 passed) and `npm run typecheck` clean.
 - Manual check run on a copy of the library database (cleanup, then the real `scanLibrary` twice): 4 patients, 4 visits, 161 recordings linked with the same ids, playlist items and notes unchanged, second scan changed nothing.
-- One-off cleanup NOT yet applied to the live database: the app was running.
+- One-off cleanup applied 2026-12-03: 2 patients, 2 visits, 11 recordings removed. The script's own timestamped backup holds post-cleanup data (sql.js mutated the input buffer); the true pre-cleanup copy is `ecm-player.sqlite.pre-cleanup-verified-backup`, taken from the app's `.bak` and compared row by row.
 - `exportMasker` hides dateless `id_code_NAME` segments too.
 
 ## Spec Change Log
