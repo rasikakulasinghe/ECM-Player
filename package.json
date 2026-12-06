@@ -39,7 +39,10 @@
   "build": {
     "appId": "com.ecmplayer.app",
     "productName": "ECM Player",
-    "directories": { "output": "dist", "buildResources": "build" },
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
     "files": [
       "out/**/*",
       "package.json",
@@ -51,7 +54,15 @@
       "node_modules/ffprobe-static/**"
     ],
     "win": {
-      "target": [{ "target": "nsis", "arch": ["x64"] }]
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
     },
     "nsis": {
       "oneClick": false,
