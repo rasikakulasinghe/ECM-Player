@@ -11,6 +11,7 @@ import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
+import { carriedPlay, carryOnLoad, fileStepTargets, queueStepAvailable, type PlayCarry } from '../lib/fileStep'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle, type CompareSideState } from './ComparePanel'
@@ -113,6 +114,9 @@ export default function Stage(): JSX.Element {
   const saveResumePoint = useAppStore((s) => s.saveResumePoint)
   const showToast = useAppStore((s) => s.showToast)
   const settings = useAppStore((s) => s.settings)
+  const fileKindFilter = useAppStore((s) => s.fileKindFilter)
+  const fileStudyFilter = useAppStore((s) => s.fileStudyFilter)
+  const selectRecordingStore = useAppStore((s) => s.selectRecording)
 
   const patient = patients.find((p) => p.id === selectedPatientId)
   const mask = usePatientMask()
@@ -267,6 +271,8 @@ export default function Stage(): JSX.Element {
   // for this recording (guide §7 "Each side keeps its own drawings"): restore that instead.
   useEffect(() => {
     const key = selectedRecording?.id ?? null
+    // An arrow's play intent is for the file it opened only; any other switch drops it.
+    if (stepCarryRef.current && stepCarryRef.current.recordingId !== key) stepCarryRef.current = null
     const restored = restoreFromHandoff(key !== null ? takeHandoff(key) : null, key)
     setViewOwnerId(key)
     discardedLeftRef.current = false
@@ -416,6 +422,37 @@ export default function Stage(): JSX.Element {
     if (fps) setCurrentFrame(Math.round(time * fps))
   }
 
+  // Previous / next file arrows (guide §3). A video's play state follows to the next video
+  // reached; pictures and other files pass the last video's state through.
+  const stepCarryRef = useRef<PlayCarry | null>(null)
+  const stepPatient = patients.find((p) => p.id === selectedPatientId)
+  const stepTargets = useMemo(() => {
+    if (playQueue) {
+      const a = queueStepAvailable(playQueue.index, playQueue.items.length)
+      return {
+        prev: a.prev ? playQueue.items[playQueue.index - 1] : null,
+        next: a.next ? playQueue.items[playQueue.index + 1] : null
+      }
+    }
+    const all = stepPatient ? stepPatient.assessments.flatMap((a) => a.recordings) : []
+    return fileStepTargets(all, selectedRecording?.id ?? null, fileKindFilter, fileStudyFilter, compareOpen ? (compareRecording?.id ?? null) : null)
+  }, [playQueue, stepPatient, selectedRecording?.id, fileKindFilter, fileStudyFilter, compareOpen, compareRecording?.id])
+
+  function stepFile(dir: 'prev' | 'next'): void {
+    const target = stepTargets[dir]
+    if (!target || !selectedRecording) return
+    const play = carriedPlay(selectedRecording.kind === 'video' && !!playbackPath && !playbackLoading, playing, selectedRecording.id, stepCarryRef.current)
+    const remember = (): void => {
+      stepCarryRef.current = { recordingId: target.id, play }
+    }
+    if (playQueue) {
+      if (dir === 'next') playQueueNext(remember)
+      else playQueuePrev(remember)
+      return
+    }
+    selectRecordingStore(target, selectedPatientId, remember)
+  }
+
   function togglePlay(): void {
     const el = videoRef.current
     if (!el) return
@@ -461,8 +498,13 @@ export default function Stage(): JSX.Element {
     // The store's current path (not this render's), so a path change mid-load can't mis-match.
     setMetadataLoadedFor(useAppStore.getState().playbackPath)
     setMediaSize({ w: mediaW, h: mediaH })
-    const resumeAt = consumeResumeSeek(useAppStore.getState().selectedRecording?.id)
+    const openedId = useAppStore.getState().selectedRecording?.id
+    const resumeAt = consumeResumeSeek(openedId)
     if (resumeAt) seekTo(resumeAt)
+    // Reached by a file arrow while the last video was playing: keep playing.
+    const onLoad = carryOnLoad(stepCarryRef.current, openedId)
+    stepCarryRef.current = onLoad.carry
+    if (onLoad.play) void videoRef.current?.play().catch(() => {})
   }
 
   // Periodically remember playback position so the app can offer to resume next
@@ -2280,8 +2322,8 @@ export default function Stage(): JSX.Element {
           position={playQueue.index + 1}
           total={playQueue.items.length}
           dwellLeft={isImage ? dwellLeft : null}
-          onPrev={playQueuePrev}
-          onNext={playQueueNext}
+          onPrev={() => playQueuePrev()}
+          onNext={() => playQueueNext()}
           onStop={stopPlayAll}
         />
       ) : null}
@@ -2850,6 +2892,8 @@ export default function Stage(): JSX.Element {
         marks={isImage ? [] : marks}
         disabled={!selectedRecording || !playbackPath}
         isImage={isImage}
+        onPrevFile={stepTargets.prev ? () => stepFile('prev') : null}
+        onNextFile={stepTargets.next ? () => stepFile('next') : null}
       />
     </div>
   )

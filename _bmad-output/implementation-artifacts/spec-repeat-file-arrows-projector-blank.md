@@ -2,7 +2,8 @@
 title: 'Previous/next file arrows beside Repeat, and a projector blank toggle'
 type: 'feature'
 created: '2026-12-03'
-status: 'ready-for-dev'
+status: 'done'
+baseline_commit: 'dd2f2cf64c762ddd68385c4897d18c210c6141f7'
 route: 'dispatch'
 review_loop_iteration: 0
 context: []
@@ -59,14 +60,14 @@ context: []
 ## Tasks & Acceptance
 
 **Execution:**
-- [ ] `src/renderer/src/lib/fileStep.ts` -- new pure module: file-list filter predicate, previous/next targets (list, filtered-out current, compare exclusion, queue ends), carried play intent -- testable logic
-- [ ] `src/renderer/src/lib/fileStep.test.ts` -- cover every matrix row that is pure logic
-- [ ] `src/renderer/src/state/store.ts`, `src/renderer/src/components/FileListPanel.tsx` -- move the two filters into the store and use the shared predicate -- Stage needs the same visible list
-- [ ] `src/renderer/src/components/Stage.tsx` -- compute targets; step via `selectRecording` or `playQueuePrev/Next`; remember play intent only once the switch happens, apply it when that video's metadata loads
-- [ ] `src/renderer/src/components/Transport.tsx` -- when `loop`, render Previous file / Next file buttons right of Repeat, `.stage-tool` style, matching skip icons, `aria-label` and `title`
-- [ ] `src/renderer/src/components/TitleBar.tsx` -- blank button (`aria-pressed`, title naming K) when `projectorOpen`
-- [ ] `src/renderer/src/styles/theme.css` -- amber pressed variant of `.nav-toggle`; disabled-bar dimming that spares the arrows; keep forced-colors cues working
-- [ ] `resource docs/ECM Player — User Introduction.md` -- describe the arrows (§3) and blank button (§13)
+- [x] `src/renderer/src/lib/fileStep.ts` -- new pure module: file-list filter predicate, previous/next targets (list, filtered-out current, compare exclusion, queue ends), carried play intent -- testable logic
+- [x] `src/renderer/src/lib/fileStep.test.ts` -- cover every matrix row that is pure logic
+- [x] `src/renderer/src/state/store.ts`, `src/renderer/src/components/FileListPanel.tsx` -- move the two filters into the store and use the shared predicate -- Stage needs the same visible list
+- [x] `src/renderer/src/components/Stage.tsx` -- compute targets; step via `selectRecording` or `playQueuePrev/Next`; remember play intent only once the switch happens, apply it when that video's metadata loads
+- [x] `src/renderer/src/components/Transport.tsx` -- when `loop`, render Previous file / Next file buttons right of Repeat, `.stage-tool` style, matching skip icons, `aria-label` and `title`
+- [x] `src/renderer/src/components/TitleBar.tsx` -- blank button (`aria-pressed`, title naming K) when `projectorOpen`
+- [x] `src/renderer/src/styles/theme.css` -- amber pressed variant of `.nav-toggle`; disabled-bar dimming that spares the arrows; keep forced-colors cues working
+- [x] `resource docs/ECM Player — User Introduction.md` -- describe the arrows (§3) and blank button (§13)
 
 **Acceptance Criteria:**
 - Given Repeat on, when it is turned off, then both arrows disappear.
@@ -79,6 +80,23 @@ context: []
 ## Spec Change Log
 
 ## Review Triage Log
+
+| Finding | Verdict | Route | Evidence |
+|---------|---------|-------|----------|
+| Filters not reset on patient change / persist across tabs | low | rejected | Old local state also survived patient changes; the tab-switch persistence is disclosed in Design Notes. |
+| Arrows hidden unless Repeat on | false | rejected | That is the requested behaviour. |
+| Carry not applied in Compare (left state in ComparePanel) | false | rejected | The left video is Stage's own `videoRef`/`playing`; only the right side is in ComparePanel. |
+| `play()` rejection unhandled | low | patch | Added `.catch`. |
+| Carry kept when `play` false / never spent | low | patch | `carryOnLoad` spends it on load whatever its value. |
+| Carry set after the reset effect (deferred guard) | false | rejected | `onSelected` runs inside `doSelect` before `selectedRecording` is set, so the effect sees the carry's id. |
+| `play` captured at press time across the unsaved prompt | low | rejected | Video state cannot change meaningfully while the modal prompt is open; fix adds complexity. |
+| Queue reload opens a different item than computed | low | rejected | Rare; fix adds parameters. |
+| Hook order (early return before new hooks) | false | rejected | Stage has one `return` at the end (line 2301). |
+| Blank not reset on close | false | rejected | `projectorOpenPatch(false)` already clears it. |
+| Hard-coded amber hover colour | low | rejected | Cosmetic. |
+| Double-press / dim selector / disabled-reason title | low | rejected | No demonstrated harm; the dim selector matches the bar's direct children. |
+| No test for carry lifecycle (verification gap) | medium | patch | Extracted `carryOnLoad` with tests, plus a null-studyType test. |
+| No test for store `onSelected` pass-through, shared filter wiring | low | defer | Needs a store refactor; repo tests pure logic only. |
 
 ## Design Notes
 

@@ -20,6 +20,7 @@ import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
 import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import type { KindFilter, StudyFilter } from '../lib/fileStep'
 import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
@@ -180,6 +181,11 @@ interface AppState {
   togglePanel: (tab: SideTab) => void
 
   selectedPatientId: string | null
+  /** The file list's filters; kept here so the Stage's previous / next arrows walk the same visible list. */
+  fileKindFilter: KindFilter
+  fileStudyFilter: StudyFilter
+  setFileKindFilter: (kind: KindFilter) => void
+  setFileStudyFilter: (studyType: StudyFilter) => void
   selectedRecording: Recording | null
   /**
    * Opens a recording. If a navigation guard is set (Stage, while drawings are
@@ -279,8 +285,9 @@ interface AppState {
    */
   reloadPlayQueue: () => Promise<void>
   removeFromPlayQueue: (recordingId: number) => void
-  playQueueNext: () => void
-  playQueuePrev: () => void
+  /** `onSelected` runs only if the switch happens (unsaved drawings may hold it for a choice). */
+  playQueueNext: (onSelected?: () => void) => void
+  playQueuePrev: (onSelected?: () => void) => void
   playQueueRandom: () => void
 
   compareOpen: boolean
@@ -556,6 +563,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => (state.sideTab === tab && state.panelOpen ? { panelOpen: false } : { panelOpen: true, sideTab: tab })),
 
   selectedPatientId: null,
+  fileKindFilter: 'all',
+  fileStudyFilter: 'all',
+  setFileKindFilter: (fileKindFilter) => set({ fileKindFilter }),
+  setFileStudyFilter: (fileStudyFilter) => set({ fileStudyFilter }),
   selectedRecording: null,
   selectRecording: (recording, patientId, onSelected) => {
     // Guide §7 (A-31): opening the recording already on the compare right side swaps the sides.
@@ -933,7 +944,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ playQueue: { ...q, items, index: at < q.index ? q.index - 1 : Math.min(q.index, items.length - 1) } })
   },
-  playQueueNext: () => {
+  playQueueNext: (onSelected) => {
     const q = get().playQueue
     if (!q) return
     if (q.index + 1 >= q.items.length) {
@@ -944,6 +955,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Advance only if the switch happens (unsaved drawings may hold it for a choice).
     const target = q.items[index]
     get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      onSelected?.()
       const latest = get().playQueue
       if (!latest || latest.playlistId !== q.playlistId) return
       // The queue may have been reloaded meanwhile: point at the item actually opened.
@@ -951,13 +963,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       if (at !== -1) set({ playQueue: { ...latest, index: at } })
     })
   },
-  playQueuePrev: () => {
+  playQueuePrev: (onSelected) => {
     const q = get().playQueue
     if (!q || q.index === 0) return
     const index = q.index - 1
     // Advance only if the switch happens (unsaved drawings may hold it for a choice).
     const target = q.items[index]
     get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      onSelected?.()
       const latest = get().playQueue
       if (!latest || latest.playlistId !== q.playlistId) return
       // The queue may have been reloaded meanwhile: point at the item actually opened.

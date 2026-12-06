@@ -6,9 +6,8 @@ import type { Recording, StudyType } from '@shared/types'
 import Masked from './Masked'
 import { maskForDisplay } from '../lib/usePatientMask'
 import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
+import { matchesFileFilters, type KindFilter as Kind, type StudyFilter } from '../lib/fileStep'
 
-type Kind = 'all' | 'video' | 'image'
-type StudyFilter = 'all' | 'ECHO' | 'CATH'
 type Layout = '1' | '2' | 'list'
 type Size = 's' | 'm' | 'l'
 
@@ -260,8 +259,10 @@ export default function FileListPanel(): JSX.Element | null {
   const selectRecording = useAppStore((s) => s.selectRecording)
   const showToast = useAppStore((s) => s.showToast)
 
-  const [kind, setKind] = useState<Kind>('all')
-  const [studyType, setStudyType] = useState<StudyFilter>('all')
+  const kind = useAppStore((s) => s.fileKindFilter)
+  const studyType = useAppStore((s) => s.fileStudyFilter)
+  const setKind = useAppStore((s) => s.setFileKindFilter)
+  const setStudyType = useAppStore((s) => s.setFileStudyFilter)
   const [view, setView] = useState<PersistedView>(() => loadPersistedView())
   // Ctrl+click two thumbnails here to open them side by side in Compare mode.
   const [multiSelect, setMultiSelect] = useState<Recording[]>([])
@@ -306,11 +307,7 @@ export default function FileListPanel(): JSX.Element | null {
   }, [patient])
 
   const recordings = useMemo<Recording[]>(() => {
-    return allRecordings.filter((r) => {
-      if (kind !== 'all' && r.kind !== kind) return false
-      if (studyType !== 'all' && r.studyType !== studyType) return false
-      return true
-    })
+    return allRecordings.filter((r) => matchesFileFilters(r, kind, studyType))
   }, [allRecordings, kind, studyType])
 
   if (!patient) return null

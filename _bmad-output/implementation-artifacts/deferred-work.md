@@ -69,3 +69,7 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-file-list-projector-compare-refresh.md`
   summary: Ignore auto-repeat for the U and K keys.
   evidence: Review: holding U opens and closes the projector repeatedly; there is no e.repeat check.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-repeat-file-arrows-projector-blank.md`
+  summary: Extract the Play all queue step rule from the store so `onSelected` pass-through and the shared file-filter wiring can be unit tested.
+  evidence: Review (verification gap): `playQueueNext/Prev` now call `onSelected`, but no test covers it; dropping it silently loses play-state carry during Play all.

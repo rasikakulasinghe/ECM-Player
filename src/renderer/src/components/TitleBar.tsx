@@ -14,6 +14,8 @@ export default function TitleBar(): JSX.Element {
   const projectorOpen = useAppStore((s) => s.projectorOpen)
   const hasRecording = useAppStore((s) => !!s.selectedRecording)
   const toggleProjector = useAppStore((s) => s.toggleProjector)
+  const projectorBlank = useAppStore((s) => s.projectorBlank)
+  const toggleProjectorBlank = useAppStore((s) => s.toggleProjectorBlank)
 
   return (
     <div style={{ flex: 'none', display: 'flex', flexDirection: 'column' }}>
@@ -133,6 +135,20 @@ export default function TitleBar(): JSX.Element {
         </div>
         <div style={{ flex: 1 }} />
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, ...noDrag }}>
+          {projectorOpen ? (
+            <button
+              type="button"
+              className="nav-toggle is-blank"
+              onClick={toggleProjectorBlank}
+              title={projectorBlank ? 'Show the projector screen again (K)' : 'Blank the projector screen (K)'}
+              aria-label="Blank projector (K)"
+              aria-pressed={projectorBlank}
+            >
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+                <path d="M3 5h18v12H3zM8 21h8M12 17v4M3 3l18 18" />
+              </svg>
+            </button>
+          ) : null}
           <button
             type="button"
             className={`nav-toggle${projectorOpen ? ' is-on' : ''}`}

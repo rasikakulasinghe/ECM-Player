@@ -340,6 +340,17 @@ input[type='range'] {
   color: #fff;
 }
 
+/* Projector blank button: amber while the window is blanked (K). */
+.nav-toggle.is-blank[aria-pressed='true'] {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: #1a1400;
+}
+
+.nav-toggle.is-blank[aria-pressed='true']:hover:not(:disabled) {
+  background: #f0d366;
+}
+
 .nav-toggle:disabled {
   opacity: 0.45;
   cursor: not-allowed;
@@ -760,7 +771,8 @@ input[type='range'] {
   background: var(--bg-panel);
 }
 
-.play-bar.is-disabled {
+/* Dim the bar's controls, but not the previous / next file arrows: they stay usable on a picture. */
+.play-bar.is-disabled > :not(.play-bar-step) {
   opacity: 0.55;
 }
 

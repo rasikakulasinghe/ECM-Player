@@ -142,7 +142,7 @@ Click the round **Play** button under the video, or press the **Space** bar. Pre
 - **Play / Pause** (Space).
 - **Time line.** Click anywhere on it, or drag the white dot, to jump to that moment. Small pink marks are your video notes; click one to jump to it.
 - **Time.** The current time and the total length, for example `00:02.50 / 00:11.00`. For a still picture it says "Still image".
-- **Repeat** (R). When it is lit, the video starts again from the beginning when it ends.
+- **Repeat** (R). When it is lit, the video starts again from the beginning when it ends. While Repeat is lit, **Previous file** and **Next file** arrows appear just to its right. They open the neighbouring file in the file list (respecting its filters; pictures count too) and keep playing or paused as the last video was. During Play all they move through the playlist instead. At the first or last file the matching arrow is greyed out.
 
 **One frame at a time**
 
@@ -474,7 +474,7 @@ The projector copies what you see: the playing video, zoom, brightness, drawings
 
 - **Change files:** just open the next one. The window stays open and switches to it, whether it is another patient, a picture, a video, a playlist item or a side in Compare.
 - **Other tabs:** when you leave the Video Player, the projector pauses on its picture. With no recording selected it shows black.
-- **Blank the projector:** press **K**. The projector goes black while you look for the next case, and stays black as you change files. Press **K** again to bring the picture back.
+- **Blank the projector:** press **K**. You can also click the Blank button (a screen with a slash) just left of the Projector icon at the top; it shows only while the projector window is open and turns amber while the screen is blank. The projector goes black while you look for the next case, and stays black as you change files. Press **K** again to bring the picture back.
 - **Close the projector window:** click the screen button again, press **U**, or close the window itself. It also closes when you close ECM Player.
 - If nothing opens, the computer may be blocking pop-up windows. Allow them for ECM Player.
 

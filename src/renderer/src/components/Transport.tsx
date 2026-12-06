@@ -13,11 +13,14 @@ interface TransportProps {
   disabled: boolean
   /** A still picture: the bar shows, disabled, with "Still image" for the time (guide §3). */
   isImage: boolean
+  /** Previous / next file arrows, shown beside Repeat while it is on; null = nothing that way (greyed out). */
+  onPrevFile: (() => void) | null
+  onNextFile: (() => void) | null
 }
 
 /** The play bar under the video (guide §3): Play, time line, time, Repeat. */
 export default function Transport(props: TransportProps): JSX.Element {
-  const { playing, onTogglePlay, currentTime, duration, onSeek, loop, onToggleLoop, marks, isImage } = props
+  const { playing, onTogglePlay, currentTime, duration, onSeek, loop, onToggleLoop, marks, isImage, onPrevFile, onNextFile } = props
   const disabled = props.disabled || isImage
   const trackRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
@@ -139,6 +142,35 @@ export default function Transport(props: TransportProps): JSX.Element {
           <path d="M17 1l4 4-4 4M3 11V9a4 4 0 0 1 4-4h14M7 23l-4-4 4-4M21 13v2a4 4 0 0 1-4 4H3" />
         </svg>
       </button>
+
+      {loop ? (
+        <>
+          <button
+            type="button"
+            className="stage-tool play-bar-step"
+            disabled={!onPrevFile}
+            onClick={() => onPrevFile?.()}
+            aria-label="Previous file"
+            title="Previous file"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M19 20L9 12l10-8v16zM5 19V5" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            className="stage-tool play-bar-step"
+            disabled={!onNextFile}
+            onClick={() => onNextFile?.()}
+            aria-label="Next file"
+            title="Next file"
+          >
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M5 4l10 8-10 8V4zM19 5v14" />
+            </svg>
+          </button>
+        </>
+      ) : null}
     </div>
   )
 }
