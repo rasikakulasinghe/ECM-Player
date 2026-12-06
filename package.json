@@ -4,12 +4,15 @@
   "description": "ECM Player — cardiac video review desktop app",
   "main": "out/main/index.js",
   "private": true,
+  "author": "Dr Rasika Kulasinghe",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
     "typecheck": "tsc --build tsconfig.json",
-    "test": "vitest run"
+    "test": "vitest run",
+    "dist": "npm run typecheck && npm test && electron-vite build && electron-builder --win --x64",
+    "dist:dir": "electron-vite build && electron-builder --win --x64 --dir"
   },
   "dependencies": {
     "dicom-parser": "^1.8.21",
@@ -27,9 +30,37 @@
     "@types/sql.js": "^1.4.9",
     "@vitejs/plugin-react": "^4.3.4",
     "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
     "typescript": "^5.7.3",
     "vite": "^5.4.21",
     "vitest": "^2.1.9"
+  },
+  "build": {
+    "appId": "com.ecmplayer.app",
+    "productName": "ECM Player",
+    "directories": { "output": "dist", "buildResources": "build" },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "!node_modules/ffprobe-static/bin/{darwin,linux}/**",
+      "!node_modules/ffprobe-static/bin/win32/ia32/**"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/ffprobe-static/**"
+    ],
+    "win": {
+      "target": [{ "target": "nsis", "arch": ["x64"] }]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ECM Player",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }
