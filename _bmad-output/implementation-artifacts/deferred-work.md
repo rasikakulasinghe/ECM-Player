@@ -73,3 +73,10 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-repeat-file-arrows-projector-blank.md`
   summary: Extract the Play all queue step rule from the store so `onSelected` pass-through and the shared file-filter wiring can be unit tested.
   evidence: Review (verification gap): `playQueueNext/Prev` now call `onSelected`, but no test covers it; dropping it silently loses play-state carry during Play all.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-converter-single-source-button.md`
+  summary: A converted DICOM series saved to the default destination always goes to `Converted` and says the patient's folder couldn't be written to.
+  evidence: `destinationForJob` has no candidate folder for a DICOM item, and `usedFallback` shows that message; now also seen for loose DICOM in a writable folder.
+- source_spec: `_bmad-output/implementation-artifacts/spec-converter-single-source-button.md`
+  summary: "Copy the disc to this PC first" copies everything in the folder holding the DICOMDIR, not just the listed series.
+  evidence: `copyDiscToTemp` copies the root recursively, so a DICOMDIR beside videos or other patient files copies those into temp too.

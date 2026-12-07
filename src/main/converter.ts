@@ -1,11 +1,11 @@
 import { randomUUID } from 'node:crypto'
-import { basename as basenameOf, dirname, extname, join } from 'node:path'
+import { basename as basenameOf, dirname, join } from 'node:path'
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert } from './ffmpeg'
-import { decodeSeriesToMp4, readDicomDir, seriesFiles } from './dicom'
+import { decodeSeriesToMp4, readDicomDir, registerSeries, seriesFiles } from './dicom'
+import { restoreSeries } from './converterSources'
 import { jobsReadUnder } from './discCopies'
-import { classify } from './mediaTypes'
 import { getDb, getSetting, setSetting } from './db'
 import { insertRecordingForAssessment } from './recordings'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
@@ -16,21 +16,9 @@ import { outputStem } from './converterName'
 import { renameWithRetry } from './renameRetry'
 import { finishConversion } from './converterFinish'
 import { createSettleWaiters, isBusy } from './converterIdle'
-import { walkFiles } from './folderWalk'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
-
-/** Recursively lists the video/image files under `folderPath` as Converter source items (asynchronous and bounded, A-39). */
-export async function listFolderMedia(folderPath: string): Promise<ConverterSourceItem[]> {
-  const out: ConverterSourceItem[] = []
-  await walkFiles(folderPath, ({ path, name }) => {
-    const kind = classify(extname(name))
-    if (kind === 'other') return
-    out.push({ key: path, label: name, filePath: path, kind, isDicom: false, assessmentId: null })
-  })
-  return out
-}
 
 // In-memory batch queue -- processed in the main process (up to the AD-11
 // concurrency limit, see processQueue) so a long transcode never blocks the UI thread (the renderer polls/subscribes
@@ -169,8 +157,7 @@ async function materializeSource(item: ConverterSourceItem, intermediatePath: st
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
-  // After a restart the series map is empty: read the disc/folder again (E-14).
-  if (seriesFiles(item.key).length === 0 && item.dicomRoot) readDicomDir(item.dicomRoot)
+  restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
   const result = await decodeSeriesToMp4(item.key, intermediatePath, signal)
   if ('error' in result) throw new Error(result.error)
   return result.path
@@ -370,7 +357,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
       if (usedFallback) job.message = 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
     },
     // Re-link the converted copy into the library next to its source, when the source came from a known
-    // patient (Patient/Playlist pick) and the format produced one playable file -- a PNG sequence is a
+    // patient (already in the library) and the format produced one playable file -- a PNG sequence is a
     // folder of many frames, not a single recording, so it's left on disk only.
     // From here on the job is 'done', so Pause and Cancel no longer apply to it.
     link: async () => {

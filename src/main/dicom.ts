@@ -8,9 +8,9 @@ import { isOutside, isSafeRelativePath } from './packagePaths'
 import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
 
-// Reading files off an OS-mounted CD/DVD/USB (or a plain folder containing a
-// DICOMDIR) is the full extent of what "Add a DICOM CD" means here -- no
-// low-level optical-drive/ISO access, per the spec's Never-rule.
+// Reading files off an OS-mounted CD/DVD/USB or a plain folder is the full
+// extent of what adding DICOM means here -- no low-level optical-drive/ISO
+// access, per the spec's Never-rule.
 
 const UNCOMPRESSED_TRANSFER_SYNTAXES = new Set([
   '1.2.840.10008.1.2', // Implicit VR Little Endian
@@ -43,6 +43,11 @@ const seriesInstanceFiles = new Map<string, string[]>()
 /** The instance files last read for `seriesUid` (empty if it was never read). */
 export function seriesFiles(seriesUid: string): readonly string[] {
   return seriesInstanceFiles.get(seriesUid) ?? []
+}
+
+/** Records the instance files of a series found without a DICOMDIR (see converterSources.ts). */
+export function registerSeries(seriesUid: string, files: string[]): void {
+  seriesInstanceFiles.set(seriesUid, files)
 }
 
 /** The DICOMDIR at `rootPath`, or one folder down (some media nest everything under a vendor folder); null if none. */
@@ -191,7 +196,7 @@ function frameRateFor(dataSet: dicomParser.DataSet): number {
 export async function decodeSeriesToMp4(seriesUid: string, destPath: string, signal?: AbortSignal): Promise<DecodeOk | DecodeErr> {
   const files = seriesInstanceFiles.get(seriesUid)
   if (!files || files.length === 0) {
-    return { error: 'This series is no longer available -- re-read the DICOM source and try again.' }
+    return { error: 'This series is no longer available -- add the DICOM source again and retry.' }
   }
 
   const workDir = join(cacheDir(), `dicom-${seriesUid.replace(/[^a-zA-Z0-9.-]/g, '_')}-${Date.now()}`)

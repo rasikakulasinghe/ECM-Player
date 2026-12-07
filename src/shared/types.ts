@@ -186,7 +186,9 @@ export interface ConverterSourceItem {
   isDicom: boolean
   /** A DICOM series' root folder/disc: lets it be read again after a restart, when the in-memory series map is gone (E-14). */
   dicomRoot?: string
-  /** The source recording's assessment, when picked via Patient/Playlist -- lets the converted output be re-linked to the same patient. Null for a raw file/folder/DICOM pick with no known assessment. */
+  /** A series found without a DICOMDIR: its instance files in order, so a restarted batch needs no rescan. */
+  dicomFiles?: string[]
+  /** The visit of a picked file that is already in the library -- lets the converted output be re-linked to the same patient. Null otherwise, and for DICOM. */
   assessmentId: number | null
 }
 
@@ -243,12 +245,30 @@ export interface DicomSeriesSummary {
   patientId: string
   studyDate: string | null
   instanceCount: number
-  rootPath: string
+  /** The folder holding the DICOMDIR (disc series only). */
+  rootPath?: string
+  /** The instance files, in order (loose series only). */
+  dicomFiles?: string[]
 }
 
 export interface DicomDirResult {
   series: DicomSeriesSummary[]
   errors: string[]
+}
+
+/** What "Add source…" found in the picked files or folder. */
+export interface ConverterSourceScan {
+  /** Videos and pictures, ready to add. */
+  media: ConverterSourceItem[]
+  /** DICOM series, added only when ticked. */
+  series: DicomSeriesSummary[]
+  /** The folder holding the DICOMDIR, when one gave series. */
+  discRoot: string | null
+  dicomErrors: string[]
+  /** Files that couldn't be used (unreadable or non-image DICOM, or an unsupported picked file). */
+  skipped: number
+  /** True when the folder walk stopped early. */
+  truncated: boolean
 }
 
 // Import / Export -------------------------------------------------------
@@ -654,10 +674,8 @@ export interface PreloadApi {
   converter: {
     listEncoders: () => Promise<ConverterEncoderSupport>
     readDicomDir: (rootPath: string) => Promise<DicomDirResult>
-    selectSourceFiles: () => Promise<string[]>
-    /** Picks a folder and returns the video/image files found recursively inside it. */
-    selectSourceFolder: () => Promise<ConverterSourceItem[]>
-    selectDicomRoot: () => Promise<string | null>
+    /** Picks files, or a folder / DICOM CD, and sorts what is there. null when the dialog is cancelled. */
+    selectSources: (mode: 'files' | 'folder') => Promise<ConverterSourceScan | null>
     selectDestination: () => Promise<string | null>
     enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) => Promise<ConverterJobState[]>
     cancelJob: (jobId: string) => Promise<void>

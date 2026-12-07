@@ -8,7 +8,8 @@ import type {
   ConverterJobState,
   ConverterQueueState,
   ConverterPreset,
-  ConverterSourceItem
+  ConverterSourceItem,
+  ConverterSourceScan
 } from '@shared/types'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
@@ -16,6 +17,7 @@ import { cleanIpcError } from '../../lib/ipcError'
 import { estimateOutputBytes } from '@shared/sizeEstimate'
 import type { SourceDetails } from '@shared/types'
 import { toFileUrl } from '../../lib/fileUrl'
+import { sourceScanMessage } from '../../lib/sourceScanMessage'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -43,19 +45,8 @@ function formatMB(bytes: number): string {
   return `${Math.max(1, Math.round(bytes / 1024))} KB`
 }
 
-function extToKind(path: string): 'video' | 'image' {
-  const dotIdx = path.lastIndexOf('.')
-  const ext = dotIdx === -1 ? '' : path.slice(dotIdx).toLowerCase()
-  return ['.jpg', '.jpeg', '.png', '.bmp', '.tif', '.tiff'].includes(ext) ? 'image' : 'video'
-}
-
-function basename(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path
-}
-
 export default function Converter(): JSX.Element {
   const patients = useAppStore((s) => s.patients)
-  const playlists = useAppStore((s) => s.playlists)
   const showToast = useAppStore((s) => s.showToast)
   const loadPatients = useAppStore((s) => s.loadPatients)
   const defaultHidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
@@ -82,9 +73,9 @@ export default function Converter(): JSX.Element {
   const [destination, setDestination] = useState<string | null>(null)
   const [encoders, setEncoders] = useState<ConverterEncoderSupport>({ h265: false, jpegls: false })
   const [jobs, setJobs] = useState<ConverterJobState[]>([])
-  const [dicomRoot, setDicomRoot] = useState<string | null>(null)
-  const [patientPickerOpen, setPatientPickerOpen] = useState(false)
-  const [playlistPickerOpen, setPlaylistPickerOpen] = useState(false)
+  const [dicomScan, setDicomScan] = useState<ConverterSourceScan | null>(null)
+  const [sourceMenuOpen, setSourceMenuOpen] = useState(false)
+  const [reading, setReading] = useState(false)
   const [resumeBanner, setResumeBanner] = useState<ConverterQueueState | null>(null)
 
   const seenRecordingIds = useRef(new Set<number>())
@@ -132,21 +123,21 @@ export default function Converter(): JSX.Element {
     setSources((prev) => prev.filter((s) => s.key !== key))
   }
 
-  async function pickFiles(): Promise<void> {
-    const paths = await window.api.converter.selectSourceFiles()
-    addSources(paths.map((p) => ({ key: p, label: basename(p), filePath: p, kind: extToKind(p), isDicom: false, assessmentId: null })))
-  }
-
-  async function pickFolder(): Promise<void> {
-    const items = await window.api.converter.selectSourceFolder()
-    if (items.length === 0) return
-    addSources(items)
-    showToast(`Added ${items.length} file${items.length === 1 ? '' : 's'} from the folder.`)
-  }
-
-  async function pickDicom(): Promise<void> {
-    const root = await window.api.converter.selectDicomRoot()
-    if (root) setDicomRoot(root)
+  async function addSource(mode: 'files' | 'folder'): Promise<void> {
+    setSourceMenuOpen(false)
+    setReading(true)
+    try {
+      const scan = await window.api.converter.selectSources(mode)
+      if (!scan) return
+      addSources(scan.media)
+      if (scan.series.length > 0 || scan.dicomErrors.length > 0) setDicomScan(scan)
+      const message = sourceScanMessage(scan)
+      if (message) showToast(message)
+    } catch (err) {
+      showToast(cleanIpcError(err) || 'Could not read that source.')
+    } finally {
+      setReading(false)
+    }
   }
 
   /** Guide §17 "Open copy": play it in the app when it joined the library, else open it with the system player. */
@@ -169,39 +160,6 @@ export default function Converter(): JSX.Element {
   async function pickDestination(): Promise<void> {
     const folder = await window.api.converter.selectDestination()
     if (folder) setDestination(folder)
-  }
-
-  function addFromPatient(patientId: string): void {
-    const patient = patients.find((p) => p.id === patientId)
-    if (!patient) return
-    const items: ConverterSourceItem[] = patient.assessments.flatMap((a) =>
-      a.recordings.map((r) => ({ key: r.filePath, label: r.fileName, filePath: r.filePath, kind: r.kind === 'image' ? 'image' : 'video', isDicom: false, assessmentId: a.id }))
-    )
-    addSources(items)
-    setPatientPickerOpen(false)
-  }
-
-  async function addFromPlaylist(playlistId: number): Promise<void> {
-    let detail: Awaited<ReturnType<typeof window.api.playlists.getTree>>
-    try {
-      detail = await window.api.playlists.getTree(playlistId)
-    } catch (err) {
-      showToast(cleanIpcError(err) || 'Could not read that playlist.')
-      return
-    }
-    function flatten(items: typeof detail.items): ConverterSourceItem[] {
-      const out: ConverterSourceItem[] = []
-      for (const item of items) {
-        if (item.kind === 'recording' && item.recording) {
-          out.push({ key: item.recording.filePath, label: item.recording.fileName, filePath: item.recording.filePath, kind: item.recording.kind === 'image' ? 'image' : 'video', isDicom: false, assessmentId: item.recording.assessmentId })
-        } else {
-          out.push(...flatten(item.children))
-        }
-      }
-      return out
-    }
-    addSources(flatten(detail.items))
-    setPlaylistPickerOpen(false)
   }
 
   async function startBatch(): Promise<void> {
@@ -289,40 +247,31 @@ export default function Converter(): JSX.Element {
       <div style={{ width: 360, flex: 'none', background: 'var(--bg-panel)', borderRight: '1px solid var(--border)', overflow: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 18 }}>
         <div>
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Source</div>
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-            <button className="btn" onClick={() => void pickFiles()}>
-              Single file / multiple files&hellip;
+          <div
+            style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
+            onKeyDown={(e) => {
+                if (e.key !== 'Escape') return
+                // Back to the button first: the focused choice is about to be removed.
+                e.currentTarget.querySelector('button')?.focus()
+                setSourceMenuOpen(false)
+              }}
+            onBlur={(e) => {
+              if (!e.currentTarget.contains(e.relatedTarget)) setSourceMenuOpen(false)
+            }}
+          >
+            <button type="button" className="btn" aria-expanded={sourceMenuOpen} disabled={reading} onClick={() => setSourceMenuOpen((v) => !v)}>
+              {reading ? 'Reading\u2026' : 'Add source\u2026'}
             </button>
-            <button className="btn" onClick={() => void pickFolder()}>
-              Folder&hellip;
-            </button>
-            <button className="btn" onClick={() => setPatientPickerOpen((v) => !v)}>
-              Patient&hellip;
-            </button>
-            {patientPickerOpen ? (
-              <div style={{ maxHeight: 160, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 8, padding: 6 }}>
-                {patients.map((p) => (
-                  <button key={p.id} onClick={() => addFromPatient(p.id)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', background: 'none', border: 'none', color: 'var(--text)', fontSize: 13, borderRadius: 6 }}>
-                    {p.name}
-                  </button>
-                ))}
+            {sourceMenuOpen ? (
+              <div style={{ display: 'flex', flexDirection: 'column', border: '1px solid var(--border)', borderRadius: 8, padding: 4 }}>
+                <button type="button" className="menu-item" onClick={() => void addSource('files')}>
+                  Files&hellip;
+                </button>
+                <button type="button" className="menu-item" onClick={() => void addSource('folder')}>
+                  Folder or DICOM CD&hellip;
+                </button>
               </div>
             ) : null}
-            <button className="btn" onClick={() => setPlaylistPickerOpen((v) => !v)}>
-              Playlist&hellip;
-            </button>
-            {playlistPickerOpen ? (
-              <div style={{ maxHeight: 160, overflow: 'auto', border: '1px solid var(--border)', borderRadius: 8, padding: 6 }}>
-                {playlists.map((p) => (
-                  <button key={p.id} onClick={() => void addFromPlaylist(p.id)} style={{ display: 'block', width: '100%', textAlign: 'left', padding: '6px 8px', background: 'none', border: 'none', color: 'var(--text)', fontSize: 13, borderRadius: 6 }}>
-                    {mask(p.name)}
-                  </button>
-                ))}
-              </div>
-            ) : null}
-            <button className="btn" style={{ border: '1px dashed #c98a1a', color: '#f2d68a', background: 'transparent' }} onClick={() => void pickDicom()}>
-              DICOM CD / DVD / USB&hellip;
-            </button>
           </div>
           {sources.length > 0 ? (
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflow: 'auto' }}>
@@ -376,7 +325,7 @@ export default function Converter(): JSX.Element {
               return (
                 <label
                   key={p.id}
-                  title={unavailable ? (!encoders?.jpegls ? 'Needs the JPEG-LS encoder, which this ffmpeg build lacks' : 'Only for DICOM sources -- add a DICOM CD first') : undefined}
+                  title={unavailable ? (!encoders?.jpegls ? 'Needs the JPEG-LS encoder, which this ffmpeg build lacks' : 'Only for DICOM sources -- add DICOM first') : undefined}
                   style={{
                     display: 'flex',
                     alignItems: 'flex-start',
@@ -634,13 +583,15 @@ export default function Converter(): JSX.Element {
         )}
       </div>
 
-      {dicomRoot ? (
+      {dicomScan ? (
         <DicomPickerModal
-          rootPath={dicomRoot}
-          onClose={() => setDicomRoot(null)}
+          series={dicomScan.series}
+          errors={dicomScan.dicomErrors}
+          discRoot={dicomScan.discRoot}
+          onClose={() => setDicomScan(null)}
           onAdd={(items) => {
             addSources(items)
-            setDicomRoot(null)
+            setDicomScan(null)
           }}
         />
       ) : null}

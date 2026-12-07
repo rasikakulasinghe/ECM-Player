@@ -580,7 +580,7 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 **Setting up (left side, top to bottom)**
 
-1. **Add sources:** click **Add…** and choose **Single file…**, **Multiple files…** or **DICOM CD / DVD / USB…**.
+1. **Add sources:** click **Add source…** and choose **Files…** (one or several videos, pictures or DICOM files) or **Folder or DICOM CD…** (everything in a folder or drive). Videos and pictures are added straight away; for DICOM you tick the series you want.
 2. **Output format:** leave it on **Same as input** to keep each file's type, or choose MP4 (plays everywhere), a smaller MP4 (H.265), a lossless DICOM copy, or pictures (PNG).
 3. **Preset:** how much to shrink the file (see the table).
 4. **Save copies:** where the copies go. By default they go into the patient's own folder and appear in the app with a green CONVERTED label. Click **Change…** to pick another place.
@@ -612,9 +612,9 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 **From a DICOM CD**
 
-1. Put the CD in the drive and choose **DICOM CD / DVD / USB…**.
-2. The app lists each patient and their series on the disc.
-3. Leave **Copy the disc to this PC first** on for slow or scratched discs.
+1. Put the CD in the drive, click **Add source…**, choose **Folder or DICOM CD…** and pick the drive.
+2. The app lists each patient and their series on the disc. DICOM files in an ordinary folder, without a disc index (DICOMDIR), are listed the same way.
+3. Leave **Copy the disc to this PC first** on for slow or scratched discs (offered only for a disc with an index).
 4. Click **Add … series**, then **Start batch**.
 
 &#91;image: Picture 41\]

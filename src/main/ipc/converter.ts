@@ -5,7 +5,9 @@ import { isAbsolute, join } from 'node:path'
 import * as converter from '../converter'
 import { isProjectorOpen, onProjectorClosed } from './projector'
 import { listEncoders, probe } from '../ffmpeg'
-import { findDicomDir, readDicomDir } from '../dicom'
+import { findDicomDir, readDicomDir, seriesFiles } from '../dicom'
+import { CONVERTER_IMAGE_EXTENSIONS, CONVERTER_VIDEO_EXTENSIONS, attachVisits, scanSources } from '../converterSources'
+import { getDb } from '../db'
 import { copyOrDiscard } from '../cacheWrite'
 import type {
   ConverterEncoderSupport,
@@ -13,6 +15,7 @@ import type {
   ConverterJobState,
   ConverterQueueState,
   ConverterSourceItem,
+  ConverterSourceScan,
   DicomDirResult,
   SourceDetails
 } from '@shared/types'
@@ -49,6 +52,17 @@ export function removeDiscCopies(): void {
   }
 }
 
+/** A picked file already in the library keeps its visit, so its copy appears there as CONVERTED. */
+function withVisits(items: ConverterSourceItem[]): ConverterSourceItem[] {
+  if (items.length === 0) return items
+  // One query, not one per file: a folder can hold thousands.
+  const rows = getDb().prepare('SELECT file_path, assessment_id FROM recordings WHERE assessment_id IS NOT NULL ORDER BY id').all() as {
+    file_path: string
+    assessment_id: number
+  }[]
+  return attachVisits(items, rows)
+}
+
 export function registerConverterHandlers(getWindow: () => BrowserWindow | null): void {
   // AD-11: the scheduler asks whether the projector is open before starting
   // each job; a closed projector may free a second slot right away.
@@ -58,35 +72,24 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
 
   ipcMain.handle('converter:readDicomDir', (_event, rootPath: string): DicomDirResult => readDicomDir(rootPath))
 
-  ipcMain.handle('converter:selectSourceFiles', async (): Promise<string[]> => {
+  ipcMain.handle('converter:selectSources', async (_event, mode: 'files' | 'folder'): Promise<ConverterSourceScan | null> => {
     const win = getWindow()
-    const options = {
-      properties: ['openFile' as const, 'multiSelections' as const],
-      title: 'Choose one or more recordings to convert',
-      filters: [{ name: 'Recordings', extensions: ['avi', 'mp4', 'mov', 'wmv', 'mkv', 'mpeg', 'mpg', 'jpg', 'jpeg', 'png', 'bmp', 'tif', 'tiff'] }]
-    }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled) return []
-    return result.filePaths
-  })
-
-  ipcMain.handle('converter:selectSourceFolder', async (): Promise<ConverterSourceItem[]> => {
-    const win = getWindow()
-    const options = { properties: ['openDirectory' as const], title: 'Choose a folder of recordings to convert' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return []
-    return converter.listFolderMedia(result.filePaths[0])
-  })
-
-  ipcMain.handle('converter:selectDicomRoot', async (): Promise<string | null> => {
-    const win = getWindow()
-    const options = {
-      properties: ['openDirectory' as const],
-      title: 'Choose the DICOM CD/DVD/USB drive or folder (containing a DICOMDIR)'
-    }
+    const options =
+      mode === 'files'
+        ? {
+            properties: ['openFile' as const, 'multiSelections' as const],
+            title: 'Choose videos, pictures or DICOM files to convert',
+            // "All files" first: DICOM files often have no extension.
+            filters: [
+              { name: 'All files', extensions: ['*'] },
+              { name: 'Videos and pictures', extensions: [...CONVERTER_VIDEO_EXTENSIONS, ...CONVERTER_IMAGE_EXTENSIONS] }
+            ]
+          }
+        : { properties: ['openDirectory' as const], title: 'Choose a folder, or a DICOM CD/DVD/USB drive' }
     const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
+    const scan = await scanSources(result.filePaths, mode === 'files' ? 'files' : 'folder', { findDicomDir, readDicomDir, seriesFiles })
+    return { ...scan, media: withVisits(scan.media) }
   })
 
   ipcMain.handle('converter:selectDestination', async (): Promise<string | null> => {

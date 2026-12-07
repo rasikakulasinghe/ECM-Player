@@ -8,6 +8,7 @@ import type {
   ConverterJobState,
   ConverterQueueState,
   ConverterSourceItem,
+  ConverterSourceScan,
   DicomDirResult,
   ExportPlaylistOption,
   ExportPreflight,
@@ -197,9 +198,7 @@ const api: PreloadApi = {
   converter: {
     listEncoders: () => ipcRenderer.invoke('converter:listEncoders') as Promise<ConverterEncoderSupport>,
     readDicomDir: (rootPath: string) => ipcRenderer.invoke('converter:readDicomDir', rootPath) as Promise<DicomDirResult>,
-    selectSourceFiles: () => ipcRenderer.invoke('converter:selectSourceFiles') as Promise<string[]>,
-    selectSourceFolder: () => ipcRenderer.invoke('converter:selectSourceFolder') as Promise<ConverterSourceItem[]>,
-    selectDicomRoot: () => ipcRenderer.invoke('converter:selectDicomRoot') as Promise<string | null>,
+    selectSources: (mode: 'files' | 'folder') => ipcRenderer.invoke('converter:selectSources', mode) as Promise<ConverterSourceScan | null>,
     selectDestination: () => ipcRenderer.invoke('converter:selectDestination') as Promise<string | null>,
     enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) =>
       ipcRenderer.invoke('converter:enqueue', sources, destinationFolder, options) as Promise<ConverterJobState[]>,
