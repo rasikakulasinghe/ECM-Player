@@ -23,7 +23,7 @@ const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
   { id: 'h264', label: 'MP4 (H.264) -- plays everywhere' },
   { id: 'h265', label: 'Smaller MP4 (H.265)', needsEncoder: 'h265' },
-  { id: 'dicom-jpegls', label: 'Lossless archive (DICOM JPEG-LS)', needsEncoder: 'jpegls' },
+  { id: 'lossless-mkv', label: 'Lossless archive (MKV)', needsEncoder: 'ffv1' },
   { id: 'png-sequence', label: 'PNG sequence (one file per frame)' },
   { id: 'png-still', label: 'Single PNG still (first frame)' }
 ]
@@ -64,14 +64,14 @@ export default function Converter(): JSX.Element {
     const p = PRESETS.find((x) => x.id === id)
     if (p?.quality !== undefined) setQuality(p.quality)
     if (p?.scalePercent !== undefined) setScalePercent(p.scalePercent)
-    // A lossless DICOM copy is a format of its own.
-    if (id === 'lossless') setFormat('dicom-jpegls')
-    else if (format === 'dicom-jpegls') setFormat('same')
+    // A lossless copy is a format of its own.
+    if (id === 'lossless') setFormat('lossless-mkv')
+    else if (format === 'lossless-mkv') setFormat('same')
   }
   const [stripAudio, setStripAudio] = useState(false)
   const [deIdentify, setDeIdentify] = useState(defaultHidePatientNames)
   const [destination, setDestination] = useState<string | null>(null)
-  const [encoders, setEncoders] = useState<ConverterEncoderSupport>({ h265: false, jpegls: false })
+  const [encoders, setEncoders] = useState<ConverterEncoderSupport>({ h265: false, ffv1: false })
   const [jobs, setJobs] = useState<ConverterJobState[]>([])
   const [dicomScan, setDicomScan] = useState<ConverterSourceScan | null>(null)
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false)
@@ -80,11 +80,11 @@ export default function Converter(): JSX.Element {
 
   const seenRecordingIds = useRef(new Set<number>())
 
-  // The lossless DICOM archive only applies to DICOM sources: once the last one is removed, go back (E-57).
+  // The lossless archive only applies to DICOM sources: once the last one is removed, go back (E-57).
   useEffect(() => {
     if (sources.some((s) => s.isDicom)) return
     if (preset === 'lossless') choosePreset('visually-lossless')
-    else if (format === 'dicom-jpegls') setFormat('same')
+    else if (format === 'lossless-mkv') setFormat('same')
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sources, preset, format])
 
@@ -308,7 +308,7 @@ export default function Converter(): JSX.Element {
                 <input type="radio" name="converter-format" disabled={opt.disabled} checked={format === opt.id} onChange={() => {
                     setFormat(opt.id)
                     // Choosing a format by hand means the preset no longer describes it.
-                    if (opt.id === 'dicom-jpegls') setPreset('lossless')
+                    if (opt.id === 'lossless-mkv') setPreset('lossless')
                     else if (preset === 'lossless') setPreset('custom')
                   }} />
                 <span style={{ fontSize: 13 }}>{opt.label}</span>
@@ -321,11 +321,11 @@ export default function Converter(): JSX.Element {
           <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 8 }}>Preset</div>
           <div role="radiogroup" aria-label="Preset" style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
             {PRESETS.map((p) => {
-              const unavailable = p.id === 'lossless' && (!encoders?.jpegls || !sources.some((s) => s.isDicom))
+              const unavailable = p.id === 'lossless' && (!encoders?.ffv1 || !sources.some((s) => s.isDicom))
               return (
                 <label
                   key={p.id}
-                  title={unavailable ? (!encoders?.jpegls ? 'Needs the JPEG-LS encoder, which this ffmpeg build lacks' : 'Only for DICOM sources -- add DICOM first') : undefined}
+                  title={unavailable ? (!encoders?.ffv1 ? 'Needs the FFV1 encoder, which this ffmpeg build lacks' : 'Only for DICOM sources -- add DICOM first') : undefined}
                   style={{
                     display: 'flex',
                     alignItems: 'flex-start',
@@ -361,7 +361,7 @@ export default function Converter(): JSX.Element {
             ) : null}
             <div>
               <div style={{ fontSize: 13, marginBottom: 6 }}>Scale ({scalePercent}%)</div>
-              <input type="range" min={25} max={200} step={5} value={scalePercent} onChange={(e) => setScalePercent(Number(e.target.value))} style={{ width: '100%' }} />
+              <input type="range" min={25} max={200} step={5} value={scalePercent} disabled={format === 'lossless-mkv'} onChange={(e) => setScalePercent(Number(e.target.value))} style={{ width: '100%' }} />
             </div>
           </>
         ) : null}
@@ -515,7 +515,7 @@ export default function Converter(): JSX.Element {
             {jobs.map((job) => (
               <div key={job.id} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{ flex: 1, fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{job.sourceLabel}</div>
+                  <div style={{ flex: 1, fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mask(job.sourceLabel)}</div>
                   <span
                     style={{
                       fontSize: 11,
@@ -560,7 +560,7 @@ export default function Converter(): JSX.Element {
                     <div style={{ height: '100%', width: `${job.progressPct}%`, background: 'var(--accent)', transition: 'width .2s' }} />
                   </div>
                 ) : null}
-                {job.message ? <div style={{ fontSize: 12.5, color: job.status === 'error' ? 'var(--danger-text)' : 'var(--text-muted)' }}>{job.message}</div> : null}
+                {job.message ? <div style={{ fontSize: 12.5, color: job.status === 'error' ? 'var(--danger-text)' : 'var(--text-muted)' }}>{mask(job.message)}</div> : null}
                 {job.outputPath ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', wordBreak: 'break-all' }}>{mask(job.outputPath)}</div> : null}
                 {job.status === 'done' && job.outputPath ? (
                   <div style={{ display: 'flex', gap: 6 }}>
@@ -588,6 +588,7 @@ export default function Converter(): JSX.Element {
           series={dicomScan.series}
           errors={dicomScan.dicomErrors}
           discRoot={dicomScan.discRoot}
+          keepRoots={sources.flatMap((s) => (s.dicomRoot ? [s.dicomRoot] : []))}
           onClose={() => setDicomScan(null)}
           onAdd={(items) => {
             addSources(items)

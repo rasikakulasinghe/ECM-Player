@@ -1,4 +1,4 @@
-import type { ConverterSourceItem, DicomSeriesSummary } from '@shared/types'
+import type { ConverterSourceItem, DicomDirResult, DicomSeriesSummary } from '@shared/types'
 
 // The DICOM picker's grouping, naming and copy choices.
 
@@ -35,7 +35,16 @@ export function discSeriesToCopy(series: DicomSeriesSummary[], selected: Readonl
   return series.filter((s) => !s.dicomFiles && selected.has(s.seriesUid))
 }
 
-export function toSourceItems(series: DicomSeriesSummary[], selected: ReadonlySet<string>, hideNames: boolean): ConverterSourceItem[] {
+/**
+ * The source items for the ticked series. With `discCopy` (the disc was copied to this PC first) the
+ * disc's series are read from the copy, keeping the disc as the fallback; loose series are unchanged.
+ */
+export function toSourceItems(
+  series: DicomSeriesSummary[],
+  selected: ReadonlySet<string>,
+  hideNames: boolean,
+  discCopy: string | null = null
+): ConverterSourceItem[] {
   return series
     .filter((s) => selected.has(s.seriesUid))
     .map((s) => ({
@@ -44,8 +53,51 @@ export function toSourceItems(series: DicomSeriesSummary[], selected: ReadonlySe
       filePath: null,
       kind: 'dicom-series',
       isDicom: true,
-      dicomRoot: s.rootPath,
+      ...(discCopy && !s.dicomFiles ? { dicomRoot: discCopy, dicomFallbackRoot: s.rootPath } : { dicomRoot: s.rootPath }),
       dicomFiles: s.dicomFiles,
       assessmentId: null
     }))
+}
+
+/** How many ticked disc series the copy doesn't hold in full (jobs would read them from it). */
+export function missingFromCopy(wanted: DicomSeriesSummary[], copied: DicomSeriesSummary[]): number {
+  // A DICOMDIR may list one series UID more than once: the largest count stands for it.
+  const counts = new Map<string, number>()
+  for (const s of copied) counts.set(s.seriesUid, Math.max(s.instanceCount, counts.get(s.seriesUid) ?? 0))
+  return wanted.filter((s) => (counts.get(s.seriesUid) ?? 0) < s.instanceCount).length
+}
+
+export interface DiscCopyApi {
+  copyDiscToTemp: (rootPath: string, keepRoots: string[]) => Promise<string>
+  readDicomDir: (rootPath: string) => Promise<DicomDirResult>
+}
+
+/**
+ * The source items for the ticked series, copying the disc to this PC first when `copyFrom` names it
+ * and any ticked series is on it (guide §17, CR-13). Throws when the copy fails or is incomplete.
+ */
+export async function itemsForSelection(
+  api: DiscCopyApi,
+  o: {
+    series: DicomSeriesSummary[]
+    selected: ReadonlySet<string>
+    hideNames: boolean
+    copyFrom: string | null
+    keepRoots: string[]
+    onCopying?: () => void
+  }
+): Promise<ConverterSourceItem[]> {
+  const fromDisc = discSeriesToCopy(o.series, o.selected)
+  if (!o.copyFrom || fromDisc.length === 0) return toSourceItems(o.series, o.selected, o.hideNames)
+  o.onCopying?.()
+  const copy = await api.copyDiscToTemp(o.copyFrom, o.keepRoots)
+  try {
+    const missing = missingFromCopy(fromDisc, (await api.readDicomDir(copy)).series)
+    if (missing > 0) throw new Error(`${missing} of the ticked series didn't copy completely`)
+  } catch (err) {
+    // Reading the copy pointed the main process's series at it: read the disc again so they point back.
+    await api.readDicomDir(o.copyFrom).catch(() => undefined)
+    throw err
+  }
+  return toSourceItems(o.series, o.selected, o.hideNames, copy)
 }

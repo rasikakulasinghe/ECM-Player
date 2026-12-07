@@ -226,6 +226,57 @@ describe('restoreSeries', () => {
     restoreSeries(item({ dicomFiles: [join(root, 'IM1')] }), d)
     expect(d.register).not.toHaveBeenCalled()
   })
+  describe('a series added from a disc copy (CR-13)', () => {
+    /** `readDicomDir` lists the files of whichever root is present, as dicom.ts does. */
+    const reader = (present: Record<string, string[]>, known: string[] = [], errors: string[] = []) => {
+      let files = known
+      const readDicomDir = vi.fn((root: string): DicomDirResult => {
+        if (present[root]) files = present[root]
+        return { series: [], errors: present[root] ? errors : ['No DICOMDIR found.'] }
+      })
+      return { readDicomDir, seriesFiles: () => files, register: vi.fn() }
+    }
+    const setUp = () => {
+      const copy = folder({ IM1: dicom() })
+      const original = folder({ IM1: dicom() })
+      return { copy, original, from: item({ dicomRoot: copy, dicomFallbackRoot: original }) }
+    }
+
+    it('reads the copy, even when the series was last read from the disc', () => {
+      const { copy, original, from } = setUp()
+      const d = reader({ [copy]: [join(copy, 'IM1')] }, [join(original, 'IM1')])
+      restoreSeries(from, d)
+      expect(d.readDicomDir.mock.calls).toEqual([[copy]])
+      expect(d.seriesFiles()).toEqual([join(copy, 'IM1')])
+    })
+
+    it('reads nothing while the copied files are listed', () => {
+      const { copy, from } = setUp()
+      const d = reader({}, [join(copy, 'IM1')])
+      restoreSeries(from, d)
+      expect(d.readDicomDir).not.toHaveBeenCalled()
+    })
+
+    it('reads the disc when a restart removed the copy', () => {
+      const { copy, original, from } = setUp()
+      rmSync(copy, { recursive: true, force: true })
+      const d = reader({ [original]: [join(original, 'IM1')] })
+      restoreSeries(from, d)
+      expect(d.seriesFiles()).toEqual([join(original, 'IM1')])
+    })
+
+    it('reads the disc when listed files have gone, or the copy is incomplete', () => {
+      const { copy, original, from } = setUp()
+      const gone = reader({ [original]: [join(original, 'IM1')] }, [join(copy, 'IM2')])
+      restoreSeries(from, gone)
+      expect(gone.seriesFiles()).toEqual([join(original, 'IM1')])
+
+      const partial = reader({ [copy]: [join(copy, 'IM1')], [original]: [join(original, 'IM1')] }, [], ['1 referenced file could not be found on disk.'])
+      restoreSeries(from, partial)
+      expect(partial.seriesFiles()).toEqual([join(original, 'IM1')])
+    })
+  })
+
   it('reads a disc series’ DICOMDIR again only when its files are unknown', () => {
     const cold = deps()
     restoreSeries(item({ dicomRoot: 'D:\\' }), cold)

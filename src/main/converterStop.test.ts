@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConverterJobStatus } from '@shared/types'
-import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
+import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseRestoredOptions, settleStoppedRun } from './converterStop'
 
 function job(status: ConverterJobStatus, message: string | null = null) {
   return { status, progressPct: 40, message }
@@ -72,5 +72,19 @@ describe('normaliseRestoredJob', () => {
   it('leaves other jobs alone', () => {
     const j = { status: 'error' as const, message: STOPPING }
     expect(normaliseRestoredJob(j)).toBe(j)
+  })
+})
+
+describe('the removed dicom-jpegls format (CR-14)', () => {
+  const old = { format: 'dicom-jpegls' as never, quality: 18, scalePercent: 100, stripAudio: false, deIdentify: true }
+
+  it('runs a saved batch as lossless-mkv, keeping its other options', () => {
+    expect(normaliseRestoredOptions(old)).toEqual({ ...old, format: 'lossless-mkv' })
+    expect(normaliseRestoredJob({ status: 'queued' as const, message: null, options: old }).options?.format).toBe('lossless-mkv')
+  })
+
+  it('leaves other formats alone', () => {
+    const h264 = { ...old, format: 'h264' as const }
+    expect(normaliseRestoredOptions(h264)).toBe(h264)
   })
 })

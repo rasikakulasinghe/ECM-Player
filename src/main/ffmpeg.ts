@@ -4,7 +4,18 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { cacheKeyFor, createCachedWriter, evictCacheIn, sweepPartsIn } from './cacheWrite'
-import { EVEN_SIZE_FILTER, convertArgs, execOptions, imageThumbnailArgs, quiet, runAttempts, videoThumbnailAttempts } from './ffmpegExec'
+import {
+  EVEN_SIZE_FILTER,
+  convertArgs,
+  execOptions,
+  imageThumbnailArgs,
+  jpegSequenceArgs,
+  quiet,
+  rawEncodeArgs,
+  runAttempts,
+  videoThumbnailAttempts,
+  type RawFrameFormat
+} from './ffmpegExec'
 
 // ffmpeg-static / ffprobe-static export the absolute path to the bundled binary.
 // electron-vite's externalizeDepsPlugin keeps these as real `require()`s at runtime.
@@ -150,7 +161,7 @@ export async function ensurePlayable(filePath: string, signal?: AbortSignal): Pr
 // Encoder probing ------------------------------------------------------------
 //
 // The bundled ffmpeg-static binary is a single fixed build -- it may or may
-// not have been compiled with libx265 or a JPEG-LS encoder. Rather than
+// not have been compiled with libx265 or FFV1. Rather than
 // assuming either is present (and silently falling back to a different codec
 // if it isn't, which the Converter spec explicitly forbids), probe the real
 // `ffmpeg -encoders` output once and cache it for the life of the process.
@@ -180,20 +191,20 @@ async function probeEncoders(): Promise<Set<string>> {
 
 export interface EncoderSupport {
   h265: boolean
-  jpegls: boolean
+  ffv1: boolean
 }
 
 export async function listEncoders(): Promise<EncoderSupport> {
   const names = await probeEncoders()
   return {
     h265: names.has('libx265'),
-    jpegls: names.has('jpegls') || names.has('libopenjpeg')
+    ffv1: names.has('ffv1')
   }
 }
 
 // General-purpose convert -----------------------------------------------------
 
-export type ConvertFormat = 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
+export type ConvertFormat = 'h264' | 'h265' | 'lossless-mkv' | 'png-sequence' | 'png-still'
 
 export interface ConvertOptions {
   /** Aborting kills the ffmpeg process (converter cancel / pause). */
@@ -216,14 +227,14 @@ export interface ConvertResult {
 
 /**
  * General-purpose transcode used by the Converter engine. `outputPath` is a
- * file path for h264/h265/dicom-jpegls/png-still, or a directory for
+ * file path for h264/h265/lossless-mkv/png-still, or a directory for
  * png-sequence (created here if missing), into which `frame_%05d.png` files
  * are written. A file path may end `.part` (written, then renamed by the
  * caller); the container is then given explicitly.
  */
 export async function convert(inputPath: string, outputPath: string, options: ConvertOptions): Promise<ConvertResult> {
   if (options.format === 'h265' && !(await listEncoders()).h265) throw new Error('This ffmpeg build does not include an H.265/HEVC encoder.')
-  if (options.format === 'dicom-jpegls' && !(await listEncoders()).jpegls) throw new Error('This ffmpeg build does not include a JPEG-LS encoder.')
+  if (options.format === 'lossless-mkv' && !(await listEncoders()).ffv1) throw new Error('This ffmpeg build does not include the FFV1 encoder.')
   if (options.format === 'png-sequence') mkdirSync(outputPath, { recursive: true })
   const { args, finalOutput } = convertArgs(inputPath, outputPath, options)
   await execFileAsync(ffmpegPath, args, execOptions('encode', options.signal))
@@ -237,64 +248,25 @@ export async function convert(inputPath: string, outputPath: string, options: Co
 // in ffmpeg, which natively understands rawvideo and baseline JPEG, so no
 // JS-side image codec is needed.
 
-/** Encodes a flat rawvideo buffer (already written to `rawFilePath`) into a playable H.264 MP4. */
-export async function encodeRawVideoToMp4(
+/** Encodes a flat rawvideo buffer (already written to `rawFilePath`): a playable H.264 MP4, or a lossless FFV1 MKV. */
+export async function encodeRawVideo(
   rawFilePath: string,
   width: number,
   height: number,
-  pixelFormat: 'gray8' | 'rgb24' | 'gray16le',
+  pixelFormat: RawFrameFormat,
   fps: number,
   outPath: string,
   signal?: AbortSignal,
-  videoFilter?: string | null
+  videoFilter?: string | null,
+  lossless?: boolean
 ): Promise<void> {
-  await execFileAsync(ffmpegPath, quiet([
-    '-y',
-    '-f',
-    'rawvideo',
-    '-pix_fmt',
-    pixelFormat,
-    '-s',
-    `${width}x${height}`,
-    '-r',
-    String(fps),
-    '-i',
-    rawFilePath,
-    '-c:v',
-    'libx264',
-    '-preset',
-    'veryfast',
-    '-crf',
-    '18',
-    '-pix_fmt',
-    'yuv420p',
-    ...(videoFilter ? ['-vf', videoFilter] : []),
-    '-an',
-    outPath
-  ]), execOptions('dicomEncode', signal))
+  const args = rawEncodeArgs({ input: rawFilePath, width, height, pixelFormat, fps, output: outPath, filter: videoFilter, lossless })
+  await execFileAsync(ffmpegPath, args, execOptions('dicomEncode', signal))
 }
 
-/** Encodes a numbered sequence of baseline JPEG frame files (`frame_%05d.jpg` in `frameDir`) into a playable H.264 MP4. */
-export async function encodeJpegSequenceToMp4(frameDir: string, fps: number, outPath: string, signal?: AbortSignal): Promise<void> {
-  await execFileAsync(ffmpegPath, quiet([
-    '-y',
-    '-f',
-    'image2',
-    '-framerate',
-    String(fps),
-    '-i',
-    join(frameDir, 'frame_%05d.jpg'),
-    '-c:v',
-    'libx264',
-    '-preset',
-    'veryfast',
-    '-crf',
-    '18',
-    '-pix_fmt',
-    'yuv420p',
-    '-an',
-    outPath
-  ]), execOptions('dicomEncode', signal))
+/** The same for numbered baseline JPEG frame files (`frame_%05d.jpg` in `frameDir`); lossless copies the frames as they are. */
+export async function encodeJpegSequence(frameDir: string, fps: number, outPath: string, signal?: AbortSignal, lossless?: boolean): Promise<void> {
+  await execFileAsync(ffmpegPath, jpegSequenceArgs(join(frameDir, 'frame_%05d.jpg'), fps, outPath, lossless), execOptions('dicomEncode', signal))
 }
 
 /**

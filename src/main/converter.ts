@@ -3,7 +3,7 @@ import { basename as basenameOf, dirname, join } from 'node:path'
 import { accessSync, constants as fsConstants, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert } from './ffmpeg'
-import { decodeSeriesToMp4, readDicomDir, registerSeries, seriesFiles } from './dicom'
+import { decodeSeries, readDicomDir, registerSeries, seriesFiles } from './dicom'
 import { restoreSeries } from './converterSources'
 import { jobsReadUnder } from './discCopies'
 import { getDb, getSetting, setSetting } from './db'
@@ -13,10 +13,11 @@ import type { ConverterFormat, ConverterJobOptions, ConverterJobState, Converter
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { outputStem } from './converterName'
+import { formatPlan } from './converterFormat'
 import { renameWithRetry } from './renameRetry'
 import { finishConversion } from './converterFinish'
 import { createSettleWaiters, isBusy } from './converterIdle'
-import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, settleStoppedRun } from './converterStop'
+import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseRestoredOptions, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
 
@@ -74,7 +75,7 @@ export function hasActiveWork(): boolean {
 /**
  * True when a job that is queued, running, or still has a run in flight (a paused or canceled run
  * may still be unwinding and reading its source) reads a file under `folder` (A-40): a DICOM job
- * reads its series' instance files, any other job its source file. Used before removing a "copy the
+ * reads its series' instance files and its DICOM root, any other job its source file. Used before removing a "copy the
  * disc to this PC" folder.
  */
 export function isFolderInUse(folder: string): boolean {
@@ -82,7 +83,9 @@ export function isFolderInUse(folder: string): boolean {
     folder,
     queue.map((job) => {
       const item = sourcesByKey.get(job.sourceKey)
-      const paths = !item ? [] : item.isDicom ? seriesFiles(item.key) : item.filePath ? [item.filePath] : []
+      // The series map may since point elsewhere (the disc read again) while the job still reads its own root (CR-13).
+      const dicomPaths = item?.isDicom ? [...seriesFiles(item.key), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])] : []
+      const paths = !item ? [] : item.isDicom ? dicomPaths : item.filePath ? [item.filePath] : []
       return { status: job.status, inFlight: runningAborts.has(job.id) || pausedJobIds.has(job.id), paths }
     })
   )
@@ -129,7 +132,7 @@ export function getQueueState(): ConverterQueueState | null {
     const parsed = JSON.parse(raw) as ConverterQueueState
     // Only worth surfacing as a "resume" banner if something didn't finish.
     if (parsed.jobs.every((j) => j.status === 'done' || j.status === 'skipped' || j.status === 'canceled')) return null
-    return { ...parsed, jobs: parsed.jobs.map(normaliseRestoredJob) }
+    return { ...parsed, options: normaliseRestoredOptions(parsed.options), jobs: parsed.jobs.map(normaliseRestoredJob) }
   } catch {
     return null
   }
@@ -144,21 +147,15 @@ function emitProgress(): void {
   persistQueueState()
 }
 
-function outputExtensionFor(format: ConverterJobOptions['format']): string {
-  if (format === 'png-still') return '.png'
-  if (format === 'png-sequence') return ''
-  return '.mp4'
-}
-
 /** The file `convert()` reads: the source itself, or -- for a DICOM series -- its decode into `intermediatePath`. */
-async function materializeSource(item: ConverterSourceItem, intermediatePath: string | null, signal?: AbortSignal): Promise<string> {
+async function materializeSource(item: ConverterSourceItem, intermediatePath: string | null, signal: AbortSignal, lossless: boolean): Promise<string> {
   if (!item.isDicom) {
     if (!item.filePath) throw new Error('No source file.')
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
   restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
-  const result = await decodeSeriesToMp4(item.key, intermediatePath, signal)
+  const result = await decodeSeries(item.key, intermediatePath, signal, lossless)
   if ('error' in result) throw new Error(result.error)
   return result.path
 }
@@ -166,7 +163,7 @@ async function materializeSource(item: ConverterSourceItem, intermediatePath: st
 /** Guide §17 "Same as input": keep each file's type. */
 async function resolveFormat(format: ConverterFormat, item: ConverterSourceItem): Promise<Exclude<ConverterFormat, 'same'>> {
   if (format !== 'same') return format
-  // A DICOM series becomes a playable MP4 (the JPEG-LS path isn't a real DICOM file yet).
+  // A DICOM series becomes a playable MP4; the lossless MKV copy is only made when asked for.
   if (item.isDicom) return 'h264'
   return item.kind === 'image' ? 'png-still' : 'h264'
 }
@@ -259,9 +256,10 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
 async function convertJob(item: ConverterSourceItem, job: ConverterJobState, requested: ConverterJobOptions, files: RunFiles): Promise<void> {
   const stopRequested = (): boolean => pausedJobIds.has(job.id) || canceledJobIds.has(job.id)
   const opts = { ...requested, format: await resolveFormat(requested.format, item) }
-  if (opts.format === 'dicom-jpegls' && !item.isDicom) {
+  const plan = formatPlan(opts.format)
+  if (opts.format === 'lossless-mkv' && !item.isDicom) {
     job.status = 'skipped'
-    job.message = 'Lossless archive (DICOM JPEG-LS) only applies to DICOM sources -- skipped.'
+    job.message = 'Lossless archive (MKV) only applies to DICOM sources -- skipped.'
     return
   }
   if (stopRequested()) return
@@ -283,18 +281,18 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // Registered as a partial, so a crash or a quit that outlasts the settle wait leaves no patient
   // video in the shared temp folder (E-61).
   if (item.isDicom) {
-    files.intermediatePath = join(scratchDir(), `.dicom-intermediate-${job.id}.mp4`)
+    files.intermediatePath = join(scratchDir(), `.dicom-intermediate-${job.id}${plan.intermediateExt}`)
     registerPartial(files.intermediatePath)
   }
   // Created before the DICOM decode so Pause/Cancel can stop its ffmpeg encode too.
   const abort = new AbortController()
   runningAborts.set(job.id, abort)
-  const sourcePath = await materializeSource(item, files.intermediatePath, abort.signal)
+  const sourcePath = await materializeSource(item, files.intermediatePath, abort.signal, plan.lossless)
   // Paused or canceled while the source was being prepared.
   if (stopRequested()) return
 
   const baseName = outputStem(item.label, job.id, opts.deIdentify)
-  const ext = outputExtensionFor(opts.format)
+  const ext = plan.outputExt
   // Same-named sources in the queue must not share an output (AD-11 runs them
   // concurrently): suffix _2, _3, ... against paths in use by running jobs or
   // already produced by other jobs in this queue, so names don't depend on timing.

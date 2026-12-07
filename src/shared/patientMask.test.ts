@@ -118,6 +118,12 @@ describe('exportMasker', () => {
     expect(maskText('YU follow-up', [{ id: '05001', name: 'YU LI' }])).toBe('Patient #05001 follow-up')
   })
 
+  it('keeps the other folders of a path whose accents are stored separately (CR-10)', () => {
+    // A decomposed accent makes the folded text shorter, so that segment alone is replaced whole.
+    expect(mask('Teaching/Jane Doe e\u0301cho/clip.mp4')).toBe('Teaching/Patient/clip.mp4')
+    expect(mask('Teaching\\Bonaka\\clip.mp4')).toBe('Teaching\\Patient\\clip.mp4')
+  })
+
   it('with no patients, only the conventional rule applies', () => {
     expect(exportMasker([])('Jane Doe 05996_26_X_20260101')).toBe('Jane Doe Patient_20260101')
   })
@@ -133,7 +139,13 @@ describe('short names outside conventional form (E-65)', () => {
   it('keeps one-word names whole-word', () => {
     expect(segmentHasName('Annotations', 'Ann')).toBe(false)
     expect(segmentHasName('Ann follow-up', 'Ann')).toBe(true)
-    expect(segmentHasName('Al follow-up', 'Al')).toBe(false)
+    expect(segmentHasName('Al follow-up', 'Al')).toBe(true)
+  })
+  it('masks a one-word name of any length as a whole word (CR-9)', () => {
+    const li = [{ id: '3', name: 'Li' }]
+    expect(maskText('D:\\cases\\Li review.mp4', li)).toBe('D:\\cases\\Patient #3 review.mp4')
+    expect(maskText('Lima ECG-lite', li)).toBe('Lima ECG-lite')
+    expect(maskText('O follow-up', [{ id: '4', name: 'O' }])).toBe('Patient #4 follow-up')
   })
 })
 

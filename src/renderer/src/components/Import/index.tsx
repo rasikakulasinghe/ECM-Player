@@ -191,7 +191,7 @@ export default function ImportModal(): JSX.Element | null {
             <>
               <div style={{ display: 'flex', gap: 8 }}>
                 <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {folder ?? 'Choose an exported package folder (contains export.json)…'}
+                  {folder ? mask(folder) : 'Choose an exported package folder (contains export.json)…'}
                 </div>
                 <button className="btn" onClick={() => void pickFolder()}>
                   Browse&hellip;
@@ -199,7 +199,7 @@ export default function ImportModal(): JSX.Element | null {
               </div>
 
               {busy ? <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>Verifying checksums…</div> : null}
-              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{mask(error)}</div> : null}
 
               {verifyResult ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -215,7 +215,7 @@ export default function ImportModal(): JSX.Element | null {
                       {badFiles.map((f) => (
                         <div key={f.relativePath} style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>
                           {f.status === 'missing' ? 'Missing: ' : 'Checksum mismatch: '}
-                          {f.relativePath}
+                          {mask(f.relativePath)}
                         </div>
                       ))}
                     </div>
@@ -232,7 +232,7 @@ export default function ImportModal(): JSX.Element | null {
                   This package was imported on {localDate(conflicts.alreadyImportedAt)}. Importing it again adds only what is missing.
                 </div>
               ) : null}
-              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{mask(error)}</div> : null}
               <div>
                 <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Copy files to</div>
                 <div style={{ display: 'flex', gap: 8, alignItems: 'center' }}>
@@ -273,7 +273,7 @@ export default function ImportModal(): JSX.Element | null {
               {conflicts?.patientConflicts.map((c) => (
                 <div key={c.importedId} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 13.5 }}>
-                    Patient ID <b>{c.importedId}</b> is already used locally as <b>{patientLabel(c.importedId, c.localName)}</b>, but this package has it as <b>{patientLabel(c.importedId, c.importedName)}</b>.
+                    Patient ID <b>{mask(c.importedId)}</b> is already used locally as <b>{patientLabel(c.importedId, c.localName)}</b>, but this package has it as <b>{patientLabel(c.importedId, c.importedName)}</b>.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
@@ -281,7 +281,7 @@ export default function ImportModal(): JSX.Element | null {
                       style={patientChoices[c.importedId] === 'keep-separate' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
                       onClick={() => setPatientChoices((prev) => ({ ...prev, [c.importedId]: 'keep-separate' }))}
                     >
-                      Keep separate (new ID, e.g. {c.importedId}-2)
+                      Keep separate (new ID, e.g. {mask(c.importedId)}-2)
                     </button>
                     <button
                       className="btn"
@@ -332,7 +332,7 @@ export default function ImportModal(): JSX.Element | null {
                   }}
                 />
               </div>
-              <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{progress?.label ?? ''}</div>
+              <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>{mask(progress?.label ?? '')}</div>
             </div>
           ) : null}
 

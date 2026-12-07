@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { createLatch } from './syncLatch'
-import type { AppSettings, PatientTreeNode, PlayableResult, ProjectorSyncPayload, Recording } from '@shared/types'
+import type { AppSettings, PlayableResult, ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording } from '@shared/types'
 
 // The latest sync, kept from the start: one sent before the page subscribed (the window was still
 // loading while the user opened another file or blanked the screen) must not be lost.
@@ -14,7 +14,6 @@ const api = {
     get: () => ipcRenderer.invoke('settings:get') as Promise<AppSettings>
   },
   library: {
-    getPatientTree: () => ipcRenderer.invoke('library:getPatientTree') as Promise<PatientTreeNode[]>,
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>
   },
   playback: {
@@ -23,8 +22,10 @@ const api = {
     cancelPreview: (token: string) => ipcRenderer.send('playback:cancelPreview', token)
   },
   projector: {
-    onSync: (cb: (payload: ProjectorSyncPayload) => void) => syncLatch.subscribe(cb)
+    onSync: (cb: (payload: ProjectorSyncPayload) => void) => syncLatch.subscribe(cb),
+    headerFor: (recordingId: number, hideNames: boolean) =>
+      ipcRenderer.invoke('projector:headerFor', recordingId, hideNames) as Promise<ProjectorHeader | null>
   }
-}
+} satisfies ProjectorApi
 
 contextBridge.exposeInMainWorld('api', api)

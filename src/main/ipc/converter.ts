@@ -9,6 +9,7 @@ import { findDicomDir, readDicomDir, seriesFiles } from '../dicom'
 import { CONVERTER_IMAGE_EXTENSIONS, CONVERTER_VIDEO_EXTENSIONS, attachVisits, scanSources } from '../converterSources'
 import { getDb } from '../db'
 import { copyOrDiscard } from '../cacheWrite'
+import { mayRemoveCopy } from '../discCopies'
 import type {
   ConverterEncoderSupport,
   ConverterJobOptions,
@@ -28,8 +29,8 @@ function discCopiesFolder(): string {
 /** Copies still being written (a second "copy the disc" started meanwhile must not remove them). */
 const copiesInProgress = new Set<string>()
 
-/** Removes every earlier disc copy that no queued or running converter job reads from (A-40). */
-async function removeIdleDiscCopies(discCopies: string): Promise<void> {
+/** Removes every earlier disc copy that is neither in the source list nor read by a queued or running job (A-40, CR-13). */
+async function removeIdleDiscCopies(discCopies: string, keepRoots: readonly string[]): Promise<void> {
   let names: string[]
   try {
     names = await readdir(discCopies)
@@ -38,7 +39,7 @@ async function removeIdleDiscCopies(discCopies: string): Promise<void> {
   }
   for (const name of names) {
     const copy = join(discCopies, name)
-    if (copiesInProgress.has(copy) || converter.isFolderInUse(copy)) continue
+    if (!mayRemoveCopy(copy, { inProgress: copiesInProgress, keepRoots, isInUse: converter.isFolderInUse })) continue
     await rm(copy, { recursive: true, force: true }).catch(() => undefined)
   }
 }
@@ -143,15 +144,14 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   })
   // Guide §17 "Copy the disc to this PC first" (slow or scratched discs).
   // Copies hold patient images (A-40): earlier ones (from a previous session) are removed at startup,
-  // the whole folder on quit (`removeDiscCopies`), and an older copy when a newer one replaces it --
-  // unless a queued or running job still reads from it. So at most one idle copy remains, and it can
-  // still feed more series in this session.
+  // the whole folder on quit (`removeDiscCopies`), and an older copy when a newer one is made -- unless
+  // the source list still holds series from it, or a queued or running job reads from it.
   const discCopies = discCopiesFolder()
   void rm(discCopies, { recursive: true, force: true }).catch(() => undefined)
-  ipcMain.handle('converter:copyDiscToTemp', async (_event, rootPath: string): Promise<string> => {
+  ipcMain.handle('converter:copyDiscToTemp', async (_event, rootPath: string, keepRoots: unknown): Promise<string> => {
     // Only a DICOM root (a DICOMDIR at the root or one folder down -- as `readDicomDir` accepts), never an arbitrary folder.
     if (!findDicomDir(rootPath)) throw new Error('This folder has no DICOMDIR.')
-    await removeIdleDiscCopies(discCopies)
+    await removeIdleDiscCopies(discCopies, Array.isArray(keepRoots) ? keepRoots.filter((r): r is string => typeof r === 'string') : [])
     const dest = join(discCopies, `${Date.now()}`)
     // E-59: never leave a partial copy of patient images behind.
     copiesInProgress.add(dest)

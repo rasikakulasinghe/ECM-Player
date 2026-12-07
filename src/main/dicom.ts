@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import * as dicomParser from 'dicom-parser'
-import { cacheDir, encodeJpegSequenceToMp4, encodeRawVideoToMp4 } from './ffmpeg'
+import { cacheDir, encodeJpegSequence, encodeRawVideo } from './ffmpeg'
 import { frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
 import { isOutside, isSafeRelativePath } from './packagePaths'
 import { discardPartial, registerPartial } from './partials'
@@ -107,16 +107,17 @@ function resolveReferencedFile(dicomDirFolder: string, dataSet: dicomParser.Data
 export function readDicomDir(rootPath: string): DicomDirResult {
   const dicomDirPath = findDicomDir(rootPath)
   if (!dicomDirPath) {
-    return { series: [], errors: [`No DICOMDIR found under "${rootPath}". Point this at a folder, drive, or disc that contains one.`] }
+    // CR-11: no path or series description in any error text -- they can carry the patient's name.
+    return { series: [], errors: ['No DICOMDIR found. Point this at a folder, drive, or disc that contains one.'] }
   }
 
   const folder = dirname(dicomDirPath)
-  const errors: string[] = []
+  let missingFiles = 0
   let dataSet: dicomParser.DataSet
   try {
     dataSet = dicomParser.parseDicom(new Uint8Array(readFileSync(dicomDirPath)))
-  } catch (err) {
-    return { series: [], errors: [`Could not parse DICOMDIR: ${(err as Error).message}`] }
+  } catch {
+    return { series: [], errors: ['Could not read or parse the DICOMDIR.'] }
   }
 
   const recordsEl = dataSet.elements['x00041220']
@@ -154,7 +155,7 @@ export function readDicomDir(rootPath: string): DicomDirResult {
       if (!current) continue
       const filePath = resolveReferencedFile(folder, rec)
       if (filePath) current.instanceFiles.push(filePath)
-      else errors.push(`A referenced file for series "${current.seriesDescription}" could not be found on disk.`)
+      else missingFiles++
     }
   }
   if (current && current.instanceFiles.length > 0) seriesList.push(current)
@@ -171,6 +172,7 @@ export function readDicomDir(rootPath: string): DicomDirResult {
     rootPath
   }))
 
+  const errors = missingFiles > 0 ? [`${missingFiles} referenced file${missingFiles === 1 ? '' : 's'} could not be found on disk.`] : []
   return { series, errors }
 }
 
@@ -189,11 +191,12 @@ function frameRateFor(dataSet: dicomParser.DataSet): number {
 
 /**
  * Decodes one DICOM series (previously listed via `readDicomDir`) into a
- * playable MP4, written to `destPath`. Uncompressed and JPEG-baseline/
+ * playable MP4 -- or, with `lossless`, a Matroska file holding the source
+ * pixels (CR-14) -- written to `destPath`. Uncompressed and JPEG-baseline/
  * -extended transfer syntaxes are supported -- anything else returns a typed
  * per-series error instead of throwing, per the spec's DICOM-import decision.
  */
-export async function decodeSeriesToMp4(seriesUid: string, destPath: string, signal?: AbortSignal): Promise<DecodeOk | DecodeErr> {
+export async function decodeSeries(seriesUid: string, destPath: string, signal?: AbortSignal, lossless = false): Promise<DecodeOk | DecodeErr> {
   const files = seriesInstanceFiles.get(seriesUid)
   if (!files || files.length === 0) {
     return { error: 'This series is no longer available -- add the DICOM source again and retry.' }
@@ -239,8 +242,8 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string, sig
           let ds: dicomParser.DataSet
           try {
             ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
-          } catch (err) {
-            return { error: `Could not parse an instance in this series: ${(err as Error).message}` }
+          } catch {
+            return { error: 'Could not parse an instance in this series.' }
           }
           if ((ds.string('x00020010') ?? null) !== transferSyntax) return { error: 'This series mixes transfer syntaxes.' }
           const bitsAllocated = ds.uint16('x00280100') ?? 8
@@ -278,7 +281,7 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string, sig
       }
 
       if (!plan) return { error: 'Could not determine a pixel format for this series.' }
-      await encodeRawVideoToMp4(rawPath, columns, rows, plan.format, fps, destPath, signal, plan.filter)
+      await encodeRawVideo(rawPath, columns, rows, plan.format, fps, destPath, signal, plan.filter, lossless)
       return { path: destPath }
     }
 
@@ -288,8 +291,8 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string, sig
         let ds: dicomParser.DataSet
         try {
           ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
-        } catch (err) {
-          return { error: `Could not parse an instance in this series: ${(err as Error).message}` }
+        } catch {
+          return { error: 'Could not parse an instance in this series.' }
         }
         if ((ds.string('x00020010') ?? null) !== transferSyntax) return { error: 'This series mixes transfer syntaxes.' }
         const pixelEl = ds.elements['x7fe00010']
@@ -308,15 +311,15 @@ export async function decodeSeriesToMp4(seriesUid: string, destPath: string, sig
           let frameBytes: Uint8Array
           try {
             frameBytes = dicomParser.readEncapsulatedImageFrame(ds, pixelEl, f)
-          } catch (err) {
-            return { error: `Could not extract a compressed frame from this series: ${(err as Error).message}` }
+          } catch {
+            return { error: 'Could not extract a compressed frame from this series.' }
           }
           frameIndex++
           writeFileSync(join(workDir, `frame_${String(frameIndex).padStart(5, '0')}.jpg`), Buffer.from(frameBytes))
         }
       }
       if (frameIndex === 0) return { error: 'This series has no readable frames.' }
-      await encodeJpegSequenceToMp4(workDir, fps, destPath, signal)
+      await encodeJpegSequence(workDir, fps, destPath, signal, lossless)
       return { path: destPath }
     }
 

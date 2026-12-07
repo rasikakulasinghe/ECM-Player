@@ -7,10 +7,10 @@
  *
  * Matching (fails closed -- over-hiding beats leaking a name on a projector):
  * the full name in either word order, ignoring case, accents, spacing and
- * punctuation; or any single word of the name (4+ letters, or 2+ letters when
- * the name has several words, e.g. "YU" of "YU LI") as a whole word. A one-word name only ever matches as a
- * whole word, so "Ann" never hides "Annotations". The NAME part of a
- * conventional `id_code_NAME_date` or dateless `id_code_NAME` name is always
+ * punctuation; or, as a whole word, any word of 2+ letters of a name with
+ * several words (e.g. "YU" of "YU LI"), or a one-word name of any length
+ * ("Li"). Words only ever match whole, so "Ann" never hides "Annotations".
+ * The NAME part of a conventional `id_code_NAME_date` or dateless `id_code_NAME` name is always
  * hidden, however short.
  *
  * Lives in `src/shared` so the main process can apply the same rule to what
@@ -31,7 +31,6 @@ const fold = (s: string): string => s.normalize('NFD').replace(/\p{M}+/gu, '').t
 const wordsOf = (s: string): string[] => fold(s).split(/[^\p{L}\p{N}]+/u).filter(Boolean)
 const escapeRe = (s: string): string => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 const SEP = '[^\\p{L}\\p{N}]*'
-const MIN_WORD = 4
 /** `body` as a whole word (not inside a longer word or number), on folded text. */
 const bounded = (body: string): RegExp => new RegExp(`(?<![\\p{L}\\p{N}])${body}(?![\\p{L}\\p{N}])`, 'gu')
 
@@ -44,9 +43,8 @@ function namePatterns(name: string): RegExp[] {
     patterns.push(bounded(words.map(escapeRe).join(SEP)))
     patterns.push(bounded([...words].reverse().map(escapeRe).join(SEP)))
   }
-  // Single distinctive words (or the whole one-word name, if it's long enough).
-  // In a multi-word name every word of 2+ letters counts ('YU' of 'YU LI'), always as a whole word.
-  for (const w of words) if (w.length >= MIN_WORD || (words.length === 1 && w.length >= 3) || (words.length >= 2 && w.length >= 2)) patterns.push(bounded(escapeRe(w)))
+  // Single words, always whole: every word of 2+ letters ('YU' of 'YU LI'), or a one-word name however short.
+  for (const w of words) if (words.length === 1 || w.length >= 2) patterns.push(bounded(escapeRe(w)))
   return patterns
 }
 
@@ -149,11 +147,15 @@ export function exportMasker(patients: readonly NamedPatient[]): (text: string) 
     : null
   return (text: string): string => {
     if (!text) return text
+    // Segment by segment: `maskSegment` may have to replace all it is given, which must not be the whole path.
     let out = text
       .split(/([\\/])/)
-      .map((part) => maskConventional(part, () => `${EXPORT_PATIENT_LABEL}_`, () => EXPORT_PATIENT_LABEL))
+      .map((part) =>
+        part === '/' || part === '\\'
+          ? part
+          : maskSegment(maskConventional(part, () => `${EXPORT_PATIENT_LABEL}_`, () => EXPORT_PATIENT_LABEL), compiled)
+      )
       .join('')
-    out = maskSegment(out, compiled)
     if (idPattern) out = out.replace(idPattern, EXPORT_PATIENT_LABEL)
     return out
   }

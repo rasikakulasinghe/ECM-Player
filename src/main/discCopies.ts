@@ -1,5 +1,6 @@
 // Electron-free so it can be unit-tested: whether a "copy the disc to this PC first"
 // folder may be removed (A-40).
+import { pathKey } from './pathKey'
 
 export interface JobReads {
   status: string
@@ -10,7 +11,7 @@ export interface JobReads {
 }
 
 /** True when `path` is inside `folder` (case-insensitive; a trailing separator on `folder` is ignored). */
-function isUnder(folder: string, path: string): boolean {
+export function isUnder(folder: string, path: string): boolean {
   const base = folder.replace(/[\\/]+$/, '').toLowerCase()
   const p = path.toLowerCase()
   return p.length > base.length && p.startsWith(base) && (p[base.length] === '\\' || p[base.length] === '/')
@@ -24,4 +25,16 @@ export function jobsReadUnder(folder: string, jobs: readonly JobReads[]): boolea
   return jobs.some(
     (job) => (job.status === 'queued' || job.status === 'running' || job.inFlight) && job.paths.some((path) => isUnder(folder, path))
   )
+}
+
+/**
+ * True when an earlier disc copy may be removed: it is not still being written, the source list holds
+ * no series from it (`keepRoots`, CR-13), and no job reads from it (`isInUse`).
+ */
+export function mayRemoveCopy(
+  copy: string,
+  o: { inProgress: ReadonlySet<string>; keepRoots: readonly string[]; isInUse: (folder: string) => boolean }
+): boolean {
+  if (o.inProgress.has(copy) || o.keepRoots.some((root) => pathKey(root) === pathKey(copy))) return false
+  return !o.isInUse(copy)
 }

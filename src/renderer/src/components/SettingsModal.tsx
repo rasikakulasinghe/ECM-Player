@@ -61,6 +61,9 @@ const PICTURE_DURATIONS = [3, 5, 8, 10]
 const AUTO_ADVANCE_PICTURE_CHOICES = [0, ...PICTURE_DURATIONS]
 const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2]
 
+/** A recent folder's chip: its last part, or the whole path when that is empty (a drive root such as `D:\`). */
+const folderChipLabel = (path: string): string => path.split(/[\\/]/).pop() || path
+
 /** Shared selected/active style for the Playback tab's discrete button groups. */
 const SELECTED_BUTTON_STYLE = { border: '1px solid var(--accent)', color: 'var(--accent-light)' }
 
@@ -413,7 +416,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Default export folder</div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {settings.recentExportFolders[0] ?? 'Not set'}
+                    {settings.recentExportFolders[0] ? mask(settings.recentExportFolders[0]) : 'Not set'}
                   </div>
                   <button className="btn" onClick={() => void pickExportFolder()}>
                     Browse&hellip;
@@ -427,9 +430,9 @@ export default function SettingsModal(): JSX.Element | null {
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
                         onClick={() => void updateSettings({ recentExportFolders: [f, ...settings.recentExportFolders.filter((x) => x !== f)] })}
-                        title={f}
+                        title={mask(f)}
                       >
-                        {f.split(/[\\/]/).pop()}
+                        {folderChipLabel(mask(f))}
                       </button>
                     ))}
                   </div>
@@ -455,7 +458,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Default import folder</div>
                 <div style={{ display: 'flex', gap: 8 }}>
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {settings.recentImportFolders[0] ?? 'Not set'}
+                    {settings.recentImportFolders[0] ? mask(settings.recentImportFolders[0]) : 'Not set'}
                   </div>
                   <button className="btn" onClick={() => void pickImportFolder()}>
                     Browse&hellip;
@@ -469,9 +472,9 @@ export default function SettingsModal(): JSX.Element | null {
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
                         onClick={() => void updateSettings({ recentImportFolders: [f, ...settings.recentImportFolders.filter((x) => x !== f)] })}
-                        title={f}
+                        title={mask(f)}
                       >
-                        {f.split(/[\\/]/).pop()}
+                        {folderChipLabel(mask(f))}
                       </button>
                     ))}
                   </div>

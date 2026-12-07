@@ -230,10 +230,11 @@ export async function copyOrDiscard<T>(copy: () => Promise<T>, remove: () => Pro
 /**
  * ffmpeg container flags for a converter output: a `.part` name (written, then
  * renamed) hides the real extension, so the container is named explicitly --
- * image2 for a PNG still, MP4 otherwise. None for any other path (e.g. a PNG
+ * image2 for a PNG still, Matroska for the lossless archive, MP4 otherwise. None for any other path (e.g. a PNG
  * sequence's `frame_%05d.png` pattern inside its `.part` folder).
  */
 export function partContainerArgs(finalOutput: string, format: string): string[] {
   if (!finalOutput.toLowerCase().endsWith('.part')) return []
-  return format === 'png-still' ? ['-f', 'image2', '-update', '1'] : ['-f', 'mp4']
+  if (format === 'png-still') return ['-f', 'image2', '-update', '1']
+  return ['-f', format === 'lossless-mkv' ? 'matroska' : 'mp4']
 }

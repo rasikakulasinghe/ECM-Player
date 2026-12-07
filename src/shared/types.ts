@@ -164,10 +164,10 @@ export type AppSettingsUpdate = Partial<
 
 // Converter -----------------------------------------------------------------
 
-/** 'same' (guide §17 "Same as input"): videos → MP4 (H.264), pictures → PNG, DICOM → lossless DICOM copy when available. */
-export type ConverterFormat = 'same' | 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
+/** 'same' (guide §17 "Same as input"): videos and DICOM → MP4 (H.264), pictures → PNG. 'lossless-mkv' is for DICOM only. */
+export type ConverterFormat = 'same' | 'h264' | 'h265' | 'lossless-mkv' | 'png-sequence' | 'png-still'
 
-/** Guide §17 quality presets (a UI choice that sets quality/scale; 'lossless' also picks the DICOM format). */
+/** Guide §17 quality presets (a UI choice that sets quality/scale; 'lossless' also picks the lossless MKV format). */
 export type ConverterPreset = 'visually-lossless' | 'balanced' | 'small' | 'lossless' | 'custom'
 
 /** Converter destination meaning "each copy goes into its patient's own folder" (guide §17 default). */
@@ -175,7 +175,7 @@ export const PATIENT_FOLDER_DESTINATION = '@patient-folder'
 
 export interface ConverterEncoderSupport {
   h265: boolean
-  jpegls: boolean
+  ffv1: boolean
 }
 
 export interface ConverterSourceItem {
@@ -188,6 +188,8 @@ export interface ConverterSourceItem {
   isDicom: boolean
   /** A DICOM series' root folder/disc: lets it be read again after a restart, when the in-memory series map is gone (E-14). */
   dicomRoot?: string
+  /** Set when `dicomRoot` is a "copy the disc to this PC first" copy: the original disc, read when the copy is gone (CR-13). */
+  dicomFallbackRoot?: string
   /** A series found without a DICOMDIR: its instance files in order, so a restarted batch needs no rescan. */
   dicomFiles?: string[]
   /** The visit of a picked file that is already in the library -- lets the converted output be re-linked to the same patient. Null otherwise, and for DICOM. */
@@ -209,7 +211,7 @@ export interface ConverterJobOptions {
   format: ConverterFormat
   /** Remembered so a resumed batch shows the same preset. */
   preset?: ConverterPreset
-  quality: number // CRF-ish, 0-51 (lower = better) for h264/h265; ignored for png/jpegls
+  quality: number // CRF-ish, 0-51 (lower = better) for h264/h265; ignored for png/lossless-mkv
   scalePercent: number // 25-200, 100 = source size
   stripAudio: boolean
   deIdentify: boolean
@@ -540,6 +542,24 @@ export interface ProjectorSyncPayload {
   compare?: { recordingId: number; time: number; shapes: Shape[]; /** Set while drawing on an annotated picture: show its pristine base. */ baseImagePath?: string | null; /** That side's magnifier and sun; `pan` in native media px, like the main side's. */ view?: { zoom: number; pan: Point; brightness: number; contrast: number } } | null
 }
 
+/** The projector's header for one recording, already masked when names are hidden (CR-6). */
+export interface ProjectorHeader {
+  /** Null for a file that belongs to no patient (a linked folder). */
+  patientLabel: string | null
+  fileName: string
+}
+
+/**
+ * The reduced `window.api` of the projector window (`src/preload/projector.ts`). An audience sees that
+ * window, so add only what it needs.
+ */
+export interface ProjectorApi {
+  settings: Pick<PreloadApi['settings'], 'get'>
+  library: Pick<PreloadApi['library'], 'getRecording'>
+  playback: Pick<PreloadApi['playback'], 'preview' | 'cancelPreview'>
+  projector: Pick<PreloadApi['projector'], 'onSync' | 'headerFor'>
+}
+
 // The API surface exposed on `window.api` by the preload script.
 export interface PreloadApi {
   /** The disk path of a `File` from a drop (Electron's `webUtils.getPathForFile`; `File.path` is gone). Empty when it has none. */
@@ -692,8 +712,11 @@ export interface PreloadApi {
     clearFinished: () => Promise<void>
     openOutput: (path: string) => Promise<void>
     showOutputInFolder: (path: string) => Promise<void>
-    /** Copies a DICOM disc/folder to a temporary folder on this PC and returns the copy's path (slow or scratched discs). */
-    copyDiscToTemp: (rootPath: string) => Promise<string>
+    /**
+     * Copies a DICOM disc/folder to a temporary folder on this PC and returns the copy's path (slow or scratched discs).
+     * `keepRoots`: DICOM roots still in the source list, so earlier copies among them are not removed.
+     */
+    copyDiscToTemp: (rootPath: string, keepRoots: string[]) => Promise<string>
     getQueueState: () => Promise<ConverterQueueState | null>
     /** The live queue (E-13): what is queued, running or finished right now. */
     getJobs: () => Promise<ConverterJobState[]>
@@ -709,6 +732,8 @@ export interface PreloadApi {
     isOpen: () => Promise<boolean>
     setBlank: (blank: boolean) => void
     pushSync: (payload: ProjectorSyncPayload) => void
+    /** The header text for a recording; null when it is not in the library. */
+    headerFor: (recordingId: number, hideNames: boolean) => Promise<ProjectorHeader | null>
     /** Returns an unsubscribe function. */
     onSync: (cb: (payload: ProjectorSyncPayload) => void) => () => void
     /** Fires when the projector window closes, however that happened (Close, or the user closing it directly). Returns an unsubscribe function. */

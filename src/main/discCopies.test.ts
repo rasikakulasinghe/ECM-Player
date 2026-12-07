@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { jobsReadUnder, type JobReads } from './discCopies'
+import { jobsReadUnder, type JobReads, mayRemoveCopy } from './discCopies'
 
 const copy = 'C:\\Temp\\ecm-player-dicom-disc\\1700'
 const inCopy = `${copy}\\DICOM\\IM0001`
@@ -34,5 +34,24 @@ describe('jobsReadUnder (A-40)', () => {
   it('no jobs, or jobs elsewhere, leave it free', () => {
     expect(jobsReadUnder(copy, [])).toBe(false)
     expect(jobsReadUnder(copy, [job('running', ['D:\\DICOM\\IM0001'])])).toBe(false)
+  })
+})
+
+describe('mayRemoveCopy (CR-13)', () => {
+  const copy = 'C:\\Temp\\disc\\1'
+  const idle = { inProgress: new Set<string>(), keepRoots: [] as string[], isInUse: () => false }
+
+  it('removes a copy nothing holds', () => {
+    expect(mayRemoveCopy(copy, { ...idle, keepRoots: ['C:\\Temp\\disc\\2', 'D:\\'] })).toBe(true)
+  })
+
+  it('keeps one in the source list, or still being written', () => {
+    expect(mayRemoveCopy(copy, { ...idle, keepRoots: [copy] })).toBe(false)
+    expect(mayRemoveCopy(copy, { ...idle, inProgress: new Set([copy]) })).toBe(false)
+  })
+
+  it('keeps one a queued job reads', () => {
+    const jobs = [{ status: 'queued', inFlight: false, paths: [`${copy}\\DICOM\\IM1`] }]
+    expect(mayRemoveCopy(copy, { ...idle, isInUse: (folder) => jobsReadUnder(folder, jobs) })).toBe(false)
   })
 })

@@ -4,7 +4,9 @@ import { pathToFileURL } from 'node:url'
 import { isOwnPage } from '../navGuard'
 import { is } from '../is-dev'
 import { createProjectorRelay } from '../projectorRelay'
-import type { ProjectorSyncPayload } from '@shared/types'
+import { headerForRecording } from '../projectorHeader'
+import { getDb } from '../db'
+import type { ProjectorHeader, ProjectorSyncPayload } from '@shared/types'
 
 /**
  * The projector window (a second, chrome-light display mirror of the main
@@ -130,6 +132,11 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
   })
 
   ipcMain.handle('projector:isOpen', (event): boolean => fromMainInvoke(event) && isProjectorOpen())
+
+  // The projector's only view of the library: one recording's header, so it never holds the patient tree (CR-6).
+  ipcMain.handle('projector:headerFor', (_event, recordingId: number, hideNames: unknown): ProjectorHeader | null =>
+    headerForRecording(getDb(), recordingId, hideNames)
+  )
 
   ipcMain.on('projector:setBlank', (event, blank: boolean) => {
     if (!fromMain(event)) return

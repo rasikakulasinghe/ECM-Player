@@ -1,4 +1,4 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isAllowedExternalUrl, isOwnPage } from './navGuard'
@@ -238,6 +238,9 @@ app.whenReady().then(async () => {
     } catch {
       // Housekeeping only -- never block startup on it.
     }
+    // CR-8: these windows show patient data and need no camera, microphone or other permission --
+    // only full screen (the Stage's F key).
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === 'fullscreen'))
     registerAllIpcHandlers(() => mainWindow)
     createWindow()
   } catch (err) {

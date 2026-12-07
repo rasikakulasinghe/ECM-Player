@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Recording } from '@shared/types'
 import { useAppStore } from '../../state/store'
 import { maskForDisplay } from '../../lib/usePatientMask'
+import { idsToLookUp, lookUpRecordings } from '../../lib/bookmarkLookup'
 
 export default function Bookmarks(): JSX.Element {
   const marks = useAppStore((s) => s.marks)
@@ -65,27 +66,16 @@ export default function Bookmarks(): JSX.Element {
 
   // A bookmarked recording that is only in a linked folder is not in the patient tree: look it up by id (A-32).
   const [extraRecordings, setExtraRecordings] = useState<Record<string, Recording>>({})
+  // Each id is looked up once: one that is no longer in the library would otherwise be asked for without end (CR-15).
+  const lookedUp = useRef(new Set<string>())
   useEffect(() => {
-    const inTree = new Set<string>()
-    for (const p of patients) for (const a of p.assessments) for (const r of a.recordings) inTree.add(String(r.id))
-    const missing = marks.filter((m) => m.kind === 'file' && !inTree.has(m.refId) && !(m.refId in extraRecordings)).map((m) => m.refId)
-    if (missing.length === 0) return
-    let cancelled = false
-    void Promise.all(missing.map((id) => window.api.library.getRecording(Number(id)).catch(() => null))).then((found) => {
-      if (cancelled) return
-      setExtraRecordings((prev) => {
-        const next = { ...prev }
-        missing.forEach((id, i) => {
-          const rec = found[i]
-          if (rec) next[id] = rec
-        })
-        return next
-      })
-    })
-    return () => {
-      cancelled = true
-    }
-  }, [marks, patients, extraRecordings])
+    lookUpRecordings(
+      idsToLookUp(marks, patients, lookedUp.current),
+      lookedUp.current,
+      (id) => window.api.library.getRecording(id),
+      (id, rec) => setExtraRecordings((prev) => ({ ...prev, [id]: rec }))
+    )
+  }, [marks, patients])
 
   useEffect(() => {
     if (!undo) return

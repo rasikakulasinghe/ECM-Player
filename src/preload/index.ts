@@ -31,6 +31,7 @@ import type {
   PlaylistItemNode,
   PlaylistSummary,
   PreloadApi,
+  ProjectorHeader,
   ProjectorSyncPayload,
   Recording,
   RelinkResult,
@@ -213,7 +214,8 @@ const api: PreloadApi = {
     clearFinished: () => ipcRenderer.invoke('converter:clearFinished') as Promise<void>,
     openOutput: (path: string) => ipcRenderer.invoke('converter:openOutput', path) as Promise<void>,
     showOutputInFolder: (path: string) => ipcRenderer.invoke('converter:showOutputInFolder', path) as Promise<void>,
-    copyDiscToTemp: (rootPath: string) => ipcRenderer.invoke('converter:copyDiscToTemp', rootPath) as Promise<string>,
+    copyDiscToTemp: (rootPath: string, keepRoots: string[]) =>
+      ipcRenderer.invoke('converter:copyDiscToTemp', rootPath, keepRoots) as Promise<string>,
     getQueueState: () => ipcRenderer.invoke('converter:getQueueState') as Promise<ConverterQueueState | null>,
     getJobs: () => ipcRenderer.invoke('converter:getJobs') as Promise<ConverterJobState[]>,
     clearQueueState: () => ipcRenderer.invoke('converter:clearQueueState') as Promise<void>,
@@ -229,6 +231,8 @@ const api: PreloadApi = {
     isOpen: () => ipcRenderer.invoke('projector:isOpen') as Promise<boolean>,
     setBlank: (blank: boolean) => ipcRenderer.send('projector:setBlank', blank),
     pushSync: (payload: ProjectorSyncPayload) => ipcRenderer.send('projector:sync', payload),
+    headerFor: (recordingId: number, hideNames: boolean) =>
+      ipcRenderer.invoke('projector:headerFor', recordingId, hideNames) as Promise<ProjectorHeader | null>,
     onSync: (cb: (payload: ProjectorSyncPayload) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: ProjectorSyncPayload): void => cb(payload)
       ipcRenderer.on('projector:sync', listener)

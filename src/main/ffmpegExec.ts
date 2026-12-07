@@ -63,7 +63,7 @@ export function videoThumbnailAttempts(filePath: string, partPath: string): stri
 /** Rounds the picture size down to even numbers, as yuv420p H.264/H.265 require. */
 export const EVEN_SIZE_FILTER = 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
 
-export type ConvertFormatName = 'h264' | 'h265' | 'dicom-jpegls' | 'png-sequence' | 'png-still'
+export type ConvertFormatName = 'h264' | 'h265' | 'lossless-mkv' | 'png-sequence' | 'png-still'
 
 export interface ConvertArgOptions {
   format: ConvertFormatName
@@ -84,7 +84,8 @@ export function convertArgs(inputPath: string, outputPath: string, options: Conv
   if (options.frameRate) args.push('-r', String(options.frameRate))
   args.push('-i', inputPath)
 
-  const scale = options.scalePercent && options.scalePercent !== 100 ? options.scalePercent / 100 : null
+  // A lossless copy is stream-copied, so no filter (scale) can apply to it.
+  const scale = options.format !== 'lossless-mkv' && options.scalePercent && options.scalePercent !== 100 ? options.scalePercent / 100 : null
   const vf: string[] = []
   if (scale) vf.push(`scale=trunc(iw*${scale}/2)*2:trunc(ih*${scale}/2)*2`)
   // libx264/libx265 with yuv420p refuse odd widths or heights (A-28).
@@ -98,8 +99,9 @@ export function convertArgs(inputPath: string, outputPath: string, options: Conv
     case 'h265':
       args.push('-c:v', 'libx265', '-preset', 'medium', '-crf', String(options.quality ?? 24), '-pix_fmt', 'yuv420p')
       break
-    case 'dicom-jpegls':
-      args.push('-c:v', 'jpegls')
+    case 'lossless-mkv':
+      // The input is the DICOM decode, already FFV1 or the series' own JPEG frames.
+      args.push('-c:v', 'copy')
       break
     case 'png-sequence':
       finalOutput = join(outputPath, 'frame_%05d.png')
@@ -116,6 +118,35 @@ export function convertArgs(inputPath: string, outputPath: string, options: Conv
   args.push(...partContainerArgs(finalOutput, options.format))
   args.push(finalOutput)
   return { args, finalOutput }
+}
+
+const H264_INTERMEDIATE: readonly string[] = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p']
+
+export type RawFrameFormat = 'gray8' | 'rgb24' | 'gray16le'
+
+/** The pixel format FFV1 stores each raw format in: gray as it is, RGB as `bgr0`, which loses nothing. */
+const FFV1_PIX_FMT: Record<RawFrameFormat, string> = { gray8: 'gray', gray16le: 'gray16le', rgb24: 'bgr0' }
+
+/** ffmpeg arguments that encode a DICOM series' raw frames: H.264 for a playable copy, FFV1 for the lossless archive (CR-14). */
+export function rawEncodeArgs(o: {
+  input: string
+  width: number
+  height: number
+  pixelFormat: RawFrameFormat
+  fps: number
+  output: string
+  filter?: string | null
+  lossless?: boolean
+}): string[] {
+  const codec = o.lossless ? ['-c:v', 'ffv1', '-level', '3', '-pix_fmt', FFV1_PIX_FMT[o.pixelFormat]] : H264_INTERMEDIATE
+  const filter = o.filter ? ['-vf', o.filter] : []
+  return quiet(['-y', '-f', 'rawvideo', '-pix_fmt', o.pixelFormat, '-s', `${o.width}x${o.height}`, '-r', String(o.fps), '-i', o.input, ...codec, ...filter, '-an', o.output])
+}
+
+/** The same for a series of JPEG frame files: re-encoded to H.264, or stream-copied for the lossless archive. */
+export function jpegSequenceArgs(framePattern: string, fps: number, output: string, lossless = false): string[] {
+  const codec = lossless ? ['-c:v', 'copy'] : H264_INTERMEDIATE
+  return quiet(['-y', '-f', 'image2', '-framerate', String(fps), '-i', framePattern, ...codec, '-an', output])
 }
 
 /** ffmpeg arguments for a picture's thumbnail. */

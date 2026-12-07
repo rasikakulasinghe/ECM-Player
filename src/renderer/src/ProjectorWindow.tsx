@@ -6,8 +6,11 @@ import { badgeFor } from './lib/badge'
 import { planMirror, shownRecordingId } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
-import type { PatientTreeNode, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
-import { maskedPatientName, maskText } from '@shared/patientMask'
+import type { ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
+
+// This window's preload exposes only `ProjectorApi`: every call goes through this, so typecheck catches
+// one the preload doesn't have (CR-7).
+const api: ProjectorApi = window.api
 
 /** The element's current size, kept up to date with a ResizeObserver (null until measured). */
 function usePaneSize(): [(el: HTMLDivElement | null) => void, { width: number; height: number } | null] {
@@ -30,15 +33,6 @@ function usePaneSize(): [(el: HTMLDivElement | null) => void, { width: number; h
   return [setEl, size]
 }
 
-function findPatient(patients: PatientTreeNode[], recordingId: number): PatientTreeNode | null {
-  for (const p of patients) {
-    for (const a of p.assessments) {
-      if (a.recordings.some((r) => r.id === recordingId)) return p
-    }
-  }
-  return null
-}
-
 /**
  * A second, chrome-light window that follows the main window: whichever file is
  * opened there, or black when none is selected or the screen is blanked. It has
@@ -46,7 +40,7 @@ function findPatient(patients: PatientTreeNode[], recordingId: number): PatientT
  */
 export default function ProjectorWindow({ recordingId: openedWithId }: { recordingId: number }): JSX.Element {
   const [payload, setPayload] = useState<ProjectorSyncPayload | null>(null)
-  useEffect(() => window.api.projector.onSync(setPayload), [])
+  useEffect(() => api.projector.onSync(setPayload), [])
   const shownId = shownRecordingId(openedWithId, payload)
 
   return (
@@ -79,9 +73,8 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
 function RecordingMirror({ recordingId, payload }: { recordingId: number; payload: ProjectorSyncPayload | null }): JSX.Element {
   const [loadFailed, setLoadFailed] = useState(false)
   const [recording, setRecording] = useState<Recording | null>(null)
-  const [patient, setPatient] = useState<PatientTreeNode | null>(null)
-  const [allPatients, setAllPatients] = useState<PatientTreeNode[]>([])
-  const [hideNamesAtOpen, setHideNamesAtOpen] = useState(false)
+  const [header, setHeader] = useState<{ hideNames: boolean; text: ProjectorHeader | null } | null>(null)
+  const [hideNamesAtOpen, setHideNamesAtOpen] = useState<boolean | null>(null)
   const [path, setPath] = useState<string | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   const [loadedImageSrc, setLoadedImageSrc] = useState<string | null>(null)
@@ -95,18 +88,15 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
     // Abortable: a switch to another recording stops a transcode nobody waits for any more.
     const token = crypto.randomUUID()
     void (async () => {
-      const [rec, patients, settings] = await Promise.all([
-        window.api.library.getRecording(recordingId),
-        window.api.library.getPatientTree(),
+      const [rec, settings] = await Promise.all([
+        api.library.getRecording(recordingId),
         // Separate renderer: read Hide patient names directly (the audience must not see names either).
-        window.api.settings.get()
+        api.settings.get()
       ])
       // Pictures are shown as they are -- never sent through the video transcode.
-      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await window.api.playback.preview(recordingId, token)).path
+      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(recordingId, token)).path
       if (cancelled) return
       setRecording(rec)
-      setPatient(findPatient(patients, recordingId))
-      setAllPatients(patients)
       setHideNamesAtOpen(settings.hidePatientNames)
       setPath(playablePath)
       if (!playablePath) setLoadFailed(true)
@@ -115,9 +105,25 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
     })
     return () => {
       cancelled = true
-      window.api.playback.cancelPreview(token)
+      api.playback.cancelPreview(token)
     }
   }, [recordingId])
+
+  // The Stage pushes the live setting with every sync; before the first push, use the value read at open.
+  const hideNames = payload?.hidePatientNames ?? hideNamesAtOpen
+  useEffect(() => {
+    if (hideNames === null) return
+    let cancelled = false
+    void api.projector
+      .headerFor(recordingId, hideNames)
+      .then((text) => {
+        if (!cancelled) setHeader({ hideNames, text })
+      })
+      .catch(() => undefined)
+    return () => {
+      cancelled = true
+    }
+  }, [recordingId, hideNames])
 
   // A failed base image is forgotten when the picture or its version changes (E-90).
   useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion])
@@ -134,10 +140,8 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   }, [payload?.frame, payload?.time, payload?.playing, recording?.fps, path])
 
   const isImage = recording?.kind === 'image'
-  // The Stage pushes the live setting with every sync; before the first push, use the value read at open.
-  const hideNames = payload?.hidePatientNames ?? hideNamesAtOpen
-  const patientName = patient ? (hideNames ? maskedPatientName(patient.id) : patient.name) : null
-  const fileNameShown = recording ? (hideNames ? maskText(recording.fileName, allPatients) : recording.fileName) : ''
+  // A header fetched for the other Hide patient names setting is never shown: blank until the new one arrives.
+  const headerText = header && header.hideNames === hideNames ? header.text : null
   // No current ingestion path inserts a `kind: 'other'` recording row, but
   // the type system allows it -- mirror Stage.tsx's placeholder instead of
   // assuming the file is video-playable.
@@ -171,8 +175,8 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
         {badge ? (
           <span style={{ fontSize: 11, fontWeight: 700, padding: '2px 8px', borderRadius: 4, background: badge.color, color: '#fff' }}>{badge.label}</span>
         ) : null}
-        <span style={{ fontSize: 15, fontWeight: 600 }}>{recording ? patientName ?? 'Linked file' : ''}</span>
-        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{fileNameShown}</span>
+        <span style={{ fontSize: 15, fontWeight: 600 }}>{recording && headerText ? headerText.patientLabel ?? 'Linked file' : ''}</span>
+        <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>{recording ? headerText?.fileName : ''}</span>
         <span style={{ flex: 1 }} />
         <span style={{ fontSize: 12, color: 'var(--text-faint)' }}>ECM Player — Projector</span>
       </div>
@@ -265,9 +269,9 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
     let cancelled = false
     const token = crypto.randomUUID()
     // Pictures are shown as they are -- never sent through the video transcode (A-66).
-    void window.api.library
+    void api.library
       .getRecording(compare.recordingId)
-      .then(async (rec) => ({ rec, path: !rec ? null : rec.kind === 'image' ? rec.filePath : (await window.api.playback.preview(compare.recordingId, token)).path }))
+      .then(async (rec) => ({ rec, path: !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(compare.recordingId, token)).path }))
       .then(({ rec, path: playablePath }) => {
         if (cancelled) return
         setRecording(rec)
@@ -279,7 +283,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
       })
     return () => {
       cancelled = true
-      window.api.playback.cancelPreview(token)
+      api.playback.cancelPreview(token)
     }
   }, [compare.recordingId])
 

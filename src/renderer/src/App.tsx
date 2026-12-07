@@ -21,6 +21,7 @@ import Playlists from './components/Playlists'
 import Converter from './components/Converter'
 import ResumeDialog from './components/ResumeDialog'
 import { isTypingTarget } from './lib/isTypingTarget'
+import { opensShortcuts } from './lib/shortcutsKey'
 import { cleanIpcError } from './lib/ipcError'
 import ConfirmDeletePlaylistDialog from './components/Playlists/ConfirmDeletePlaylistDialog'
 
@@ -120,7 +121,7 @@ export default function App(): JSX.Element {
         openSearch()
         return
       }
-      if (e.key === '?' || (e.key === 'h' && (e.metaKey || e.ctrlKey))) {
+      if (opensShortcuts(e, isTypingTarget(e.target))) {
         e.preventDefault()
         openSettings('shortcuts')
         return

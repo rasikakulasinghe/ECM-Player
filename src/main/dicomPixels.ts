@@ -41,7 +41,9 @@ export function planRawPixels(tags: PixelTags): PixelPlan {
     const filters: string[] = []
     if (bitsAllocated === 16 && bitsStored > 0 && bitsStored < 16) {
       // 12-bit data in a 16-bit word would look nearly black: scale it to the full 16-bit range.
-      filters.push(`lutyuv=y=clip(val*${2 ** (16 - bitsStored)}\\,0\\,65535)`)
+      // `geq` works on gray16 itself and is exact. `lutyuv` converted to YUV first (frames came out
+      // white) and `lut` clips at 65280. Without nearest interpolation the last column is wrong.
+      filters.push(`geq=lum=clip(lum(X\\,Y)*${2 ** (16 - bitsStored)}\\,0\\,65535):interpolation=nearest`)
     }
     if (photometric === 'MONOCHROME1') filters.push('negate')
     return { ok: true, format: bitsAllocated === 8 ? 'gray8' : 'gray16le', filter: filters.length ? filters.join(',') : null }

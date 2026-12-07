@@ -2,6 +2,7 @@ import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
 import { isDicomFile, readInstanceHeader, type DicomInstanceHeader } from './dicomHeader'
+import { isUnder } from './discCopies'
 import { walkFiles } from './folderWalk'
 import { IMAGE_EXT } from './mediaTypes'
 import { pathKey } from './pathKey'
@@ -164,7 +165,9 @@ export async function scanSources(
 
 /**
  * Before a series is decoded: a loose series brings its own file list; a disc series whose files
- * are no longer known (after a restart) has its DICOMDIR read again (E-14).
+ * are no longer known (after a restart) has its DICOMDIR read again (E-14). A series added from a
+ * "copy the disc first" copy reads the copy, and the original disc only when the copy is gone or
+ * incomplete (CR-13).
  */
 export function restoreSeries(
   item: ConverterSourceItem,
@@ -175,6 +178,17 @@ export function restoreSeries(
     // A count only: file paths may carry the patient's name.
     if (missing > 0) throw new Error(`${missing} of this series' ${item.dicomFiles.length} files can't be found -- add the source again.`)
     if (deps.seriesFiles(item.key).length === 0) deps.register(item.key, item.dicomFiles)
+  } else if (item.dicomRoot && item.dicomFallbackRoot) {
+    const copy = item.dicomRoot
+    // The map may point at the disc (it was read again), or at copied files that have since been removed.
+    const onCopy = (): boolean => {
+      const files = deps.seriesFiles(item.key)
+      return files.length > 0 && files.every((f) => isUnder(copy, f) && existsSync(f))
+    }
+    if (onCopy()) return
+    const reread = deps.readDicomDir(copy)
+    // With no disc in the drive the second read changes nothing, so an incomplete copy's files stay listed.
+    if (reread.errors.length > 0 || !onCopy()) deps.readDicomDir(item.dicomFallbackRoot)
   } else if (deps.seriesFiles(item.key).length === 0 && item.dicomRoot) {
     deps.readDicomDir(item.dicomRoot)
   }

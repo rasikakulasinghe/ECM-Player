@@ -3,7 +3,8 @@ import { useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
 import type { Mark, PatientTreeNode, PlaylistSummary, Recording, VideoNote } from '@shared/types'
 import Masked from './Masked'
-import { maskForDisplay } from '../lib/usePatientMask'
+import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
+import { matchTitles, searchTitles } from '../lib/searchTitles'
 
 // The Ctrl+K "search everything" modal -- distinct from the in-player file
 // search in SidePanel/Search.tsx. Per the spec, its index is built entirely
@@ -66,6 +67,12 @@ export default function SearchEverything(): JSX.Element | null {
   }, [open])
 
   const allRecordings = useMemo(() => flattenRecordings(patients), [patients])
+  // `patients` is already masked in the store; the other texts are masked here (CR-1).
+  const mask = usePatientMask()
+  const shown = useMemo(
+    () => searchTitles(open ? { files: allRecordings, playlists, notes: videoNotes, bookmarks: marks } : { files: [], playlists: [], notes: [], bookmarks: [] }, mask),
+    [open, allRecordings, playlists, videoNotes, marks, mask]
+  )
 
   function goToPatient(patientName: string): void {
     setTab('player')
@@ -110,10 +117,10 @@ export default function SearchEverything(): JSX.Element | null {
     if (!q) return []
 
     const patientMatches = patients.filter((p) => p.name.toLowerCase().includes(q) || p.id.includes(q))
-    const fileMatches = allRecordings.filter((r) => r.recording.fileName.toLowerCase().includes(q))
-    const noteMatches = videoNotes.filter((n) => n.note.toLowerCase().includes(q))
-    const bookmarkMatches = marks.filter((m) => m.note.toLowerCase().includes(q))
-    const playlistMatches = playlists.filter((p) => p.name.toLowerCase().includes(q))
+    const fileMatches = matchTitles(shown.files, q)
+    const noteMatches = matchTitles(shown.notes, q)
+    const bookmarkMatches = matchTitles(shown.bookmarks, q)
+    const playlistMatches = matchTitles(shown.playlists, q)
 
     return [
       {
@@ -130,10 +137,10 @@ export default function SearchEverything(): JSX.Element | null {
       {
         label: 'Files',
         totalMatches: fileMatches.length,
-        entries: fileMatches.slice(0, GROUP_CAP).map((f) => ({
+        entries: fileMatches.slice(0, GROUP_CAP).map(({ item: f, title }) => ({
           kind: 'file' as const,
           key: `file-${f.recording.id}`,
-          title: f.recording.fileName,
+          title,
           subtitle: f.patientName,
           action: () => goToRecording(f.recording, f.patientId)
         }))
@@ -141,10 +148,10 @@ export default function SearchEverything(): JSX.Element | null {
       {
         label: 'Video notes',
         totalMatches: noteMatches.length,
-        entries: noteMatches.slice(0, GROUP_CAP).map((n) => ({
+        entries: noteMatches.slice(0, GROUP_CAP).map(({ item: n, title }) => ({
           kind: 'note' as const,
           key: `note-${n.id}`,
-          title: n.note,
+          title,
           subtitle: selectedRecording ? `${maskForDisplay(selectedRecording.fileName)} — frame ${n.frame}` : `Frame ${n.frame}`,
           action: () => goToNote(n)
         }))
@@ -152,10 +159,10 @@ export default function SearchEverything(): JSX.Element | null {
       {
         label: 'Bookmarks',
         totalMatches: bookmarkMatches.length,
-        entries: bookmarkMatches.slice(0, GROUP_CAP).map((m) => ({
+        entries: bookmarkMatches.slice(0, GROUP_CAP).map(({ item: m, title }) => ({
           kind: 'bookmark' as const,
           key: `mark-${m.id}`,
-          title: m.note || (m.kind === 'patient' ? 'Patient bookmark' : 'File bookmark'),
+          title: title || (m.kind === 'patient' ? 'Patient bookmark' : 'File bookmark'),
           subtitle: m.kind === 'patient' ? 'Patient bookmark' : 'File bookmark',
           action: () => goToMark(m)
         }))
@@ -163,17 +170,17 @@ export default function SearchEverything(): JSX.Element | null {
       {
         label: 'Playlists',
         totalMatches: playlistMatches.length,
-        entries: playlistMatches.slice(0, GROUP_CAP).map((p) => ({
+        entries: playlistMatches.slice(0, GROUP_CAP).map(({ item: p, title }) => ({
           kind: 'playlist' as const,
           key: `playlist-${p.id}`,
-          title: p.name,
+          title,
           subtitle: `${p.itemCount} item${p.itemCount === 1 ? '' : 's'}`,
           action: () => goToPlaylist(p)
         }))
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     ]
-  }, [query, patients, allRecordings, videoNotes, marks, playlists, selectedRecording])
+  }, [query, patients, shown, selectedRecording])
 
   const flatEntries = useMemo(() => groups.flatMap((g) => g.entries), [groups])
 

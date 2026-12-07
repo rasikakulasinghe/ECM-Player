@@ -3,19 +3,22 @@ import { useModalDialog } from '../../lib/useModalDialog'
 import { cleanIpcError } from '../../lib/ipcError'
 import type { ConverterSourceItem, DicomSeriesSummary } from '@shared/types'
 import { useAppStore } from '../../state/store'
-import { discSeriesToCopy, groupByPatient, patientTitle, toSourceItems } from '../../lib/dicomSelection'
+import Masked from '../Masked'
+import { groupByPatient, itemsForSelection, patientTitle } from '../../lib/dicomSelection'
 
 interface Props {
   series: DicomSeriesSummary[]
   errors: string[]
   /** The folder holding the DICOMDIR; null when no series came from one. */
   discRoot: string | null
+  /** DICOM roots already in the source list: earlier disc copies among them must be kept. */
+  keepRoots: string[]
   onClose: () => void
   onAdd: (items: ConverterSourceItem[]) => void
 }
 
 /** Lists the DICOM series found by "Add source…", per patient, for ticking. */
-export default function DicomPickerModal({ series, errors, discRoot, onClose, onAdd }: Props): JSX.Element {
+export default function DicomPickerModal({ series, errors, discRoot, keepRoots, onClose, onAdd }: Props): JSX.Element {
   const [copyFirst, setCopyFirst] = useState(true)
   const [copying, setCopying] = useState(false)
   const [copyError, setCopyError] = useState<string | null>(null)
@@ -50,26 +53,26 @@ export default function DicomPickerModal({ series, errors, discRoot, onClose, on
   }
 
   async function addSelected(): Promise<void> {
-    const fromDisc = discSeriesToCopy(series, selected)
-    if (copyFirst && discRoot && fromDisc.length > 0) {
-      // Guide §17: copy the disc to this PC first (slow or scratched discs); re-reading the
-      // copy's DICOMDIR points the selected series at the copied files.
-      setCopying(true)
-      setCopyError(null)
-      try {
-        const copy = await window.api.converter.copyDiscToTemp(discRoot)
-        const reread = await window.api.converter.readDicomDir(copy)
-        const found = new Set(reread.series.map((s) => s.seriesUid))
-        const missing = fromDisc.filter((s) => !found.has(s.seriesUid)).length
-        if (missing > 0) throw new Error(`${missing} of the ticked series didn't copy completely`)
-      } catch (err) {
-        setCopyError(`Could not copy the disc: ${cleanIpcError(err) || 'unknown error'}. Untick "Copy the disc to this PC first" to read it directly.`)
-        setCopying(false)
-        return
-      }
+    let items: ConverterSourceItem[]
+    try {
+      items = await itemsForSelection(window.api.converter, {
+        series,
+        selected,
+        hideNames,
+        copyFrom: copyFirst ? discRoot : null,
+        keepRoots,
+        onCopying: () => {
+          setCopying(true)
+          setCopyError(null)
+        }
+      })
+    } catch (err) {
+      setCopyError(`Could not copy the disc: ${cleanIpcError(err) || 'unknown error'}. Untick "Copy the disc to this PC first" to read it directly.`)
       setCopying(false)
+      return
     }
-    onAdd(toSourceItems(series, selected, hideNames))
+    setCopying(false)
+    onAdd(items)
   }
 
   return (
@@ -77,7 +80,7 @@ export default function DicomPickerModal({ series, errors, discRoot, onClose, on
       <div {...dialog.panelProps} style={{ outline: 'none', width: 560, maxHeight: '75%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={dialog.titleId} style={{ flex: 1, margin: 0, fontSize: 16, fontWeight: 600 }}>DICOM series</h2>
-          <button className="icon-btn" onClick={onClose} aria-label="Close">
+          <button className="icon-btn" onClick={onClose} disabled={copying} aria-label="Close">
             &#10005;
           </button>
         </div>
@@ -127,7 +130,7 @@ export default function DicomPickerModal({ series, errors, discRoot, onClose, on
                   >
                     <input type="checkbox" checked={selected.has(s.seriesUid)} onChange={() => toggle(s.seriesUid)} />
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600 }}>{s.seriesDescription || 'Series'}</div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}><Masked text={s.seriesDescription || 'Series'} /></div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                         {s.instanceCount} instance{s.instanceCount === 1 ? '' : 's'} {s.studyDate ? `· ${s.studyDate}` : ''}
                       </div>
@@ -140,7 +143,7 @@ export default function DicomPickerModal({ series, errors, discRoot, onClose, on
         </div>
         {copyError ? (
           <div role="alert" style={{ padding: '8px 16px', color: 'var(--danger-text)', fontSize: 13, borderTop: '1px solid var(--border)' }}>
-            {copyError}
+            <Masked text={copyError} />
           </div>
         ) : null}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>

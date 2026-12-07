@@ -589,7 +589,7 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 **Setting up (left side, top to bottom)**
 
 1. **Add sources:** click **Add source…** and choose **Files…** (one or several videos, pictures or DICOM files) or **Folder or DICOM CD…** (everything in a folder or drive). Videos and pictures are added straight away; for DICOM you tick the series you want.
-2. **Output format:** leave it on **Same as input** to keep each file's type, or choose MP4 (plays everywhere), a smaller MP4 (H.265), a lossless DICOM copy, or pictures (PNG).
+2. **Output format:** leave it on **Same as input** to keep each file's type, or choose MP4 (plays everywhere), a smaller MP4 (H.265), a lossless archive (MKV), or pictures (PNG).
 3. **Preset:** how much to shrink the file (see the table).
 4. **Save copies:** where the copies go. By default they go into the patient's own folder and appear in the app with a green CONVERTED label. Click **Change…** to pick another place.
 5. **De-identify copies:** turn on to remove names and IDs from the copies and cover the name strip burned into the picture.
@@ -605,6 +605,8 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 &#91;image: Picture 38\]
 
 *Picture 38 — Choosing a preset.*
+
+**Lossless archive (MKV).** For DICOM series only. The copy is an MKV video file that keeps every pixel of the picture as the app shows it. It is not a DICOM file: it holds no patient or study details, and PACS systems and DICOM viewers can't open it, so keep the original CD or files. PowerPoint and some players can't play it; choose MP4 for sharing. The quality and size settings don't apply.
 
 **One file.** When you add a single file, the screen shows its details and a preview. Check the size estimate and click **Convert**. When it finishes, click **Open copy** to watch it, or **Show in folder**.
 

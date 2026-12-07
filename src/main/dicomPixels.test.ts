@@ -12,7 +12,8 @@ describe('planRawPixels', () => {
   it('12-bit data in 16 bits is scaled to full range', () => {
     const plan = planRawPixels({ samplesPerPixel: 1, bitsAllocated: 16, bitsStored: 12, photometric: 'MONOCHROME2' })
     expect(plan).toMatchObject({ ok: true, format: 'gray16le' })
-    expect(plan.ok && plan.filter).toContain('val*16')
+    // Pinned: `lutyuv` and `lut` are not exact on gray16, and geq needs nearest interpolation (CR-14).
+    expect(plan.ok && plan.filter).toBe('geq=lum=clip(lum(X\\,Y)*16\\,0\\,65535):interpolation=nearest')
   })
   it('refuses combinations it cannot show correctly', () => {
     expect(planRawPixels({ samplesPerPixel: 3, bitsAllocated: 8, photometric: 'YBR_FULL' }).ok).toBe(false)

@@ -6,7 +6,9 @@ import {
   convertArgs,
   execOptions,
   imageThumbnailArgs,
+  jpegSequenceArgs,
   quiet,
+  rawEncodeArgs,
   runAttempts,
   videoThumbnailAttempts
 } from './ffmpegExec'
@@ -170,5 +172,41 @@ describe('convertArgs (A-25, A-28)', () => {
   it('a still takes one frame; the audio can be stripped', () => {
     expect(convertArgs('in.avi', 'out.png', { format: 'png-still' }).args).toEqual(expect.arrayContaining(['-frames:v', '1']))
     expect(convertArgs('in.avi', 'out.mp4', { format: 'h264', stripAudio: true }).args).toContain('-an')
+  })
+})
+
+describe('lossless MKV (CR-14)', () => {
+  const after = (args: string[], flag: string): string => args[args.lastIndexOf(flag) + 1]
+  const raw = { input: 'f.raw', width: 4, height: 3, fps: 30, output: 'o.mkv' }
+
+  it('encodes raw frames with FFV1, keeping gray and taking RGB as bgr0', () => {
+    for (const [pixelFormat, stored] of [['gray8', 'gray'], ['gray16le', 'gray16le'], ['rgb24', 'bgr0']] as const) {
+      const args = rawEncodeArgs({ ...raw, pixelFormat, lossless: true, filter: 'negate' })
+      expect(after(args, '-c:v')).toBe('ffv1')
+      expect(after(args, '-pix_fmt')).toBe(stored)
+      expect(after(args, '-vf')).toBe('negate')
+      expect(args).not.toContain('libx264')
+    }
+  })
+
+  it('stream-copies JPEG frames', () => {
+    expect(after(jpegSequenceArgs('frame_%05d.jpg', 15, 'o.mkv', true), '-c:v')).toBe('copy')
+    expect(after(jpegSequenceArgs('frame_%05d.jpg', 15, 'o.mp4'), '-c:v')).toBe('libx264')
+  })
+
+  it('the playable copy stays H.264 yuv420p', () => {
+    const args = rawEncodeArgs({ ...raw, pixelFormat: 'gray8', output: 'o.mp4' })
+    expect(after(args, '-c:v')).toBe('libx264')
+    expect(after(args, '-pix_fmt')).toBe('yuv420p')
+    expect(args).not.toContain('-vf')
+  })
+
+  it('the final step only copies into Matroska: no scale, quality or filter', () => {
+    const { args } = convertArgs('in.mkv', 'out.mkv.part', { format: 'lossless-mkv', scalePercent: 50, quality: 28, stripMetadata: true })
+    expect(after(args, '-c:v')).toBe('copy')
+    expect(after(args, '-f')).toBe('matroska')
+    expect(after(args, '-map_metadata')).toBe('-1')
+    expect(args).not.toContain('-vf')
+    expect(args).not.toContain('-crf')
   })
 })

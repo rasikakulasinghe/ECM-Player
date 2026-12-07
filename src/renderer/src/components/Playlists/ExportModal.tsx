@@ -255,7 +255,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
             <div style={{ fontSize: 14 }}>
               {result.fileCount} file{result.fileCount === 1 ? '' : 's'} &middot; {formatBytes(result.totalBytes)}
             </div>
-            <div style={{ fontSize: 13, color: 'var(--text-muted)', wordBreak: 'break-all' }}>{result.destinationPath}</div>
+            <div style={{ fontSize: 13, color: 'var(--text-muted)', wordBreak: 'break-all' }}><Masked text={result.destinationPath} /></div>
             {result.missingFiles.length > 0 ? (
               <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: 13 }}>
                 <div style={{ fontWeight: 600, marginBottom: 4 }}>
@@ -377,7 +377,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                      {destination ?? 'Choose a folder…'}
+                      {destination ? <Masked text={destination} /> : 'Choose a folder…'}
                     </div>
                     <button className="btn" disabled={exporting} onClick={() => void pickDestination()}>
                       Browse&hellip;
@@ -428,7 +428,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                   <div style={{ marginTop: 4 }}>playlists/</div>
                   {chosen.map((o) => (
                     <div key={o.id} style={{ paddingLeft: 14 }}>
-                      {o.name}.json
+                      {hidePatientNames ? exportMask(o.name) : <Masked text={o.name} />}.json
                     </div>
                   ))}
                   <div>annotations.json{includeAnnotations ? '' : ' (empty)'}</div>
@@ -439,7 +439,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
               </div>
             </div>
 
-            {error ? <div style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13 }}>{error}</div> : null}
+            {error ? <div style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13 }}><Masked text={error} /></div> : null}
 
             {exporting ? (
               <div style={{ padding: '0 16px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
@@ -453,7 +453,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                     }}
                   />
                 </div>
-                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{progress?.label ?? ''}</div>
+                <div style={{ fontSize: 12, color: 'var(--text-muted)' }}><Masked text={progress?.label} /></div>
               </div>
             ) : null}
 

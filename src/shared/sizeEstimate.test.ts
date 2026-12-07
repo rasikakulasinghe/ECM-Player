@@ -40,6 +40,6 @@ describe('estimateOutputBytes', () => {
 
   it('returns null when it can’t estimate', () => {
     expect(estimateOutputBytes({ ...video, width: null }, 'h264', 20, 100)).toBeNull()
-    expect(estimateOutputBytes(video, 'dicom-jpegls', 20, 100)).toBeNull()
+    expect(estimateOutputBytes(video, 'lossless-mkv', 20, 100)).toBeNull()
   })
 })

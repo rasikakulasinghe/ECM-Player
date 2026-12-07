@@ -1,4 +1,4 @@
-import type { ConverterJobState } from '@shared/types'
+import type { ConverterJobOptions, ConverterJobState } from '@shared/types'
 
 /** Shown on a running job between Pause and its run actually stopping. */
 export const STOPPING = 'Pausing…'
@@ -14,12 +14,18 @@ export interface StopRequest {
   resumeWhenStopped: boolean
 }
 
+/** A batch saved before CR-14 may ask for the removed `dicom-jpegls` format: it runs as `lossless-mkv`. */
+export function normaliseRestoredOptions<T extends Pick<ConverterJobOptions, 'format'>>(options: T): T {
+  return (options.format as string) === 'dicom-jpegls' ? { ...options, format: 'lossless-mkv' } : options
+}
+
 /**
  * A job saved mid-stop carries the transient "Pausing…" / "Resumes as soon as…" text.
  * After a restart nothing is stopping any more: a pause with a pending Resume goes back
  * to `queued`, a plain pause shows the ordinary paused note.
  */
-export function normaliseRestoredJob<T extends Pick<ConverterJobState, 'status' | 'message'>>(job: T): T {
+export function normaliseRestoredJob<T extends Pick<ConverterJobState, 'status' | 'message' | 'options'>>(saved: T): T {
+  const job = saved.options ? { ...saved, options: normaliseRestoredOptions(saved.options) } : saved
   if (job.status !== 'paused') return job
   if (job.message === RESUME_PENDING) return { ...job, status: 'queued', message: null }
   if (job.message === STOPPING) return { ...job, message: PAUSED_NOTE }

@@ -262,6 +262,9 @@ describe('partContainerArgs', () => {
     expect(partContainerArgs('C:\\v\\clip.mp4.part', 'h264')).toEqual(['-f', 'mp4'])
     expect(partContainerArgs('C:\\v\\clip.MP4.PART', 'h265')).toEqual(['-f', 'mp4'])
   })
+  it('names Matroska for a lossless .part output', () => {
+    expect(partContainerArgs('C:\\v\\clip.mkv.part', 'lossless-mkv')).toEqual(['-f', 'matroska'])
+  })
   it('names image2 (single image) for a PNG still .part output', () => {
     expect(partContainerArgs('C:\\v\\still.png.part', 'png-still')).toEqual(['-f', 'image2', '-update', '1'])
   })
