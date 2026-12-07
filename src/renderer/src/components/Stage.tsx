@@ -11,7 +11,7 @@ import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
-import { carriedPlay, carryOnLoad, fileStepTargets, queueStepAvailable, type PlayCarry } from '../lib/fileStep'
+import { arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, seekedByHand, switchBlocked, type PlayCarry } from '../lib/fileStep'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle, type CompareSideState } from './ComparePanel'
@@ -29,7 +29,7 @@ import DrawToolbar, {
   type TextSizePresetKey,
   type WidthPresetKey
 } from './DrawToolbar'
-import type { Annotation, DrawTool, Point, ProjectorSyncPayload, SaveResult, SaveWarning, Shape } from '@shared/types'
+import type { Annotation, DrawTool, Point, ProjectorSyncPayload, Recording, SaveResult, SaveWarning, Shape } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import Masked from './Masked'
 import LeaveDrawingsDialog from './LeaveDrawingsDialog'
@@ -117,6 +117,8 @@ export default function Stage(): JSX.Element {
   const fileKindFilter = useAppStore((s) => s.fileKindFilter)
   const fileStudyFilter = useAppStore((s) => s.fileStudyFilter)
   const selectRecordingStore = useAppStore((s) => s.selectRecording)
+  const compareChooser = useAppStore((s) => s.compareChooser)
+  const selectionSeq = useAppStore((s) => s.selectionSeq)
 
   const patient = patients.find((p) => p.id === selectedPatientId)
   const mask = usePatientMask()
@@ -133,7 +135,15 @@ export default function Stage(): JSX.Element {
   const [playing, setPlaying] = useState(false)
   const [currentTime, setCurrentTime] = useState(0)
   const [duration, setDuration] = useState(0)
-  const [loop, setLoop] = useState(false)
+  const loop = useAppStore((s) => s.repeat)
+  const toggleRepeat = useAppStore((s) => s.toggleRepeat)
+  // Leaving the Player turns Repeat off, except while comparing (Compare puts it back on closing).
+  useEffect(
+    () => () => {
+      if (!useAppStore.getState().compareOpen) useAppStore.setState({ repeat: false })
+    },
+    []
+  )
 
   const [zoom, setZoom] = useState(1)
   const [pan, setPan] = useState({ x: 0, y: 0 })
@@ -452,6 +462,46 @@ export default function Stage(): JSX.Element {
     }
     selectRecordingStore(target, selectedPatientId, remember)
   }
+
+  // Auto-advance (guide §3): `autoChain` is the selection it made itself, so only a picture reached
+  // that way counts down. A video's end reached by hand doesn't move on.
+  const [autoChain, setAutoChain] = useState<number | null>(null)
+  const endByHandRef = useRef(false)
+
+  /** The file that follows the open one in its patient's folder, with that patient's id. */
+  function autoTarget(): { target: Recording; patientId: string } | null {
+    if (!selectedRecording) return null
+    const patientId = patientIdForRecording(patients, selectedRecording)
+    // Another patient's folder has been opened meanwhile (search): don't jump back by ourselves.
+    if (patientId !== selectedPatientId) return null
+    const own = patients.find((p) => p.id === patientId)
+    if (!own) return null
+    const target = autoAdvanceTarget(
+      own.assessments.flatMap((a) => a.recordings),
+      selectedRecording.id,
+      settings.afterVideoEndsMode,
+      fileKindFilter,
+      fileStudyFilter,
+      settings.autoAdvancePictureSeconds
+    )
+    return target ? { target, patientId: own.id } : null
+  }
+
+  function autoAdvance(): void {
+    setAutoChain(null)
+    const modal = !!document.querySelector('[aria-modal="true"]')
+    const typing = !!document.activeElement?.matches('textarea, input:not([type]), input[type="text"], input[type="search"]')
+    const stroke = !!drawingRef.current || !!textDragRef.current
+    if (switchBlocked({ leavePrompt: leavePromptOpenRef.current, compareChooser: !!compareChooser, modal, typing, stroke })) return
+    const next = autoTarget()
+    if (!next) return
+    selectRecordingStore(next.target, next.patientId, () => {
+      stepCarryRef.current = { recordingId: next.target.id, play: true }
+      setAutoChain(useAppStore.getState().selectionSeq)
+    })
+  }
+  const autoAdvanceRef = useRef(autoAdvance)
+  autoAdvanceRef.current = autoAdvance
 
   function togglePlay(): void {
     const el = videoRef.current
@@ -1857,18 +1907,20 @@ export default function Stage(): JSX.Element {
           togglePlay()
           break
         case 'ArrowLeft':
+        case 'ArrowRight': {
           e.preventDefault()
-          if (e.shiftKey) seekTo(currentTime - 1)
-          else stepFrame(-1)
+          const dir = e.key === 'ArrowLeft' ? -1 : 1
+          const action = arrowKeyAction({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, repeatOn: loop, keyRepeat: e.repeat })
+          if (action === 'file') stepFile(dir === -1 ? 'prev' : 'next')
+          else if (action === 'seek') {
+            if (e.shiftKey) seekTo(currentTime + dir)
+            else stepFrame(dir)
+          }
           break
-        case 'ArrowRight':
-          e.preventDefault()
-          if (e.shiftKey) seekTo(currentTime + 1)
-          else stepFrame(1)
-          break
+        }
         case 'r':
         case 'R':
-          setLoop((v) => !v)
+          toggleRepeat()
           break
         case 'z':
         case 'Z':
@@ -1955,7 +2007,12 @@ export default function Stage(): JSX.Element {
     compareRecording,
     compareActivePane,
     zoomMode,
-    pan
+    pan,
+    loop,
+    stepTargets,
+    playing,
+    playbackPath,
+    playbackLoading
   ])
 
   // Zoom mode's Space: released without a drag = an ordinary play/pause tap.
@@ -2153,7 +2210,8 @@ export default function Stage(): JSX.Element {
   const [dwellLeft, setDwellLeft] = useState<number | null>(null)
   useEffect(() => {
     setDwellLeft(null)
-    if (!isImage || !playQueue) return
+    // Nothing moves on by itself while comparing.
+    if (!dwellApplies({ isPicture: isImage, inQueue: !!playQueue, compareOpen })) return
     const dwellSeconds = settings.playAllPictureDurationSeconds
     setDwellLeft(dwellSeconds)
     const start = Date.now()
@@ -2168,7 +2226,45 @@ export default function Stage(): JSX.Element {
     }, 200)
     return () => clearInterval(tick)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isImage, playbackPath, playQueue?.index, settings.playAllPictureDurationSeconds])
+  }, [isImage, playbackPath, playQueue?.index, settings.playAllPictureDurationSeconds, compareOpen])
+
+  // Turning Repeat on, drawing or comparing ends the auto-advance chain for good.
+  useEffect(() => {
+    setAutoChain((chain) => chainAfter(chain, { repeat: loop, drawMode, comparing: compareOpen || !!compareChooser }))
+  }, [loop, drawMode, compareOpen, compareChooser, autoChain])
+
+  const countingDown =
+    countdownApplies({
+      chain: autoChain,
+      selection: selectionSeq,
+      isPicture: isImage,
+      repeat: loop,
+      drawMode,
+      comparing: compareOpen || !!compareChooser,
+      inQueue: !!playQueue,
+      mode: settings.afterVideoEndsMode,
+      pictureSeconds: settings.autoAdvancePictureSeconds
+    }) &&
+    !!playbackPath &&
+    autoTarget() !== null
+  const [autoLeft, setAutoLeft] = useState<number | null>(null)
+  useEffect(() => {
+    setAutoLeft(null)
+    if (!countingDown) return
+    const seconds = settings.autoAdvancePictureSeconds
+    setAutoLeft(seconds)
+    const start = Date.now()
+    const tick = setInterval(() => {
+      const left = seconds - (Date.now() - start) / 1000
+      if (left <= 0) {
+        clearInterval(tick)
+        autoAdvanceRef.current()
+      } else {
+        setAutoLeft(left)
+      }
+    }, 200)
+    return () => clearInterval(tick)
+  }, [countingDown, autoChain, settings.autoAdvancePictureSeconds])
 
   const badge = selectedRecording ? badgeFor(selectedRecording) : null
   const editingTextId = textEditor?.editing?.id ?? null
@@ -2425,32 +2521,33 @@ export default function Stage(): JSX.Element {
                   src={toFileUrl(playbackPath)}
                   loop={loop}
                   style={{ maxWidth: '100%', maxHeight: '100%' }}
-                  onPlay={() => setPlaying(true)}
+                  onPlay={() => {
+                    endByHandRef.current = false
+                    setPlaying(true)
+                  }}
+                  onSeeking={(e) => {
+                    const el = e.currentTarget
+                    endByHandRef.current = seekedByHand(el.paused, el.currentTime, el.duration)
+                  }}
                   onPause={() => setPlaying(false)}
                   onLoadedMetadata={(e) => handleLoadedMetadata(e.currentTarget.duration, e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
                   onTimeUpdate={(e) => syncFrame(e.currentTarget.currentTime)}
                   onSeeked={(e) => syncFrame(e.currentTarget.currentTime)}
                   onEnded={() => {
-                    // The native `loop` attribute already intercepts "ended"
-                    // when the manual R-key loop toggle is on, but guard here
-                    // too. Beyond that, the Playback setting decides: 'stop'
-                    // never auto-advances (even inside a play-queue); 'loop'
-                    // replays the current item instead of advancing; 'random'
-                    // jumps the queue to a different item; 'next' (and the
-                    // pre-existing default) advances the queue sequentially
-                    // when there is one, and is a no-op otherwise.
-                    if (loop) return
-                    if (settings.afterVideoEndsMode === 'stop') return
-                    if (settings.afterVideoEndsMode === 'loop') {
+                    // The native `loop` attribute already keeps "ended" from firing while Repeat is on.
+                    const action = endedAction({
+                      repeat: loop,
+                      mode: settings.afterVideoEndsMode,
+                      inQueue: !!playQueue,
+                      compareOpen,
+                      byHand: endByHandRef.current
+                    })
+                    if (action === 'replay') {
                       seekTo(0)
                       void videoRef.current?.play()
-                      return
-                    }
-                    if (settings.afterVideoEndsMode === 'random') {
-                      if (playQueue) playQueueRandom()
-                      return
-                    }
-                    if (playQueue) playQueueNext()
+                    } else if (action === 'queueNext') playQueueNext()
+                    else if (action === 'queueRandom') playQueueRandom()
+                    else if (action === 'advance') autoAdvance()
                   }}
                 />
               ) : playbackError ? (
@@ -2699,6 +2796,7 @@ export default function Stage(): JSX.Element {
           {selectedRecording ? (
             <div style={{ position: 'absolute', top: 10, left: overlayLeft, display: 'flex', flexDirection: 'column', gap: 4, pointerEvents: 'none', zIndex: 15 }}>
               {infoLine ? <div className="stage-info">{infoLine}</div> : null}
+              {autoLeft !== null ? <div className="stage-info">Next file in {Math.ceil(autoLeft)}s</div> : null}
               {zoom > ZOOM_MIN ? (
                 <div
                   data-stage-overlay=""
@@ -2888,7 +2986,7 @@ export default function Stage(): JSX.Element {
         duration={isImage ? 0 : duration}
         onSeek={seekTo}
         loop={loop}
-        onToggleLoop={() => setLoop((v) => !v)}
+        onToggleLoop={toggleRepeat}
         marks={isImage ? [] : marks}
         disabled={!selectedRecording || !playbackPath}
         isImage={isImage}

@@ -80,3 +80,11 @@
 - source_spec: `_bmad-output/implementation-artifacts/spec-converter-single-source-button.md`
   summary: "Copy the disc to this PC first" copies everything in the folder holding the DICOMDIR, not just the listed series.
   evidence: `copyDiscToTemp` copies the root recursively, so a DICOMDIR beside videos or other patient files copies those into temp too.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-play-modes-auto-advance-ctrl-arrows.md`
+  summary: Store wiring for Repeat around Compare and for the `selectionSeq` order before `onSelected` has no test.
+  evidence: Deleting the close-time restore, or moving the bump below `onSelected`, leaves all tests passing; the store has no test harness.
+
+- source_spec: `_bmad-output/implementation-artifacts/spec-play-modes-auto-advance-ctrl-arrows.md`
+  summary: Guide §12 says opening Compare or clicking another recording stops Play all, but nothing stops it.
+  evidence: `stopPlayAll` is called only from the banner, playlist removal and the unsaved-drawings Cancel; predates this change.

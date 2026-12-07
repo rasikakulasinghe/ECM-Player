@@ -132,7 +132,8 @@ export default function Transport(props: TransportProps): JSX.Element {
       <button
         type="button"
         className={`stage-tool${loop ? ' is-on' : ''}`}
-        disabled={disabled}
+        // Usable on a picture too: it is how an auto-advance countdown is stopped.
+        disabled={props.disabled}
         onClick={onToggleLoop}
         aria-label="Repeat (R)"
         aria-pressed={loop}

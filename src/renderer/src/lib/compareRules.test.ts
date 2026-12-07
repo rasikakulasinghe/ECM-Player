@@ -14,7 +14,9 @@ import {
   reopensRightSide,
   swapOffset,
   swapPlan,
-  tabChangeNeedsRightGuard
+  tabChangeNeedsRightGuard,
+  repeatOnCompareOpen,
+  rightVideoLoops
 } from './compareRules'
 
 const laser = (id: string, createdAt: number): Shape => ({ id, color: 'red', width: 2, kind: 'laser', points: [], createdAt })
@@ -159,5 +161,24 @@ describe('compareStatusText', () => {
   it('names the active side while unlinked', () => {
     expect(compareStatusText(false, 3, 0)).toBe('Left side active')
     expect(compareStatusText(false, 3, 1)).toBe('Right side active')
+  })
+})
+
+describe('Repeat around compare', () => {
+  it('turns Repeat on when compare opens and remembers the old state', () => {
+    expect(repeatOnCompareOpen(false, false, true)).toEqual({ repeat: true, repeatBeforeCompare: false })
+  })
+  it('leaves it alone when only the right file changes', () => {
+    expect(repeatOnCompareOpen(true, false, true)).toEqual({ repeat: false, repeatBeforeCompare: true })
+  })
+  it('loops the right video only when the left is not driving it', () => {
+    expect(rightVideoLoops(true, false)).toBe(true)
+    expect(rightVideoLoops(true, true)).toBe(false)
+    expect(rightVideoLoops(false, false)).toBe(false)
+  })
+  it('restarts a linked right video, shorter or longer, when the left loops', () => {
+    const looped = { leftTime: 0, leftPlaying: true, offset: 0 }
+    expect(planLinkedFollow({ ...looped, rightDuration: 3, rightTime: 3, rightPaused: true, rightEnded: true })).toEqual({ seekTo: 0, play: true })
+    expect(planLinkedFollow({ ...looped, rightDuration: 20, rightTime: 10, rightPaused: false, rightEnded: false })).toEqual({ seekTo: 0, play: null })
   })
 })

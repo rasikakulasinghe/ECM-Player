@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import type { Annotation, Shape } from '@shared/types'
 import { useAppStore } from '../state/store'
-import { linkApplies, planLinkedFollow } from '../lib/compareRules'
+import { linkApplies, planLinkedFollow, rightVideoLoops } from '../lib/compareRules'
 import { toFileUrl } from '../lib/fileUrl'
 import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer } from '../lib/drawingShapes'
@@ -222,6 +222,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   const mainKind = useAppStore((st) => st.selectedRecording?.kind)
   // Both sides must be videos for linking to do anything (E-87).
   const linkActive = linked && linkApplies(mainKind, compareRecording?.kind)
+  const repeat = useAppStore((st) => st.repeat)
 
   useEffect(() => {
     setMirrorOwnerId(compareRecording?.id ?? null)
@@ -554,6 +555,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
               <video
                 ref={videoRef}
                 src={toFileUrl(playbackPath)}
+                loop={rightVideoLoops(repeat, linkActive)}
                 style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget

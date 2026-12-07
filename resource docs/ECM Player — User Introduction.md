@@ -142,7 +142,14 @@ Click the round **Play** button under the video, or press the **Space** bar. Pre
 - **Play / Pause** (Space).
 - **Time line.** Click anywhere on it, or drag the white dot, to jump to that moment. Small pink marks are your video notes; click one to jump to it.
 - **Time.** The current time and the total length, for example `00:02.50 / 00:11.00`. For a still picture it says "Still image".
-- **Repeat** (R). When it is lit, the video starts again from the beginning when it ends. While Repeat is lit, **Previous file** and **Next file** arrows appear just to its right. They open the neighbouring file in the file list (respecting its filters; pictures count too) and keep playing or paused as the last video was. During Play all they move through the playlist instead. At the first or last file the matching arrow is greyed out.
+- **Repeat** (R). When it is lit, the video starts again from the beginning when it ends. When it is off, the next file in the patient's folder follows by itself (see below). While Repeat is lit, **Previous file** and **Next file** arrows appear just to its right. They (or **Ctrl + ← / →**) open the neighbouring file in the file list (respecting its filters; pictures count too) and keep playing or paused as the last video was. During Play all they move through the playlist instead. At the first or last file the matching arrow is greyed out.
+
+**When a video ends with Repeat off**
+
+- The next file in the patient's folder opens and plays, in file-list order across visits and respecting the list's filters. It stops after the last file.
+- A picture reached this way stays for 5 seconds, with a countdown, and then the next file follows. Opening a file yourself, turning Repeat on (its button stays usable on a picture), drawing, comparing or leaving the tab stops the countdown. Files that can't be previewed are skipped.
+- Nothing moves on while a window is open, while you are typing, while another patient's folder is open, or after you step or drag to the end of a video yourself.
+- Settings › Playback changes this: **After a video ends** (Stop, Loop, Next, Random) and **Pictures during auto-advance** (Skip, 3, 5, 8 or 10 seconds).
 
 **One frame at a time**
 
@@ -297,6 +304,7 @@ While comparing, one row of buttons above both pictures takes the place of the b
 
 - **Linked / Unlinked** (L). Linked: one Play button runs both, keeping the same time gap between them. The text beside the buttons shows that gap, for example "Offset +0.00 s". To set it, unlink, line the two sides up and link again. **Swap** turns the gap around, and opening another file on either side sets it back to zero. Where the right file has no matching moment, it holds its first or last frame.
 - **Unlinked**: the play bar below drives the left side, and the right side gets its own small play bar. The text reads "Left side active" or "Right side active".
+- **Repeat** is on when compare opens, so both videos loop; linked, they start again together. Press **R** to turn it off. Nothing moves on to another file by itself while comparing; the **Previous file** and **Next file** arrows (or Ctrl + ← / →) change the left side. Closing compare puts Repeat back as it was.
 - **Swap**: changes left and right. The small two-arrows button in the right picture's heading opens the same window again to pick a different recording for the right side; the left side stays where it is.
 - **Active side.** The side with the blue border is the one your keys act on; while unlinked it also has an **Active** tag. Click a side, or press **\[** for left and **\]** for right.
 - **Magnifier, sun and Draw** work on the active side. Each side keeps its own drawings.
@@ -646,7 +654,8 @@ Click the **gear** at the top right. Changes take effect straight away; close th
 | Setting | What it does |
 | --- | --- |
 | Pictures during Play all | How long each still picture stays on screen: 3, 5, 8 or 10 seconds |
-| After a video ends | Stop at end, play the next one in order, or a random one |
+| After a video ends | Stop, loop, play the next one in order (the usual choice), or a random one. Applies while Repeat is off |
+| Pictures during auto-advance | Skip pictures, or show each for 3, 5, 8 or 10 seconds |
 | Playback speed | 0.25×, 0.5×, 1× (normal) or 2× |
 | Mouse wheel steps frames | Turn the wheel over the video to move frame by frame |
 | Remember where I left off | Offer to continue the last video next time |
@@ -700,6 +709,7 @@ You never need these, but they save time. The playing and picture keys work on t
 | Step frames with the mouse | Mouse wheel over the video (Shift = 10 frames) |
 | Back to the start | S |
 | Repeat on / off | R |
+| Previous / next file (Repeat on) | Ctrl + ← / → |
 | Full screen on / off | F, or double-click the video |
 | Zoom on / off | Z, or Ctrl + mouse wheel |
 | Save a picture of the frame | C |

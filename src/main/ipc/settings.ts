@@ -30,7 +30,8 @@ function readSettings(): AppSettings {
     firstRunTips: getSetting('first_run_tips') !== '0',
 
     playAllPictureDurationSeconds: Number(getSetting('play_all_picture_duration_seconds') ?? '5'),
-    afterVideoEndsMode: (getSetting('after_video_ends_mode') as AppSettings['afterVideoEndsMode']) ?? 'stop',
+    afterVideoEndsMode: (getSetting('after_video_ends_mode') as AppSettings['afterVideoEndsMode']) ?? 'next',
+    autoAdvancePictureSeconds: Number(getSetting('auto_advance_picture_seconds') ?? '5'),
     playbackSpeed: Number(getSetting('playback_speed') ?? '1'),
     wheelStepFramesEnabled: getSetting('wheel_step_frames') !== '0',
     rememberPosition: getSetting('remember_position') !== '0',
@@ -52,6 +53,7 @@ const SETTABLE_KEYS: Record<keyof AppSettingsUpdate, string> = {
   firstRunTips: 'first_run_tips',
   playAllPictureDurationSeconds: 'play_all_picture_duration_seconds',
   afterVideoEndsMode: 'after_video_ends_mode',
+  autoAdvancePictureSeconds: 'auto_advance_picture_seconds',
   playbackSpeed: 'playback_speed',
   wheelStepFramesEnabled: 'wheel_step_frames',
   rememberPosition: 'remember_position',

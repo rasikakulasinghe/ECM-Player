@@ -128,3 +128,13 @@ export function compareStatusText(linked: boolean, offset: number, activePane: 0
   const rounded = Math.round((Number.isFinite(offset) ? offset : 0) * 100) / 100
   return `Offset ${rounded < 0 ? '-' : '+'}${Math.abs(rounded).toFixed(2)} s`
 }
+
+/** Opening compare turns Repeat on, remembering what it was; changing the right file leaves it alone. */
+export function repeatOnCompareOpen(wasOpen: boolean, repeat: boolean, before: boolean): { repeat: boolean; repeatBeforeCompare: boolean } {
+  return wasOpen ? { repeat, repeatBeforeCompare: before } : { repeat: true, repeatBeforeCompare: repeat }
+}
+
+/** The right video loops by itself only when the left isn't driving it (linked follow restarts it). */
+export function rightVideoLoops(repeat: boolean, linkActive: boolean): boolean {
+  return repeat && !linkActive
+}

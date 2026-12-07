@@ -12,6 +12,7 @@ const SHORTCUTS: [string, string][] = [
   ['← / →', 'Step one frame'],
   ['Shift + ← / →', 'Seek one second'],
   ['R', 'Toggle repeat'],
+  ['Ctrl + ← / →', 'Repeat on: previous / next file'],
   ['S', 'Stop: seek back to the start'],
   ['P', 'Add the open recording to the playlist selected in the Lists tab'],
   ['Z', 'Toggle zoom (100% / 2x)'],
@@ -56,6 +57,8 @@ const AFTER_VIDEO_MODES: { id: AfterVideoEndsMode; label: string }[] = [
 ]
 
 const PICTURE_DURATIONS = [3, 5, 8, 10]
+/** 0 = Skip. */
+const AUTO_ADVANCE_PICTURE_CHOICES = [0, ...PICTURE_DURATIONS]
 const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2]
 
 /** Shared selected/active style for the Playback tab's discrete button groups. */
@@ -321,7 +324,7 @@ export default function SettingsModal(): JSX.Element | null {
               </div>
 
               <div>
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>After a video ends</div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>After a video ends (while Repeat is off)</div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {AFTER_VIDEO_MODES.map((m) => {
                     const isSelected = settings.afterVideoEndsMode === m.id
@@ -334,6 +337,26 @@ export default function SettingsModal(): JSX.Element | null {
                         onClick={() => void updateSettings({ afterVideoEndsMode: m.id })}
                       >
                         {m.label}
+                      </button>
+                    )
+                  })}
+                </div>
+              </div>
+
+              <div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Pictures during auto-advance</div>
+                <div style={{ display: 'flex', gap: 6 }}>
+                  {AUTO_ADVANCE_PICTURE_CHOICES.map((d) => {
+                    const isSelected = d === nearest(settings.autoAdvancePictureSeconds, AUTO_ADVANCE_PICTURE_CHOICES)
+                    return (
+                      <button
+                        key={d}
+                        className="btn"
+                        aria-pressed={isSelected}
+                        style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
+                        onClick={() => void updateSettings({ autoAdvancePictureSeconds: d })}
+                      >
+                        {d === 0 ? 'Skip' : `${d}s`}
                       </button>
                     )
                   })}

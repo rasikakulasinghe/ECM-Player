@@ -116,6 +116,8 @@ export interface AppSettings {
   // Playback
   playAllPictureDurationSeconds: number
   afterVideoEndsMode: AfterVideoEndsMode
+  /** How long a picture reached by auto-advance stays; 0 = pictures are skipped. */
+  autoAdvancePictureSeconds: number
   playbackSpeed: number
   wheelStepFramesEnabled: boolean
   rememberPosition: boolean

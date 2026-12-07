@@ -19,7 +19,7 @@ import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
-import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 import type { KindFilter, StudyFilter } from '../lib/fileStep'
 import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
@@ -63,7 +63,8 @@ const DEFAULT_SETTINGS: AppSettings = {
   saveCapturesToImagesFolder: false,
   firstRunTips: true,
   playAllPictureDurationSeconds: 5,
-  afterVideoEndsMode: 'stop',
+  afterVideoEndsMode: 'next',
+  autoAdvancePictureSeconds: 5,
   playbackSpeed: 1,
   wheelStepFramesEnabled: true,
   rememberPosition: true,
@@ -187,6 +188,12 @@ interface AppState {
   setFileKindFilter: (kind: KindFilter) => void
   setFileStudyFilter: (studyType: StudyFilter) => void
   selectedRecording: Recording | null
+  /** Bumped by every `selectRecording` that goes through, so Stage can tell a later pick from its own. */
+  selectionSeq: number
+  /** The Repeat button (R). Here so Compare can turn it on and put it back. */
+  repeat: boolean
+  repeatBeforeCompare: boolean
+  toggleRepeat: () => void
   /**
    * Opens a recording. If a navigation guard is set (Stage, while drawings are
    * unsaved) it may hold the switch for a Save / Discard / Cancel choice;
@@ -568,6 +575,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setFileKindFilter: (fileKindFilter) => set({ fileKindFilter }),
   setFileStudyFilter: (fileStudyFilter) => set({ fileStudyFilter }),
   selectedRecording: null,
+  selectionSeq: 0,
+  repeat: false,
+  repeatBeforeCompare: false,
+  toggleRepeat: () => set((state) => ({ repeat: !state.repeat })),
   selectRecording: (recording, patientId, onSelected) => {
     // Guide §7 (A-31): opening the recording already on the compare right side swaps the sides.
     const { compareOpen, compareRecording, selectedRecording } = get()
@@ -578,6 +589,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Read now: `swapping` is only set during the synchronous call.
     const isSwap = swapping
     const doSelect = (): void => {
+      set((state) => ({ selectionSeq: state.selectionSeq + 1 }))
       onSelected?.()
       // A new file on the left starts linked playback level again (Swap sets its own offset).
       set({ compareOffset: offsetAfterLeftSelect(get().compareOffset, get().selectedRecording?.id ?? null, recording.id, isSwap) })
@@ -1008,7 +1020,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const state = get()
     if (state.compareOpen) {
       guardRightDrawings(() => {
-        set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0 })
+        set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0, repeat: get().repeatBeforeCompare })
         void settleCompareBorrows()
       })
       return
@@ -1034,7 +1046,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         compareOffset: offsetAfterRightSelect(state.compareOffset, state.compareRecording?.id ?? null, recording.id),
         compareOpen: true,
         compareChooser: null,
-        compareShownIds: markShown(state.compareShownIds, recording.id)
+        compareShownIds: markShown(state.compareShownIds, recording.id),
+        ...repeatOnCompareOpen(state.compareOpen, state.repeat, state.repeatBeforeCompare)
       }))
     if (current && current.id !== recording.id) guardRightDrawings(apply)
     else apply()
