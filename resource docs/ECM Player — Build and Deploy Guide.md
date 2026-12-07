@@ -11,7 +11,7 @@ How to turn the source code into an installable `.exe` for Windows, and how to r
 > | 11, 10 (64-bit) | Standard build (Parts 1–6) |
 > | 8.1, 8, 7 SP1 | Legacy build (Part 7) |
 
-The repository has **no packaging setup yet** (no `electron-builder`, no icon, no `build` section in `package.json`). Part 2 adds it once.
+Packaging is **already set up** in the repository (`electron-builder`, the `dist` scripts and the `build` section in `package.json`). There is no app icon yet. Part 2 describes the setup; you do not need to repeat it.
 
 ---
 
@@ -37,30 +37,26 @@ Use a Windows 10/11 PC with internet access (needed once, to download tools).
 
 No Visual Studio / node-gyp is needed: the database is sql.js (WASM), so nothing is compiled natively.
 
-## Part 2 — One-time packaging setup
+## Part 2 — Packaging setup (already in place)
 
-### 2.1 Install the packager
-```powershell
-npm install --save-dev electron-builder@25
-```
-(`@25` supports Electron 33. Do not use a different major without checking.)
+### 2.1 The packager
+`electron-builder@25` is a dev dependency, so `npm ci` installs it. `@25` supports Electron 33. Do not use a different major without checking.
 
-### 2.2 Add an app icon
-Create `build\icon.ico` — a multi-size Windows icon containing at least 256×256, 48×48, 32×32 and 16×16. Without it the installer uses Electron's default icon.
+### 2.2 App icon (not added yet)
+To add one, create `build\icon.ico` — a multi-size Windows icon containing at least 256×256, 48×48, 32×32 and 16×16. Without it the installer uses Electron's default icon. While `signAndEditExecutable` is `false` (2.3), the icon is not written into the installed `ECM Player.exe`.
 
-### 2.3 Edit `package.json`
-Add these scripts next to the existing ones:
+### 2.3 What `package.json` contains
+The scripts:
 ```json
 "dist": "npm run typecheck && npm test && electron-vite build && electron-builder --win --x64",
 "dist:dir": "electron-vite build && electron-builder --win --x64 --dir"
 ```
-Add `author` and `homepage` at top level (the installer shows the author), then add a `build` section:
+The top-level `author` (the installer shows it) and the `build` section:
 ```json
-"author": "Your Name or Organisation <you@example.com>",
+"author": "Dr Rasika Kulasinghe",
 "build": {
   "appId": "com.ecmplayer.app",
   "productName": "ECM Player",
-  "copyright": "Copyright © 2026 Your Organisation",
   "directories": { "output": "dist", "buildResources": "build" },
   "files": [
     "out/**/*",
@@ -73,7 +69,7 @@ Add `author` and `homepage` at top level (the installer shows the author), then 
     "node_modules/ffprobe-static/**"
   ],
   "win": {
-    "icon": "build/icon.ico",
+    "signAndEditExecutable": false,
     "target": [{ "target": "nsis", "arch": ["x64"] }]
   },
   "nsis": {
@@ -88,6 +84,7 @@ Add `author` and `homepage` at top level (the installer shows the author), then 
 }
 ```
 Why each non-obvious line matters:
+- **`signAndEditExecutable: false`** — the build failed with an error without it, so keep it. It stops electron-builder from signing `ECM Player.exe` and from writing the icon and version details into it.
 - **`asarUnpack`** — `src/main/ffmpeg.ts` rewrites `app.asar` to `app.asar.unpacked` to find `ffmpeg.exe` / `ffprobe.exe`. If they stay inside the archive, playback, transcoding and thumbnails all fail in the installed app (but work in `npm run dev`, which hides the mistake).
 - **`!node_modules/ffprobe-static/bin/...`** — keeps the installer from shipping Mac/Linux/32-bit probes (tens of MB).
 - **`deleteAppDataOnUninstall: false`** — uninstalling must never delete patient annotations, bookmarks and playlists (see Part 6).
@@ -140,7 +137,7 @@ An unsigned installer works, but Windows shows **"Windows protected your PC — 
   $env:CSC_LINK = "C:\secure\codesign.pfx"
   $env:CSC_KEY_PASSWORD = "<password>"
   ```
-  electron-builder signs automatically. Never commit the certificate or password.
+  electron-builder then signs the installer and uninstaller, but **not** the installed `ECM Player.exe`, because `signAndEditExecutable` is `false` (2.3). To sign the app too, that setting has to be removed and the build error it works around fixed first. Never commit the certificate or password.
 - **Managed devices**: your IT department can allow-list the installer by hash or deploy it through Intune / SCCM / Group Policy, in which case no signing is required.
 
 ## Part 6 — Deploying to users

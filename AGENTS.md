@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-03 against c27f105. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-07 against eebfe92. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## ECM Player
 
@@ -15,6 +15,7 @@ Cardiac video review desktop app: browse patient folders, play/transcode recordi
 - Renderer: `src/renderer/src/` — components in `components/`, state in `state/store.ts`.
 - Shared contract: `src/shared/types.ts` — also where the renderer-to-main API surface (`PreloadApi`) is declared.
 - Bug IDs (A-N, E-N, V-N, UI-N, D-N) are in `BUG-REVIEW.md`, grouped into work packages (WP-n) to fix one per session; an item without a `FIXED` marker is open. Its line numbers are as of `2262c71` or older, so re-check them. After fixing one, mark the item `**FIXED (<sha>)**` there in a separate `docs:` commit.
+- Windows installer (`npm run dist`; config in `package.json` `build`): read `resource docs/ECM Player — Build and Deploy Guide.md` before changing or running it.
 
 ## Running and verifying
 
@@ -30,5 +31,9 @@ Cardiac video review desktop app: browse patient folders, play/transcode recordi
 - Run ffmpeg/ffprobe only through `src/main/ffmpeg.ts` with `execOptions(kind)` / `quiet()` from `ffmpegExec.ts`. A bare `execFile` overflows its buffer or hangs.
 - Patient names shown on screen or leaving the app (projector, exports, converter output names) go through `src/shared/patientMask.ts` when Hide patient names / De-identify is on. Real paths stay unmasked in the data used to open, convert or export files.
 - Tests are unit tests of pure logic only: colocated `src/**/*.test.ts`, `node` environment, no jsdom/React Testing Library/Electron. To test behaviour, extract the logic into a pure module (`src/renderer/src/lib/`, `src/shared/`, or an Electron-free file beside its caller in `src/main/`, as in `dbWrap.ts`) and test that.
+
+## Known pitfalls
+
+- Keep `"signAndEditExecutable": false` in `package.json` `build.win` — the installer build failed with an error without it.
 
 <!-- /bmad:context -->
