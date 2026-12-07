@@ -49,7 +49,7 @@ After fixing an item, change its checkbox to `[x]` and add `**FIXED (<sha>)**`.
 
 AGENTS.md says patient names shown on screen or leaving the app must go through `src/shared/patientMask.ts` when Hide patient names is on. Several screens don't do this.
 
-- [ ] **CR-1 · High · ✔ Ctrl+K "Search everything" shows real file and playlist names, and finds a patient by real name, while names are hidden.**
+- [x] **CR-1 · High · ✔ Ctrl+K "Search everything" shows real file and playlist names, and finds a patient by real name, while names are hidden.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/components/SearchEverything.tsx`:
     - lines 136 and 169 set `title: f.recording.fileName` and `title: p.name` without masking;
     - matching at lines 113 and 116 runs on the raw values.
@@ -59,18 +59,18 @@ AGENTS.md says patient names shown on screen or leaving the app must go through 
     - When names are hidden, match against the masked text, as `CompareChooser` does by passing `mask` to `filterCandidates`.
   - Found by: Blind Hunter, Edge Case Hunter and Verification Gap (renderer components).
 
-- [ ] **CR-2 · High · ✔ Converter queue rows show the source label unmasked.**
+- [x] **CR-2 · High · ✔ Converter queue rows show the source label unmasked.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/components/Converter/index.tsx:518` renders `{job.sourceLabel}`. The source list beside it (`:280`) and the output path (`:564`) are masked.
   - **Fix:** `{mask(job.sourceLabel)}`.
 
-- [ ] **CR-3 · Med · ✔ The Export dialog shows unmasked paths and names.**
+- [x] **CR-3 · Med · ✔ The Export dialog shows unmasked paths and names.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/components/Playlists/ExportModal.tsx`:
     - `:258` renders `{result.destinationPath}`;
     - `:431` renders `{o.name}.json` in the package preview;
     - the destination path display is unmasked too.
   - **Fix:** wrap each of these in `mask()` or `<Masked>`.
 
-- [ ] **CR-4 · Med · ✔ The Import dialog shows the package folder, bad-file paths and patient IDs unmasked.**
+- [x] **CR-4 · Med · ✔ The Import dialog shows the package folder, bad-file paths and patient IDs unmasked.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/components/Import/index.tsx`:
     - `:193` renders `{folder}`;
     - `:218` renders `{f.relativePath}`;
@@ -79,42 +79,43 @@ AGENTS.md says patient names shown on screen or leaving the app must go through 
     `copyTo` (`:240`) is already masked.
   - **Fix:** apply `mask()` to each.
 
-- [ ] **CR-5 · Med · ✔ Settings shows the recent export and import folders unmasked.**
+- [x] **CR-5 · Med · ✔ Settings shows the recent export and import folders unmasked.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/components/SettingsModal.tsx:416,424-432,458,466-474` (the text, the `title` and the chip labels). `rootFolder` (`:207`) and the imported packages (`:490`) are masked.
   - **Fix:** apply `mask()` to each.
   - While there: for a drive root such as `D:\`, the chip label `split(...).pop()` comes out empty. Use `|| f`.
 
-- [ ] **CR-6 · Med · ✔ The projector gets the whole patient tree.**
+- [x] **CR-6 · Med · ✔ The projector gets the whole patient tree.** **FIXED (e599fa9)**
   - **Where:** `src/preload/projector.ts:17` exposes `library:getPatientTree`, which returns every patient's name, folder paths and files. The projector only needs the one recording it shows, and its masked patient label.
   - **Fix:** add a narrow call, for example `projector:headerFor(recordingId)` returning the already-masked patient label and file name, and remove `getPatientTree` from the projector preload.
   - Related: no handler checks that `getRecording`, `settings:get` or `playback:preview` come from the main window or the projector. Consider checking the sender.
 
-- [ ] **CR-7 · Med · ◐ The projector preload is not type-checked against what `ProjectorWindow.tsx` calls.**
+- [x] **CR-7 · Med · ◐ The projector preload is not type-checked against what `ProjectorWindow.tsx` calls.** **FIXED (e599fa9)**
   - **Where:** `src/preload/projector.ts` builds an untyped object, while the projector page reads `window.api` as the full `PreloadApi`. AGENTS.md notes that typecheck won't catch a call the projector preload is missing.
   - **Fix:**
     - Declare `ProjectorApi = Pick<PreloadApi, …>` in `src/shared/types.ts`.
     - Add `satisfies ProjectorApi` in the preload.
     - Type the projector page's `window.api` as `ProjectorApi`.
 
-- [ ] **CR-8 · Med · ✔ There is no Content-Security-Policy and no permission-request handler.**
+- [x] **CR-8 · Med · ✔ There is no Content-Security-Policy and no permission-request handler.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/index.html:6` still has the "TODO: add a strict production CSP". `src/main` has no `session.setPermissionRequestHandler`, so camera and microphone requests are not denied by default.
   - The windows already use `sandbox: true`, a will-navigate guard and `setWindowOpenHandler` deny, so this is defence in depth for windows that show patient data.
   - **Fix:**
     - Add the CSP in the packaged build only, through `session.defaultSession.webRequest.onHeadersReceived` (dev HMR needs `unsafe-eval`).
     - Add `setPermissionRequestHandler((_, __, cb) => cb(false))`.
+  - **Correction:** the packaged build already had a CSP, added by `electron.vite.config.ts` (A-16), so only the stale TODO was removed and no second policy was added. The permission handler allows `fullscreen` (the Stage's F key) and refuses everything else.
 
-- [ ] **CR-9 · Low · ✔ One-word patient names of 1–2 letters are never masked, and the module comment disagrees with the code.**
+- [x] **CR-9 · Low · ✔ One-word patient names of 1–2 letters are never masked, and the module comment disagrees with the code.** **FIXED (e599fa9)**
   - **Where:** `src/shared/patientMask.ts:49`.
     - The code matches a one-word name of 3 or more letters.
     - The header comment (lines 8–14) says 4 or more.
     - A name such as "Li" gets no pattern at all, so it shows on screen and on the projector outside the conventional `id_code_NAME` form.
   - **Fix:** decide the rule, for example any one-word name as a whole word. Then update the comment and `patientMask.test.ts`.
 
-- [ ] **CR-10 · Low · ✔ `exportMasker` replaces a whole multi-folder path with "Patient" when case-folding changes the text length.**
+- [x] **CR-10 · Low · ✔ `exportMasker` replaces a whole multi-folder path with "Patient" when case-folding changes the text length.** **FIXED (e599fa9)**
   - **Where:** `src/shared/patientMask.ts:156` calls `maskSegment(out, compiled)` on the joined path. When `!offsetsAlign` (`:180`), it returns just the label for the whole string. This hides too much rather than leaking, but it destroys the export path text.
   - **Fix:** call `maskSegment` on each segment inside the `split(/([\\/])/).map(...)`, as `maskText` does.
 
-- [ ] **CR-11 · Low · ◐ DICOM error messages can carry patient names into the UI.**
+- [x] **CR-11 · Low · ◐ DICOM error messages can carry patient names into the UI.** **FIXED (e599fa9)**
   - **Where:** `src/main/dicom.ts` `readDicomDir`: its error texts include `rootPath` and the series description. These reach the Converter job message without passing through `patientMask`.
   - **Fix:** report counts and generic text only, as `restoreSeries` already does, or mask the text in the renderer.
 
@@ -127,16 +128,16 @@ De-identify and Hide patient names change file and folder names, not the media's
 
 ### High
 
-- [ ] **CR-12 · High · ✔ You can't type "?" in any text field.**
+- [x] **CR-12 · High · ✔ You can't type "?" in any text field.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/App.tsx:123`. The `?` / Ctrl+H shortcut runs, calls `preventDefault()` and opens Settings › Shortcuts *before* the `isTypingTarget` check at `:154`. Typing "?" in a video note, bookmark note, search box or drawing label is swallowed and opens Settings instead.
   - **Fix:** return early for `e.key === '?'` when `isTypingTarget(e.target)`. Ctrl+H can keep working everywhere.
 
-- [ ] **CR-13 · High · ✔ "Copy the disc to this PC first" doesn't use the copy.**
+- [x] **CR-13 · High · ✔ "Copy the disc to this PC first" doesn't use the copy.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/components/Converter/DicomPickerModal.tsx:51-72`. The modal copies the disc and re-reads the copy's DICOMDIR, but only to count missing series. It then calls `onAdd(toSourceItems(series, …))` with the **original** disc series, so the conversion still reads the slow or scratched disc (guide §17).
   - **Fix:** build the items from `reread.series` when a copy was made.
   - Related (Low): the header ✕ (`:80`) is not disabled while `copying`, so the modal can close mid-copy and `onAdd` still fires afterwards.
 
-- [ ] **CR-14 · High · ✔ The Converter's "Lossless archive (DICOM JPEG-LS)" format always fails.**
+- [x] **CR-14 · High · ✔ The Converter's "Lossless archive (DICOM JPEG-LS)" format always fails.** **FIXED (e599fa9)**
   - **Where:**
     - `src/main/converter.ts:147-151`: `outputExtensionFor` returns `.mp4`;
     - `src/main/cacheWrite.ts:236-239`: `partContainerArgs` forces `-f mp4`;
@@ -148,8 +149,10 @@ De-identify and Hide patient names change file and folder names, not the media's
     - Check for `jpegls` only.
     - Give the format a container that can hold the stream: `.mkv` (`-f matroska`), or a real DICOM writer.
     - Or hide the format until it's supported.
+  - **Correction:** none of the above was done as written. The format is now `lossless-mkv`, "Lossless archive (MKV)": FFV1 for uncompressed series, the series' own JPEG frames copied for JPEG ones. It is not a DICOM file. A saved `dicom-jpegls` batch runs as `lossless-mkv`.
+  - Found while fixing: the 10/12-bit scaling filter (`lutyuv` on `gray16le`) turned uncompressed frames white, in the H.264 DICOM path too. `dicomPixels.ts` now uses `geq`.
 
-- [ ] **CR-15 · High · ✔ The Bookmarks panel requests a missing recording over and over without end.**
+- [x] **CR-15 · High · ✔ The Bookmarks panel requests a missing recording over and over without end.** **FIXED (e599fa9)**
   - **Where:** `src/renderer/src/components/SidePanel/Bookmarks.tsx:67-88`. A file bookmark whose recording `getRecording` can't find (null or rejected) stays "missing". `setExtraRecordings` still returns a new object, the effect depends on `extraRecordings`, so it runs again and calls `getRecording` again, without end.
   - **Fix:** keep a set of ids already looked up (or store a `null` tombstone) and return `prev` when nothing was added.
 
