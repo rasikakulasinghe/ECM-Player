@@ -60,6 +60,8 @@ function createWindow(): void {
     if (ackTimer) clearTimeout(ackTimer)
     ackTimer = setTimeout(forceClose, 5000)
   })
+  win.on('maximize', () => win.webContents.send('window:maximizedChanged', true))
+  win.on('unmaximize', () => win.webContents.send('window:maximizedChanged', false))
   win.on('unresponsive', () => {
     // Only while a close request is still waiting for the renderer's ack (pressing X again re-arms this).
     if (ackTimer) forceClose()
@@ -149,7 +151,7 @@ function isWorkRunning(): boolean {
 }
 
 /** A-44: window controls only answer the main window's own renderer. */
-function fromMainWindow(event: Electron.IpcMainEvent): boolean {
+function fromMainWindow(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
   return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
 }
 
@@ -161,6 +163,7 @@ ipcMain.on('window:maximize', (event) => {
   if (mainWindow.isMaximized()) mainWindow.unmaximize()
   else mainWindow.maximize()
 })
+ipcMain.handle('window:isMaximized', (event) => fromMainWindow(event) && !!mainWindow?.isMaximized())
 ipcMain.on('window:close', (event) => {
   if (fromMainWindow(event)) mainWindow?.close()
 })

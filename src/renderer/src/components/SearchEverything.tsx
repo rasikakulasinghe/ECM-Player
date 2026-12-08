@@ -3,6 +3,7 @@ import { useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
 import type { Mark, PatientTreeNode, PlaylistSummary, Recording, VideoNote } from '@shared/types'
 import Masked from './Masked'
+import { activateOnKey } from '../lib/activateOnKey'
 import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import { matchTitles, searchTitles } from '../lib/searchTitles'
 
@@ -331,11 +332,4 @@ export default function SearchEverything(): JSX.Element | null {
       </div>
     </div>
   )
-}
-
-/** Enter/Space activate a div[role=button] row, like a native button. */
-function activateOnKey(e: React.KeyboardEvent, action: () => void): void {
-  if (e.key !== 'Enter' && e.key !== ' ') return
-  e.preventDefault()
-  action()
 }

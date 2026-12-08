@@ -588,8 +588,11 @@ export interface PreloadApi {
     onCloseRequested: (cb: () => void) => () => void
     confirmClose: () => void
     minimize: () => void
+    /** Maximizes, or restores a maximized window. */
     maximize: () => void
     close: () => void
+    isMaximized: () => Promise<boolean>
+    onMaximizedChange: (cb: (maximized: boolean) => void) => () => void
   }
   settings: {
     get: () => Promise<AppSettings>

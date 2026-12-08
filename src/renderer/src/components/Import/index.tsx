@@ -334,7 +334,7 @@ export default function ImportModal(): JSX.Element | null {
           {step === 'run' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               <div style={{ fontSize: 15 }}>Importing&hellip;</div>
-              <div style={{ height: 8, borderRadius: 4, background: 'var(--bg-input)', overflow: 'hidden' }}>
+              <div role="progressbar" aria-label="Import progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0} style={{ height: 8, borderRadius: 4, background: 'var(--bg-input)', overflow: 'hidden' }}>
                 <div
                   style={{
                     height: '100%',

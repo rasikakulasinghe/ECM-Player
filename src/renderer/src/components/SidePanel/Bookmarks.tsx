@@ -213,6 +213,7 @@ export default function Bookmarks(): JSX.Element {
                 <button
                   onClick={() => void handleRemove(m.id, m.kind, m.refId, m.note)}
                   title="Delete"
+                  aria-label={`Delete ${label}`}
                   style={{ width: 28, height: 28, border: 'none', background: 'transparent', color: 'var(--text-muted)', borderRadius: 6 }}
                 >
                   &#10005;

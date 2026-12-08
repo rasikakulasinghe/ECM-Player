@@ -1,6 +1,7 @@
 import { reportFailure } from '../../lib/reportFailure'
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
+import { activateOnKey } from '../../lib/activateOnKey'
 import { isTypingTarget } from '../../lib/isTypingTarget'
 import Masked from '../Masked'
 import { maskForDisplay } from '../../lib/usePatientMask'
@@ -93,7 +94,7 @@ export default function Playlists(): JSX.Element {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target) || addVideosTarget !== 'none' || exportOpen || ctxMenu || useAppStore.getState().deleteConfirm) return
+      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target, e.key) || addVideosTarget !== 'none' || exportOpen || ctxMenu || useAppStore.getState().deleteConfirm) return
       if (e.key === 'F2') {
         e.preventDefault()
         startRename(playlistDetail.id, playlistDetail.name)
@@ -176,6 +177,7 @@ export default function Playlists(): JSX.Element {
               role="button"
               tabIndex={0}
               onClick={() => void selectPlaylist(p.id)}
+              onKeyDown={(e) => activateOnKey(e, () => void selectPlaylist(p.id))}
               onContextMenu={(e) => {
                 e.preventDefault()
                 setCtxMenu({

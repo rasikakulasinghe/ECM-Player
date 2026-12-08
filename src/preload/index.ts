@@ -68,7 +68,13 @@ const api: PreloadApi = {
     confirmClose: () => ipcRenderer.send('window:confirmClose'),
     minimize: () => ipcRenderer.send('window:minimize'),
     maximize: () => ipcRenderer.send('window:maximize'),
-    close: () => ipcRenderer.send('window:close')
+    close: () => ipcRenderer.send('window:close'),
+    isMaximized: () => ipcRenderer.invoke('window:isMaximized'),
+    onMaximizedChange: (cb: (maximized: boolean) => void) => {
+      const listener = (_event: unknown, maximized: boolean): void => cb(maximized)
+      ipcRenderer.on('window:maximizedChanged', listener)
+      return () => ipcRenderer.removeListener('window:maximizedChanged', listener)
+    }
   },
   settings: {
     get: () => ipcRenderer.invoke('settings:get') as Promise<AppSettings>,

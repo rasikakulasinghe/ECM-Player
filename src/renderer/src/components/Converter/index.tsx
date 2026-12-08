@@ -580,7 +580,7 @@ export default function Converter(): JSX.Element {
                   </button>
                 </div>
                 {job.status === 'running' ? (
-                  <div style={{ height: 6, borderRadius: 3, background: 'var(--bg-input)', overflow: 'hidden' }}>
+                  <div role="progressbar" aria-label="Conversion progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progressPct} style={{ height: 6, borderRadius: 3, background: 'var(--bg-input)', overflow: 'hidden' }}>
                     <div style={{ height: '100%', width: `${job.progressPct}%`, background: 'var(--accent)', transition: 'width .2s' }} />
                   </div>
                 ) : null}

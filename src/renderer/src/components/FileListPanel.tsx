@@ -6,6 +6,7 @@ import { captureChip, cardBadge, cardMeta, tileLabel } from '../lib/fileCard'
 import type { Recording, StudyType } from '@shared/types'
 import Masked from './Masked'
 import { maskForDisplay } from '../lib/usePatientMask'
+import { activateOnKey } from '../lib/activateOnKey'
 import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
 import { matchesFileFilters, type KindFilter as Kind, type StudyFilter } from '../lib/fileStep'
 
@@ -172,7 +173,7 @@ function StudyTypeMenu({ recording, x, y, onClose }: { recording: Recording; x: 
   const ref = useRef<HTMLDivElement>(null)
   const loadPatients = useAppStore((s) => s.loadPatients)
   const showToast = useAppStore((s) => s.showToast)
-  const items = (): HTMLButtonElement[] => Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]') ?? [])
+  const items = (): HTMLButtonElement[] => Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]') ?? [])
 
   useEffect(() => {
     items()[0]?.focus()
@@ -327,7 +328,7 @@ export default function FileListPanel(): JSX.Element | null {
     setStudyType('all')
   }
 
-  function onThumbnailClick(e: React.MouseEvent, r: Recording): void {
+  function onThumbnailClick(e: { ctrlKey: boolean; metaKey: boolean }, r: Recording): void {
     if (!e.ctrlKey && !e.metaKey) {
       setMultiSelect([])
       selectRecording(r, patient!.id)
@@ -352,12 +353,7 @@ export default function FileListPanel(): JSX.Element | null {
         role="button"
         tabIndex={0}
         onClick={() => setCollapsed(false)}
-        onKeyDown={(e) => {
-          if (e.key === 'Enter' || e.key === ' ') {
-            e.preventDefault()
-            setCollapsed(false)
-          }
-        }}
+        onKeyDown={(e) => activateOnKey(e, () => setCollapsed(false))}
         title="Show file list"
         style={{
           width: 44,
@@ -484,6 +480,7 @@ export default function FileListPanel(): JSX.Element | null {
             tabIndex: 0,
             'aria-current': active || undefined,
             onClick: (e: React.MouseEvent) => onThumbnailClick(e, r),
+            onKeyDown: (e: React.KeyboardEvent) => activateOnKey(e, (key) => onThumbnailClick(key, r)),
             onContextMenu: (e: React.MouseEvent<HTMLElement>) => openTypeMenu(e, r),
             draggable: true,
             onDragStart: (e: React.DragEvent) => startRecordingDrag(e, r)

@@ -451,7 +451,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
 
             {exporting ? (
               <div style={{ padding: '0 16px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
-                <div style={{ height: 6, borderRadius: 3, background: 'var(--bg-input)', overflow: 'hidden' }}>
+                <div role="progressbar" aria-label="Export progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={progress && progress.total > 0 ? Math.round((progress.current / progress.total) * 100) : 0} style={{ height: 6, borderRadius: 3, background: 'var(--bg-input)', overflow: 'hidden' }}>
                   <div
                     style={{
                       height: '100%',

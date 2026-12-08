@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { badgeFor } from '../../lib/badge'
 import Masked from '../Masked'
+import { activateOnKey } from '../../lib/activateOnKey'
 import { maskForDisplay } from '../../lib/usePatientMask'
 
 /** Guide §9: the small ribbon next to a patient or recording. Module-level so a toggle doesn't remount it (keeps focus). */
@@ -141,6 +142,7 @@ export default function Search(): JSX.Element {
                   role="button"
                   tabIndex={0}
                   onClick={() => togglePatient(patient.id)}
+                  onKeyDown={(e) => activateOnKey(e, () => togglePatient(patient.id))}
                   style={{
                     display: 'flex',
                     alignItems: 'center',
@@ -170,6 +172,7 @@ export default function Search(): JSX.Element {
                             role="button"
                             tabIndex={0}
                             onClick={() => toggleAssessment(assessment.id)}
+                            onKeyDown={(e) => activateOnKey(e, () => toggleAssessment(assessment.id))}
                             style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 6px', cursor: 'pointer', color: 'var(--text-muted)' }}
                           >
                             <span style={{ fontSize: 14, width: 12 }}>{aOpen ? '▾' : '▸'}</span>
@@ -186,6 +189,7 @@ export default function Search(): JSX.Element {
                                     role="button"
                                     tabIndex={0}
                                     onClick={() => selectRecording(recording, patient.id)}
+                                    onKeyDown={(e) => activateOnKey(e, () => selectRecording(recording, patient.id))}
                                     style={{
                                       display: 'flex',
                                       alignItems: 'center',

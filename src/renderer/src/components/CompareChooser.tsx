@@ -345,6 +345,11 @@ export default function CompareChooser(): JSX.Element | null {
           <input
             ref={searchRef}
             type="search"
+            role="combobox"
+            aria-controls="compare-options"
+            aria-expanded={!!visible?.length}
+            aria-autocomplete="list"
+            aria-activedescendant={visible?.some((c) => c.recording.id === picked?.id) ? `compare-opt-${picked!.id}` : undefined}
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             placeholder="Search names, IDs, dates, notes, folders…"
@@ -445,7 +450,7 @@ export default function CompareChooser(): JSX.Element | null {
                 {visible && visible.length === 0 && shownFolderHits.length === 0 ? (
                   <Muted>{searching ? 'Nothing matches.' : section === 'suggested' ? 'No suggestions yet — try Patients or the search box.' : section === 'pc' ? '' : 'Nothing here.'}</Muted>
                 ) : null}
-                <div role="listbox" aria-label="Recordings" aria-activedescendant={pickedRecording ? `compare-opt-${pickedRecording.id}` : undefined}>
+                <div id="compare-options" role="listbox" aria-label="Recordings">
                   {visible?.map((c) => {
                     const sel = picked?.id === c.recording.id
                     return (

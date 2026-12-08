@@ -1908,7 +1908,7 @@ export default function Stage(): JSX.Element {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      if (tab !== 'player' || isTypingTarget(e.target)) return
+      if (tab !== 'player' || isTypingTarget(e.target, e.key)) return
       // The leave prompt is modal: no stage shortcuts (Ctrl+S, Ctrl+Z, Space…) behind it.
       if (leavePromptOpenRef.current) return
       // Nor behind any other modal dialog (e.g. the Compare chooser).
@@ -2077,7 +2077,7 @@ export default function Stage(): JSX.Element {
       setSpace(next)
       if (!wasHeld) return
       e.preventDefault()
-      if (tap && !isTypingTarget(e.target)) togglePlay()
+      if (tap && !isTypingTarget(e.target, e.key)) togglePlay()
     }
     function onBlur(): void {
       setSpace(SPACE_IDLE)

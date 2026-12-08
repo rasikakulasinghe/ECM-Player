@@ -1,4 +1,4 @@
-import type { CSSProperties } from 'react'
+import { useEffect, useState, type CSSProperties } from 'react'
 import { useAppStore } from '../state/store'
 import TabBar from './TabBar'
 import { projectorToggle } from '../lib/projectorMirror'
@@ -16,6 +16,12 @@ export default function TitleBar(): JSX.Element {
   const toggleProjector = useAppStore((s) => s.toggleProjector)
   const projectorBlank = useAppStore((s) => s.projectorBlank)
   const toggleProjectorBlank = useAppStore((s) => s.toggleProjectorBlank)
+  const [maximized, setMaximized] = useState(false)
+  useEffect(() => {
+    const unsubscribe = window.api.windowControls.onMaximizedChange(setMaximized)
+    void window.api.windowControls.isMaximized().then(setMaximized)
+    return unsubscribe
+  }, [])
 
   return (
     <div style={{ flex: 'none', display: 'flex', flexDirection: 'column' }}>
@@ -64,8 +70,8 @@ export default function TitleBar(): JSX.Element {
           <button onClick={() => window.api.windowControls.minimize()} aria-label="Minimize" style={windowBtnStyle}>
             &ndash;
           </button>
-          <button onClick={() => window.api.windowControls.maximize()} aria-label="Maximize" style={windowBtnStyle}>
-            &#9633;
+          <button onClick={() => window.api.windowControls.maximize()} aria-label={maximized ? 'Restore' : 'Maximize'} title={maximized ? 'Restore' : 'Maximize'} style={windowBtnStyle}>
+            {maximized ? '\u2750' : '\u25a1'}
           </button>
           <button
             onClick={() => window.api.windowControls.close()}

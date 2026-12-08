@@ -5,6 +5,7 @@ import { toFileUrl } from '../../lib/fileUrl'
 import type { PlaylistItemNode } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
 import Masked from '../Masked'
+import { activateOnKey } from '../../lib/activateOnKey'
 import { formatDuration } from '../../lib/formatDuration'
 
 function NewBadge(): JSX.Element {
@@ -28,13 +29,13 @@ interface RowButtonsProps {
 function ReorderButtons(props: RowButtonsProps): JSX.Element {
   return (
     <div style={{ display: 'flex', gap: 2, flex: 'none' }}>
-      <button className="icon-btn" style={{ width: 26, height: 26 }} disabled={!props.canMoveUp} onClick={props.onMoveUp} title="Move up">
+      <button className="icon-btn" style={{ width: 26, height: 26 }} disabled={!props.canMoveUp} onClick={props.onMoveUp} title="Move up" aria-label="Move up">
         ↑
       </button>
-      <button className="icon-btn" style={{ width: 26, height: 26 }} disabled={!props.canMoveDown} onClick={props.onMoveDown} title="Move down">
+      <button className="icon-btn" style={{ width: 26, height: 26 }} disabled={!props.canMoveDown} onClick={props.onMoveDown} title="Move down" aria-label="Move down">
         ↓
       </button>
-      <button className="icon-btn" style={{ width: 26, height: 26, color: 'var(--danger-text)' }} onClick={props.onRemove} title="Remove">
+      <button className="icon-btn" style={{ width: 26, height: 26, color: 'var(--danger-text)' }} onClick={props.onRemove} title="Remove" aria-label="Remove">
         ✕
       </button>
     </div>
@@ -94,6 +95,11 @@ function TreeNode({
     const rec = node.recording
     if (!rec) return <></>
     const active = selectedRecording?.id === rec.id
+    const openInPlayer = (): void => {
+      const patientId = patients.find((p) => p.assessments.some((a) => a.id === rec.assessmentId))?.id ?? null
+      selectRecording(rec, patientId)
+      setTab('player')
+    }
     return (
       <div
         draggable={!insideLinkedFolder}
@@ -113,11 +119,8 @@ function TreeNode({
         <div
           role="button"
           tabIndex={0}
-          onClick={() => {
-            const patientId = patients.find((p) => p.assessments.some((a) => a.id === rec.assessmentId))?.id ?? null
-            selectRecording(rec, patientId)
-            setTab('player')
-          }}
+          onClick={openInPlayer}
+          onKeyDown={(e) => activateOnKey(e, openInPlayer)}
           style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}
         >
           <div style={{ width: 40, height: 28, borderRadius: 4, overflow: 'hidden', background: '#000', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
@@ -188,7 +191,7 @@ function TreeNode({
           border: isLinked ? '1px solid #4a3d1c' : dragOver ? '1px dashed var(--mark-green)' : '1px solid #3a2f4f'
         }}
       >
-        <button onClick={() => setOpen((v) => !v)} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', width: 14, padding: 0 }}>
+        <button onClick={() => setOpen((v) => !v)} aria-expanded={open} aria-label={open ? 'Collapse group' : 'Expand group'} style={{ background: 'none', border: 'none', color: 'var(--text-muted)', width: 14, padding: 0 }}>
           {open ? '▾' : '▸'}
         </button>
         <span style={{ color: isLinked ? '#f2c14e' : '#b48ee0', flex: 'none', display: 'flex' }}>

@@ -132,7 +132,7 @@ export default function App(): JSX.Element {
         openSearch()
         return
       }
-      if (opensShortcuts(e, isTypingTarget(e.target))) {
+      if (opensShortcuts(e, isTypingTarget(e.target, e.key))) {
         e.preventDefault()
         openSettings('shortcuts')
         return
@@ -149,7 +149,7 @@ export default function App(): JSX.Element {
         else if (state.query) state.setQuery('')
         else if (
           state.panelOpen &&
-          !isTypingTarget(document.activeElement) &&
+          !isTypingTarget(document.activeElement, e.key) &&
           document.getElementById(SIDE_PANEL_CONTENT_ID)?.contains(document.activeElement)
         ) {
           // Keyboard users who tabbed into the side panel close it here and land back on its rail button
@@ -163,7 +163,7 @@ export default function App(): JSX.Element {
         }
         return
       }
-      if (isTypingTarget(e.target)) return
+      if (isTypingTarget(e.target, e.key)) return
       if ((e.key === 'p' || e.key === 'P') && useAppStore.getState().tab === 'player') {
         e.preventDefault()
         reportFailure(useAppStore.getState().addCurrentRecordingToActivePlaylist(), 'Could not add it to the playlist.')
@@ -264,8 +264,11 @@ export default function App(): JSX.Element {
       <CompareDiscardDialog />
       <CompareKeepDialog />
       <ResumeDialog />
-      {toast || undoToast ? (
+      {/* Always mounted: a live region added together with its text is not announced (CR-57). */}
         <div
+          role="status"
+          aria-live="polite"
+          aria-atomic={false}
           style={{
             position: 'fixed',
             bottom: 40,
@@ -294,7 +297,6 @@ export default function App(): JSX.Element {
           ) : null}
           {undoToast ? (
             <div
-              role="status"
               style={{
                 background: undoToast.tone === 'success' ? 'var(--toast-success-bg)' : 'var(--bg-button)',
                 border: undoToast.tone === 'success' ? '1px solid var(--toast-success-border)' : '1px solid var(--border)',
@@ -322,7 +324,6 @@ export default function App(): JSX.Element {
             </div>
           ) : null}
         </div>
-      ) : null}
     </div>
   )
 }

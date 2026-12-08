@@ -8,6 +8,7 @@ import { cleanIpcError } from '../../lib/ipcError'
 import { reportFailure } from '../../lib/reportFailure'
 import { maskForDisplay } from '../../lib/usePatientMask'
 import Masked from '../Masked'
+import { activateOnKey } from '../../lib/activateOnKey'
 import { flattenRecordings } from '../../state/store'
 
 const SELECTED = { border: '1px solid var(--accent)', color: 'var(--accent-light)' }
@@ -121,6 +122,7 @@ export default function Lists(): JSX.Element {
             role="button"
             tabIndex={0}
             onClick={() => void selectPlaylist(p.id)}
+            onKeyDown={(e) => activateOnKey(e, () => void selectPlaylist(p.id))}
             onDragOver={(e) => {
               if (!e.dataTransfer.types.includes(RECORDING_DRAG_TYPE)) return
               e.preventDefault()
@@ -184,12 +186,13 @@ export default function Lists(): JSX.Element {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderTop: '1px solid var(--border)' }}>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button className="icon-btn" title="New playlist" onClick={() => setCreating(true)}>
+          <button className="icon-btn" title="New playlist" aria-label="New playlist" onClick={() => setCreating(true)}>
             +
           </button>
           <button
             className="icon-btn"
             title="New playlist from folder"
+            aria-label="New playlist from folder"
             onClick={() => {
               // Same preview + create/link flow as the Playlists tab (with its rollback on failure).
               reportFailure(
@@ -207,6 +210,7 @@ export default function Lists(): JSX.Element {
           <button
             className="icon-btn"
             title="Delete playlist (Del)"
+            aria-label="Delete playlist (Del)"
             disabled={!playlistDetail}
             onClick={() => playlistDetail && requestDeletePlaylist(playlistDetail.id)}
           >
