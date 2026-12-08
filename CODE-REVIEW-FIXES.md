@@ -397,23 +397,38 @@ De-identify and Hide patient names change file and folder names, not the media's
 
 These are rules that matter for safety or data and are not tested. Per AGENTS.md, move each rule into a pure module and test it there.
 
-- [ ] **CR-59: DICOMDIR path-traversal guard (V-12).** `resolveReferencedFile` in `src/main/dicom.ts:74-101` is only ever replaced by a stub in tests.
+- [x] **CR-59: DICOMDIR path-traversal guard (V-12).** `resolveReferencedFile` in `src/main/dicom.ts:74-101` is only ever replaced by a stub in tests. **FIXED (e872407)**
   - **Fix:** move it into an Electron-free module beside `dicomHeader.ts`, then test `..\..\outside`, an absolute reference and the case-insensitive fallback.
-- [ ] **CR-60: Import symlink/junction escape guard (E-67).** `packageFile` (`src/main/import.ts:134-147`) has no test.
+- [x] **CR-60: Import symlink/junction escape guard (E-67).** `packageFile` (`src/main/import.ts:134-147`) has no test. **FIXED (e872407)**
   - **Fix:** move it into `packagePaths.ts` and test it with a real `symlinkSync`, using `'junction'` for directories on Windows.
-- [ ] **CR-61: Export safety rule (3 or more named patients).** It is written out twice, in `ExportModal.tsx:164` and `export.ts:114`, and no test covers either copy.
+- [x] **CR-61: Export safety rule (3 or more named patients).** It is written out twice, in `ExportModal.tsx:164` and `export.ts:114`, and no test covers either copy. **FIXED (e872407)**
   - **Fix:** extract `exportNeedsSafety(hide, count, confirmed)` into `src/shared/` and test 2 and 3 patients, plus each override.
-- [ ] **CR-62: Projector header masking decision.** The `hideNames = payload?.hidePatientNames ?? hideNamesAtOpen` logic (`ProjectorWindow.tsx:138-140`) has no test.
+- [x] **CR-62: Projector header masking decision.** The `hideNames = payload?.hidePatientNames ?? hideNamesAtOpen` logic (`ProjectorWindow.tsx:138-140`) has no test. **FIXED (e872407)**
   - **Fix:** extract `projectorHeader(...)` into `lib/projectorMirror.ts` and test it. Fixing CR-6 covers this.
-- [ ] **CR-63: Converter `isOutput` guard.** The guard on `openOutput` and `showOutputInFolder` (`ipc/converter.ts:155`) is what stops a request from opening an arbitrary path through `shell.openPath`.
+- [x] **CR-63: Converter `isOutput` guard.** The guard on `openOutput` and `showOutputInFolder` (`ipc/converter.ts:155`) is what stops a request from opening an arbitrary path through `shell.openPath`. **FIXED (e872407)**
   - **Fix:** extract a pure predicate and test it.
 - [x] **CR-64: Settings encoding, defaults and the E-79 resume guard.** **FIXED (05808db)**
   - **Fix:** extract `settingsCodec.ts` with injected `get`/`set` and test it: the defaults table, a round trip, and that NaN or Infinity is refused. This pairs with CR-27.
-- [ ] **CR-65: Picture save fallback and unique naming** (`writeNewPicture` / `uniqueOutputPath`).
+- [x] **CR-65: Picture save fallback and unique naming** (`writeNewPicture` / `uniqueOutputPath`). **FIXED (e872407)**
   - **Fix:** extract `pictureWrite.ts` with injected fs calls and a typed "no free name" error instead of matching the message text.
-- [ ] **CR-66: Play-all queue index after reload or removal (E-83), and the annotation kept on a failed re-read (E-81).**
+- [x] **CR-66: Play-all queue index after reload or removal (E-83), and the annotation kept on a failed re-read (E-81).** **FIXED (e872407)**
   - **Fix:** extract `queueIndexAfterReload`, `queueIndexAfterRemove` and `annotationAfterLoad` into `lib/` and test them.
-- [ ] **CR-67: `badgeFor` precedence and `isTypingTarget`.** Add `badge.test.ts` and `isTypingTarget.test.ts`.
+- [x] **CR-67: `badgeFor` precedence and `isTypingTarget`.** Add `badge.test.ts` and `isTypingTarget.test.ts`. **FIXED (e872407)**
+
+---
+
+## Corrections found while fixing CR-16 to CR-67
+
+Where an item's text above differs from what was done:
+
+- CR-19: any codec Chromium can't play is transcoded; HEVC depends on the decoder support the renderer reports.
+- CR-28: Stage fullscreen and canvas errors are not IPC errors and were left as they were.
+- CR-32: mostly not a defect; a busy flag was enough.
+- CR-36: the suggested loop never ends; each candidate is tested before it is reserved.
+- CR-42: the no-op move existed only in Stage; zero-size shapes are dropped in both places.
+- CR-46: fixed in `shownRecordingId`, not `main.tsx`.
+- CR-47: no schema change was needed.
+- CR-62: `main/projectorHeader.ts` already existed; the renderer's fallback and stale-header guard are in `lib/projectorNames.ts`.
 
 ---
 
