@@ -158,28 +158,28 @@ De-identify and Hide patient names change file and folder names, not the media's
 
 ### Medium
 
-- [ ] **CR-16 · Med · ✔ Hovering a Ctrl+K result always highlights the last row.**
+- [x] **CR-16 · Med · ✔ Hovering a Ctrl+K result always highlights the last row.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/components/SearchEverything.tsx:230,303-306`. `onMouseEnter={() => setActiveIndex(flatIndex)}` captures the render-scope `let flatIndex`, whose value is the last index by the time the handler runs. Hover, then Enter, opens the wrong result.
   - **Fix:** `const idx = ++flatIndex` and use `idx` in the closure.
 
-- [ ] **CR-17 · Med · ✔ The side-panel Lists tab adds videos to the playlist root, not the chosen group.**
+- [x] **CR-17 · Med · ✔ The side-panel Lists tab adds videos to the playlist root, not the chosen group.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/components/SidePanel/Lists.tsx:174,218`. `onAddVideos={() => …}` drops the `groupId`, and the modal opens with `parentGroupId={null}`. The Playlists tab handles this correctly.
   - **Fix:** store the target group in state and pass it to `AddVideosModal`.
 
-- [ ] **CR-18 · Med · ✔ A one-level-too-deep folder ends the whole folder walk.**
+- [x] **CR-18 · Med · ✔ A one-level-too-deep folder ends the whole folder walk.** **FIXED (05808db)**
   - **Where:** `src/main/folderWalk.ts:48-51`. At `depth >= maxDepth` (12) it sets `truncated = true` and `return`s. Every caller up the recursion checks `truncated` and stops too, so all sibling files not yet visited are dropped from the scan or preview.
   - **Fix:** mark the result truncated and `continue` (skip that folder). Keep the hard stop only for `maxFiles`. Update `folderWalk.test.ts`.
 
-- [ ] **CR-19 · Med · ✔ An `.mp4` or `.webm` file is treated as playable whatever its codec.**
+- [x] **CR-19 · Med · ✔ An `.mp4` or `.webm` file is treated as playable whatever its codec.** **FIXED (05808db)**
   - **Where:** `src/main/ffmpeg.ts:128-130`. MP4s holding HEVC (on machines without the decoder), MPEG-4 Part 2 or MJPEG, which imaging equipment often produces, play as a black screen instead of being transcoded.
   - **Fix:** use `probe()`'s codec to decide whether to transcode, not the file extension.
 
-- [ ] **CR-20 · Med · ✔ The projector's compare (right) side never plays during linked playback; it only seeks.**
+- [x] **CR-20 · Med · ✔ The projector's compare (right) side never plays during linked playback; it only seeks.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/ProjectorWindow.tsx` `CompareMirror` (around `:286-291`). It sets `currentTime` whenever the time drifts, and the `compare` payload (`src/shared/types.ts:540`) has no `playing` flag. The audience sees a stream of seeks. The main side was fixed for this (A-67, `planMirror`).
   - **Fix:** add `playing` to the compare payload and drive the right `<video>` with `planMirror`.
   - Related (Low): in the E-91 base-image fallback, `CompareMirror` overlays every shape on the annotated file, so saved shapes are drawn twice. The payload needs `burnedShapeIds` as on the main side (E-89).
 
-- [ ] **CR-21 · Med · ✔ Import can show the previous package's check results under a newly picked folder.**
+- [x] **CR-21 · Med · ✔ Import can show the previous package's check results under a newly picked folder.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/components/Import/index.tsx:74-87`.
     - Browse… is not disabled during a running check.
     - Picking a new folder clears the result, but the effect's `!busy` guard skips the new check.
@@ -190,11 +190,11 @@ De-identify and Hide patient names change file and folder names, not the media's
     - Tag each `runVerify` with its path and ignore any result whose path isn't the current folder.
     - Re-run the check when the same folder is picked again.
 
-- [ ] **CR-22 · Med · ✔ Import copies annotation base images straight to their final name.**
+- [x] **CR-22 · Med · ✔ Import copies annotation base images straight to their final name.** **FIXED (05808db)**
   - **Where:** `src/main/import.ts:455` uses `copyFileSync(source, base)`. This breaks the AGENTS.md temp-then-rename rule: a crash leaves a truncated base that a retried import would link to.
   - **Fix:** use `copyViaPart(source, base, manifest.checksums[a.basePath])`.
 
-- [ ] **CR-23 · Med · ◐ Annotation base files are written in place in the save handlers.**
+- [x] **CR-23 · Med · ◐ Annotation base files are written in place in the save handlers.** **FIXED (05808db)**
   - **Where:** `src/main/ipc/library.ts`:
     - `saveAnnotatedFrame` (video path) uses a bare `writeFile(basePath, …)` (around `:843-851`);
     - `saveNewAnnotatedPicture` uses `copyFile(baseSource, basePath)`.
@@ -202,25 +202,25 @@ De-identify and Hide patient names change file and folder names, not the media's
     A full disk or a crash leaves a truncated or orphan base in userData.
   - **Fix:** use `writeFileViaTemp` / `copyViaPart`, and unlink the base on failure.
 
-- [ ] **CR-24 · Med · ◐ `saveNewAnnotatedPicture` reports failure after the picture is saved.**
+- [x] **CR-24 · Med · ◐ `saveNewAnnotatedPicture` reports failure after the picture is saved.** **FIXED (05808db)**
   - **Where:** `src/main/ipc/library.ts:~623`. `newAnnotationBasePath()` runs outside the inner `try`. If it throws, the picture and its library row exist, the user is told the save failed, and the `savedElsewhere` entry stays in the set for good.
   - **Fix:** move it inside the `try` that returns `result(outPath, ['not-re-editable'])`.
 
-- [ ] **CR-25 · Med · ◐ Two captures at once can fail on the fallback-folder `mkdir`.**
+- [x] **CR-25 · Med · ◐ Two captures at once can fail on the fallback-folder `mkdir`.** **FIXED (05808db)**
   - **Where:** `src/main/ipc/library.ts:~427-430`. When both captures find the fallback folder missing, the second `mkdir` throws `EEXIST`. `EEXIST` is not in `UNWRITABLE_CODES`, so that capture fails outright.
   - **Fix:** use `mkdir(dir, { recursive: true })`, or ignore `EEXIST`.
 
-- [ ] **CR-26 · Med · ◐ Video notes accept a NaN, negative or fractional frame on add.**
+- [x] **CR-26 · Med · ◐ Video notes accept a NaN, negative or fractional frame on add.** **FIXED (05808db)**
   - **Where:** `src/main/ipc/videoNotes.ts:26-33`. `setFrame` validates the frame; `add` does not, so a bad note sorts wrongly or can't be reached.
   - **Fix:** apply the same `Number.isFinite` check, round and clamp to ≥ 0.
 
-- [ ] **CR-27 · Med · ◐ A stored empty or garbage numeric setting reads back as 0 or NaN.**
+- [x] **CR-27 · Med · ◐ A stored empty or garbage numeric setting reads back as 0 or NaN.** **FIXED (05808db)**
   - **Where:** `src/main/ipc/settings.ts:32-35`. `Number(getSetting(k) ?? '5')` only falls back on `null`. An empty string gives `0` (playback speed 0) and text gives `NaN`. `writeSettings` also stores `NaN`/`Infinity` and `null` (as the string `'null'`) without checking.
   - **Fix:**
     - On read, add a `num(k, default)` helper that falls back when the value is not finite or is empty.
     - On write, reject non-finite numbers and check enum values.
 
-- [ ] **CR-28 · Med · ◐ Raw IPC error text reaches users.**
+- [x] **CR-28 · Med · ◐ Raw IPC error text reaches users.** **FIXED (05808db)**
   - **Where:** `(err as Error).message` is used instead of `cleanIpcError` in:
     - `store.ts`: `deletePlaylistWithUndo`, `restorePlaylistFromSnapshot` and `rescan`;
     - `restorePlaylist.ts`;
@@ -230,7 +230,7 @@ De-identify and Hide patient names change file and folder names, not the media's
     Users see "Error invoking remote method 'library:…': Error: …".
   - **Fix:** use `cleanIpcError(err)` everywhere.
 
-- [ ] **CR-29 · Med · ◐ Many IPC calls have no `.catch`, so a failure is silent or an unhandled rejection.**
+- [x] **CR-29 · Med · ◐ Many IPC calls have no `.catch`, so a failure is silent or an unhandled rejection.** **FIXED (05808db)**
   - **Converter:** `listEncoders().then(setEncoders)`, `pickDestination` (`:160`), `discardInterrupted`, and the Pause/Cancel/Clear buttons.
   - **ExportModal:** `export.estimate().then(setOptions)`. If it fails, the list stays empty forever with no message. `selectDestination` has no catch either.
   - **RelinkDialog:** `findRelinkCandidates`. It also doesn't clear the previous target's candidates.
@@ -243,19 +243,19 @@ De-identify and Hide patient names change file and folder names, not the media's
   - **store:** `clearNewBadges` and `setResume`.
   - **Fix:** wrap each in `reportFailure(...)` or catch with `showToast(cleanIpcError(err))`.
 
-- [ ] **CR-30 · Med · ◐ Ctrl+click to Compare can mix two patients.**
+- [x] **CR-30 · Med · ◐ Ctrl+click to Compare can mix two patients.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/components/FileListPanel.tsx:~326-343`. `multiSelect` is not cleared when the selected patient changes, so Compare opens patient A's recording with patient B's id.
   - **Fix:** `useEffect(() => setMultiSelect([]), [selectedPatientId])`.
 
-- [ ] **CR-31 · Med · ◐ Context-menu Rename can rename the previously open playlist.**
+- [x] **CR-31 · Med · ◐ Context-menu Rename can rename the previously open playlist.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/components/Playlists/index.tsx:~357-362`. The handler starts `selectPlaylist` without waiting for it and opens the title editor straight away. The blur handler then renames `playlistDetail.id`, which may still be the old playlist. The title input also has no Escape-to-cancel (`:222`).
   - **Fix:** wait for `selectPlaylist(id)` before opening the editor, or store the target id and rename that id. Add Escape handling.
 
-- [ ] **CR-32 · Med · ◐ Convert or Resume can queue the same batch twice on a double-click.**
+- [x] **CR-32 · Med · ◐ Convert or Resume can queue the same batch twice on a double-click.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/components/Converter/index.tsx:165-200`. Nothing blocks a second click before the first progress event marks the batch as running. The same thing can happen with `CompareKeepDialog` Add (`:37-43`).
   - **Fix:** add a `startingRef` or `busy` guard, and disable the button while it's set.
 
-- [ ] **CR-33 · Med · ◐ The Stage's Play all picture timer and auto-advance ignore `switchBlocked`.**
+- [x] **CR-33 · Med · ◐ The Stage's Play all picture timer and auto-advance ignore `switchBlocked`.** **FIXED (05808db)**
   - **Where:**
     - `src/renderer/src/components/Stage.tsx:~2905-2924`: the picture timer calls `playQueueNext()` without checking `switchBlocked`, so the file can change mid-stroke or behind an open dialog.
     - `:~1185-1197`: auto-advance calls `setAutoChain(null)` *before* the blocked check, so one blocked tick ends the chain for good.
@@ -263,56 +263,56 @@ De-identify and Hide patient names change file and folder names, not the media's
 
 ### Low
 
-- [ ] **CR-34 · Low · ✔ Resuming an interrupted H.265 batch loads quality+4 into the slider, so the next Convert adds 4 again.**
+- [x] **CR-34 · Low · ✔ Resuming an interrupted H.265 batch loads quality+4 into the slider, so the next Convert adds 4 again.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/components/Converter/index.tsx:168` adds 4; `:184` restores the stored value as-is.
   - **Fix:** subtract 4 on restore when `format === 'h265' && preset !== 'custom'`.
 
-- [ ] **CR-35 · Low · ✔ Converter output names: the extension is removed from the first place it appears, not from the end, and a DICOM series description loses text.**
+- [x] **CR-35 · Low · ✔ Converter output names: the extension is removed from the first place it appears, not from the end, and a DICOM series description loses text.** **FIXED (05808db)**
   - **Where:** `src/main/converterName.ts:11` uses `label.replace(extname(label), '')`. `a.mp4_clip.mp4` becomes `a_clip.mp4`, and a DICOM label `"LV 2.5"` loses `.5`.
   - **Fix:** strip the extension from the end, and only for file sources.
 
-- [ ] **CR-36 · Low · ✔ The E-72 rename loop can take another running job's reserved name.**
+- [x] **CR-36 · Low · ✔ The E-72 rename loop can take another running job's reserved name.** **FIXED (05808db)**
   - **Where:** `src/main/converter.ts:337` checks only `existsSync`, not `outputsInUse`. If the other job is then cancelled, its cleanup deletes this job's output.
   - **Fix:** also loop while `outputsInUse.has(outputPath.toLowerCase())`.
 
-- [ ] **CR-37 · Low · ✔ A restored Converter job left as `running` after a crash shows as running.**
+- [x] **CR-37 · Low · ✔ A restored Converter job left as `running` after a crash shows as running.** **FIXED (05808db)**
   - **Where:** `src/main/converterStop.ts:22-27`. `normaliseRestoredJob` handles only `paused`.
   - **Fix:** map `running` to `queued` with progress 0.
 
-- [ ] **CR-38 · Low · ✔ A damaged `.tmp` database file is deleted instead of set aside.**
+- [x] **CR-38 · Low · ✔ A damaged `.tmp` database file is deleted instead of set aside.** **FIXED (05808db)**
   - **Where:** `src/main/dbFile.ts:151-155`. This goes against the file's own rule: "damaged files are renamed aside, never deleted".
   - **Fix:** `setAside(tmp, path)` when `pending.state === 'bad'`.
 
-- [ ] **CR-39 · Low · ✔ Durations round up to `1:60`.**
+- [x] **CR-39 · Low · ✔ Durations round up to `1:60`.** **FIXED (05808db)**
   - **Where:** `Playlists/PlaylistTree.tsx:9-14` and `Playlists/index.tsx:13-17`: 119.6 s shows as `1:60`. The same happens in `ResumeDialog.tsx:5-9` and `SidePanel/VideoNotes.tsx:6-12` (`00:60.00`).
   - **Fix:** round the total first, then split into minutes and seconds. Use one shared, tested formatter, since this function is duplicated 3–4 times.
 
-- [ ] **CR-40 · Low · ✔ Patient-ID search is case-sensitive.**
+- [x] **CR-40 · Low · ✔ Patient-ID search is case-sensitive.** **FIXED (05808db)**
   - **Where:** `SearchEverything.tsx:112` and `SidePanel/Search.tsx:61` lowercase the query but compare it with `p.id.includes(q)`.
   - **Fix:** `p.id.toLowerCase().includes(q)`.
 
-- [ ] **CR-41 · Low · ✔ Export, New-from-folder and Settings dialogs close when a text selection is dragged out of the panel.**
+- [x] **CR-41 · Low · ✔ Export, New-from-folder and Settings dialogs close when a text selection is dragged out of the panel.** **FIXED (05808db)**
   - **Where:** the backdrop's `onClick` (`ExportModal.tsx:224`, `NewFromFolderDialog.tsx:~154`, `SettingsModal.tsx:~142`) fires when a press starts inside the panel and ends on the backdrop. The Export dialog loses all its choices.
   - **Fix:** use `useModalDialog`'s `backdropProps`, which checks that the press started on the backdrop, as the other dialogs do.
 
-- [ ] **CR-42 · Low · ◐ Problems in drawing.**
+- [x] **CR-42 · Low · ◐ Problems in drawing.** **FIXED (05808db)**
   - A click with no movement, or a zero-size line, rectangle or circle, commits an invisible shape. It counts as unsaved and triggers the leave prompt (`Stage.tsx:~2123-2147`, `useSideDrawing.ts`).
   - Dragging a text label back to where it started pushes an undo step that does nothing and clears redo (`Stage.tsx:~2080-2092`).
   - The text-label click area doesn't match the drawn box (`drawingShapes.tsx` `hitTestShape`).
   - **Fix:** drop zero-size shapes on release, and skip the undo step when nothing moved. Add one shared `textBox(shape)` helper for the hit test, the SVG and the canvas.
 
-- [ ] **CR-43 · Low · ◐ Ctrl+S with nothing drawn writes an empty "annotated" copy.**
+- [x] **CR-43 · Low · ◐ Ctrl+S with nothing drawn writes an empty "annotated" copy.** **FIXED (05808db)**
   - **Where:** left side, `Stage.tsx:~1806-1849`. The right side already guards this.
   - **Fix:** show "Nothing drawn yet." and return.
 
-- [ ] **CR-44 · Low · ◐ Brightness and contrast change drawings on the Stage and projector main side but not in the compare mirror or the saved PNG.**
+- [x] **CR-44 · Low · ◐ Brightness and contrast change drawings on the Stage and projector main side but not in the compare mirror or the saved PNG.** **FIXED (05808db)**
   - **Fix:** put the CSS `filter` on the media element in every view.
 
-- [ ] **CR-45 · Low · ◐ Undoing a capture that is shown in the compare pane leaves the pane pointing at a deleted file.**
+- [x] **CR-45 · Low · ◐ Undoing a capture that is shown in the compare pane leaves the pane pointing at a deleted file.** **FIXED (05808db)**
   - **Where:** `Stage.tsx:~1571-1589`.
   - **Fix:** close the compare side, or clear it, when its recording is deleted.
 
-- [ ] **CR-46 · Low · ◐ The projector doesn't validate its query string.**
+- [x] **CR-46 · Low · ◐ The projector doesn't validate its query string.** **FIXED (05808db)**
   - **Where:** `src/renderer/src/main.tsx`. A missing or invalid `recordingId` becomes `0` or `NaN`, which is then sent to `getRecording` and `preview`.
   - **Fix:** if it isn't an integer, show black.
 
@@ -407,7 +407,7 @@ These are rules that matter for safety or data and are not tested. Per AGENTS.md
   - **Fix:** extract `projectorHeader(...)` into `lib/projectorMirror.ts` and test it. Fixing CR-6 covers this.
 - [ ] **CR-63: Converter `isOutput` guard.** The guard on `openOutput` and `showOutputInFolder` (`ipc/converter.ts:155`) is what stops a request from opening an arbitrary path through `shell.openPath`.
   - **Fix:** extract a pure predicate and test it.
-- [ ] **CR-64: Settings encoding, defaults and the E-79 resume guard.**
+- [x] **CR-64: Settings encoding, defaults and the E-79 resume guard.** **FIXED (05808db)**
   - **Fix:** extract `settingsCodec.ts` with injected `get`/`set` and test it: the defaults table, a round trip, and that NaN or Infinity is refused. This pairs with CR-27.
 - [ ] **CR-65: Picture save fallback and unique naming** (`writeNewPicture` / `uniqueOutputPath`).
   - **Fix:** extract `pictureWrite.ts` with injected fs calls and a typed "no free name" error instead of matching the message text.
