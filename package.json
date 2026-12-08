@@ -54,7 +54,9 @@
       "node_modules/ffmpeg-static/**",
       "node_modules/ffprobe-static/**"
     ],
+    "afterPack": "./build/afterPack.cjs",
     "win": {
+      "icon": "icons/ecm-player.ico",
       "signAndEditExecutable": false,
       "target": [
         {

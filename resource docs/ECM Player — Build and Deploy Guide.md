@@ -11,7 +11,7 @@ How to turn the source code into an installable `.exe` for Windows, and how to r
 > | 11, 10 (64-bit) | Standard build (Parts 1–6) |
 > | 8.1, 8, 7 SP1 | Legacy build (Part 7) |
 
-Packaging is **already set up** in the repository (`electron-builder`, the `dist` scripts and the `build` section in `package.json`). There is no app icon yet. Part 2 describes the setup; you do not need to repeat it.
+Packaging is **already set up** in the repository (`electron-builder`, the `dist` scripts, the `build` section in `package.json` and the app icon). Part 2 describes the setup; you do not need to repeat it.
 
 ---
 
@@ -42,13 +42,19 @@ No Visual Studio / node-gyp is needed: the database is sql.js (WASM), so nothing
 ### 2.1 The packager
 `electron-builder@25` is a dev dependency, so `npm ci` installs it. `@25` supports Electron 33. Do not use a different major without checking.
 
-### 2.2 App icon (not added yet)
-To add one, create `build\icon.ico` — a multi-size Windows icon containing at least 256×256, 48×48, 32×32 and 16×16. Without it the installer uses Electron's default icon. While `signAndEditExecutable` is `false` (2.3), the icon is not written into the installed `ECM Player.exe`.
+### 2.2 App icon
+The icon files are in `icons\` (see `icons\README.txt`). The build uses one of them, `icons\ecm-player.ico` (10 sizes, 16 to 256 px), named by `build.win.icon`. The SVG masters and PNGs are not used by the build.
+
+It reaches the Windows files in two ways:
+- **Installer and uninstaller** — electron-builder applies `build.win.icon` itself.
+- **Installed `ECM Player.exe`** (and so the desktop and Start menu shortcuts and the taskbar) — `build\afterPack.cjs` writes it into the `.exe`, because electron-builder skips that while `signAndEditExecutable` is `false` (2.3). The hook uses `resedit`, which is installed as part of electron-builder.
+
+To change the icon, replace `icons\ecm-player.ico` (keep a 256×256 image in it) and rebuild. `npm run dev` still shows Electron's default icon.
 
 ### 2.3 What `package.json` contains
 The scripts:
 ```json
-"dist": "npm run typecheck && npm test && electron-vite build && electron-builder --win --x64",
+"dist": "npm run typecheck && npm test && npm run check:ffmpeg && electron-vite build && electron-builder --win --x64",
 "dist:dir": "electron-vite build && electron-builder --win --x64 --dir"
 ```
 The top-level `author` (the installer shows it) and the `build` section:
@@ -68,7 +74,9 @@ The top-level `author` (the installer shows it) and the `build` section:
     "node_modules/ffmpeg-static/**",
     "node_modules/ffprobe-static/**"
   ],
+  "afterPack": "./build/afterPack.cjs",
   "win": {
+    "icon": "icons/ecm-player.ico",
     "signAndEditExecutable": false,
     "target": [{ "target": "nsis", "arch": ["x64"] }]
   },
@@ -84,7 +92,8 @@ The top-level `author` (the installer shows it) and the `build` section:
 }
 ```
 Why each non-obvious line matters:
-- **`signAndEditExecutable: false`** — the build failed with an error without it, so keep it. It stops electron-builder from signing `ECM Player.exe` and from writing the icon and version details into it.
+- **`signAndEditExecutable: false`** — the build failed with an error without it, so keep it. It stops electron-builder from signing `ECM Player.exe` and from writing the icon and version details into it. The icon is added by `afterPack` instead; the version details stay Electron's.
+- **`afterPack`** — without it the installed app shows Electron's icon (2.2).
 - **`asarUnpack`** — `src/main/ffmpeg.ts` rewrites `app.asar` to `app.asar.unpacked` to find `ffmpeg.exe` / `ffprobe.exe`. If they stay inside the archive, playback, transcoding and thumbnails all fail in the installed app (but work in `npm run dev`, which hides the mistake).
 - **`!node_modules/ffprobe-static/bin/...`** — keeps the installer from shipping Mac/Linux/32-bit probes (tens of MB).
 - **`deleteAppDataOnUninstall: false`** — uninstalling must never delete patient annotations, bookmarks and playlists (see Part 6).
@@ -103,7 +112,7 @@ Why each non-obvious line matters:
    ```powershell
    npm run dist
    ```
-   This runs the type check and unit tests first and **stops if either fails** — do not bypass it. Then it builds the app and packages it. First run downloads the Electron and NSIS tools (a few minutes).
+   This runs the type check, unit tests and ffmpeg check first and **stops if any fails** — do not bypass it. Then it builds the app and packages it. First run downloads the Electron and NSIS tools (a few minutes).
 3. Result in `dist\`:
    - `ECM Player Setup 0.2.0.exe` — **the installer to distribute**
    - `win-unpacked\` — the unpacked app (for debugging; not for distribution)
@@ -118,6 +127,7 @@ Test on a **clean PC or a Windows VM that has never had Node or this source code
 1. Copy `ECM Player Setup 0.2.0.exe` to the test PC and run it. Accept the SmartScreen prompt (see Part 5).
 2. Launch **ECM Player** from the Start menu.
 3. Walk this checklist:
+   - [ ] The installer, desktop shortcut, Start menu entry and taskbar show the ECM Player icon (navy tile, cyan heart), as do the uninstaller and the *Settings → Apps* entry.
    - [ ] App opens; no blank white window.
    - [ ] Add / scan a library folder with a few recordings.
    - [ ] A recording **plays**; one that needs conversion **transcodes** (proves `ffmpeg.exe` is found).
@@ -137,7 +147,7 @@ An unsigned installer works, but Windows shows **"Windows protected your PC — 
   $env:CSC_LINK = "C:\secure\codesign.pfx"
   $env:CSC_KEY_PASSWORD = "<password>"
   ```
-  electron-builder then signs the installer and uninstaller, but **not** the installed `ECM Player.exe`, because `signAndEditExecutable` is `false` (2.3). To sign the app too, that setting has to be removed and the build error it works around fixed first. Never commit the certificate or password.
+  electron-builder then signs the installer and uninstaller, but **not** the installed `ECM Player.exe`, because `signAndEditExecutable` is `false` (2.3). To sign the app too, that setting has to be removed and the build error it works around fixed first (electron-builder then writes the icon itself, so the `afterPack` hook can go). Never commit the certificate or password.
 - **Managed devices**: your IT department can allow-list the installer by hash or deploy it through Intune / SCCM / Group Policy, in which case no signing is required.
 
 ## Part 6 — Deploying to users
@@ -172,8 +182,9 @@ Do this on a **separate branch** (`legacy/win7`), never on `main`.
 
 1. Pin older tooling:
    ```powershell
-   npm install --save-dev electron@22.3.27 electron-builder@24
+   npm install --save-dev electron@22.3.27 electron-builder@24 resedit@1
    ```
+   `resedit` is listed because `build\afterPack.cjs` needs it and electron-builder 24 does not bring it.
 2. Re-run `npm run typecheck` and `npm test`. Expect breakage: the code is written against Electron 33 / Node 22 and may use newer APIs. Fix each error on the legacy branch only.
 3. Decide the architecture:
    - 64-bit Windows 7 → `--x64` (same as above).
@@ -187,7 +198,7 @@ If the legacy build proves too fragile, the supported alternative is upgrading t
 ## Part 8 — Release checklist
 
 - [ ] Branch merged and clean; version bumped in `package.json`.
-- [ ] `npm run typecheck` and `npm test` pass (`npm run dist` enforces this).
+- [ ] `npm run typecheck`, `npm test` and `npm run check:ffmpeg` pass (`npm run dist` enforces this).
 - [ ] Installer built from a fresh `npm ci`.
 - [ ] Part 4 checklist passed on a clean PC.
 - [ ] Installer signed (or allow-listed by IT).
@@ -203,5 +214,7 @@ If the legacy build proves too fragile, the supported alternative is upgrading t
 | Blank window after install | Run from a terminal: `& "$env:LOCALAPPDATA\Programs\ECM Player\ECM Player.exe"` and read the output; check the CSP in `electron.vite.config.ts` was not changed |
 | SmartScreen warning | Unsigned installer — Part 5 |
 | "Not a valid Win32 application" on old PC | Wrong architecture (32 vs 64-bit) or Windows older than 10 on the standard build |
-| Build says icon is invalid | `icon.ico` must include a 256×256 image |
+| Build says icon is invalid | `icons\ecm-player.ico` must include a 256×256 image |
+| Build fails in `afterPack` | Read the message: `resedit` missing (run `npm ci`), `.ico` missing (check `build.win.icon`), or the `.exe` cannot be written (close the app; check antivirus) |
+| Old or default icon still shown after upgrading | Windows icon cache; run `ie4uinit.exe -show` or restart the PC, and re-pin the taskbar shortcut |
 | Antivirus flags the installer | Common for unsigned Electron apps; sign it and submit to the vendor as a false positive |
