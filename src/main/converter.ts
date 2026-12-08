@@ -142,8 +142,12 @@ export function clearQueueState(): void {
   setSetting('converter_queue_state', '')
 }
 
-function emitProgress(): void {
+function sendProgress(): void {
   getWindowRef?.()?.webContents.send('converter:progress', queue)
+}
+
+function emitProgress(): void {
+  sendProgress()
   persistQueueState()
 }
 
@@ -154,7 +158,7 @@ async function materializeSource(item: ConverterSourceItem, intermediatePath: st
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
-  restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
+  await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
   const result = await decodeSeries(item.key, intermediatePath, signal, lossless)
   if ('error' in result) throw new Error(result.error)
   return result.path
@@ -323,7 +327,14 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
     quality: opts.quality,
     scalePercent: opts.scalePercent,
     stripAudio: opts.stripAudio,
-    stripMetadata: opts.deIdentify
+    stripMetadata: opts.deIdentify,
+    onProgress: (fraction) => {
+      // 40 to 99: the last step is the rename. Not saved to the queue state, which writes the database.
+      const pct = 40 + Math.floor(fraction * 59)
+      if (pct <= job.progressPct) return
+      job.progressPct = pct
+      sendProgress()
+    }
   })
   // E-35: ffmpeg exited before the abort reached it. The user still asked to
   // stop, so this copy is discarded by `runJob` and never linked or marked done (V-16: see converterFinish).

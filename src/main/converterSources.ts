@@ -85,8 +85,8 @@ export function attachVisits(
 
 export interface DiscReader {
   /** The DICOMDIR at a folder or one level down; null if none. */
-  findDicomDir: (folder: string) => string | null
-  readDicomDir: (root: string) => DicomDirResult
+  findDicomDir: (folder: string) => string | null | Promise<string | null>
+  readDicomDir: (root: string) => DicomDirResult | Promise<DicomDirResult>
   /** The instance files `readDicomDir` found for a series. */
   seriesFiles: (seriesUid: string) => readonly string[]
 }
@@ -108,7 +108,7 @@ export async function scanSources(
     files = []
     if (paths[0]) {
       ;({ truncated } = await walkFiles(paths[0], ({ path }) => files.push(path), limits))
-      dicomDir = disc.findDicomDir(paths[0])
+      dicomDir = await disc.findDicomDir(paths[0])
     }
   } else {
     const picked = paths.find(isDicomDirName)
@@ -122,7 +122,7 @@ export async function scanSources(
   const coveredSeries = new Set<string>()
   if (dicomDir) {
     const root = dirname(dicomDir)
-    const result = disc.readDicomDir(root)
+    const result = await disc.readDicomDir(root)
     discSeries = result.series
     dicomErrors = result.errors
     if (discSeries.length > 0) discRoot = root
@@ -169,10 +169,10 @@ export async function scanSources(
  * "copy the disc first" copy reads the copy, and the original disc only when the copy is gone or
  * incomplete (CR-13).
  */
-export function restoreSeries(
+export async function restoreSeries(
   item: ConverterSourceItem,
   deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void }
-): void {
+): Promise<void> {
   if (item.dicomFiles) {
     const missing = item.dicomFiles.filter((f) => !existsSync(f)).length
     // A count only: file paths may carry the patient's name.
@@ -186,10 +186,10 @@ export function restoreSeries(
       return files.length > 0 && files.every((f) => isUnder(copy, f) && existsSync(f))
     }
     if (onCopy()) return
-    const reread = deps.readDicomDir(copy)
+    const reread = await deps.readDicomDir(copy)
     // With no disc in the drive the second read changes nothing, so an incomplete copy's files stay listed.
-    if (reread.errors.length > 0 || !onCopy()) deps.readDicomDir(item.dicomFallbackRoot)
+    if (reread.errors.length > 0 || !onCopy()) await deps.readDicomDir(item.dicomFallbackRoot)
   } else if (deps.seriesFiles(item.key).length === 0 && item.dicomRoot) {
-    deps.readDicomDir(item.dicomRoot)
+    await deps.readDicomDir(item.dicomRoot)
   }
 }

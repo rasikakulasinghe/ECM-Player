@@ -1,10 +1,13 @@
-import { readdirSync, type Dirent } from 'node:fs'
+import { existsSync, type Dirent } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
 import { parseName } from './nameParse'
 import { findPatientFolders, visitDate, type PatientFolderSearch } from './patientFolders'
-import { probeAndThumbnail } from './recordings'
+import { thumbCachePath } from './ffmpeg'
+import { getRecordingByPath, probeAndThumbnail } from './recordings'
+import { unchangedSinceScanned } from './scanSkip'
 import type { ScanResult } from '@shared/types'
 
 // Folder and file names follow the convention parsed by `nameParse.ts`.
@@ -42,7 +45,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
   let found: PatientFolderSearch
   try {
-    found = findPatientFolders(rootFolder, (path) => readdirSync(path, { withFileTypes: true }))
+    found = await findPatientFolders(rootFolder, (path) => readdir(path, { withFileTypes: true }))
   } catch (err) {
     throw new Error(`Could not read root folder "${rootFolder}": ${(err as Error).message}`)
   }
@@ -57,14 +60,14 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
     const fileEntries: { dir: string; file: Dirent }[] = []
     for (const dir of [folderPath, join(folderPath, 'images')]) {
       try {
-        for (const file of readdirSync(dir, { withFileTypes: true })) fileEntries.push({ dir, file })
+        for (const file of await readdir(dir, { withFileTypes: true })) fileEntries.push({ dir, file })
       } catch (err) {
         // No images folder is normal; anything else (e.g. no permission) is reported.
         if ((err as NodeJS.ErrnoException).code !== 'ENOENT') skipped.push(`${relative(rootFolder, dir)} (could not read: ${(err as Error).message})`)
       }
     }
 
-    // Probe every file first (async), then record the whole visit folder in one
+    // Probe every new or changed file first (async), then record the whole visit folder in one
     // transaction, so a crash mid-scan leaves each folder fully recorded or not at all.
     const probed: {
       filePath: string
@@ -94,6 +97,10 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
         continue
       }
 
+      // A row stored under another letter case is the same file: keep its path, so it isn't added twice (CR-50).
+      const known = getRecordingByPath(filePath)
+      const storedPath = known?.filePath ?? filePath
+
       let fps: number | null = null
       let frameCount: number | null = null
       let duration: number | null = null
@@ -105,17 +112,20 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
       // message) is accurate for both kinds -- a thumbnail-only failure on a
       // video file no longer gets mislabeled as a probe failure here.
       try {
-        const result = await probeAndThumbnail(filePath, kind)
-        fps = result.fps
-        frameCount = result.frameCount
-        duration = result.duration
-        codec = result.codec
-        thumbPath = result.thumbPath
+        // Unchanged files are not probed again; the upsert keeps what is stored for them.
+        if (!unchangedSinceScanned(known, () => thumbCachePath(storedPath), existsSync)) {
+          const result = await probeAndThumbnail(storedPath, kind)
+          fps = result.fps
+          frameCount = result.frameCount
+          duration = result.duration
+          codec = result.codec
+          thumbPath = result.thumbPath
+        }
       } catch (err) {
         skipped.push(`${filePath} (probe failed: ${(err as Error).message})`)
       }
 
-      probed.push({ filePath, fileName, kind, capturedAt, fps, frameCount, duration, codec, thumbPath })
+      probed.push({ filePath: storedPath, fileName, kind, capturedAt, fps, frameCount, duration, codec, thumbPath })
     }
 
     const date = visitDate(folder, probed.map((r) => r.fileName))

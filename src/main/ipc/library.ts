@@ -1,12 +1,14 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
-import { readdirSync, existsSync, statSync } from 'node:fs'
-import { mkdir, readdir, unlink } from 'node:fs/promises'
+import { existsSync, type Dirent } from 'node:fs'
+import { mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { isPathList, partitionDroppedPaths, pathKind } from '../droppedPaths'
 import { copyViaPart, writeFileViaTemp } from '../partFiles'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
+import { mapLimit } from '../mapLimit'
+import { createSingleFlight } from '../singleFlight'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
 import { borrowImported, isBorrowOption, keepBorrowed, releaseBorrowed, type KeepRequest } from '../borrowed'
 import { searchFolders } from '../folderSearch'
@@ -129,26 +131,26 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
 // The tree is rebuilt often: re-list a visit folder only when its modified time changed (A-38).
 const otherFilesCache = new Map<string, { mtimeMs: number; files: OtherFile[] }>()
 
-function otherFilesIn(folderPath: string): OtherFile[] {
+async function otherFilesIn(folderPath: string): Promise<OtherFile[]> {
   let mtimeMs: number
   try {
-    mtimeMs = statSync(folderPath).mtimeMs
+    mtimeMs = (await stat(folderPath)).mtimeMs
   } catch {
     otherFilesCache.delete(folderPath)
     return []
   }
   const cached = otherFilesCache.get(folderPath)
   if (cached && cached.mtimeMs === mtimeMs) return cached.files
-  const files = listOtherFiles(folderPath)
+  const files = await listOtherFiles(folderPath)
   otherFilesCache.set(folderPath, { mtimeMs, files })
   return files
 }
 
-function listOtherFiles(folderPath: string): OtherFile[] {
+async function listOtherFiles(folderPath: string): Promise<OtherFile[]> {
   const out: OtherFile[] = []
-  let entries: import('node:fs').Dirent[]
+  let entries: Dirent[]
   try {
-    entries = readdirSync(folderPath, { withFileTypes: true })
+    entries = await readdir(folderPath, { withFileTypes: true })
   } catch {
     // An unreadable visit folder must not fail the whole patient tree (E-77).
     return []
@@ -202,15 +204,18 @@ function parseFolderList(raw: string | null): string[] {
 }
 
 export function registerLibraryHandlers(): void {
+  // Listing folders is asynchronous, so a second Rescan could otherwise run through the first.
+  const scanOnce = createSingleFlight(scanLibrary)
+
   ipcMain.handle('library:scan', async (): Promise<ScanResult> => {
     const root = getSetting('root_folder')
     if (!root) {
       throw new Error('No root folder set. Open Settings and choose your data folder first.')
     }
-    return scanLibrary(root)
+    return scanOnce(root)
   })
 
-  ipcMain.handle('library:getPatientTree', (): PatientTreeNode[] => {
+  ipcMain.handle('library:getPatientTree', async (): Promise<PatientTreeNode[]> => {
     const db = getDb()
     const patients = db.prepare('SELECT id, name FROM patients ORDER BY name').all() as {
       id: string
@@ -239,6 +244,11 @@ export function registerLibraryHandlers(): void {
       else assessmentsByPatient.set(row.patient_id, [row])
     }
 
+    // Folders are listed off the main thread, a few at a time, so a big or network root never freezes it (CR-51).
+    const folders = assessmentRows.map((a) => a.folder_path)
+    const listed = await mapLimit(folders, 8, otherFilesIn)
+    const otherFiles = new Map(folders.map((folder, i) => [folder, listed[i]]))
+
     return patients.map((patient) => ({
       id: patient.id,
       name: patient.name,
@@ -249,7 +259,7 @@ export function registerLibraryHandlers(): void {
         rawFolderName: assessment.raw_folder_name,
         date: assessment.date,
         recordings: recordingsByAssessment.get(assessment.id) ?? [],
-        otherFiles: otherFilesIn(assessment.folder_path)
+        otherFiles: otherFiles.get(assessment.folder_path) ?? []
       })),
       bookmarked: bookmarked.has(patient.id)
     }))

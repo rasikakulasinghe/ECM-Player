@@ -29,12 +29,12 @@ export interface PatientFolderSearch {
 }
 
 /** Finds the patient folders below `root`. Throws only when the root itself can't be read. */
-export function findPatientFolders(root: string, readdir: (path: string) => readonly FolderEntry[]): PatientFolderSearch {
+export async function findPatientFolders(root: string, readdir: (path: string) => Promise<readonly FolderEntry[]>): Promise<PatientFolderSearch> {
   const folders: PatientFolder[] = []
   const unmatched: string[] = []
   const unreadable: string[] = []
 
-  function search(dir: string, rel: string, entries: readonly FolderEntry[], depth: number, enclosingDate: string | null): void {
+  async function search(dir: string, rel: string, entries: readonly FolderEntry[], depth: number, enclosingDate: string | null): Promise<void> {
     for (const entry of entries) {
       const folderName = entry.name
       if (!entry.isDirectory() || folderName.startsWith('.') || APP_FOLDERS.has(folderName.toLowerCase())) continue
@@ -50,19 +50,19 @@ export function findPatientFolders(root: string, readdir: (path: string) => read
       if (depth + 1 < MAX_DEPTH) {
         let children: readonly FolderEntry[]
         try {
-          children = readdir(path)
+          children = await readdir(path)
         } catch (err) {
           unreadable.push(`${childRel} (could not read: ${(err as Error).message})`)
           continue
         }
-        search(path, childRel, children, depth + 1, parseFolderDate(folderName) ?? enclosingDate)
+        await search(path, childRel, children, depth + 1, parseFolderDate(folderName) ?? enclosingDate)
       }
       // Nothing below: report this folder alone, not every empty folder inside it.
       if (folders.length === foundBefore) unmatched.splice(unmatchedBefore, Infinity, childRel)
     }
   }
 
-  search(root, '', readdir(root), 0, parseFolderDate(basename(root)))
+  await search(root, '', await readdir(root), 0, parseFolderDate(basename(root)))
   return { folders, skipped: [...unmatched, ...unreadable] }
 }
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlaylistItemNode, Recording } from '@shared/types'
-import { restorePlaylistItems } from './restorePlaylist'
+import { restorePlaylistItems, restoreSummary } from './restorePlaylist'
 
 function node(partial: Partial<PlaylistItemNode> & Pick<PlaylistItemNode, 'id' | 'kind' | 'position'>): PlaylistItemNode {
   return { recording: null, name: null, folderPath: null, linkedAt: null, missing: false, children: [], ...partial } as PlaylistItemNode
@@ -34,6 +34,16 @@ function fakeActions(failOn?: string) {
     }
   }
 }
+
+describe('restoreSummary', () => {
+  it('says only that it was restored when nothing failed', () => {
+    expect(restoreSummary('Mine', [])).toBe('Restored "Mine".')
+  })
+  it('names the failures, and counts those past the first three', () => {
+    expect(restoreSummary('Mine', ['a: x'])).toBe('Restored "Mine" with 1 issue — a: x')
+    expect(restoreSummary('Mine', ['a', 'b', 'c', 'd', 'e'])).toBe('Restored "Mine" with 5 issues — a; b; c; and 2 more')
+  })
+})
 
 describe('restorePlaylistItems', () => {
   it('recreates nested groups, recordings and linked folders depth-first in position order', async () => {
@@ -71,7 +81,7 @@ describe('restorePlaylistItems', () => {
     expect(failures).toEqual([
       'Skipped a recording item (id 1) -- its recording no longer exists.',
       'Skipped a linked folder item (id 2) -- it has no folder path.',
-      'rec 30 failed'
+      'item 3: rec 30 failed'
     ])
   })
 
@@ -84,7 +94,7 @@ describe('restorePlaylistItems', () => {
     const failures: string[] = []
     await restorePlaylistItems(items, 7, null, actions, failures)
     expect(calls).toEqual(['folder:D:/gone@null', 'group:Group@null'])
-    expect(failures).toEqual(['folder D:/gone failed'])
+    expect(failures).toEqual(['D:/gone: folder D:/gone failed'])
   })
 
   it("skips a failed group's children instead of adding them at the wrong level", async () => {
@@ -93,6 +103,6 @@ describe('restorePlaylistItems', () => {
     const failures: string[] = []
     await restorePlaylistItems(items, 7, null, actions, failures)
     expect(calls).toEqual(['group:Bad@null'])
-    expect(failures).toEqual(['group Bad failed'])
+    expect(failures).toEqual(['Bad: group Bad failed'])
   })
 })

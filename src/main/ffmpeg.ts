@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { cacheKeyFor, createCachedWriter, evictCacheIn, sweepPartsIn } from './cacheWrite'
 import { needsTranscode } from './playableSource'
+import { PROGRESS_ARGS, STALL_MESSAGE, STALL_MS, createProgressReader, createStallWatchdog, progressFraction } from './ffmpegProgress'
 import {
   EVEN_SIZE_FILTER,
   convertArgs,
@@ -236,6 +237,8 @@ export interface ConvertOptions {
   /** 25-200, 100 = source size. */
   scalePercent?: number
   stripAudio?: boolean
+  /** Called with how far the run is, 0 to 1, when the source's length is known. */
+  onProgress?: (fraction: number) => void
   /** Frame rate to assume for a PNG/JPEG frame-sequence source (dicom.ts intermediates). */
   frameRate?: number
   /** De-identify: strips container/stream metadata only -- never touches on-screen pixel content. */
@@ -244,6 +247,41 @@ export interface ConvertOptions {
 
 export interface ConvertResult {
   outputPath: string
+}
+
+/**
+ * Runs a Converter encode, which has no time limit of its own: instead it is ended once it stops
+ * getting anywhere for `STALL_MS` (CR-53).
+ */
+async function runEncode(args: string[], inputPath: string, options: ConvertOptions): Promise<void> {
+  const total = options.onProgress ? await probe(inputPath).catch(() => null) : null
+  const run = new AbortController()
+  const cancel = (): void => run.abort()
+  if (options.signal?.aborted) cancel()
+  else options.signal?.addEventListener('abort', cancel, { once: true })
+  let stalled = false
+  const watchdog = createStallWatchdog(STALL_MS, () => {
+    stalled = true
+    run.abort()
+  })
+  try {
+    const pending = execFileAsync(ffmpegPath, [...PROGRESS_ARGS, ...args], execOptions('encode', run.signal))
+    pending.child.stdout?.on(
+      'data',
+      createProgressReader((progress) => {
+        watchdog.touch()
+        const fraction = total ? progressFraction(progress, total) : null
+        if (fraction !== null) options.onProgress?.(fraction)
+      })
+    )
+    await pending
+  } catch (err) {
+    if (stalled) throw new Error(STALL_MESSAGE)
+    throw err
+  } finally {
+    watchdog.stop()
+    options.signal?.removeEventListener('abort', cancel)
+  }
 }
 
 /**
@@ -258,7 +296,7 @@ export async function convert(inputPath: string, outputPath: string, options: Co
   if (options.format === 'lossless-mkv' && !(await listEncoders()).ffv1) throw new Error('This ffmpeg build does not include the FFV1 encoder.')
   if (options.format === 'png-sequence') mkdirSync(outputPath, { recursive: true })
   const { args, finalOutput } = convertArgs(inputPath, outputPath, options)
-  await execFileAsync(ffmpegPath, args, execOptions('encode', options.signal))
+  await runEncode(args, inputPath, options)
   return { outputPath: options.format === 'png-sequence' ? outputPath : finalOutput }
 }
 

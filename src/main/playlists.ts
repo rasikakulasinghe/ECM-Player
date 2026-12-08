@@ -1,4 +1,5 @@
-import { existsSync, readdirSync, realpathSync, type Dirent } from 'node:fs'
+import { existsSync, realpathSync, type Dirent } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
@@ -318,7 +319,7 @@ async function syncFolderChildren(
 
   let entries: Dirent[]
   try {
-    entries = readdirSync(folderPath, { withFileTypes: true })
+    entries = await readdir(folderPath, { withFileTypes: true })
   } catch (err) {
     return { added: 0, skipped: [`${folderPath}: ${(err as Error).message}`] }
   }

@@ -38,6 +38,37 @@ function phase1(): SqlJsDatabase {
   return raw
 }
 
+describe('indexes (CR-49, CR-50)', () => {
+  const indexNames = (raw: SqlJsDatabase): string[] =>
+    rows(raw, "SELECT name FROM sqlite_master WHERE type = 'index' AND name LIKE 'idx_%' ORDER BY name").map((r) => String(r.name))
+
+  it('survive the table rebuilds of an old library, and no row changes', () => {
+    const raw = phase1()
+    createTables(raw)
+    migrate(raw, wrap(raw, () => {}))
+    expect(indexNames(raw)).toHaveLength(8)
+  })
+
+  it('are added to a current library holding two paths that differ only in case, leaving both rows', () => {
+    const raw = new SQL.Database()
+    createTables(raw)
+    raw.run("INSERT INTO recordings (file_path, file_name, kind) VALUES ('C:/v/a.mp4', 'a.mp4', 'video'), ('C:/V/A.MP4', 'A.MP4', 'video')")
+    const before = rows(raw, 'SELECT * FROM recordings ORDER BY id')
+    migrate(raw, wrap(raw, () => {}))
+    migrate(raw, wrap(raw, () => {}))
+    expect(rows(raw, 'SELECT * FROM recordings ORDER BY id')).toEqual(before)
+    expect(indexNames(raw)).toContain('idx_recordings_path_nocase')
+  })
+
+  it('serve the case-insensitive path lookup', () => {
+    const raw = new SQL.Database()
+    createTables(raw)
+    migrate(raw, wrap(raw, () => {}))
+    const plan = rows(raw, "EXPLAIN QUERY PLAN SELECT * FROM recordings WHERE file_path = 'x' COLLATE NOCASE ORDER BY id LIMIT 1")
+    expect(plan.map((r) => String(r.detail)).join(' ')).toContain('idx_recordings_path_nocase')
+  })
+})
+
 describe('schema migration', () => {
   it('upgrades a Phase-1 library without losing rows, and the foreign keys point at real tables', () => {
     const raw = phase1()

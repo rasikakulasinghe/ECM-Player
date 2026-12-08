@@ -47,6 +47,8 @@ export default function App(): JSX.Element {
   const closeExport = useAppStore((s) => s.closeExport)
 
   useEffect(() => {
+    let unmounted = false
+    let offRepaired: (() => void) | null = null
     void (async () => {
       // One failing load must not stop the others (A-65): each runs, and the failures are reported.
       const failures: string[] = []
@@ -64,7 +66,15 @@ export default function App(): JSX.Element {
       if (!useAppStore.getState().settings.rootFolder) openSettings()
       else checkResumePrompt()
       if (failures.length) useAppStore.getState().showToast(`Some data could not be loaded (${failures.join('; ')}).`, 8000)
+      // Subscribed only now: the reload must not run before the settings (Hide patient names) are in.
+      if (!unmounted) {
+        offRepaired = window.api.library.onThumbnailsRepaired(() => void useAppStore.getState().refreshAfterLibrarySave({ bustThumbs: true }))
+      }
     })()
+    return () => {
+      unmounted = true
+      offRepaired?.()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
 

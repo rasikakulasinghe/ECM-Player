@@ -232,17 +232,17 @@ app.whenReady().then(async () => {
     } catch {
       // Housekeeping only -- never block startup on it.
     }
-    try {
-      // Bounded wait so a large library never delays the window; the rest finishes in the background.
-      await Promise.race([repairMissingThumbnails(), new Promise((resolve) => setTimeout(resolve, 15000))])
-    } catch {
-      // Housekeeping only -- never block startup on it.
-    }
     // CR-8: these windows show patient data and need no camera, microphone or other permission --
     // only full screen (the Stage's F key).
     session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === 'fullscreen'))
     registerAllIpcHandlers(() => mainWindow)
     createWindow()
+    // After the window, so a large library never delays it (CR-48); the renderer then reloads the pictures.
+    void repairMissingThumbnails()
+      .then((repaired) => {
+        if (repaired > 0 && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:thumbnailsRepaired')
+      })
+      .catch(() => undefined) // Housekeeping only.
   } catch (err) {
     const message = err instanceof Error ? err.message : String(err)
     dialog.showErrorBox('ECM Player could not start', message)

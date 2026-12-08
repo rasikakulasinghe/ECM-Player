@@ -189,5 +189,27 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
   if (hasDanglingForeignKey(rawDb, 'video_notes')) rebuildTable(rawDb, 'video_notes', VIDEO_NOTES_COLUMNS)
   if (hasDanglingForeignKey(rawDb, 'playlist_items')) rebuildTable(rawDb, 'playlist_items', PLAYLIST_ITEMS_COLUMNS)
   if (hasDanglingForeignKey(rawDb, 'annotations')) rebuildTable(rawDb, 'annotations', ANNOTATIONS_COLUMNS)
+
+  // Last: a rebuild above drops the table's indexes with the old table.
+  createIndexes(rawDb)
+}
+
+// Foreign keys and lookup columns (CR-49). `file_path COLLATE NOCASE` serves the case-insensitive
+// path lookup (CR-50); not UNIQUE, since a library may already hold two rows differing only in case.
+const INDEXES: [name: string, table: string, columns: string][] = [
+  ['idx_assessments_patient', 'assessments', 'patient_id'],
+  ['idx_recordings_assessment', 'recordings', 'assessment_id'],
+  ['idx_recordings_path_nocase', 'recordings', 'file_path COLLATE NOCASE'],
+  ['idx_video_notes_recording', 'video_notes', 'recording_id'],
+  ['idx_playlist_items_playlist', 'playlist_items', 'playlist_id, parent_group_id'],
+  ['idx_playlist_items_parent', 'playlist_items', 'parent_group_id'],
+  ['idx_playlist_items_recording', 'playlist_items', 'recording_id'],
+  ['idx_marks_ref', 'marks', 'kind, ref_id']
+]
+
+function createIndexes(rawDb: SqlJsDatabase): void {
+  for (const [name, table, columns] of INDEXES) {
+    if (tableExists(rawDb, table)) rawDb.run(`CREATE INDEX IF NOT EXISTS ${name} ON ${table} (${columns});`)
+  }
 }
 

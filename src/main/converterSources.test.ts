@@ -206,24 +206,24 @@ describe('restoreSeries', () => {
   })
   const deps = (known: string[] = []) => ({ readDicomDir: vi.fn(), seriesFiles: () => known, register: vi.fn() })
 
-  it('registers a loose series’ own files after a restart', () => {
+  it('registers a loose series’ own files after a restart', async () => {
     const root = folder({ IM1: dicom() })
     const d = deps()
-    restoreSeries(item({ dicomFiles: [join(root, 'IM1')] }), d)
+    await restoreSeries(item({ dicomFiles: [join(root, 'IM1')] }), d)
     expect(d.register).toHaveBeenCalledWith('1.2.3', [join(root, 'IM1')])
   })
-  it('fails with a count, not paths, when files are gone', () => {
+  it('fails with a count, not paths, when files are gone', async () => {
     const root = folder({ IM1: dicom() })
     const d = deps()
-    const run = (): void => restoreSeries(item({ dicomFiles: [join(root, 'IM1'), join(root, 'DOE_JANE')] }), d)
-    expect(run).toThrow("1 of this series' 2 files can't be found")
-    expect(run).not.toThrow(/DOE_JANE/)
+    const run = (): Promise<void> => restoreSeries(item({ dicomFiles: [join(root, 'IM1'), join(root, 'DOE_JANE')] }), d)
+    await expect(run()).rejects.toThrow("1 of this series' 2 files can't be found")
+    await expect(run()).rejects.not.toThrow(/DOE_JANE/)
     expect(d.register).not.toHaveBeenCalled()
   })
-  it('keeps a loose list already registered', () => {
+  it('keeps a loose list already registered', async () => {
     const root = folder({ IM1: dicom() })
     const d = deps(['f'])
-    restoreSeries(item({ dicomFiles: [join(root, 'IM1')] }), d)
+    await restoreSeries(item({ dicomFiles: [join(root, 'IM1')] }), d)
     expect(d.register).not.toHaveBeenCalled()
   })
   describe('a series added from a disc copy (CR-13)', () => {
@@ -242,47 +242,47 @@ describe('restoreSeries', () => {
       return { copy, original, from: item({ dicomRoot: copy, dicomFallbackRoot: original }) }
     }
 
-    it('reads the copy, even when the series was last read from the disc', () => {
+    it('reads the copy, even when the series was last read from the disc', async () => {
       const { copy, original, from } = setUp()
       const d = reader({ [copy]: [join(copy, 'IM1')] }, [join(original, 'IM1')])
-      restoreSeries(from, d)
+      await restoreSeries(from, d)
       expect(d.readDicomDir.mock.calls).toEqual([[copy]])
       expect(d.seriesFiles()).toEqual([join(copy, 'IM1')])
     })
 
-    it('reads nothing while the copied files are listed', () => {
+    it('reads nothing while the copied files are listed', async () => {
       const { copy, from } = setUp()
       const d = reader({}, [join(copy, 'IM1')])
-      restoreSeries(from, d)
+      await restoreSeries(from, d)
       expect(d.readDicomDir).not.toHaveBeenCalled()
     })
 
-    it('reads the disc when a restart removed the copy', () => {
+    it('reads the disc when a restart removed the copy', async () => {
       const { copy, original, from } = setUp()
       rmSync(copy, { recursive: true, force: true })
       const d = reader({ [original]: [join(original, 'IM1')] })
-      restoreSeries(from, d)
+      await restoreSeries(from, d)
       expect(d.seriesFiles()).toEqual([join(original, 'IM1')])
     })
 
-    it('reads the disc when listed files have gone, or the copy is incomplete', () => {
+    it('reads the disc when listed files have gone, or the copy is incomplete', async () => {
       const { copy, original, from } = setUp()
       const gone = reader({ [original]: [join(original, 'IM1')] }, [join(copy, 'IM2')])
-      restoreSeries(from, gone)
+      await restoreSeries(from, gone)
       expect(gone.seriesFiles()).toEqual([join(original, 'IM1')])
 
       const partial = reader({ [copy]: [join(copy, 'IM1')], [original]: [join(original, 'IM1')] }, [], ['1 referenced file could not be found on disk.'])
-      restoreSeries(from, partial)
+      await restoreSeries(from, partial)
       expect(partial.seriesFiles()).toEqual([join(original, 'IM1')])
     })
   })
 
-  it('reads a disc series’ DICOMDIR again only when its files are unknown', () => {
+  it('reads a disc series’ DICOMDIR again only when its files are unknown', async () => {
     const cold = deps()
-    restoreSeries(item({ dicomRoot: 'D:\\' }), cold)
+    await restoreSeries(item({ dicomRoot: 'D:\\' }), cold)
     expect(cold.readDicomDir).toHaveBeenCalledWith('D:\\')
     const warm = deps(['f'])
-    restoreSeries(item({ dicomRoot: 'D:\\' }), warm)
+    await restoreSeries(item({ dicomRoot: 'D:\\' }), warm)
     expect(warm.readDicomDir).not.toHaveBeenCalled()
   })
 })

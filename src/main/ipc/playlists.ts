@@ -92,7 +92,7 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
       playlists.relinkFolder(itemId, newFolderPath)
   )
 
-  ipcMain.handle('playlists:findRelinkCandidates', (_event, deadPath: string): RelinkResult =>
+  ipcMain.handle('playlists:findRelinkCandidates', (_event, deadPath: string): Promise<RelinkResult> =>
     findRelinkCandidates(deadPath)
   )
 }

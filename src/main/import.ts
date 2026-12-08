@@ -5,9 +5,9 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  readdirSync,
   realpathSync
 } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
@@ -629,7 +629,7 @@ export function relinkImportedPackage(packageId: string, newFolderPath: string):
 }
 
 /** Best-effort search for a folder that may have replaced `deadPath` -- same name, in its old parent or the library root. */
-export function findRelinkCandidates(deadPath: string): RelinkResult {
+export async function findRelinkCandidates(deadPath: string): Promise<RelinkResult> {
   const targetName = basename(deadPath).toLowerCase()
   const parent = dirname(deadPath)
   const searchDirs = [parent]
@@ -639,8 +639,8 @@ export function findRelinkCandidates(deadPath: string): RelinkResult {
   const candidates = new Set<string>()
   for (const dir of searchDirs) {
     try {
-      if (!existsSync(dir)) continue
-      for (const entry of readdirSync(dir, { withFileTypes: true })) {
+      // A missing folder throws, and is skipped like an unreadable one.
+      for (const entry of await readdir(dir, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue
         const full = join(dir, entry.name)
         if (full === deadPath) continue

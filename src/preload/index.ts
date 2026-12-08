@@ -43,6 +43,15 @@ import type {
   VideoNote
 } from '@shared/types'
 
+// Sent once, maybe before the page subscribes: remembered, so it isn't missed. (Not `createLatch`:
+// importing that here would split the projector's sandboxed preload into two bundles.)
+let thumbsRepaired = false
+const thumbsListeners = new Set<() => void>()
+ipcRenderer.on('library:thumbnailsRepaired', () => {
+  thumbsRepaired = true
+  for (const cb of thumbsListeners) cb()
+})
+
 const api: PreloadApi = {
   getPathForFile: (file: File) => webUtils.getPathForFile(file),
   windowControls: {
@@ -70,6 +79,13 @@ const api: PreloadApi = {
     pickFolder: (title: string) => ipcRenderer.invoke('settings:pickFolder', title) as Promise<string | null>
   },
   library: {
+    onThumbnailsRepaired: (cb: () => void) => {
+      thumbsListeners.add(cb)
+      if (thumbsRepaired) cb()
+      return () => {
+        thumbsListeners.delete(cb)
+      }
+    },
     scan: () => ipcRenderer.invoke('library:scan') as Promise<ScanResult>,
     getPatientTree: () => ipcRenderer.invoke('library:getPatientTree') as Promise<PatientTreeNode[]>,
     setStudyType: (recordingId: number, studyType: StudyType) =>

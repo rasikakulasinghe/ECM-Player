@@ -1,8 +1,10 @@
 import { randomUUID } from 'node:crypto'
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
+import { readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequence, encodeRawVideo } from './ffmpeg'
+import { writeAll } from './writeAll'
 import { frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
 import { isOutside, isSafeRelativePath } from './packagePaths'
 import { discardPartial, registerPartial } from './partials'
@@ -51,16 +53,17 @@ export function registerSeries(seriesUid: string, files: string[]): void {
 }
 
 /** The DICOMDIR at `rootPath`, or one folder down (some media nest everything under a vendor folder); null if none. */
-export function findDicomDir(rootPath: string): string | null {
+export async function findDicomDir(rootPath: string): Promise<string | null> {
   const direct = join(rootPath, 'DICOMDIR')
   if (existsSync(direct)) return direct
 
   try {
-    for (const entry of readdirSync(rootPath, { withFileTypes: true })) {
+    const entries = await readdir(rootPath, { withFileTypes: true })
+    for (const entry of entries) {
       if (entry.isFile() && entry.name.toUpperCase() === 'DICOMDIR') return join(rootPath, entry.name)
     }
     // One level deep (some media nest everything under a vendor folder).
-    for (const entry of readdirSync(rootPath, { withFileTypes: true })) {
+    for (const entry of entries) {
       if (!entry.isDirectory()) continue
       const nested = join(rootPath, entry.name, 'DICOMDIR')
       if (existsSync(nested)) return nested
@@ -104,8 +107,8 @@ function resolveReferencedFile(dicomDirFolder: string, dataSet: dicomParser.Data
  * offsets, which would need byte-exact offset arithmetic this pure
  * record-order walk avoids depending on.
  */
-export function readDicomDir(rootPath: string): DicomDirResult {
-  const dicomDirPath = findDicomDir(rootPath)
+export async function readDicomDir(rootPath: string): Promise<DicomDirResult> {
+  const dicomDirPath = await findDicomDir(rootPath)
   if (!dicomDirPath) {
     // CR-11: no path or series description in any error text -- they can carry the patient's name.
     return { series: [], errors: ['No DICOMDIR found. Point this at a folder, drive, or disc that contains one.'] }
@@ -189,6 +192,12 @@ function frameRateFor(dataSet: dicomParser.DataSet): number {
   return 15
 }
 
+// The frame loops are synchronous: they give the event loop a turn so Pause and Cancel can arrive (CR-53).
+async function checkpoint(signal: AbortSignal | undefined): Promise<void> {
+  await new Promise<void>((resolve) => setImmediate(resolve))
+  if (signal?.aborted) throw new Error('Aborted')
+}
+
 /**
  * Decodes one DICOM series (previously listed via `readDicomDir`) into a
  * playable MP4 -- or, with `lossless`, a Matroska file holding the source
@@ -238,7 +247,7 @@ export async function decodeSeries(seriesUid: string, destPath: string, signal?:
       const out = openSync(rawPath, 'w')
       try {
         for (const filePath of files) {
-          if (signal?.aborted) throw new Error('Aborted')
+          await checkpoint(signal)
           let ds: dicomParser.DataSet
           try {
             ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
@@ -274,7 +283,8 @@ export async function decodeSeries(seriesUid: string, destPath: string, signal?:
           const frames = Number(ds.intString('x00280008')) || 1
           const wanted = frameByteSize(rows, columns, samplesPerPixel, bitsAllocated) * frames
           if (pixelEl.length < wanted) return { error: 'An instance in this series has less pixel data than its size says.' }
-          writeSync(out, ds.byteArray, pixelEl.dataOffset, wanted)
+          const bytes = ds.byteArray
+          writeAll((offset, length) => writeSync(out, bytes, offset, length), pixelEl.dataOffset, wanted)
         }
       } finally {
         closeSync(out)
@@ -288,6 +298,7 @@ export async function decodeSeries(seriesUid: string, destPath: string, signal?:
     if (JPEG_BASELINE_TRANSFER_SYNTAXES.has(transferSyntax)) {
       let frameIndex = 0
       for (const filePath of files) {
+        await checkpoint(signal)
         let ds: dicomParser.DataSet
         try {
           ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
@@ -308,6 +319,8 @@ export async function decodeSeries(seriesUid: string, destPath: string, signal?:
         }
 
         for (let f = 0; f < numberOfFrames; f++) {
+          // A multi-frame instance can hold the whole series.
+          if (f % 25 === 24) await checkpoint(signal)
           let frameBytes: Uint8Array
           try {
             frameBytes = dicomParser.readEncapsulatedImageFrame(ds, pixelEl, f)

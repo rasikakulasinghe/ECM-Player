@@ -600,6 +600,8 @@ export interface PreloadApi {
     pickFolder: (title: string) => Promise<string | null>
   }
   library: {
+    /** Called once missing thumbnails were rebuilt after startup, also when that happened before subscribing. */
+    onThumbnailsRepaired: (cb: () => void) => () => void
     scan: () => Promise<ScanResult>
     getPatientTree: () => Promise<PatientTreeNode[]>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>

@@ -71,7 +71,7 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   onProjectorClosed(() => converter.kickQueue())
   ipcMain.handle('converter:listEncoders', async (): Promise<ConverterEncoderSupport> => listEncoders())
 
-  ipcMain.handle('converter:readDicomDir', (_event, rootPath: string): DicomDirResult => readDicomDir(rootPath))
+  ipcMain.handle('converter:readDicomDir', (_event, rootPath: string): Promise<DicomDirResult> => readDicomDir(rootPath))
 
   ipcMain.handle('converter:selectSources', async (_event, mode: 'files' | 'folder'): Promise<ConverterSourceScan | null> => {
     const win = getWindow()
@@ -150,7 +150,7 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   void rm(discCopies, { recursive: true, force: true }).catch(() => undefined)
   ipcMain.handle('converter:copyDiscToTemp', async (_event, rootPath: string, keepRoots: unknown): Promise<string> => {
     // Only a DICOM root (a DICOMDIR at the root or one folder down -- as `readDicomDir` accepts), never an arbitrary folder.
-    if (!findDicomDir(rootPath)) throw new Error('This folder has no DICOMDIR.')
+    if (!(await findDicomDir(rootPath))) throw new Error('This folder has no DICOMDIR.')
     await removeIdleDiscCopies(discCopies, Array.isArray(keepRoots) ? keepRoots.filter((r): r is string => typeof r === 'string') : [])
     const dest = join(discCopies, `${Date.now()}`)
     // E-59: never leave a partial copy of patient images behind.

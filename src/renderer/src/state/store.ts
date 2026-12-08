@@ -13,7 +13,7 @@ import type {
   Recording,
   VideoNote
 } from '@shared/types'
-import { restorePlaylistItems } from './restorePlaylist'
+import { restorePlaylistItems, restoreSummary, type RestoreActions } from './restorePlaylist'
 import { maskPatientNames, maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
@@ -365,6 +365,9 @@ export const projectorMemory = createSyncMemory(
   () => useAppStore.getState().projectorOpen
 )
 
+const patientsRequest = createLatestRequest()
+let patientsLoad: Promise<void> = Promise.resolve()
+
 function closeCompareNow(): void {
   const { getState: get, setState: set } = useAppStore
   set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0, repeat: get().repeatBeforeCompare })
@@ -554,9 +557,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     ])
     for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after save failed:', r.reason)
   },
-  loadPatients: async () => {
-    const rawPatients = await window.api.library.getPatientTree()
-    set({ rawPatients, patients: get().settings.hidePatientNames ? maskPatientNames(rawPatients) : rawPatients })
+  loadPatients: () => {
+    const token = patientsRequest.begin()
+    const load = (async () => {
+      const rawPatients = await window.api.library.getPatientTree()
+      // Loads can finish out of order: an overtaken one leaves the screen to the newer one, and waits for it.
+      if (!patientsRequest.isLatest(token)) return patientsLoad
+      set({ rawPatients, patients: get().settings.hidePatientNames ? maskPatientNames(rawPatients) : rawPatients })
+    })()
+    patientsLoad = load
+    return load
   },
   rescan: async () => {
     set({ scanning: true, scanError: null })
@@ -831,18 +841,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast(`Could not restore "${displayName(snapshot.name)}": ${cleanIpcError(err)}`)
       return
     }
+    // Straight IPC calls: the store actions would reload the tree and toast for every item.
+    const actions: RestoreActions = {
+      addGroup: window.api.playlists.addGroup,
+      addRecordingToPlaylist: window.api.playlists.addRecording,
+      addLinkedFolder: async (playlistId, parentGroupId, folderPath) => {
+        const result = await window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folderPath!)
+        if (result.added === 0 && result.skipped.length > 0) throw new Error('the folder could not be read')
+      }
+    }
     try {
-      await restorePlaylistItems(snapshot.items, playlist.id, null, get(), failures)
+      await restorePlaylistItems(snapshot.items, playlist.id, null, actions, failures)
       await get().loadPlaylists()
-      void get().selectPlaylist(playlist.id)
+      await get().selectPlaylist(playlist.id)
     } catch (err) {
       failures.push(cleanIpcError(err))
     }
-    get().showToast(
-      failures.length > 0
-        ? `Restored "${displayName(snapshot.name)}" with ${failures.length} issue${failures.length === 1 ? '' : 's'}.`
-        : `Restored "${displayName(snapshot.name)}".`
-    )
+    get().showToast(displayName(restoreSummary(snapshot.name, failures)), failures.length > 0 ? 8000 : undefined)
   },
 
   activePlaylistId: null,
