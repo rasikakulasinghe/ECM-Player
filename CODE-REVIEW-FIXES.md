@@ -365,11 +365,11 @@ De-identify and Hide patient names change file and folder names, not the media's
 
 ## WP-D: Accessibility
 
-- [ ] **CR-54 · Med · ✔ The study-type context menu doesn't work from the keyboard.**
+- [x] **CR-54 · Med · ✔ The study-type context menu doesn't work from the keyboard.** **FIXED (1ad4d49)**
   - **Where:** `FileListPanel.tsx:174`. The menu searches for `[role="menuitem"]`, but the items are `role="menuitemradio"` (`:240`), so focus, the arrow keys and Tab cycling find nothing.
   - **Fix:** query `[role^="menuitem"]`.
 
-- [ ] **CR-55 · Med · ◐ Many `role="button"` rows can't be activated with Enter or Space.**
+- [x] **CR-55 · Med · ◐ Many `role="button"` rows can't be activated with Enter or Space.** **FIXED (1ad4d49)**
   - **Where:** these rows have `tabIndex={0}` but no key handler:
     - file tiles and cards (`FileListPanel.tsx:~478`);
     - recording rows (`PlaylistTree.tsx:~120`);
@@ -377,14 +377,14 @@ De-identify and Hide patient names change file and folder names, not the media's
     - patient, visit and recording rows (`SidePanel/Search.tsx:141,169,187`).
   - **Fix:** move `activateOnKey` from `SearchEverything.tsx` into `lib/` and use it on all of these.
 
-- [ ] **CR-56 · Med · ◐ `isTypingTarget` blocks shortcuts after clicking a checkbox or slider, and lets arrow keys through on a `<select>`.**
+- [x] **CR-56 · Med · ◐ `isTypingTarget` blocks shortcuts after clicking a checkbox or slider, and lets arrow keys through on a `<select>`.** **FIXED (1ad4d49)**
   - **Where:** `src/renderer/src/lib/isTypingTarget.ts`. It counts every `INPUT` as typing, so Space, P and the arrow keys do nothing after clicking a checkbox, radio or range input. It leaves out `SELECT`.
   - **Fix:** treat only text-like input types as typing, add `SELECT`, and add a test.
 
-- [ ] **CR-57 · Low · ◐ The plain toast is not announced to screen readers.**
+- [x] **CR-57 · Low · ◐ The plain toast is not announced to screen readers.** **FIXED (1ad4d49)**
   - **Where:** only the Undo toast has `role="status"` / `aria-live`, so error toasts are not announced.
 
-- [ ] **CR-58 · Low · ◐ Progress bars and icon-only buttons lack ARIA.**
+- [x] **CR-58 · Low · ◐ Progress bars and icon-only buttons lack ARIA.** **FIXED (1ad4d49)**
   - **Progress bars:** the Converter, Import and Export bars have no `role="progressbar"` or `aria-valuenow`.
   - **Icon-only buttons with only a `title`:** PlayAllBanner, PlaylistTree ↑/↓/✕, the Lists actions, and the Bookmarks ✕.
     - The group expand toggle also lacks `aria-expanded`.
