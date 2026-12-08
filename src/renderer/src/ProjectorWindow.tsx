@@ -8,6 +8,7 @@ import { planMirror, shownRecordingId } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
+import { projectorHidesNames, visibleProjectorHeader } from './lib/projectorNames'
 
 // This window's preload exposes only `ProjectorApi`: every call goes through this, so typecheck catches
 // one the preload doesn't have (CR-7).
@@ -111,7 +112,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   }, [recordingId])
 
   // The Stage pushes the live setting with every sync; before the first push, use the value read at open.
-  const hideNames = payload?.hidePatientNames ?? hideNamesAtOpen
+  const hideNames = projectorHidesNames(payload?.hidePatientNames, hideNamesAtOpen)
   useEffect(() => {
     if (hideNames === null) return
     let cancelled = false
@@ -141,8 +142,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   }, [payload?.frame, payload?.time, payload?.playing, recording?.fps, path])
 
   const isImage = recording?.kind === 'image'
-  // A header fetched for the other Hide patient names setting is never shown: blank until the new one arrives.
-  const headerText = header && header.hideNames === hideNames ? header.text : null
+  const headerText = visibleProjectorHeader(header, hideNames)
   // No current ingestion path inserts a `kind: 'other'` recording row, but
   // the type system allows it -- mirror Stage.tsx's placeholder instead of
   // assuming the file is video-playable.

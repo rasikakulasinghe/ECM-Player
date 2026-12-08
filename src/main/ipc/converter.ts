@@ -5,6 +5,7 @@ import { isAbsolute, join } from 'node:path'
 import * as converter from '../converter'
 import { isProjectorOpen, onProjectorClosed } from './projector'
 import { listEncoders, probe } from '../ffmpeg'
+import { isConverterOutput } from '../converterOutput'
 import { findDicomDir, readDicomDir, seriesFiles } from '../dicom'
 import { CONVERTER_IMAGE_EXTENSIONS, CONVERTER_VIDEO_EXTENSIONS, attachVisits, scanSources } from '../converterSources'
 import { getDb } from '../db'
@@ -131,15 +132,13 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   ipcMain.handle('converter:pauseAll', (): void => converter.pauseAll())
   ipcMain.handle('converter:cancelAll', (): void => converter.cancelAll())
   ipcMain.handle('converter:clearFinished', (): void => converter.clearFinished())
-  // Only paths the converter itself produced may be opened or revealed.
-  const isOutput = (path: string): boolean => converter.currentJobs().some((j) => !!j.outputPath && j.outputPath.toLowerCase() === path.toLowerCase())
   ipcMain.handle('converter:openOutput', async (_event, path: string): Promise<void> => {
-    if (!isOutput(path)) throw new Error('Not a converted copy.')
+    if (!isConverterOutput(converter.currentJobs(), path)) throw new Error('Not a converted copy.')
     const error = await shell.openPath(path)
     if (error) throw new Error(error)
   })
   ipcMain.handle('converter:showOutputInFolder', (_event, path: string): void => {
-    if (!isOutput(path)) throw new Error('Not a converted copy.')
+    if (!isConverterOutput(converter.currentJobs(), path)) throw new Error('Not a converted copy.')
     shell.showItemInFolder(path)
   })
   // Guide §17 "Copy the disc to this PC first" (slow or scratched discs).

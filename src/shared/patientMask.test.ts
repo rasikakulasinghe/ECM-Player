@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { exportMasker, maskPatientNames, maskText, maskedPatientName, segmentHasName } from './patientMask'
+import { exportMasker, maskPatientNames, maskText, maskedPatientName, segmentHasName, incomingMasker, incomingPatients } from './patientMask'
 
 const patients = [
   { id: '1042', name: 'Jane Doe' },
@@ -190,5 +190,33 @@ describe('a dated and a dateless name in one segment', () => {
 
   it('hides both in exports', () => {
     expect(exportMasker([])(mixed)).toBe('Patient_20261031 vs Patient')
+  })
+})
+
+describe('names that are not in the library yet', () => {
+  it('skips placeholders, so ordinary words are not hidden', () => {
+    const incoming = incomingPatients([
+      { id: '1', name: 'Anonymous' },
+      { id: '2', name: 'TEST PATIENT' },
+      { id: '3', name: 'Unknown patient' },
+      { id: '4', name: '000123' },
+      { id: '5', name: 'A' },
+      { id: '6', name: 'DOE JOHN' },
+      { id: '7', name: 'Anonymous Perera' }
+    ])
+    expect(incoming).toEqual([
+      { id: '6', name: 'doe john' },
+      { id: '7', name: 'perera' }
+    ])
+  })
+
+  it('hides each name behind its neutral label, in paths too', () => {
+    const mask = incomingMasker([
+      { name: 'DOE JOHN', label: 'Patient 1' },
+      { name: 'ANON', label: 'Patient 2' }
+    ])
+    expect(mask('Echo of John Doe')).toBe('Echo of Patient 1')
+    expect(mask('E:\\DOE_JOHN\\IM1')).toBe('E:\\Patient 1\\IM1')
+    expect(mask('anon loop')).toBe('anon loop')
   })
 })

@@ -3,8 +3,8 @@ import { useModalDialog } from '../../lib/useModalDialog'
 import { cleanIpcError } from '../../lib/ipcError'
 import type { ConverterSourceItem, DicomSeriesSummary } from '@shared/types'
 import { useAppStore } from '../../state/store'
-import Masked from '../Masked'
-import { groupByPatient, itemsForSelection, patientTitle } from '../../lib/dicomSelection'
+import { usePatientMask } from '../../lib/usePatientMask'
+import { groupByPatient, itemsForSelection, patientTitle, seriesNameMasker } from '../../lib/dicomSelection'
 
 interface Props {
   series: DicomSeriesSummary[]
@@ -28,6 +28,10 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
 
   // Guide §17: each patient and their series.
   const groups = groupByPatient(series)
+  // These patients need not be in the library, so their names are added to what is hidden.
+  const libraryMask = usePatientMask()
+  const hideIncoming = seriesNameMasker(series)
+  const mask = (text: string): string => (hideNames ? libraryMask(hideIncoming(text)) : text)
 
   function toggle(uid: string): void {
     setSelected((prev) => {
@@ -87,7 +91,7 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
         <div style={{ flex: 1, overflow: 'auto', padding: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
           {errors.map((e, i) => (
             <div key={i} style={{ fontSize: 13, color: 'var(--danger-text)' }}>
-              {e}
+              {mask(e)}
             </div>
           ))}
           {series.length === 0 && errors.length === 0 ? (
@@ -130,7 +134,7 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
                   >
                     <input type="checkbox" checked={selected.has(s.seriesUid)} onChange={() => toggle(s.seriesUid)} />
                     <div style={{ flex: 1 }}>
-                      <div style={{ fontSize: 14, fontWeight: 600 }}><Masked text={s.seriesDescription || 'Series'} /></div>
+                      <div style={{ fontSize: 14, fontWeight: 600 }}>{mask(s.seriesDescription || 'Series')}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
                         {s.instanceCount} instance{s.instanceCount === 1 ? '' : 's'} {s.studyDate ? `· ${s.studyDate}` : ''}
                       </div>
@@ -143,7 +147,7 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
         </div>
         {copyError ? (
           <div role="alert" style={{ padding: '8px 16px', color: 'var(--danger-text)', fontSize: 13, borderTop: '1px solid var(--border)' }}>
-            <Masked text={copyError} />
+            {mask(copyError)}
           </div>
         ) : null}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>

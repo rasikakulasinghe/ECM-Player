@@ -182,6 +182,8 @@ export interface ConverterSourceItem {
   /** A stable key for this source item within the batch (file path, or `${seriesUid}` for a DICOM series). */
   key: string
   label: string
+  /** A DICOM series' label with its patient hidden, shown instead while Hide patient names is on. */
+  maskedLabel?: string
   /** null for a DICOM series that hasn't been materialized into a file yet. */
   filePath: string | null
   kind: 'video' | 'image' | 'dicom-series'
@@ -223,6 +225,8 @@ export type ConverterJobStatus = 'queued' | 'running' | 'paused' | 'done' | 'err
 export interface ConverterJobState {
   id: string
   sourceLabel: string
+  /** The source's `maskedLabel`, so the row stays hidden after the source list is gone. */
+  sourceMaskedLabel?: string
   sourceKey: string
   status: ConverterJobStatus
   progressPct: number

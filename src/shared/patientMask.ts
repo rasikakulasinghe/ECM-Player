@@ -198,6 +198,37 @@ function maskSegment(segment: string, patients: readonly CompiledPatient[]): str
   return out
 }
 
+/** Words an anonymiser or a blank form puts where a name goes: hiding them would hide ordinary text. */
+const PLACEHOLDER_WORDS = new Set(
+  'anonymous anonymised anonymized anonymise anonymize anon unknown unnamed noname name no none nil na patient test case demo'.split(' ')
+)
+
+/**
+ * Patients read from a DICOM disc or an import package, ready to add to the mask list while their dialog
+ * is open. Placeholder words and bare numbers are dropped, and with them a "name" that holds nothing else.
+ */
+export function incomingPatients(patients: readonly NamedPatient[]): NamedPatient[] {
+  return patients.flatMap((p) => {
+    const name = wordsOf(p.name)
+      .filter((w) => !PLACEHOLDER_WORDS.has(w) && !/^\d+$/.test(w))
+      .join(' ')
+    return name.length > 1 ? [{ id: p.id, name }] : []
+  })
+}
+
+/** Hides each incoming name behind its own neutral label, which never carries an ID from the files. */
+export function incomingMasker(names: readonly { name: string; label: string }[]): (text: string) => string {
+  const compiled = compile(
+    incomingPatients(names.map((n) => ({ id: n.label, name: n.name }))),
+    (p) => p.id
+  )
+  return (text) =>
+    text
+      .split(/([\\/])/)
+      .map((part) => (part === '/' || part === '\\' ? part : maskSegment(part, compiled)))
+      .join('')
+}
+
 /** A copy of the patient tree with every patient's name replaced by "Patient #<id>". */
 export function maskPatientNames<T extends NamedPatient>(patients: readonly T[]): T[] {
   return patients.map((p) => ({ ...p, name: maskedPatientName(p.id) }))

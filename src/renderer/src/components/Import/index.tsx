@@ -40,7 +40,8 @@ export default function ImportModal(): JSX.Element | null {
   const [conflicts, setConflicts] = useState<ImportConflicts | null>(null)
   const [patientChoices, setPatientChoices] = useState<Record<string, PatientConflictResolution>>({})
   const [playlistChoices, setPlaylistChoices] = useState<Record<string, PlaylistConflictResolution>>({})
-  const mask = usePatientMask()
+  // The package's patients need not be in the library yet, so their names are added to what is hidden.
+  const mask = usePatientMask(verifyResult?.patients)
   const hideNames = useAppStore((s) => s.settings.hidePatientNames)
   // Package names aren't in the local library, so with names hidden both sides show the id label.
   const patientLabel = (id: string, name: string): string => (hideNames ? maskedPatientName(id) : name)

@@ -198,7 +198,13 @@ describe('lossless MKV (CR-14)', () => {
     const args = rawEncodeArgs({ ...raw, pixelFormat: 'gray8', output: 'o.mp4' })
     expect(after(args, '-c:v')).toBe('libx264')
     expect(after(args, '-pix_fmt')).toBe('yuv420p')
-    expect(args).not.toContain('-vf')
+  })
+
+  it('pads an odd-sized playable copy to even, after any inverting filter', () => {
+    const args = rawEncodeArgs({ ...raw, pixelFormat: 'gray8', filter: 'negate', output: 'o.mp4' })
+    expect(after(args, '-vf')).toBe('negate,pad=ceil(iw/2)*2:ceil(ih/2)*2')
+    expect(after(jpegSequenceArgs('frame_%05d.jpg', 15, 'o.mp4'), '-vf')).toBe('format=yuvj444p,pad=ceil(iw/2)*2:ceil(ih/2)*2')
+    expect(jpegSequenceArgs('frame_%05d.jpg', 15, 'o.mkv', true)).not.toContain('-vf')
   })
 
   it('the final step only copies into Matroska: no scale, quality or filter', () => {

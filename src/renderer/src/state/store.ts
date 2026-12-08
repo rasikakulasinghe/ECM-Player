@@ -13,6 +13,8 @@ import type {
   Recording,
   VideoNote
 } from '@shared/types'
+import { annotationAfterLoad } from '../lib/annotationAfterLoad'
+import { queueIndexAfterReload, queueIndexAfterRemove } from '../lib/playQueueIndex'
 import { restorePlaylistItems, restoreSummary, type RestoreActions } from './restorePlaylist'
 import { maskPatientNames, maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
@@ -665,14 +667,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ annotation: null })
       return
     }
-    let annotation: Annotation | null = null
-    try {
-      annotation = await window.api.annotations.get(recordingId)
-    } catch {
-      // A failed re-read must not wipe what is known: keep this recording's current annotation (E-81).
-      const known = get().annotation
-      if (known && known.recordingId === recordingId) return
-    }
+    const read = await window.api.annotations.get(recordingId).then(
+      (found) => ({ ok: true as const, annotation: found }),
+      () => ({ ok: false as const })
+    )
+    const annotation = annotationAfterLoad(get().annotation, recordingId, read)
+    if (annotation === undefined) return
     // Same staleness guard as loadPlayback: drop a late response for a recording that's no longer selected.
     if (get().selectedRecording?.id === recordingId) {
       set({ annotation })
@@ -954,19 +954,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     const detail = await window.api.playlists.getTree(q.playlistId)
     const latest = get().playQueue
     if (!latest || latest.playlistId !== q.playlistId) return
-    const current = latest.items[latest.index]
     const items = flattenRecordings(detail.items)
-    if (!current || items.length === 0) {
-      set({ playQueue: items.length ? { ...latest, items, index: 0 } : null })
-      return
-    }
-    const occurrence = latest.items.slice(0, latest.index + 1).filter((r) => r.id === current.id).length
-    let seen = 0
-    let index = items.findIndex((r) => r.id === current.id && ++seen === occurrence)
-    if (index === -1) index = Math.max(0, items.findIndex((r) => r.id === current.id))
-    // The playing item is gone: stay at the same place in the queue instead of going back to the start (E-83).
-    if (!items.some((r) => r.id === current.id)) index = Math.min(latest.index, items.length - 1)
-    set({ playQueue: { ...latest, items, index } })
+    set({ playQueue: items.length ? { ...latest, items, index: queueIndexAfterReload(latest.items, latest.index, items) } : null })
   },
   removeFromPlayQueue: (recordingId) => {
     const q = get().playQueue
@@ -978,7 +967,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ playQueue: null })
       return
     }
-    set({ playQueue: { ...q, items, index: at < q.index ? q.index - 1 : Math.min(q.index, items.length - 1) } })
+    set({ playQueue: { ...q, items, index: queueIndexAfterRemove(q.index, at, items.length) } })
   },
   playQueueNext: (onSelected) => {
     const q = get().playQueue

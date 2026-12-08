@@ -451,6 +451,7 @@ export function enqueue(
   const newJobs: ConverterJobState[] = sources.map((s) => ({
     id: randomUUID(),
     sourceLabel: s.label,
+    sourceMaskedLabel: s.maskedLabel,
     sourceKey: s.key,
     status: 'queued',
     progressPct: 0,

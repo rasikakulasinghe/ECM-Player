@@ -5,7 +5,6 @@ import {
   existsSync,
   mkdirSync,
   readFileSync,
-  realpathSync
 } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
@@ -26,7 +25,7 @@ import type {
   RelinkResult
 } from '@shared/types'
 import { createAnnotation, newAnnotationBasePath } from './annotations'
-import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, safeFolderName, safePackagePath } from './packagePaths'
+import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, packageFile, safeFolderName, safePackagePath } from './packagePaths'
 import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport } from './importShape'
 import {
   findPreviousImport,
@@ -125,26 +124,6 @@ function readManifest(folderPath: string): ExportManifest {
 
 /** Newest package format this build understands (v3: per-playlist media folders, mediaPatients, annotations). */
 const SUPPORTED_MANIFEST_VERSION = 3
-
-/**
- * A file inside the package: `safePackagePath`, plus a check that a symlink or junction inside the
- * package doesn't lead outside it. A path that doesn't exist is returned as-is; callers check existsSync.
- */
-function packageFile(folderPath: string, rel: string): string | null {
-  const full = safePackagePath(folderPath, rel)
-  if (!full) return null
-  let realFull: string
-  try {
-    realFull = realpathSync(full)
-  } catch {
-    return full
-  }
-  try {
-    return isOutside(realpathSync(folderPath), realFull) ? null : full
-  } catch {
-    return null
-  }
-}
 
 function readPlaylist(folderPath: string, fileName: string): unknown {
   const path = packageFile(folderPath, fileName)

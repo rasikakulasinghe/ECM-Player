@@ -1,14 +1,14 @@
-import { randomUUID } from 'node:crypto'
-import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readdirSync, writeFileSync, writeSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
+import { join } from 'node:path'
 import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequence, encodeRawVideo } from './ffmpeg'
 import { writeAll } from './writeAll'
+import { parseDicomDir } from './dicomDir'
 import { frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
-import { isOutside, isSafeRelativePath } from './packagePaths'
 import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
+
+export { findDicomDir } from './dicomDir'
 
 // Reading files off an OS-mounted CD/DVD/USB or a plain folder is the full
 // extent of what adding DICOM means here -- no low-level optical-drive/ISO
@@ -22,15 +22,6 @@ const JPEG_BASELINE_TRANSFER_SYNTAXES = new Set([
   '1.2.840.10008.1.2.4.50', // JPEG Baseline (Process 1)
   '1.2.840.10008.1.2.4.51' // JPEG Extended (Process 2 & 4)
 ])
-
-interface SeriesAccumulator {
-  seriesUid: string
-  seriesDescription: string
-  patientName: string
-  patientId: string
-  studyDate: string | null
-  instanceFiles: string[]
-}
 
 // Keyed by seriesUid from the most recent `readDicomDir` call -- the
 // Converter flow always reads a DICOM source immediately before converting
@@ -52,130 +43,10 @@ export function registerSeries(seriesUid: string, files: string[]): void {
   seriesInstanceFiles.set(seriesUid, files)
 }
 
-/** The DICOMDIR at `rootPath`, or one folder down (some media nest everything under a vendor folder); null if none. */
-export async function findDicomDir(rootPath: string): Promise<string | null> {
-  const direct = join(rootPath, 'DICOMDIR')
-  if (existsSync(direct)) return direct
-
-  try {
-    const entries = await readdir(rootPath, { withFileTypes: true })
-    for (const entry of entries) {
-      if (entry.isFile() && entry.name.toUpperCase() === 'DICOMDIR') return join(rootPath, entry.name)
-    }
-    // One level deep (some media nest everything under a vendor folder).
-    for (const entry of entries) {
-      if (!entry.isDirectory()) continue
-      const nested = join(rootPath, entry.name, 'DICOMDIR')
-      if (existsSync(nested)) return nested
-    }
-  } catch {
-    return null
-  }
-  return null
-}
-
-function resolveReferencedFile(dicomDirFolder: string, dataSet: dicomParser.DataSet): string | null {
-  const raw = dataSet.string('x00041500')
-  if (!raw) return null
-  // Multi-valued VR components are backslash-joined per the DICOM standard,
-  // regardless of host OS path separator conventions.
-  // Split on both separators (a crafted value may use `/`) and refuse a reference that is not a
-  // plain relative path, or that resolves outside the disc/folder (V-12).
-  if (!isSafeRelativePath(raw)) return null
-  const parts = raw.split(/[\\/]/).filter(Boolean)
-  if (parts.length === 0) return null
-  const joined = join(dicomDirFolder, ...parts)
-  if (isOutside(dicomDirFolder, joined)) return null
-  if (existsSync(joined)) return joined
-  // Some burned media use the opposite case for the file name.
-  const altDir = dirname(joined)
-  const altName = parts[parts.length - 1]
-  try {
-    const found = readdirSync(altDir).find((f) => f.toLowerCase() === altName.toLowerCase())
-    return found ? join(altDir, found) : null
-  } catch {
-    return null
-  }
-}
-
-/**
- * Parses a DICOMDIR's flat directory-record sequence into series. Directory
- * records are walked in file order and grouped by the PATIENT/STUDY/SERIES/
- * IMAGE record-type transitions -- which matches every real-world DICOMDIR
- * this was tested against (burned media always writes records in
- * hierarchical order), rather than resolving the standard's NEXT/CHILD byte
- * offsets, which would need byte-exact offset arithmetic this pure
- * record-order walk avoids depending on.
- */
+/** Parses the DICOMDIR under `rootPath` and remembers each series' files for `decodeSeries`. */
 export async function readDicomDir(rootPath: string): Promise<DicomDirResult> {
-  const dicomDirPath = await findDicomDir(rootPath)
-  if (!dicomDirPath) {
-    // CR-11: no path or series description in any error text -- they can carry the patient's name.
-    return { series: [], errors: ['No DICOMDIR found. Point this at a folder, drive, or disc that contains one.'] }
-  }
-
-  const folder = dirname(dicomDirPath)
-  let missingFiles = 0
-  let dataSet: dicomParser.DataSet
-  try {
-    dataSet = dicomParser.parseDicom(new Uint8Array(readFileSync(dicomDirPath)))
-  } catch {
-    return { series: [], errors: ['Could not read or parse the DICOMDIR.'] }
-  }
-
-  const recordsEl = dataSet.elements['x00041220']
-  if (!recordsEl?.items) {
-    return { series: [], errors: ['DICOMDIR has no directory record sequence.'] }
-  }
-
-  const seriesList: SeriesAccumulator[] = []
-  let currentPatientName = ''
-  let currentPatientId = ''
-  let currentStudyDate: string | null = null
-  let current: SeriesAccumulator | null = null
-
-  for (const item of recordsEl.items) {
-    const rec = item.dataSet
-    if (!rec) continue
-    const recordType = rec.string('x00041430') ?? ''
-
-    if (recordType === 'PATIENT') {
-      currentPatientName = (rec.string('x00100010') ?? 'Unknown patient').replace(/\^/g, ' ').trim()
-      currentPatientId = rec.string('x00100020') ?? ''
-    } else if (recordType === 'STUDY') {
-      currentStudyDate = rec.string('x00080020') ?? null
-    } else if (recordType === 'SERIES') {
-      if (current && current.instanceFiles.length > 0) seriesList.push(current)
-      current = {
-        seriesUid: rec.string('x0020000e') ?? randomUUID(),
-        seriesDescription: rec.string('x0008103e') ?? 'Series',
-        patientName: currentPatientName,
-        patientId: currentPatientId,
-        studyDate: currentStudyDate,
-        instanceFiles: []
-      }
-    } else if (recordType === 'IMAGE' || recordType === 'PRIVATE') {
-      if (!current) continue
-      const filePath = resolveReferencedFile(folder, rec)
-      if (filePath) current.instanceFiles.push(filePath)
-      else missingFiles++
-    }
-  }
-  if (current && current.instanceFiles.length > 0) seriesList.push(current)
-
-  for (const s of seriesList) seriesInstanceFiles.set(s.seriesUid, s.instanceFiles)
-
-  const series: DicomSeriesSummary[] = seriesList.map((s) => ({
-    seriesUid: s.seriesUid,
-    seriesDescription: s.seriesDescription,
-    patientName: s.patientName,
-    patientId: s.patientId,
-    studyDate: s.studyDate,
-    instanceCount: s.instanceFiles.length,
-    rootPath
-  }))
-
-  const errors = missingFiles > 0 ? [`${missingFiles} referenced file${missingFiles === 1 ? '' : 's'} could not be found on disk.`] : []
+  const { series, errors, files } = await parseDicomDir(rootPath)
+  for (const [seriesUid, instanceFiles] of files) seriesInstanceFiles.set(seriesUid, instanceFiles)
   return { series, errors }
 }
 

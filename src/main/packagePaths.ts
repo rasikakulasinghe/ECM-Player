@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
 
 /**
@@ -32,6 +33,26 @@ export function safePackagePath(root: string, rel: unknown): string | null {
   if (!isSafeRelativePath(rel)) return null
   const full = resolve(root, rel)
   return full !== resolve(root) && !isOutside(root, full) ? full : null
+}
+
+/**
+ * A file inside the package: `safePackagePath`, plus a check that a symlink or junction inside the
+ * package doesn't lead outside it. A path that doesn't exist is returned as-is; callers check existsSync.
+ */
+export function packageFile(folderPath: string, rel: string): string | null {
+  const full = safePackagePath(folderPath, rel)
+  if (!full) return null
+  let realFull: string
+  try {
+    realFull = realpathSync(full)
+  } catch {
+    return full
+  }
+  try {
+    return isOutside(realpathSync(folderPath), realFull) ? null : full
+  } catch {
+    return null
+  }
 }
 
 export function isValidExportId(id: unknown): id is string {

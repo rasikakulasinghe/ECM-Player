@@ -13,6 +13,7 @@ import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
 import { borrowImported, isBorrowOption, keepBorrowed, releaseBorrowed, type KeepRequest } from '../borrowed'
 import { searchFolders } from '../folderSearch'
 import { pictureFolderCandidates } from '../pictureFolders'
+import { writeInFirstFolder } from '../pictureWrite'
 import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
 import { assertFrame, assertPngData } from '../captureInput'
@@ -38,53 +39,22 @@ import type {
   StudyType
 } from '@shared/types'
 
-const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
-
-// Paths handed out by `uniqueOutputPath` but not yet written+released --
-// shared by all three capture handlers below so two near-simultaneous
-// captures (e.g. main stage + compare pane) can't both pick the same "free"
-// path before either has written it: the existsSync scan and the eventual
-// writeFile aren't atomic on their own, this in-process reservation is.
+// Paths handed out for a new or overwritten picture but not yet written and released -- shared by the
+// capture handlers below so two near-simultaneous captures (e.g. main stage + compare pane) can't both
+// pick the same "free" path (see `uniqueOutputPath`).
 const reservedOutputPaths = new Set<string>()
-
-/**
- * Reserves `<dir>/<stem><suffix><ext>` if free, otherwise the next free
- * `<dir>/<stem><suffix> (N)<ext>` -- shared by the three capture handlers
- * below so a second capture of the same (recordingId, frame) never
- * overwrites the first. The caller must release the returned path (via
- * `releaseOutputPath`) once the write finishes, succeeds or fails.
- */
-function uniqueOutputPath(dir: string, stem: string, suffix: string, ext: string): string {
-  const base = join(dir, `${stem}${suffix}${ext}`)
-  if (!existsSync(base) && !reservedOutputPaths.has(base)) {
-    reservedOutputPaths.add(base)
-    return base
-  }
-  for (let n = 2; n <= MAX_UNIQUE_SUFFIX_ATTEMPTS; n++) {
-    const candidate = join(dir, `${stem}${suffix} (${n})${ext}`)
-    if (!existsSync(candidate) && !reservedOutputPaths.has(candidate)) {
-      reservedOutputPaths.add(candidate)
-      return candidate
-    }
-  }
-  throw new Error(`Could not find a free filename for "${stem}${suffix}${ext}" after ${MAX_UNIQUE_SUFFIX_ATTEMPTS} attempts.`)
-}
 
 function releaseOutputPath(path: string): void {
   reservedOutputPaths.delete(path)
 }
 
-// Write failures that mean "this place can't take files" (read-only media such
-// as a CD, no permission, full or busy drive, folder gone) -- try the next folder.
-const UNWRITABLE_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOSPC', 'EBUSY'])
 // Paths written to a fallback folder, so the handler's result can say so.
 const savedElsewhere = new Set<string>()
 
 /**
  * Writes a new picture (capture / compare / first-time annotation) and returns
  * its reserved path -- the caller releases it (`releaseOutputPath`). Folder
- * order: `pictureFolderCandidates`. A fallback folder is only created when its
- * parent already exists, so a moved/deleted visit folder is never recreated.
+ * order: `pictureFolderCandidates`; the fallback rules: `writeInFirstFolder`.
  */
 async function writeNewPicture(recording: Recording, suffix: string, data: ArrayBuffer): Promise<string> {
   const ext = extname(recording.filePath)
@@ -101,31 +71,15 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
     appDataFolder: app.getPath('userData'),
     preferImagesFolder: getSetting('save_captures_to_images_folder') === '1'
   })
-  let lastError: unknown = null
-  for (const [i, dir] of candidates.entries()) {
-    let out: string | null = null
-    try {
-      if (!existsSync(dir)) {
-        if (!existsSync(dirname(dir))) continue
-        // Another capture may have made it meanwhile (CR-25); the parent was checked above.
-        await mkdir(dir, { recursive: true })
-      }
-      out = uniqueOutputPath(dir, stem, suffix, '.png')
-      // Written as "<out>.part" (registered, so a crash leaves nothing at the next startup) and
-      // renamed once complete: a truncated PNG never appears under the final name (A-47).
-      await writeFileViaTemp(out, `${out}.part`, Buffer.from(data))
-      if (i > 0) savedElsewhere.add(out)
-      return out
-    } catch (err) {
-      // writeFileViaTemp already removed any truncated ".part" (it would show up as a broken picture).
-      if (out) releaseOutputPath(out)
-      lastError = err
-      const code = (err as NodeJS.ErrnoException).code
-      const noFreeName = !code && /Could not find a free filename/.test((err as Error).message)
-      if (!noFreeName && !UNWRITABLE_CODES.has(code ?? '')) throw err
-    }
-  }
-  throw lastError ?? new Error('No folder could take the picture.')
+  const saved = await writeInFirstFolder(candidates, { stem, suffix, ext: '.png' }, reservedOutputPaths, {
+    exists: existsSync,
+    mkdir: (dir) => mkdir(dir, { recursive: true }),
+    // Written as "<out>.part" (registered, so a crash leaves nothing at the next startup) and
+    // renamed once complete: a truncated PNG never appears under the final name (A-47).
+    write: (out) => writeFileViaTemp(out, `${out}.part`, Buffer.from(data))
+  })
+  if (saved.elsewhere) savedElsewhere.add(saved.path)
+  return saved.path
 }
 
 // The tree is rebuilt often: re-list a visit folder only when its modified time changed (A-38).

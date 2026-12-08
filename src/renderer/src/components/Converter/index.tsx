@@ -13,6 +13,7 @@ import type {
 } from '@shared/types'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
+import { hideSourceLabel } from '@shared/converterNames'
 import { cleanIpcError } from '../../lib/ipcError'
 import { estimateOutputBytes } from '@shared/sizeEstimate'
 import type { SourceDetails } from '@shared/types'
@@ -53,6 +54,9 @@ export default function Converter(): JSX.Element {
   const loadPatients = useAppStore((s) => s.loadPatients)
   const defaultHidePatientNames = useAppStore((s) => s.settings.hidePatientNames)
   const mask = usePatientMask()
+  // A DICOM source's patient may not be in the library: its own masked label hides the name.
+  const shownSource = (text: string, label: string, maskedLabel: string | undefined): string =>
+    mask(defaultHidePatientNames ? hideSourceLabel(text, label, maskedLabel) : text)
 
   const [sources, setSources] = useState<ConverterSourceItem[]>([])
   const [format, setFormat] = useState<ConverterFormat>('same')
@@ -301,7 +305,7 @@ export default function Converter(): JSX.Element {
             <div style={{ marginTop: 10, display: 'flex', flexDirection: 'column', gap: 4, maxHeight: 180, overflow: 'auto' }}>
               {sources.map((s) => (
                 <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, padding: '4px 6px', borderRadius: 6, background: 'var(--bg-input)' }}>
-                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mask(s.label)}</span>
+                  <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shownSource(s.label, s.label, s.maskedLabel)}</span>
                   <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => removeSource(s.key)} title="Remove">
                     &#10005;
                   </button>
@@ -444,7 +448,7 @@ export default function Converter(): JSX.Element {
         {!queueActive && single ? (
           // Guide §17 "One file": its details, a preview and the size estimate before Convert.
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-            <div style={{ fontSize: 16, fontWeight: 600 }}>{mask(single.label)}</div>
+            <div style={{ fontSize: 16, fontWeight: 600 }}>{shownSource(single.label, single.label, single.maskedLabel)}</div>
             {single.isDicom || !single.filePath ? (
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>DICOM series — no preview before converting.</div>
             ) : single.kind === 'image' ? (
@@ -539,7 +543,7 @@ export default function Converter(): JSX.Element {
             {jobs.map((job) => (
               <div key={job.id} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 6 }}>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{ flex: 1, fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{mask(job.sourceLabel)}</div>
+                  <div style={{ flex: 1, fontSize: 14, fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shownSource(job.sourceLabel, job.sourceLabel, job.sourceMaskedLabel)}</div>
                   <span
                     style={{
                       fontSize: 11,
@@ -584,8 +588,8 @@ export default function Converter(): JSX.Element {
                     <div style={{ height: '100%', width: `${job.progressPct}%`, background: 'var(--accent)', transition: 'width .2s' }} />
                   </div>
                 ) : null}
-                {job.message ? <div style={{ fontSize: 12.5, color: job.status === 'error' ? 'var(--danger-text)' : 'var(--text-muted)' }}>{mask(job.message)}</div> : null}
-                {job.outputPath ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', wordBreak: 'break-all' }}>{mask(job.outputPath)}</div> : null}
+                {job.message ? <div style={{ fontSize: 12.5, color: job.status === 'error' ? 'var(--danger-text)' : 'var(--text-muted)' }}>{shownSource(job.message, job.sourceLabel, job.sourceMaskedLabel)}</div> : null}
+                {job.outputPath ? <div style={{ fontSize: 11.5, color: 'var(--text-faint)', wordBreak: 'break-all' }}>{shownSource(job.outputPath, job.sourceLabel, job.sourceMaskedLabel)}</div> : null}
                 {job.status === 'done' && job.outputPath ? (
                   <div style={{ display: 'flex', gap: 6 }}>
                     <button type="button" className="btn" style={ROW_BTN} onClick={() => openCopy(job)}>

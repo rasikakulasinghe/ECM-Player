@@ -9,6 +9,7 @@ import { exportSize } from '../../lib/exportSize'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult, PlaylistItemNode } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportMasker } from '@shared/patientMask'
+import { exportNeedsSafety } from '@shared/exportSafety'
 import Masked from '../Masked'
 
 function formatBytes(bytes: number): string {
@@ -169,7 +170,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   }, [destination, selected, excluded])
 
   // Guide §14: for three or more named patients, confirm the drive is kept safe (or hide names).
-  const needsSafety = !hidePatientNames && (preflight?.patientCount ?? 0) >= 3
+  const needsSafety = exportNeedsSafety(hidePatientNames, preflight?.patientCount ?? 0, false)
   // Main's exact figure once preflight answers (E-37), a scaled guess until then; ~5% headroom.
   const size = exportSize({ measuredBytes: preflight?.neededBytes ?? null, totalBytes, tickedFileCount, totalFiles, anyExcluded: excluded.size > 0 })
   const neededBytes = size.neededBytes

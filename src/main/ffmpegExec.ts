@@ -120,6 +120,12 @@ export function convertArgs(inputPath: string, outputPath: string, options: Conv
   return { args, finalOutput }
 }
 
+/**
+ * Adds a black column or row to an odd-sized picture, which yuv420p H.264 cannot hold. Padding keeps
+ * every source pixel (cropping would not). It goes last, so an inverting filter doesn't turn it white.
+ */
+export const EVEN_PAD_FILTER = 'pad=ceil(iw/2)*2:ceil(ih/2)*2'
+
 const H264_INTERMEDIATE: readonly string[] = ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p']
 
 export type RawFrameFormat = 'gray8' | 'rgb24' | 'gray16le'
@@ -139,13 +145,15 @@ export function rawEncodeArgs(o: {
   lossless?: boolean
 }): string[] {
   const codec = o.lossless ? ['-c:v', 'ffv1', '-level', '3', '-pix_fmt', FFV1_PIX_FMT[o.pixelFormat]] : H264_INTERMEDIATE
-  const filter = o.filter ? ['-vf', o.filter] : []
+  const filters = [o.filter, o.lossless ? null : EVEN_PAD_FILTER].filter(Boolean)
+  const filter = filters.length ? ['-vf', filters.join(',')] : []
   return quiet(['-y', '-f', 'rawvideo', '-pix_fmt', o.pixelFormat, '-s', `${o.width}x${o.height}`, '-r', String(o.fps), '-i', o.input, ...codec, ...filter, '-an', o.output])
 }
 
 /** The same for a series of JPEG frame files: re-encoded to H.264, or stream-copied for the lossless archive. */
 export function jpegSequenceArgs(framePattern: string, fps: number, output: string, lossless = false): string[] {
-  const codec = lossless ? ['-c:v', 'copy'] : H264_INTERMEDIATE
+  // Padding in 4:4:4 keeps the last column and row of a JPEG whose chroma is stored at half size.
+  const codec = lossless ? ['-c:v', 'copy'] : ['-vf', `format=yuvj444p,${EVEN_PAD_FILTER}`, ...H264_INTERMEDIATE]
   return quiet(['-y', '-f', 'image2', '-framerate', String(fps), '-i', framePattern, ...codec, '-an', output])
 }
 

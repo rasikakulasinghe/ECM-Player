@@ -14,6 +14,7 @@ import { cancelAll, hasActiveWork, settleAll } from './converter'
 import { sweepCacheParts } from './ffmpeg'
 import { configurePartials, sweepPartials } from './partials'
 import { removeDiscCopies } from './ipc/converter'
+import { allowPermission } from './permissions'
 import { repairMissingThumbnails } from './thumbRepair'
 
 let mainWindow: BrowserWindow | null = null
@@ -237,7 +238,7 @@ app.whenReady().then(async () => {
     }
     // CR-8: these windows show patient data and need no camera, microphone or other permission --
     // only full screen (the Stage's F key).
-    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(permission === 'fullscreen'))
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(allowPermission(permission)))
     registerAllIpcHandlers(() => mainWindow)
     createWindow()
     // After the window, so a large library never delays it (CR-48); the renderer then reloads the pictures.

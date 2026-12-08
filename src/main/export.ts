@@ -6,6 +6,7 @@ import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded } from '@shared/exportContents'
+import { exportNeedsSafety } from '@shared/exportSafety'
 import { createExportNamer, createPatientLabeler, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
 import { exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
@@ -110,8 +111,10 @@ export async function runExport(
 ): Promise<ExportResult> {
   const { playlistIds, hidePatientNames, destinationFolder } = request
   if (playlistIds.length === 0) throw new Error('Choose at least one playlist to export.')
-  // Guide §14: three or more named patients need the "drive is kept safe" confirmation.
-  if (!hidePatientNames && !request.confirmedSafe && exportPreflight(null, playlistIds, request.excludedItemIds).patientCount >= 3) {
+  const confirmed = !!request.confirmedSafe
+  // Counting patients walks the playlists, so only when the answer can matter.
+  const patientCount = hidePatientNames || confirmed ? 0 : exportPreflight(null, playlistIds, request.excludedItemIds).patientCount
+  if (exportNeedsSafety(hidePatientNames, patientCount, confirmed)) {
     throw new Error('Confirm the drive is kept safe, or turn on Hide patient names.')
   }
   if (!existsSync(destinationFolder)) throw new Error('Destination folder no longer exists.')

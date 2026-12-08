@@ -45,6 +45,12 @@ describe('toSourceItems', () => {
     expect(b.dicomRoot).toBeUndefined()
     expect(b.dicomFallbackRoot).toBeUndefined()
   })
+  it('always carries a masked label, for when names are hidden after adding', () => {
+    const named = series('n', 'MRN9', 'DOE JANE', { seriesDescription: 'Jane Doe LV' })
+    const [item] = toSourceItems([named], new Set(['n']), false)
+    expect(item.label).toBe('DOE JANE — Jane Doe LV')
+    expect(item.maskedLabel).toBe('Patient 1 — Patient 1 LV')
+  })
   it('adds only ticked series', () => {
     expect(toSourceItems(all, new Set(['l']), false).map((i) => i.key)).toEqual(['l'])
   })

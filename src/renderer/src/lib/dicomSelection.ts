@@ -1,4 +1,5 @@
 import type { ConverterSourceItem, DicomDirResult, DicomSeriesSummary } from '@shared/types'
+import { incomingMasker } from '@shared/patientMask'
 
 // The DICOM picker's grouping, naming and copy choices.
 
@@ -30,6 +31,11 @@ export function patientTitle(series: DicomSeriesSummary[], key: string, hideName
   return groups[index]?.[1][0].patientName || 'Unnamed patient'
 }
 
+/** Hides these series' patients, known only from the files, in other text (descriptions, errors). */
+export function seriesNameMasker(series: DicomSeriesSummary[]): (text: string) => string {
+  return incomingMasker(groupByPatient(series).map(([key, list]) => ({ name: list[0].patientName, label: patientTitle(series, key, true) })))
+}
+
 /** The ticked series that are on the disc (listed by its DICOMDIR), so a copy of it must hold them. */
 export function discSeriesToCopy(series: DicomSeriesSummary[], selected: ReadonlySet<string>): DicomSeriesSummary[] {
   return series.filter((s) => !s.dicomFiles && selected.has(s.seriesUid))
@@ -45,11 +51,14 @@ export function toSourceItems(
   hideNames: boolean,
   discCopy: string | null = null
 ): ConverterSourceItem[] {
+  const hideIncoming = seriesNameMasker(series)
   return series
     .filter((s) => selected.has(s.seriesUid))
     .map((s) => ({
       key: s.seriesUid,
       label: `${patientTitle(series, patientKey(s), hideNames)} — ${s.seriesDescription}`,
+      // Made whatever the setting is now: it may be turned on after the series is added.
+      maskedLabel: `${patientTitle(series, patientKey(s), true)} — ${hideIncoming(s.seriesDescription)}`,
       filePath: null,
       kind: 'dicom-series',
       isDicom: true,
