@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
 import { cleanIpcError } from '../../lib/ipcError'
+import { useBackdropClose } from '../../lib/useBackdropClose'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
 import type { FolderPreviewResult } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
@@ -51,6 +52,9 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const showToast = useAppStore((s) => s.showToast)
   // Only link a folder whose scan finished and found something.
   const canCommit = !loading && !previewError && !!preview && preview.mediaCount > 0
+  const backdropProps = useBackdropClose(() => {
+    if (!busy) onClose()
+  })
 
   useEffect(() => {
     let cancelled = false
@@ -75,10 +79,14 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   }, [folderPath])
 
   async function handleChangeFolder(): Promise<void> {
-    const folder = await window.api.playlists.selectFolder()
-    if (!folder) return
-    setFolderPath(folder)
-    setName(maskForDisplay(basenameOf(folder)))
+    try {
+      const folder = await window.api.playlists.selectFolder()
+      if (!folder) return
+      setFolderPath(folder)
+      setName(maskForDisplay(basenameOf(folder)))
+    } catch (err) {
+      showToast(`Could not open the folder picker: ${cleanIpcError(err) || 'unknown error'}`)
+    }
   }
 
   /** Summary of a link result; an unreadable folder comes back as "0 added" with skips rather than an error. */
@@ -152,11 +160,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
 
   return (
     <div
-      onMouseDown={(e) => {
-        // A press on the backdrop itself keeps focus in the dialog (otherwise it lands on <body>).
-        if (e.target === e.currentTarget) e.preventDefault()
-      }}
-      onClick={() => !busy && onClose()}
+      {...backdropProps}
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
     >
       <div

@@ -17,8 +17,8 @@ const api = {
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>
   },
   playback: {
-    preview: (recordingId: number, token: string) =>
-      ipcRenderer.invoke('playback:preview', recordingId, token) as Promise<PlayableResult>,
+    preview: (recordingId: number, token: string, hevc?: boolean) =>
+      ipcRenderer.invoke('playback:preview', recordingId, token, hevc) as Promise<PlayableResult>,
     cancelPreview: (token: string) => ipcRenderer.send('playback:cancelPreview', token)
   },
   projector: {

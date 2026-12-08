@@ -2,13 +2,10 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import type { Recording, VideoNote } from '@shared/types'
 import Masked from '../Masked'
+import { formatTime } from '../../lib/playerChrome'
 
 function frameTime(frame: number, fps: number | null): string {
-  if (!fps) return `Frame ${frame}`
-  const seconds = frame / fps
-  const m = Math.floor(seconds / 60)
-  const s = (seconds % 60).toFixed(2).padStart(5, '0')
-  return `${String(m).padStart(2, '0')}:${s}`
+  return fps ? formatTime(frame / fps) : `Frame ${frame}`
 }
 
 const SELECTED = { border: '1px solid var(--accent)', color: 'var(--accent-light)' }

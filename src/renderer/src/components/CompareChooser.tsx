@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
+import { hevcSupported } from '../lib/hevcSupport'
 import type { FolderHit, LibraryAddResult, PlaylistSummary, Recording } from '@shared/types'
 import { flattenRecordings, useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
@@ -546,7 +547,7 @@ function Preview({ recording }: { recording: Recording | null }): JSX.Element {
     const timer = window.setTimeout(() => {
       token = crypto.randomUUID()
       window.api.playback
-        .preview(recording.id, token)
+        .preview(recording.id, token, hevcSupported())
         .then((r) => {
           if (!cancelled) setPath(r.path)
         })

@@ -2,7 +2,6 @@ import { app } from 'electron'
 import {
   accessSync,
   constants as fsConstants,
-  copyFileSync,
   existsSync,
   mkdirSync,
   readFileSync,
@@ -452,7 +451,7 @@ export async function runImport(
     if (!isValidShapesJson(a.shapesJson)) continue
     try {
       const base = newAnnotationBasePath()
-      copyFileSync(source, base)
+      await copyViaPart(source, base, manifest.checksums[a.basePath])
       annotationCopies.push({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, base })
     } catch {
       // The picture itself imports fine; it just won't be re-editable.

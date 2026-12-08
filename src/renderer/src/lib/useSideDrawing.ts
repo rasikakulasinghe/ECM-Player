@@ -10,6 +10,7 @@ import {
   computeFitScale,
   hitTestShape,
   newShapeId,
+  isEmptyShape,
   type HistoryAction,
   type InProgressDraw
 } from './drawingEngine'
@@ -267,6 +268,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     }
     setInProgress(null)
     const finalShape = buildDraggableShape(d, d.points[d.points.length - 1] ?? d.start, colorRef.current)
+    if (isEmptyShape(finalShape)) return
     if (d.tool === 'laser') {
       setLaser((l) => [...l, finalShape])
       return

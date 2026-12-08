@@ -1,3 +1,4 @@
+import { reportFailure } from './lib/reportFailure'
 import { useEffect, useMemo } from 'react'
 import { projectorMemory, useAppStore } from './state/store'
 import { awayPayload } from './lib/projectorMirror'
@@ -155,7 +156,7 @@ export default function App(): JSX.Element {
       if (isTypingTarget(e.target)) return
       if ((e.key === 'p' || e.key === 'P') && useAppStore.getState().tab === 'player') {
         e.preventDefault()
-        void useAppStore.getState().addCurrentRecordingToActivePlaylist()
+        reportFailure(useAppStore.getState().addCurrentRecordingToActivePlaylist(), 'Could not add it to the playlist.')
       }
     }
     window.addEventListener('keydown', onKeyDown)

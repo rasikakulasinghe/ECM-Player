@@ -291,7 +291,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // Paused or canceled while the source was being prepared.
   if (stopRequested()) return
 
-  const baseName = outputStem(item.label, job.id, opts.deIdentify)
+  const baseName = outputStem(item.label, job.id, opts.deIdentify, item.isDicom)
   const ext = plan.outputExt
   // Same-named sources in the queue must not share an output (AD-11 runs them
   // concurrently): suffix _2, _3, ... against paths in use by running jobs or
@@ -332,11 +332,17 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
     rename: () => {
       // A file may have appeared under this name while ffmpeg ran (another program, another instance):
       // renaming over it would destroy it, so take the next free name instead (E-72).
-      while (existsSync(outputPath)) {
-        outputsInUse.delete(outputPath.toLowerCase())
+      // Nor a name another running job has reserved: its Cancel would delete this copy (CR-36).
+      const own = outputPath.toLowerCase()
+      let candidate = outputPath
+      while (existsSync(candidate) || (candidate.toLowerCase() !== own && outputsInUse.has(candidate.toLowerCase()))) {
         const stem = `${baseName}_${n}`
         n++
-        outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
+        candidate = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
+      }
+      if (candidate !== outputPath) {
+        outputsInUse.delete(own)
+        outputPath = candidate
         outputsInUse.add(outputPath.toLowerCase())
         files.outputPath = outputPath
       }

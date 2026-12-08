@@ -50,6 +50,9 @@ describe('shownRecordingId', () => {
   it('shows nothing when no recording is selected', () => {
     expect(shownRecordingId(1, idlePayload(false))).toBeNull()
   })
+  it('shows nothing for a missing or garbled opening id (CR-46)', () => {
+    for (const id of [0, Number.NaN, -1, 1.5]) expect(shownRecordingId(id, null)).toBeNull()
+  })
 })
 
 describe('projectorToggle', () => {
@@ -112,7 +115,7 @@ describe('frozenPayload', () => {
   it('pauses at the given positions and drops the stroke in progress and laser', () => {
     const f = frozenPayload(live, { time: 2.2, frame: 55, compareTime: 5.2 })
     expect(f).toMatchObject({ playing: false, time: 2.2, frame: 55, zoom: 2, inProgress: null, shapes: [line] })
-    expect(f.compare).toEqual({ recordingId: 2, time: 5.2, shapes: [line] })
+    expect(f.compare).toEqual({ recordingId: 2, time: 5.2, playing: false, shapes: [line] })
   })
   it('drops the drawings of a side whose unsaved work was discarded', () => {
     const withBase = { ...live, baseImagePath: 'base.png', burnedShapeIds: ['a'] }

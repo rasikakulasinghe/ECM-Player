@@ -1,4 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
+import { cleanIpcError } from '../../lib/ipcError'
+import { useBackdropClose } from '../../lib/useBackdropClose'
 import { useAppStore } from '../../state/store'
 import { trapTabKey } from '../../lib/trapTabKey'
 import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
@@ -54,9 +56,15 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const backdropProps = useBackdropClose(() => {
+    if (!exporting) onClose()
+  })
 
   useEffect(() => {
-    void window.api.export.estimate().then(setOptions)
+    window.api.export
+      .estimate()
+      .then(setOptions)
+      .catch((err: unknown) => setError(`Could not list the playlists: ${cleanIpcError(err) || 'unknown error'}`))
   }, [])
 
   useEffect(() => window.api.export.onProgress(setProgress), [])
@@ -184,8 +192,12 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
               : null
 
   async function pickDestination(): Promise<void> {
-    const folder = await window.api.export.selectDestination()
-    if (folder) setDestination(folder)
+    try {
+      const folder = await window.api.export.selectDestination()
+      if (folder) setDestination(folder)
+    } catch (err) {
+      setError(`Could not open the folder picker: ${cleanIpcError(err) || 'unknown error'}`)
+    }
   }
 
   async function handleExport(): Promise<void> {
@@ -211,7 +223,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         void updateSettings({ recentExportFolders: next })
       }
     } catch (err) {
-      setError((err as Error).message)
+      setError(cleanIpcError(err))
     } finally {
       setExporting(false)
     }
@@ -219,11 +231,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
 
   return (
     <div
-      onMouseDown={(e) => {
-        // A press on the backdrop itself keeps focus in the dialog (otherwise it lands on <body>).
-        if (e.target === e.currentTarget) e.preventDefault()
-      }}
-      onClick={() => !exporting && onClose()}
+      {...backdropProps}
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
       <div
         ref={dialogRef}

@@ -18,6 +18,7 @@ import { maskPatientNames, maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
+import { hevcSupported } from '../lib/hevcSupport'
 import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
 import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 import type { KindFilter, StudyFilter } from '../lib/fileStep'
@@ -303,6 +304,8 @@ interface AppState {
   compareActivePane: 0 | 1
   /** Ctrl+D / the compare button: closes compare when open, otherwise opens the chooser. */
   toggleCompare: () => void
+  /** `recordingId` was deleted: compare closes if its right side shows it, with no question to ask. */
+  dropCompareRecording: (recordingId: number) => void
   /** Guide §7 chooser window: 'open' starts compare; 'right' replaces only the right side. */
   compareChooser: { target: 'open' | 'right' } | null
   openCompareChooser: (target: 'open' | 'right') => void
@@ -361,6 +364,12 @@ export const projectorMemory = createSyncMemory(
   (payload) => window.api.projector.pushSync(payload),
   () => useAppStore.getState().projectorOpen
 )
+
+function closeCompareNow(): void {
+  const { getState: get, setState: set } = useAppStore
+  set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0, repeat: get().repeatBeforeCompare })
+  void settleCompareBorrows()
+}
 
 /** Runs `proceed` now, or after the user agrees to drop the right side's unsaved drawings. */
 function guardRightDrawings(proceed: () => void): void {
@@ -555,7 +564,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await window.api.library.scan()
       await get().loadPatients()
     } catch (err) {
-      set({ scanError: (err as Error).message })
+      set({ scanError: cleanIpcError(err) })
     } finally {
       set({ scanning: false })
     }
@@ -631,7 +640,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         set({ playbackPath: get().selectedRecording!.filePath })
         return
       }
-      const result = await window.api.playback.ensurePlayable(recordingId)
+      const result = await window.api.playback.ensurePlayable(recordingId, hevcSupported())
       answer({ path: result.path })
     } catch (err) {
       answer({ error: cleanIpcError(err) || 'Unknown error.' })
@@ -802,7 +811,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       await get().removePlaylist(playlistId)
     } catch (err) {
-      get().showToast(`Could not delete playlist: ${(err as Error).message}`)
+      get().showToast(`Could not delete playlist: ${cleanIpcError(err)}`)
       return
     }
     if (!snapshot) {
@@ -819,7 +828,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       playlist = await get().createPlaylist(snapshot.name)
     } catch (err) {
-      get().showToast(`Could not restore "${displayName(snapshot.name)}": ${(err as Error).message}`)
+      get().showToast(`Could not restore "${displayName(snapshot.name)}": ${cleanIpcError(err)}`)
       return
     }
     try {
@@ -827,7 +836,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await get().loadPlaylists()
       void get().selectPlaylist(playlist.id)
     } catch (err) {
-      failures.push((err as Error).message)
+      failures.push(cleanIpcError(err))
     }
     get().showToast(
       failures.length > 0
@@ -850,7 +859,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       // One-time "seen" clear: this view still shows any NEW badges just
       // fetched above, but persist the clear now so the *next* time this
       // playlist is selected, they're gone -- never on a rescan.
-      void window.api.playlists.clearNewBadges(playlistId)
+      window.api.playlists.clearNewBadges(playlistId).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not clear the NEW badges.'))
     }
   },
   refreshActivePlaylist: async () => {
@@ -1019,10 +1028,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   toggleCompare: () => {
     const state = get()
     if (state.compareOpen) {
-      guardRightDrawings(() => {
-        set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0, repeat: get().repeatBeforeCompare })
-        void settleCompareBorrows()
-      })
+      guardRightDrawings(closeCompareNow)
       return
     }
     if (!state.selectedRecording) {
@@ -1030,6 +1036,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     set({ compareChooser: { target: 'open' } })
+  },
+  dropCompareRecording: (recordingId) => {
+    if (get().compareRecording?.id === recordingId) closeCompareNow()
   },
   compareChooser: null,
   openCompareChooser: (target) => set({ compareChooser: { target } }),
@@ -1161,7 +1170,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   dismissResumePrompt: () => {
     set({ resumePrompt: null })
     lastSavedResume = null
-    void window.api.settings.setResume(null, 0)
+    window.api.settings.setResume(null, 0).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not clear the resume position.'))
   },
   applyResumePrompt: () => {
     const prompt = get().resumePrompt
@@ -1184,6 +1193,6 @@ export const useAppStore = create<AppState>((set, get) => ({
     const next = { recordingId, positionSeconds }
     if (!shouldSaveResume(lastSavedResume, next)) return
     lastSavedResume = next
-    void window.api.settings.setResume(recordingId, positionSeconds)
+    window.api.settings.setResume(recordingId, positionSeconds).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not save the resume position.'))
   }
 }))

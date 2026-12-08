@@ -4,6 +4,7 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { cacheKeyFor, createCachedWriter, evictCacheIn, sweepPartsIn } from './cacheWrite'
+import { needsTranscode } from './playableSource'
 import {
   EVEN_SIZE_FILTER,
   convertArgs,
@@ -127,21 +128,41 @@ export async function probe(filePath: string): Promise<ProbeResult> {
   }
 }
 
+// By `cacheKey`, so a file is probed again only after it changes.
+const codecs = new Map<string, string | null>()
+
+async function videoCodec(filePath: string, key: string): Promise<string | null> {
+  const known = codecs.get(key)
+  if (known !== undefined) return known
+  try {
+    const { codec } = await probe(filePath)
+    codecs.set(key, codec)
+    return codec
+  } catch {
+    return null
+  }
+}
+
 /**
  * Chromium's <video> element can't decode most real-world .avi codecs
  * (Xvid/MJPEG/etc. commonly produced by cardiac imaging equipment), so every
- * non-MP4 source is transcoded once to an H.264 MP4 proxy and cached by
- * path + size + mtime (`cacheKey`). MP4 sources are returned as-is.
+ * other container is transcoded once to an H.264 MP4 proxy and cached by
+ * path + size + mtime (`cacheKey`). MP4 and WebM sources are returned as-is
+ * unless their codec is one Chromium can't play (`needsTranscode`).
  * A caller's `signal` stops waiting at once; the ffmpeg run itself is killed
  * only once every caller waiting on it has aborted (see `createCachedWriter`).
  */
-export async function ensurePlayable(filePath: string, signal?: AbortSignal): Promise<{ path: string; transcoded: boolean }> {
+export async function ensurePlayable(
+  filePath: string,
+  signal?: AbortSignal,
+  hevcSupported = false
+): Promise<{ path: string; transcoded: boolean }> {
   const lower = filePath.toLowerCase()
-  if (lower.endsWith('.mp4') || lower.endsWith('.webm')) {
+  const key = cacheKey(filePath)
+  if ((lower.endsWith('.mp4') || lower.endsWith('.webm')) && !needsTranscode(await videoCodec(filePath, key), hevcSupported)) {
     return { path: filePath, transcoded: false }
   }
 
-  const key = cacheKey(filePath)
   const outPath = await cachedWrite(
     join(cacheDir(), `${key}.mp4`),
     join(cacheDir(), `${key}.part.mp4`),

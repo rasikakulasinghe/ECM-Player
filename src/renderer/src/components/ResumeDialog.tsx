@@ -1,12 +1,7 @@
 import { useId } from 'react'
 import { useAppStore } from '../state/store'
 import Masked from './Masked'
-
-function formatTime(t: number): string {
-  const m = Math.floor(t / 60)
-  const s = (t % 60).toFixed(2).padStart(5, '0')
-  return `${String(m).padStart(2, '0')}:${s}`
-}
+import { formatTime } from '../lib/playerChrome'
 
 export default function ResumeDialog(): JSX.Element | null {
   const resumePrompt = useAppStore((s) => s.resumePrompt)

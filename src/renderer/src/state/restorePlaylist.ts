@@ -1,4 +1,5 @@
 import type { PlaylistItemNode } from '@shared/types'
+import { cleanIpcError } from '../lib/ipcError'
 
 export interface RestoreActions {
   addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
@@ -38,7 +39,7 @@ export async function restorePlaylistItems(
         failures.push(`Skipped an item of unknown kind (id ${(item as { id: number }).id}).`)
       }
     } catch (err) {
-      failures.push((err as Error).message)
+      failures.push(cleanIpcError(err))
     }
   }
 }

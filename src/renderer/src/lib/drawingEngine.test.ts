@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { applyRedo, applyUndo, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape } from './drawingEngine'
+import { applyRedo, applyUndo, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, isEmptyShape } from './drawingEngine'
 
 const line: Shape = { id: 'a', kind: 'line', from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, color: '#fff', width: 2 }
 const box: Shape = { id: 'b', kind: 'rect', from: { x: 20, y: 20 }, to: { x: 30, y: 30 }, color: '#fff', width: 2 }
@@ -53,5 +53,30 @@ describe('drawing engine', () => {
     const label: Shape = { id: 't', kind: 'text', at: { x: 100, y: 100 }, text: 'MV', color: '#fff', width: 20, fontSize: 20, bg: null }
     expect(hitTestShape(label, { x: 105, y: 95 }, 0)).toBe(true)
     expect(hitTestShape(label, { x: 105, y: 120 }, 0)).toBe(false)
+  })
+})
+
+describe('isEmptyShape (CR-42)', () => {
+  const a = { x: 5, y: 5 }
+  const stroke = { id: 's', color: '#fff', width: 2 }
+  it('drops what a click without movement leaves', () => {
+    expect(isEmptyShape({ ...stroke, kind: 'pen', points: [a] })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'pen', points: [a, { ...a }] })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'line', from: a, to: a })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'rect', from: a, to: { x: 9, y: 5 } })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'circle', from: a, to: a })).toBe(true)
+  })
+  it('keeps anything visible, including a flat line', () => {
+    expect(isEmptyShape({ ...stroke, kind: 'pen', points: [a, { x: 6, y: 5 }] })).toBe(false)
+    expect(isEmptyShape({ ...stroke, kind: 'arrow', from: a, to: { x: 9, y: 5 } })).toBe(false)
+    expect(isEmptyShape({ ...stroke, kind: 'rect', from: a, to: { x: 9, y: 9 } })).toBe(false)
+  })
+})
+
+describe('text hit test', () => {
+  const label = { id: 't', kind: 'text', text: 'AB', color: '#fff', fontSize: 20, width: 2, at: { x: 100, y: 100 } } as unknown as Shape
+  it('matches the drawn box: it reaches below the baseline, not far above the letters', () => {
+    expect(hitTestShape(label, { x: 98, y: 106 }, 0)).toBe(true)
+    expect(hitTestShape(label, { x: 100, y: 77 }, 0)).toBe(false)
   })
 })

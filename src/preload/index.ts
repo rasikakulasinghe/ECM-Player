@@ -109,10 +109,10 @@ const api: PreloadApi = {
       ipcRenderer.invoke('library:saveCompareFrame', recordingId, frame, pngData) as Promise<SaveResult>
   },
   playback: {
-    ensurePlayable: (recordingId: number) =>
-      ipcRenderer.invoke('playback:ensurePlayable', recordingId) as Promise<PlayableResult>,
-    preview: (recordingId: number, token: string) =>
-      ipcRenderer.invoke('playback:preview', recordingId, token) as Promise<PlayableResult>,
+    ensurePlayable: (recordingId: number, hevc?: boolean) =>
+      ipcRenderer.invoke('playback:ensurePlayable', recordingId, hevc) as Promise<PlayableResult>,
+    preview: (recordingId: number, token: string, hevc?: boolean) =>
+      ipcRenderer.invoke('playback:preview', recordingId, token, hevc) as Promise<PlayableResult>,
     cancelPreview: (token: string) => ipcRenderer.send('playback:cancelPreview', token)
   },
   marks: {

@@ -539,7 +539,19 @@ export interface ProjectorSyncPayload {
   /** No recording is selected: the projector shows black. */
   idle?: boolean
   /** Compare is open: the projector shows the right side too, at this time, with its own drawings (guide §7). */
-  compare?: { recordingId: number; time: number; shapes: Shape[]; /** Set while drawing on an annotated picture: show its pristine base. */ baseImagePath?: string | null; /** That side's magnifier and sun; `pan` in native media px, like the main side's. */ view?: { zoom: number; pan: Point; brightness: number; contrast: number } } | null
+  compare?: {
+    recordingId: number
+    time: number
+    /** The right side's video is running: the projector plays it too instead of seeking along. */
+    playing?: boolean
+    shapes: Shape[]
+    /** Set while drawing on an annotated picture: show its pristine base. */
+    baseImagePath?: string | null
+    /** With `baseImagePath`: shapes already in the annotated file, left out if that file has to stand in. */
+    burnedShapeIds?: string[]
+    /** That side's magnifier and sun; `pan` in native media px, like the main side's. */
+    view?: { zoom: number; pan: Point; brightness: number; contrast: number }
+  } | null
 }
 
 /** The projector's header for one recording, already masked when names are hidden (CR-6). */
@@ -624,9 +636,10 @@ export interface PreloadApi {
     saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
   }
   playback: {
-    ensurePlayable: (recordingId: number) => Promise<PlayableResult>
+    /** `hevc`: this renderer can decode HEVC, so such a file needs no transcode. */
+    ensurePlayable: (recordingId: number, hevc?: boolean) => Promise<PlayableResult>
     /** Like `ensurePlayable`, but `cancelPreview(token)` abandons it (the chooser's preview); the transcode stops if nothing else waits on it. */
-    preview: (recordingId: number, token: string) => Promise<PlayableResult>
+    preview: (recordingId: number, token: string, hevc?: boolean) => Promise<PlayableResult>
     cancelPreview: (token: string) => void
   }
   marks: {

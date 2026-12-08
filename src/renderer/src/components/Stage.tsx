@@ -10,8 +10,8 @@ import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClick
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
-import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
-import { arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, seekedByHand, switchBlocked, type PlayCarry } from '../lib/fileStep'
+import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, isEmptyShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
+import { advanceStillWanted, arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, seekedByHand, switchBlocked, type PendingAdvance, type PlayCarry } from '../lib/fileStep'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle, type CompareSideState } from './ComparePanel'
@@ -35,6 +35,7 @@ import Masked from './Masked'
 import LeaveDrawingsDialog from './LeaveDrawingsDialog'
 import SaveConflictDialog from './SaveConflictDialog'
 import { cleanIpcError, isStaleAnnotationError } from '../lib/ipcError'
+import { reportFailure } from '../lib/reportFailure'
 import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
 import { compareStatusText, linkApplies } from '../lib/compareRules'
 import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, type DrawingSnapshot } from '../lib/drawingHandoff'
@@ -487,21 +488,60 @@ export default function Stage(): JSX.Element {
     return target ? { target, patientId: own.id } : null
   }
 
-  function autoAdvance(): void {
-    setAutoChain(null)
+  function isSwitchBlocked(): boolean {
     const modal = !!document.querySelector('[aria-modal="true"]')
     const typing = !!document.activeElement?.matches('textarea, input:not([type]), input[type="text"], input[type="search"]')
     const stroke = !!drawingRef.current || !!textDragRef.current
-    if (switchBlocked({ leavePrompt: leavePromptOpenRef.current, compareChooser: !!compareChooser, modal, typing, stroke })) return
-    const next = autoTarget()
-    if (!next) return
-    selectRecordingStore(next.target, next.patientId, () => {
-      stepCarryRef.current = { recordingId: next.target.id, play: true }
-      setAutoChain(useAppStore.getState().selectionSeq)
-    })
+    return switchBlocked({ leavePrompt: leavePromptOpenRef.current, compareChooser: !!compareChooser, modal, typing, stroke })
   }
-  const autoAdvanceRef = useRef(autoAdvance)
-  autoAdvanceRef.current = autoAdvance
+
+  // A move to the next file that was due while something blocked it: made once nothing does (CR-33).
+  const [pendingAdvance, setPendingAdvance] = useState<PendingAdvance | null>(null)
+
+  /** Every move the app makes by itself: auto-advance, and Play all's end of video or picture timer. */
+  function advance(kind: PendingAdvance['kind']): void {
+    if (isSwitchBlocked()) {
+      setPendingAdvance({ kind, selection: useAppStore.getState().selectionSeq, chain: autoChain })
+      return
+    }
+    setPendingAdvance(null)
+    if (kind === 'queueNext') playQueueNext()
+    else if (kind === 'queueRandom') playQueueRandom()
+    else {
+      setAutoChain(null)
+      const next = autoTarget()
+      if (!next) return
+      selectRecordingStore(next.target, next.patientId, () => {
+        stepCarryRef.current = { recordingId: next.target.id, play: true }
+        setAutoChain(useAppStore.getState().selectionSeq)
+      })
+    }
+  }
+  const advanceRef = useRef(advance)
+  advanceRef.current = advance
+
+  function retryAdvance(): void {
+    if (!pendingAdvance) return
+    const video = isImage ? null : videoRef.current
+    const wanted = advanceStillWanted(pendingAdvance, {
+      selection: useAppStore.getState().selectionSeq,
+      chain: autoChain,
+      repeat: loop,
+      comparing: compareOpen,
+      // Playing, or stepped by hand: the user is back with this video.
+      resumed: !!video && (!video.paused || endByHandRef.current)
+    })
+    if (!wanted) setPendingAdvance(null)
+    else if (!isSwitchBlocked()) advance(pendingAdvance.kind)
+  }
+  const retryAdvanceRef = useRef(retryAdvance)
+  retryAdvanceRef.current = retryAdvance
+  useEffect(() => {
+    if (!pendingAdvance) return
+    // Dialogs, focus and strokes report no change of their own: look again until free.
+    const tick = setInterval(() => retryAdvanceRef.current(), 300)
+    return () => clearInterval(tick)
+  }, [pendingAdvance])
 
   function togglePlay(): void {
     const el = videoRef.current
@@ -696,7 +736,7 @@ export default function Stage(): JSX.Element {
         .arrayBuffer()
         .then((buf) => window.api.library.saveCapture(compareRecording.id, frame, buf))
         .then((res) => onCaptureSaved(res, compareRecording.id))
-        .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
+        .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
     }, 'image/png')
     return true
   }
@@ -766,7 +806,7 @@ export default function Stage(): JSX.Element {
           .arrayBuffer()
           .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
           .then((res) => onCaptureSaved(res, -1, 'Saved combined frame'))
-          .catch((err) => showToast(`Could not save combined frame: ${(err as Error).message}`))
+          .catch((err) => showToast(`Could not save combined frame: ${cleanIpcError(err)}`))
       }, 'image/png')
     } catch (err) {
       showToast(`Could not capture this frame: ${(err as Error).message}`)
@@ -838,7 +878,7 @@ export default function Stage(): JSX.Element {
           .arrayBuffer()
           .then((buf) => window.api.library.saveCapture(selectedRecording.id, frame, buf))
           .then((res) => onCaptureSaved(res, selectedRecording.id))
-          .catch((err) => showToast(`Could not save frame: ${(err as Error).message}`))
+          .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
       }, 'image/png')
     } catch (err) {
       showToast(`Could not capture this frame: ${(err as Error).message}`)
@@ -877,6 +917,7 @@ export default function Stage(): JSX.Element {
           .deleteCapture(recordingId)
           .then(() => {
             const s = useAppStore.getState()
+            s.dropCompareRecording(recordingId)
             s.removeFromPlayQueue(recordingId)
             // If the removed picture is on screen, move on (Play all) or clear the stage.
             if (s.selectedRecording?.id === recordingId) {
@@ -895,7 +936,7 @@ export default function Stage(): JSX.Element {
             void useAppStore.getState().refreshAfterLibrarySave()
             showToast('Capture removed.')
           })
-          .catch((err) => showToast(`Could not undo the capture: ${(err as Error).message}`))
+          .catch((err) => showToast(`Could not undo the capture: ${cleanIpcError(err)}`))
       },
       6000,
       'success',
@@ -1088,7 +1129,7 @@ export default function Stage(): JSX.Element {
           comparePanelRef.current?.markSaved(shapesSnapshot.map((s) => s.id))
           onLibrarySaved(`Saved right side to ${path}`, false, warnings)
         })
-        .catch((err) => showToast(`Could not save the right side: ${(err as Error).message}`))
+        .catch((err) => showToast(`Could not save the right side: ${cleanIpcError(err)}`))
     } catch (err) {
       showToast(`Could not capture the right side: ${(err as Error).message}`)
     }
@@ -1146,6 +1187,13 @@ export default function Stage(): JSX.Element {
 
     if (!width || !height) {
       showToast('Nothing to capture yet.')
+      onDone?.(false)
+      return
+    }
+
+    // An annotated picture may be re-saved with nothing on it (everything erased: back to its clean base).
+    if (shapes.length === 0 && !(isImage && annotation)) {
+      showToast('Nothing drawn yet.')
       onDone?.(false)
       return
     }
@@ -1392,7 +1440,8 @@ export default function Stage(): JSX.Element {
     }
     const before = drag.shape
     const moved = shapes.find((s) => s.id === before.id)
-    if (!moved || moved.kind !== 'text') return
+    // A drag that ends where it started changes nothing (no undo step, redo kept).
+    if (!moved || moved.kind !== 'text' || (moved.at.x === before.at.x && moved.at.y === before.at.y)) return
     pushHistory({ type: 'replace', before, after: moved })
   }
 
@@ -1440,6 +1489,7 @@ export default function Stage(): JSX.Element {
 
     setInProgress(null)
     const finalShape = buildDraggableShape(d, d.points[d.points.length - 1] ?? d.start, color)
+    if (isEmptyShape(finalShape)) return
 
     if (d.tool === 'laser') {
       setLaserStrokes([...laserStrokes, finalShape])
@@ -1736,7 +1786,7 @@ export default function Stage(): JSX.Element {
     if (!selectedRecording) return idlePayload(hide)
     // Guide §7: "the projector shows both sides."
     const compare =
-      compareOpen && compareRecording ? { recordingId: compareRecording.id, ...(comparePanelRef.current?.getMirror() ?? { time: 0, shapes: [] }) } : null
+      compareOpen && compareRecording ? { recordingId: compareRecording.id, ...(comparePanelRef.current?.getMirror() ?? { time: 0, playing: false, shapes: [] }) } : null
     // Just switched: the view state still belongs to the previous file.
     const still = { ...stillPayload({ recordingId: selectedRecording.id, frame: 0, hidePatientNames: hide, imageVersion: thumbVersion }), compare }
     return whenOwned<ProjectorSyncPayload>(viewOwnerId, selectedRecording.id, () => ({
@@ -1964,7 +2014,10 @@ export default function Stage(): JSX.Element {
         case 'b':
         case 'B':
           if (!e.ctrlKey && !e.metaKey) {
-            void addVideoNote(selectedRecording.id, currentFrame, '').then(() => showToast('Note added.'))
+            reportFailure(
+              addVideoNote(selectedRecording.id, currentFrame, '').then(() => showToast('Note added.')),
+              'Could not add the note.'
+            )
           }
           break
         case 's':
@@ -2219,7 +2272,7 @@ export default function Stage(): JSX.Element {
       const left = dwellSeconds - (Date.now() - start) / 1000
       if (left <= 0) {
         clearInterval(tick)
-        playQueueNext()
+        advanceRef.current('queueNext')
       } else {
         setDwellLeft(left)
       }
@@ -2258,7 +2311,7 @@ export default function Stage(): JSX.Element {
       const left = seconds - (Date.now() - start) / 1000
       if (left <= 0) {
         clearInterval(tick)
-        autoAdvanceRef.current()
+        advanceRef.current('advance')
       } else {
         setAutoLeft(left)
       }
@@ -2489,7 +2542,6 @@ export default function Stage(): JSX.Element {
                 justifyContent: 'center',
                 transform: `translate(${pan.x}px, ${pan.y}px) scale(${zoom})`,
                 transformOrigin: 'center center',
-                filter: filterCss,
                 position: 'relative',
                 cursor: drawMode
                   ? tool === 'eraser'
@@ -2511,7 +2563,7 @@ export default function Stage(): JSX.Element {
                   alt={mask(selectedRecording.fileName)}
                   draggable={false}
                   onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', filter: filterCss }}
                 />
               ) : playbackPath && isOther ? (
                 <UnpreviewablePlaceholder />
@@ -2520,7 +2572,7 @@ export default function Stage(): JSX.Element {
                   ref={videoRef}
                   src={toFileUrl(playbackPath)}
                   loop={loop}
-                  style={{ maxWidth: '100%', maxHeight: '100%' }}
+                  style={{ maxWidth: '100%', maxHeight: '100%', filter: filterCss }}
                   onPlay={() => {
                     endByHandRef.current = false
                     setPlaying(true)
@@ -2545,9 +2597,7 @@ export default function Stage(): JSX.Element {
                     if (action === 'replay') {
                       seekTo(0)
                       void videoRef.current?.play()
-                    } else if (action === 'queueNext') playQueueNext()
-                    else if (action === 'queueRandom') playQueueRandom()
-                    else if (action === 'advance') autoAdvance()
+                    } else if (action !== 'none') advance(action)
                   }}
                 />
               ) : playbackError ? (

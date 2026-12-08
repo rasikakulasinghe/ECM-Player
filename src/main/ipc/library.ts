@@ -1,10 +1,10 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { readdirSync, existsSync, statSync } from 'node:fs'
-import { copyFile, mkdir, readdir, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { isPathList, partitionDroppedPaths, pathKind } from '../droppedPaths'
-import { writeFileViaTemp } from '../partFiles'
+import { copyViaPart, writeFileViaTemp } from '../partFiles'
 import { getDb, getSetting } from '../db'
 import { scanLibrary } from '../scan'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
@@ -105,7 +105,8 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
     try {
       if (!existsSync(dir)) {
         if (!existsSync(dirname(dir))) continue
-        await mkdir(dir)
+        // Another capture may have made it meanwhile (CR-25); the parent was checked above.
+        await mkdir(dir, { recursive: true })
       }
       out = uniqueOutputPath(dir, stem, suffix, '.png')
       // Written as "<out>.part" (registered, so a crash leaves nothing at the next startup) and
@@ -299,14 +300,16 @@ export function registerLibraryHandlers(): void {
         // No recordings row means no annotation row either: not listed and not re-editable.
         return result(outPath, ['not-in-library', 'not-re-editable'])
       }
-      const basePath = newAnnotationBasePath()
+      // Inside the try: the picture is saved by now, so nothing here may fail the save (CR-24).
+      let basePath: string | null = null
       try {
-        await copyFile(baseSource, basePath)
+        basePath = newAnnotationBasePath()
+        await copyViaPart(baseSource, basePath, undefined)
         createAnnotation(newRecordingId, shapesJson, basePath)
       } catch (err) {
         // Listed, but behaves like a plain capture (no re-edit). Drop the unreferenced base copy.
         logBookkeeping('creating annotation', err)
-        await unlink(basePath).catch(() => undefined)
+        if (basePath) await unlink(basePath).catch(() => undefined)
         return result(outPath, ['not-re-editable'])
       }
       return result(outPath, [])
@@ -522,7 +525,7 @@ export function registerLibraryHandlers(): void {
         if (baseData) {
           try {
             basePath = newAnnotationBasePath()
-            await writeFile(basePath, Buffer.from(baseData))
+            await writeFileViaTemp(basePath, `${basePath}.part`, Buffer.from(baseData))
             baseWritten = true
           } catch (err) {
             // No base means no re-edit support -- the annotated picture itself is still saved.

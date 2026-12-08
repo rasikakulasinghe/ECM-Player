@@ -1,4 +1,6 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { cleanIpcError } from '../../lib/ipcError'
+import { createLatestRequest } from '../../lib/latestRequest'
 import { useAppStore } from '../../state/store'
 import { useModalDialog } from '../../lib/useModalDialog'
 import type {
@@ -51,9 +53,13 @@ export default function ImportModal(): JSX.Element | null {
   }, [open])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Which check owns the screen: a slower one for a folder since replaced is dropped (CR-21).
+  const verifyRequest = useRef(createLatestRequest())
 
   useEffect(() => {
     if (!open) return
+    verifyRequest.current.begin()
+    setBusy(false)
     setStep('check')
     setFolder(initialFolder)
     setProgress(null)
@@ -64,6 +70,8 @@ export default function ImportModal(): JSX.Element | null {
     setRunResult(null)
     setCopyTo(null)
     setError(null)
+    if (initialFolder) void runVerify(initialFolder)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, initialFolder])
 
   useEffect(() => {
@@ -71,31 +79,35 @@ export default function ImportModal(): JSX.Element | null {
     return window.api.import.onProgress(setProgress)
   }, [open])
 
-  useEffect(() => {
-    if (folder && step === 'check' && !verifyResult && !busy) void runVerify(folder)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [folder])
-
   async function pickFolder(): Promise<void> {
-    const picked = await window.api.import.selectPackageFolder()
+    let picked: string | null
+    try {
+      picked = await window.api.import.selectPackageFolder()
+    } catch (err) {
+      setError(`Could not open the folder picker: ${cleanIpcError(err)}`)
+      return
+    }
     if (picked) {
       // The previous package's verification and conflicts must not carry over to the new folder (E-69).
-      setVerifyResult(null)
       setConflicts(null)
       setFolder(picked)
+      // Run from here, not from a change of `folder`: picking the same folder again checks it again.
+      await runVerify(picked)
     }
   }
 
   async function runVerify(path: string): Promise<void> {
+    const token = verifyRequest.current.begin()
     setBusy(true)
     setError(null)
+    setVerifyResult(null)
     try {
       const result = await window.api.import.verify(path)
-      setVerifyResult(result)
+      if (verifyRequest.current.isLatest(token)) setVerifyResult(result)
     } catch (err) {
-      setError((err as Error).message)
+      if (verifyRequest.current.isLatest(token)) setError(cleanIpcError(err))
     } finally {
-      setBusy(false)
+      if (verifyRequest.current.isLatest(token)) setBusy(false)
     }
   }
 
@@ -113,7 +125,7 @@ export default function ImportModal(): JSX.Element | null {
       setPlaylistChoices({})
       setStep('resolve')
     } catch (err) {
-      setError((err as Error).message)
+      setError(cleanIpcError(err))
     } finally {
       setBusy(false)
     }
@@ -136,7 +148,7 @@ export default function ImportModal(): JSX.Element | null {
       const resolutions: ImportResolutions = { patients: patientChoices, playlists: playlistChoices, copyTo }
       result = await window.api.import.run(folder, resolutions)
     } catch (err) {
-      setError((err as Error).message)
+      setError(cleanIpcError(err))
       setStep('resolve')
       setBusy(false)
       return
@@ -193,7 +205,7 @@ export default function ImportModal(): JSX.Element | null {
                 <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {folder ? mask(folder) : 'Choose an exported package folder (contains export.json)…'}
                 </div>
-                <button className="btn" onClick={() => void pickFolder()}>
+                <button className="btn" onClick={() => void pickFolder()} disabled={busy}>
                   Browse&hellip;
                 </button>
               </div>
@@ -249,7 +261,7 @@ export default function ImportModal(): JSX.Element | null {
                       void window.api.import
                         .selectCopyTo()
                         .then((picked) => picked && setCopyTo(picked))
-                        .catch((err: unknown) => setError(`Could not open the folder picker: ${(err as Error).message}`))
+                        .catch((err: unknown) => setError(`Could not open the folder picker: ${cleanIpcError(err)}`))
                     }
                   >
                     Change&hellip;

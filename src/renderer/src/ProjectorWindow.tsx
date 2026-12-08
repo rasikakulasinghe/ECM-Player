@@ -1,4 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { hevcSupported } from './lib/hevcSupport'
 import { viewFilterCss } from './lib/sideView'
 import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
@@ -94,7 +95,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
         api.settings.get()
       ])
       // Pictures are shown as they are -- never sent through the video transcode.
-      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(recordingId, token)).path
+      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(recordingId, token, hevcSupported())).path
       if (cancelled) return
       setRecording(rec)
       setHideNamesAtOpen(settings.hidePatientNames)
@@ -192,8 +193,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
             justifyContent: 'center',
             position: 'relative',
             transform: `translate(${pan.x}px, ${pan.y}px) scale(${payload?.zoom ?? 1})`,
-            transformOrigin: 'center center',
-            filter: filterCss
+            transformOrigin: 'center center'
           }}
         >
           {isImage ? (
@@ -208,7 +208,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
                 setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
                 setLoadedImageSrc(wantedImageSrc)
               }}
-              style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+              style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', filter: filterCss }}
             />
           ) : isOther ? (
             <UnpreviewablePlaceholder />
@@ -218,7 +218,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
               src={toFileUrl(path)}
               muted
               onLoadedMetadata={(e) => setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
-              style={{ maxWidth: '100%', maxHeight: '100%' }}
+              style={{ maxWidth: '100%', maxHeight: '100%', filter: filterCss }}
             />
           )}
           {mediaSize ? <DrawingLayer shapes={shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
@@ -271,7 +271,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
     // Pictures are shown as they are -- never sent through the video transcode (A-66).
     void api.library
       .getRecording(compare.recordingId)
-      .then(async (rec) => ({ rec, path: !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(compare.recordingId, token)).path }))
+      .then(async (rec) => ({ rec, path: !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(compare.recordingId, token, hevcSupported())).path }))
       .then(({ rec, path: playablePath }) => {
         if (cancelled) return
         setRecording(rec)
@@ -287,13 +287,19 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
     }
   }, [compare.recordingId])
 
+  // Follow the right side like the main one: play along and correct only a real drift (CR-20).
   useEffect(() => {
     const el = videoRef.current
     if (!el || recording?.kind === 'image') return
-    const tolerance = recording?.fps ? 1 / recording.fps : 0.05
-    if (Math.abs(el.currentTime - compare.time) > tolerance) el.currentTime = compare.time
-  }, [compare.time, recording?.kind, recording?.fps])
+    const plan = planMirror({ playing: !!compare.playing, time: compare.time, frame: 0, fps: recording?.fps, elTime: el.currentTime, elPaused: el.paused })
+    if (plan.seekTo !== null) el.currentTime = plan.seekTo
+    if (plan.play === true) void el.play().catch(() => undefined)
+    else if (plan.play === false) el.pause()
+  }, [compare.time, compare.playing, recording?.kind, recording?.fps, path])
 
+  // The annotated file standing in for a base that failed already shows its saved shapes (E-89).
+  const burned = new Set(baseFailed ? compare.burnedShapeIds ?? [] : [])
+  const shapes = compare.shapes.filter((s) => !burned.has(s.id))
   const view = compare.view
   const mediaFilter = view ? viewFilterCss(view) : undefined
   // The pan arrives in media px: show it at this pane's own "contain" scale.
@@ -331,7 +337,7 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
               style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: mediaFilter }}
             />
           )}
-          {mediaSize ? <DrawingLayer shapes={compare.shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
+          {mediaSize ? <DrawingLayer shapes={shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
         </div>
       ) : (
         <div style={{ color: 'var(--text-muted)' }}>{failed ? "Couldn't load this recording." : 'Loading…'}</div>

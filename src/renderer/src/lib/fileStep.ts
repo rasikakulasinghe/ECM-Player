@@ -119,6 +119,22 @@ export function switchBlocked(busy: { leavePrompt: boolean; compareChooser: bool
   return busy.leavePrompt || busy.compareChooser || busy.modal || busy.typing || busy.stroke
 }
 
+/** A move the app wanted to make by itself while something blocked it. */
+export interface PendingAdvance {
+  kind: 'advance' | 'queueNext' | 'queueRandom'
+  /** The selection and auto-advance chain it was due under. */
+  selection: number
+  chain: number | null
+}
+
+/** Dropped once another file was picked, the countdown was cancelled, or the user went back to this file. */
+export function advanceStillWanted(
+  pending: PendingAdvance,
+  now: { selection: number; chain: number | null; repeat: boolean; comparing: boolean; resumed: boolean }
+): boolean {
+  return now.selection === pending.selection && now.chain === pending.chain && !now.repeat && !now.comparing && !now.resumed
+}
+
 /**
  * Whether a seek means any end that follows was reached by hand: stepping or dragging while paused,
  * or a seek straight to the end while playing. Playing again clears it.

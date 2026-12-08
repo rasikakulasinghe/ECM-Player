@@ -63,6 +63,9 @@ describe('settleStoppedRun', () => {
 })
 
 describe('normaliseRestoredJob', () => {
+  it('queues a job a crash left running, from the start (CR-37)', () => {
+    expect(normaliseRestoredJob({ status: 'running' as const, message: STOPPING, progressPct: 62 })).toEqual({ status: 'queued', message: null, progressPct: 0 })
+  })
   it('turns a saved "Pausing…" into the paused note', () => {
     expect(normaliseRestoredJob({ status: 'paused' as const, message: STOPPING })).toEqual({ status: 'paused', message: PAUSED_NOTE })
   })

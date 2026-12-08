@@ -37,6 +37,16 @@ describe('walkFiles', () => {
     expect(seen).not.toContain('three.txt')
     expect(res.truncated).toBe(true)
   })
+  it('goes on with the other files after a folder that is too deep', async () => {
+    const root = tree()
+    mkdirSync(join(root, 'aa', 'bb', 'cc'), { recursive: true })
+    mkdirSync(join(root, 'zz'))
+    writeFileSync(join(root, 'zz', 'later.txt'), 'x')
+    const seen: string[] = []
+    const res = await walkFiles(root, (f) => seen.push(f.name), { maxDepth: 1 })
+    expect(seen).toContain('later.txt')
+    expect(res.truncated).toBe(true)
+  })
   it('stops when aborted', async () => {
     const c = new AbortController()
     c.abort()

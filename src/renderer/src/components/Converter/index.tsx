@@ -18,6 +18,8 @@ import { estimateOutputBytes } from '@shared/sizeEstimate'
 import type { SourceDetails } from '@shared/types'
 import { toFileUrl } from '../../lib/fileUrl'
 import { sourceScanMessage } from '../../lib/sourceScanMessage'
+import { reportFailure } from '../../lib/reportFailure'
+import { batchCrf, sliderQuality } from '../../lib/converterQuality'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -89,7 +91,7 @@ export default function Converter(): JSX.Element {
   }, [sources, preset, format])
 
   useEffect(() => {
-    void window.api.converter.listEncoders().then(setEncoders)
+    reportFailure(window.api.converter.listEncoders().then(setEncoders), 'Could not check which formats are available.')
     // The live queue first (E-13): the tab may be opened while a batch is already running.
     void Promise.all([window.api.converter.getJobs(), window.api.converter.getQueueState()])
       .then(([live, saved]) => {
@@ -158,14 +160,32 @@ export default function Converter(): JSX.Element {
   }
 
   async function pickDestination(): Promise<void> {
-    const folder = await window.api.converter.selectDestination()
-    if (folder) setDestination(folder)
+    try {
+      const folder = await window.api.converter.selectDestination()
+      if (folder) setDestination(folder)
+    } catch (err) {
+      showToast(cleanIpcError(err) || 'Could not open the folder picker.')
+    }
+  }
+
+  // A second click before the queue reports the batch as running must not add it again (CR-32).
+  const startingRef = useRef(false)
+  const [starting, setStarting] = useState(false)
+  async function startOnce(action: () => Promise<void>): Promise<void> {
+    if (startingRef.current) return
+    startingRef.current = true
+    setStarting(true)
+    try {
+      await action()
+    } finally {
+      startingRef.current = false
+      setStarting(false)
+    }
   }
 
   async function startBatch(): Promise<void> {
     if (sources.length === 0) return
-    // Preset quality values are x264 CRFs; x265 reaches similar quality at a CRF about 4 higher.
-    const crf = preset !== 'custom' && format === 'h265' ? quality + 4 : quality
+    const crf = batchCrf(quality, { format, preset })
     const options: ConverterJobOptions = { format, preset, quality: crf, scalePercent, stripAudio, deIdentify }
     // No folder chosen = guide §17 default: each copy into its patient's own folder.
     try {
@@ -181,7 +201,7 @@ export default function Converter(): JSX.Element {
     setSources(resumeBanner.sources)
     setFormat(resumeBanner.options.format)
     setPreset(resumeBanner.options.preset ?? 'custom')
-    setQuality(resumeBanner.options.quality)
+    setQuality(sliderQuality(resumeBanner.options.quality, resumeBanner.options))
     setScalePercent(resumeBanner.options.scalePercent)
     setStripAudio(resumeBanner.options.stripAudio)
     setDeIdentify(resumeBanner.options.deIdentify)
@@ -200,8 +220,12 @@ export default function Converter(): JSX.Element {
   }
 
   async function discardInterrupted(): Promise<void> {
-    await window.api.converter.clearQueueState()
-    setResumeBanner(null)
+    try {
+      await window.api.converter.clearQueueState()
+      setResumeBanner(null)
+    } catch (err) {
+      showToast(cleanIpcError(err) || 'Could not discard the batch.')
+    }
   }
 
   const queueActive = jobs.length > 0
@@ -399,7 +423,7 @@ export default function Converter(): JSX.Element {
           </div>
         </div>
 
-        <button className="btn btn-primary" disabled={sources.length === 0 || batchRunning} onClick={() => void startBatch()} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
+        <button className="btn btn-primary" disabled={sources.length === 0 || batchRunning || starting} onClick={() => void startOnce(startBatch)} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
           {sources.length === 1 ? 'Convert' : `Start batch (${sources.length})`}
         </button>
       </div>
@@ -411,7 +435,7 @@ export default function Converter(): JSX.Element {
             <button className="btn" onClick={() => void discardInterrupted()}>
               Discard
             </button>
-            <button className="btn btn-primary" onClick={() => void resumeInterrupted()}>
+            <button className="btn btn-primary" disabled={starting} onClick={() => void startOnce(resumeInterrupted)}>
               Resume
             </button>
           </div>
@@ -490,7 +514,7 @@ export default function Converter(): JSX.Element {
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div role="toolbar" aria-label="Queue" style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
-              <button type="button" className="btn" style={ROW_BTN} disabled={!jobs.some((j) => j.status === 'queued' || j.status === 'running')} onClick={() => void window.api.converter.pauseAll()}>
+              <button type="button" className="btn" style={ROW_BTN} disabled={!jobs.some((j) => j.status === 'queued' || j.status === 'running')} onClick={() => reportFailure(window.api.converter.pauseAll())}>
                 Pause all
               </button>
               <button
@@ -498,7 +522,7 @@ export default function Converter(): JSX.Element {
                 className="btn"
                 style={ROW_BTN}
                 disabled={!jobs.some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused')}
-                onClick={() => void window.api.converter.cancelAll()}
+                onClick={() => reportFailure(window.api.converter.cancelAll())}
               >
                 Cancel all
               </button>
@@ -507,7 +531,7 @@ export default function Converter(): JSX.Element {
                 className="btn"
                 style={ROW_BTN}
                 disabled={!jobs.some((j) => j.status === 'done' || j.status === 'skipped' || j.status === 'canceled')}
-                onClick={() => void window.api.converter.clearFinished()}
+                onClick={() => reportFailure(window.api.converter.clearFinished())}
               >
                 Clear finished
               </button>
@@ -537,21 +561,21 @@ export default function Converter(): JSX.Element {
                     {job.status}
                   </span>
                   {job.status === 'queued' || job.status === 'running' ? (
-                    <button type="button" className="btn" style={ROW_BTN} title="Pause" onClick={() => void window.api.converter.pauseJob(job.id)}>
+                    <button type="button" className="btn" style={ROW_BTN} title="Pause" onClick={() => reportFailure(window.api.converter.pauseJob(job.id))}>
                       Pause
                     </button>
                   ) : null}
                   {job.status === 'paused' || job.status === 'error' ? (
-                    <button type="button" className="btn" style={ROW_BTN} title={job.status === 'error' ? 'Try again' : 'Resume'} onClick={() => void window.api.converter.resumeJob(job.id)}>
+                    <button type="button" className="btn" style={ROW_BTN} title={job.status === 'error' ? 'Try again' : 'Resume'} onClick={() => reportFailure(window.api.converter.resumeJob(job.id))}>
                       {job.status === 'error' ? 'Retry' : 'Resume'}
                     </button>
                   ) : null}
                   {job.status === 'queued' || job.status === 'running' || job.status === 'paused' ? (
-                    <button type="button" className="btn" style={ROW_BTN} title="Cancel" onClick={() => void window.api.converter.cancelJob(job.id)}>
+                    <button type="button" className="btn" style={ROW_BTN} title="Cancel" onClick={() => reportFailure(window.api.converter.cancelJob(job.id))}>
                       Cancel
                     </button>
                   ) : null}
-                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title="Remove from the queue" aria-label="Remove from the queue" onClick={() => void window.api.converter.removeJob(job.id)}>
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title="Remove from the queue" aria-label="Remove from the queue" onClick={() => reportFailure(window.api.converter.removeJob(job.id))}>
                     &#10005;
                   </button>
                 </div>

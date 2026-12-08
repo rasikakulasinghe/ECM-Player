@@ -1,5 +1,5 @@
 import type { DrawTool, Point, Shape } from '@shared/types'
-import { LASER_COLOR } from './drawingShapes'
+import { LASER_COLOR, textBox } from './drawingShapes'
 
 // Pure drawing engine shared by the main stage and the compare pane (guide §7
 // "Each side keeps its own drawings"): ids, screen->media mapping, hit tests,
@@ -92,10 +92,27 @@ export function hitTestShape(shape: Shape, p: Point, radius: number): boolean {
       return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY
     }
     case 'text': {
-      const boxW = Math.max(shape.fontSize, shape.text.length * shape.fontSize * 0.6) + 8
-      const boxH = shape.fontSize * 1.4
-      return p.x >= shape.at.x - radius && p.x <= shape.at.x + boxW + radius && p.y >= shape.at.y - boxH - radius && p.y <= shape.at.y + radius
+      const box = textBox(shape)
+      return p.x >= box.x - radius && p.x <= box.x + box.width + radius && p.y >= box.y - radius && p.y <= box.y + box.height + radius
     }
+    default:
+      return false
+  }
+}
+
+/** A click without movement leaves a shape nobody can see: it must not be kept, or count as unsaved (CR-42). */
+export function isEmptyShape(shape: Shape): boolean {
+  switch (shape.kind) {
+    case 'pen':
+    case 'laser':
+      return !shape.points.some((p) => p.x !== shape.points[0].x || p.y !== shape.points[0].y)
+    case 'line':
+    case 'arrow':
+      return shape.from.x === shape.to.x && shape.from.y === shape.to.y
+    // An SVG ellipse or rectangle with no width or no height draws nothing.
+    case 'circle':
+    case 'rect':
+      return shape.from.x === shape.to.x || shape.from.y === shape.to.y
     default:
       return false
   }

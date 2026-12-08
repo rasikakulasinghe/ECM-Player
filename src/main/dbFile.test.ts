@@ -196,12 +196,22 @@ describe('loadDbFile', () => {
     expect(markerOf(loadDbFile(SQL, main).db)).toBe('newest')
   })
 
-  it('main missing with a garbage .tmp: .tmp removed, .bak used', () => {
+  it('main missing with a garbage .tmp: .tmp set aside, .bak used', () => {
     writeFileSync(bak, dbBytes('bak'))
     writeFileSync(tmp, Buffer.from('half written '.repeat(100)))
     const { db, recovery } = loadDbFile(SQL, main)
-    expect(recovery).toEqual({ kind: 'backup', corruptPath: null })
+    expect(recovery?.kind).toBe('backup')
+    expect(recovery?.corruptPath).toMatch(/ecm-player\.sqlite\.corrupt-/)
     expect(markerOf(db)).toBe('bak')
     expect(existsSync(tmp)).toBe(false)
+    expect(corruptFiles()).toHaveLength(1)
+  })
+
+  it('only a damaged .tmp on disk: kept, and reported rather than read as a first run (CR-38)', () => {
+    writeFileSync(tmp, Buffer.from('half written '.repeat(100)))
+    const { recovery } = loadDbFile(SQL, main)
+    expect(recovery?.kind).toBe('fresh')
+    expect(recovery?.corruptPath).toMatch(/ecm-player\.sqlite\.corrupt-/)
+    expect(corruptFiles()).toHaveLength(1)
   })
 })

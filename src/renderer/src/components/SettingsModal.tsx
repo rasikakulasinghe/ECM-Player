@@ -4,6 +4,8 @@ import { trapTabKey } from '../lib/trapTabKey'
 import { onTablistKeyDown } from '../lib/tablistKeys'
 import { usePatientMask } from '../lib/usePatientMask'
 import { normalizeFolderPath } from '../lib/folderPath'
+import { reportFailure } from '../lib/reportFailure'
+import { useBackdropClose } from '../lib/useBackdropClose'
 import type { AfterVideoEndsMode, FileListPosition, TextSize } from '@shared/types'
 
 const SHORTCUTS: [string, string][] = [
@@ -119,11 +121,17 @@ export default function SettingsModal(): JSX.Element | null {
     return () => previouslyFocused?.focus()
   }, [settingsOpen])
 
+  const backdropProps = useBackdropClose(closeSettings)
+
   if (!settingsOpen) return null
 
   function flash(id: string): void {
     setFlashId(id)
     setTimeout(() => setFlashId((cur) => (cur === id ? null : cur)), 1500)
+  }
+
+  function save(partial: Parameters<typeof updateSettings>[0]): void {
+    reportFailure(updateSettings(partial), 'Could not save the setting.')
   }
 
   async function pickExportFolder(): Promise<void> {
@@ -143,7 +151,7 @@ export default function SettingsModal(): JSX.Element | null {
 
   return (
     <div
-      onClick={closeSettings}
+      {...backdropProps}
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
     >
       <div
@@ -234,7 +242,7 @@ export default function SettingsModal(): JSX.Element | null {
                       className="btn"
                       aria-pressed={settings.textSize === t.id}
                       style={settings.textSize === t.id ? SELECTED_BUTTON_STYLE : undefined}
-                      onClick={() => void updateSettings({ textSize: t.id })}
+                      onClick={() => save({ textSize: t.id })}
                     >
                       {t.label}
                     </button>
@@ -251,7 +259,7 @@ export default function SettingsModal(): JSX.Element | null {
                       className="btn"
                       aria-pressed={settings.fileListPosition === t.id}
                       style={settings.fileListPosition === t.id ? SELECTED_BUTTON_STYLE : undefined}
-                      onClick={() => void updateSettings({ fileListPosition: t.id })}
+                      onClick={() => save({ fileListPosition: t.id })}
                     >
                       {t.label}
                     </button>
@@ -260,7 +268,7 @@ export default function SettingsModal(): JSX.Element | null {
               </div>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <input type="checkbox" checked={settings.hidePatientNames} onChange={(e) => void updateSettings({ hidePatientNames: e.target.checked })} />
+                <input type="checkbox" checked={settings.hidePatientNames} onChange={(e) => save({ hidePatientNames: e.target.checked })} />
                 <span>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>Hide patient names by default</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Pre-checks "Hide patient names" in Export and the Converter's de-identify toggle.</div>
@@ -271,7 +279,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <input
                   type="checkbox"
                   checked={settings.saveCapturesToImagesFolder}
-                  onChange={(e) => void updateSettings({ saveCapturesToImagesFolder: e.target.checked })}
+                  onChange={(e) => save({ saveCapturesToImagesFolder: e.target.checked })}
                 />
                 <span>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>Save pictures in the images folder</div>
@@ -283,7 +291,7 @@ export default function SettingsModal(): JSX.Element | null {
 
               <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, flex: 1 }}>
-                  <input type="checkbox" checked={settings.firstRunTips} onChange={(e) => void updateSettings({ firstRunTips: e.target.checked })} />
+                  <input type="checkbox" checked={settings.firstRunTips} onChange={(e) => save({ firstRunTips: e.target.checked })} />
                   <span>
                     <div style={{ fontSize: 13.5, fontWeight: 600 }}>Show first-run tips</div>
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Three short tips that point to the main controls (search, side menu, file list).</div>
@@ -317,7 +325,7 @@ export default function SettingsModal(): JSX.Element | null {
                         className="btn"
                         aria-pressed={isSelected}
                         style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
-                        onClick={() => void updateSettings({ playAllPictureDurationSeconds: d })}
+                        onClick={() => save({ playAllPictureDurationSeconds: d })}
                       >
                         {d}s
                       </button>
@@ -337,7 +345,7 @@ export default function SettingsModal(): JSX.Element | null {
                         className="btn"
                         aria-pressed={isSelected}
                         style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
-                        onClick={() => void updateSettings({ afterVideoEndsMode: m.id })}
+                        onClick={() => save({ afterVideoEndsMode: m.id })}
                       >
                         {m.label}
                       </button>
@@ -357,7 +365,7 @@ export default function SettingsModal(): JSX.Element | null {
                         className="btn"
                         aria-pressed={isSelected}
                         style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
-                        onClick={() => void updateSettings({ autoAdvancePictureSeconds: d })}
+                        onClick={() => save({ autoAdvancePictureSeconds: d })}
                       >
                         {d === 0 ? 'Skip' : `${d}s`}
                       </button>
@@ -377,7 +385,7 @@ export default function SettingsModal(): JSX.Element | null {
                         className="btn"
                         aria-pressed={isSelected}
                         style={isSelected ? SELECTED_BUTTON_STYLE : undefined}
-                        onClick={() => void updateSettings({ playbackSpeed: sp })}
+                        onClick={() => save({ playbackSpeed: sp })}
                       >
                         {sp}x
                       </button>
@@ -390,7 +398,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <input
                   type="checkbox"
                   checked={settings.wheelStepFramesEnabled}
-                  onChange={(e) => void updateSettings({ wheelStepFramesEnabled: e.target.checked })}
+                  onChange={(e) => save({ wheelStepFramesEnabled: e.target.checked })}
                 />
                 <span>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>Step frames with mouse wheel</div>
@@ -401,7 +409,7 @@ export default function SettingsModal(): JSX.Element | null {
               </label>
 
               <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                <input type="checkbox" checked={settings.rememberPosition} onChange={(e) => void updateSettings({ rememberPosition: e.target.checked })} />
+                <input type="checkbox" checked={settings.rememberPosition} onChange={(e) => save({ rememberPosition: e.target.checked })} />
                 <span>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>Remember playback position</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Offers to resume where you left off next time you open the app.</div>
@@ -418,7 +426,7 @@ export default function SettingsModal(): JSX.Element | null {
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {settings.recentExportFolders[0] ? mask(settings.recentExportFolders[0]) : 'Not set'}
                   </div>
-                  <button className="btn" onClick={() => void pickExportFolder()}>
+                  <button className="btn" onClick={() => reportFailure(pickExportFolder(), 'Could not set the folder.')}>
                     Browse&hellip;
                   </button>
                 </div>
@@ -429,7 +437,7 @@ export default function SettingsModal(): JSX.Element | null {
                         key={f}
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
-                        onClick={() => void updateSettings({ recentExportFolders: [f, ...settings.recentExportFolders.filter((x) => x !== f)] })}
+                        onClick={() => save({ recentExportFolders: [f, ...settings.recentExportFolders.filter((x) => x !== f)] })}
                         title={mask(f)}
                       >
                         {folderChipLabel(mask(f))}
@@ -443,7 +451,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <input
                   type="checkbox"
                   checked={settings.rememberLastExportFolder}
-                  onChange={(e) => void updateSettings({ rememberLastExportFolder: e.target.checked })}
+                  onChange={(e) => save({ rememberLastExportFolder: e.target.checked })}
                 />
                 <span>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>Remember last export folder</div>
@@ -460,7 +468,7 @@ export default function SettingsModal(): JSX.Element | null {
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {settings.recentImportFolders[0] ? mask(settings.recentImportFolders[0]) : 'Not set'}
                   </div>
-                  <button className="btn" onClick={() => void pickImportFolder()}>
+                  <button className="btn" onClick={() => reportFailure(pickImportFolder(), 'Could not set the folder.')}>
                     Browse&hellip;
                   </button>
                 </div>
@@ -471,7 +479,7 @@ export default function SettingsModal(): JSX.Element | null {
                         key={f}
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
-                        onClick={() => void updateSettings({ recentImportFolders: [f, ...settings.recentImportFolders.filter((x) => x !== f)] })}
+                        onClick={() => save({ recentImportFolders: [f, ...settings.recentImportFolders.filter((x) => x !== f)] })}
                         title={mask(f)}
                       >
                         {folderChipLabel(mask(f))}

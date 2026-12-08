@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { cleanIpcError } from '../lib/ipcError'
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
 import { captureChip, cardBadge, cardMeta, tileLabel } from '../lib/fileCard'
@@ -188,7 +189,7 @@ function StudyTypeMenu({ recording, x, y, onClose }: { recording: Recording; x: 
       await window.api.library.setStudyType(recording.id, studyType)
       await loadPatients()
     } catch (err) {
-      showToast(`Could not set the study type: ${(err as Error).message}`)
+      showToast(`Could not set the study type: ${cleanIpcError(err)}`)
     }
   }
 
@@ -298,6 +299,9 @@ export default function FileListPanel(): JSX.Element | null {
       // ignore storage failures (e.g. private browsing / quota)
     }
   }, [view])
+
+  // A file picked for Compare belongs to the patient it was picked under (CR-30).
+  useEffect(() => setMultiSelect([]), [selectedPatientId])
 
   const patient = patients.find((p) => p.id === selectedPatientId)
 

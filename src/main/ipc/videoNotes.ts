@@ -25,11 +25,13 @@ export function registerVideoNoteHandlers(): void {
   ipcMain.handle(
     'videoNotes:add',
     (_event, recordingId: number, frame: number, note: string): VideoNote => {
+      if (!Number.isFinite(frame)) throw new Error('Invalid frame.')
+      const at = Math.max(0, Math.round(frame))
       const createdAt = new Date().toISOString()
       const info = getDb()
         .prepare('INSERT INTO video_notes (recording_id, frame, note, created_at) VALUES (?, ?, ?, ?)')
-        .run(recordingId, frame, note, createdAt)
-      return { id: Number(info.lastInsertRowid), recordingId, frame, note, createdAt }
+        .run(recordingId, at, note, createdAt)
+      return { id: Number(info.lastInsertRowid), recordingId, frame: at, note, createdAt }
     }
   )
 

@@ -22,7 +22,7 @@ export interface WalkResult {
 
 /**
  * Visits every file under `root` (depth-first, in directory order), calling `onFile`. Unreadable folders are skipped.
- * Stops at `maxFiles` files or `maxDepth` folder levels, and as soon as `signal` aborts.
+ * Stops at `maxFiles` files and as soon as `signal` aborts; folders below `maxDepth` levels are skipped.
  */
 export async function walkFiles(
   root: string,
@@ -33,6 +33,8 @@ export async function walkFiles(
   const maxFiles = options.maxFiles ?? WALK_MAX_FILES
   let files = 0
   let truncated = false
+  // A skipped too-deep folder only marks the result; `truncated` also stops the walk (CR-18).
+  let tooDeep = false
 
   async function walk(dir: string, depth: number): Promise<void> {
     if (options.signal?.aborted || truncated) return
@@ -47,8 +49,8 @@ export async function walkFiles(
       const full = join(dir, entry.name)
       if (entry.isDirectory()) {
         if (depth >= maxDepth) {
-          truncated = true
-          return
+          tooDeep = true
+          continue
         }
         await walk(full, depth + 1)
       } else if (entry.isFile()) {
@@ -63,5 +65,5 @@ export async function walkFiles(
   }
 
   await walk(root, 0)
-  return { truncated }
+  return { truncated: truncated || tooDeep }
 }

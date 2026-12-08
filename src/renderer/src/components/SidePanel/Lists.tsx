@@ -5,6 +5,7 @@ import AddVideosModal from '../Playlists/AddVideosModal'
 import NewFromFolderDialog from '../Playlists/NewFromFolderDialog'
 import { RECORDING_DRAG_TYPE } from '../../lib/dragTypes'
 import { cleanIpcError } from '../../lib/ipcError'
+import { reportFailure } from '../../lib/reportFailure'
 import { maskForDisplay } from '../../lib/usePatientMask'
 import Masked from '../Masked'
 import { flattenRecordings } from '../../state/store'
@@ -27,7 +28,8 @@ export default function Lists(): JSX.Element {
 
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
-  const [addVideosOpen, setAddVideosOpen] = useState(false)
+  // The group to add to (null: the playlist's root), or 'none' while the dialog is closed.
+  const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
   const [newFromFolderPath, setNewFromFolderPath] = useState<string | null>(null)
   const [sort, setSort] = useState<'az' | 'newest'>(() => {
     try {
@@ -88,10 +90,14 @@ export default function Lists(): JSX.Element {
 
   async function handleCreate(): Promise<void> {
     const name = newName.trim() || 'New playlist'
-    const playlist = await createPlaylist(name)
-    setCreating(false)
-    setNewName('')
-    void selectPlaylist(playlist.id)
+    try {
+      const playlist = await createPlaylist(name)
+      setCreating(false)
+      setNewName('')
+      reportFailure(selectPlaylist(playlist.id))
+    } catch (err) {
+      showToast(cleanIpcError(err) || 'Could not create the playlist.', 4000)
+    }
   }
 
   return (
@@ -171,7 +177,7 @@ export default function Lists(): JSX.Element {
             <button className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
               ▶ Play all
             </button>
-            <PlaylistTree items={playlistDetail.items} onAddVideos={() => setAddVideosOpen(true)} />
+            <PlaylistTree items={playlistDetail.items} onAddVideos={(groupId) => setAddVideosTarget(groupId)} />
           </div>
         )}
       </div>
@@ -184,10 +190,14 @@ export default function Lists(): JSX.Element {
           <button
             className="icon-btn"
             title="New playlist from folder"
-            onClick={async () => {
+            onClick={() => {
               // Same preview + create/link flow as the Playlists tab (with its rollback on failure).
-              const folder = await window.api.playlists.selectFolder()
-              if (folder) setNewFromFolderPath(folder)
+              reportFailure(
+                window.api.playlists.selectFolder().then((folder) => {
+                  if (folder) setNewFromFolderPath(folder)
+                }),
+                'Could not open the folder picker.'
+              )
             }}
           >
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
@@ -214,8 +224,8 @@ export default function Lists(): JSX.Element {
         </div>
       </div>
 
-      {addVideosOpen && playlistDetail ? (
-        <AddVideosModal playlistId={playlistDetail.id} parentGroupId={null} onClose={() => setAddVideosOpen(false)} />
+      {addVideosTarget !== 'none' && playlistDetail ? (
+        <AddVideosModal playlistId={playlistDetail.id} parentGroupId={addVideosTarget} onClose={() => setAddVideosTarget('none')} />
       ) : null}
 
       {newFromFolderPath ? <NewFromFolderDialog initialFolderPath={newFromFolderPath} onClose={() => setNewFromFolderPath(null)} /> : null}

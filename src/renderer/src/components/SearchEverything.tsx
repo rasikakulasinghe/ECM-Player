@@ -116,7 +116,7 @@ export default function SearchEverything(): JSX.Element | null {
     const q = query.trim().toLowerCase()
     if (!q) return []
 
-    const patientMatches = patients.filter((p) => p.name.toLowerCase().includes(q) || p.id.includes(q))
+    const patientMatches = patients.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
     const fileMatches = matchTitles(shown.files, q)
     const noteMatches = matchTitles(shown.notes, q)
     const bookmarkMatches = matchTitles(shown.bookmarks, q)
@@ -307,10 +307,11 @@ export default function SearchEverything(): JSX.Element | null {
                     {group.label}
                   </div>
                   {group.entries.map((entry) => {
-                    flatIndex++
-                    const active = flatIndex === activeIndex
+                    // Its own value per row: a handler reading `flatIndex` would see the last row's (CR-16).
+                    const index = ++flatIndex
+                    const active = index === activeIndex
                     return (
-                      <div key={entry.key} role="button" tabIndex={0} onClick={entry.action} onKeyDown={(e) => activateOnKey(e, entry.action)} onMouseEnter={() => setActiveIndex(flatIndex)} style={rowStyle(active)}>
+                      <div key={entry.key} role="button" tabIndex={0} onClick={entry.action} onKeyDown={(e) => activateOnKey(e, entry.action)} onMouseEnter={() => setActiveIndex(index)} style={rowStyle(active)}>
                         <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.title}</div>
                         <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{entry.subtitle}</div>
                       </div>

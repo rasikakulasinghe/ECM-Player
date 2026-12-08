@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { carriedPlay, carryOnLoad, fileStepTargets, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked } from './fileStep'
+import { carriedPlay, carryOnLoad, fileStepTargets, advanceStillWanted, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked } from './fileStep'
 
 const f = (id: number, kind: string, studyType = 'ECHO') => ({ id, kind, studyType })
 const list = [f(1, 'video'), f(2, 'image'), f(3, 'video', 'CATH'), f(4, 'video'), f(5, 'other')]
@@ -207,5 +207,18 @@ describe('dwellApplies', () => {
     expect(dwellApplies({ isPicture: true, inQueue: true, compareOpen: false })).toBe(true)
     expect(dwellApplies({ isPicture: true, inQueue: true, compareOpen: true })).toBe(false)
     expect(dwellApplies({ isPicture: true, inQueue: false, compareOpen: false })).toBe(false)
+  })
+})
+
+describe('advanceStillWanted (CR-33)', () => {
+  const pending = { kind: 'advance' as const, selection: 4, chain: 4 }
+  const now = { selection: 4, chain: 4, repeat: false, comparing: false, resumed: false }
+  it('stays pending while nothing about the file changed', () => {
+    expect(advanceStillWanted(pending, now)).toBe(true)
+  })
+  it('is dropped by another pick, a cancelled countdown, Repeat, Compare or going back to the video', () => {
+    for (const change of [{ selection: 5 }, { chain: null }, { repeat: true }, { comparing: true }, { resumed: true }]) {
+      expect(advanceStillWanted(pending, { ...now, ...change })).toBe(false)
+    }
   })
 })

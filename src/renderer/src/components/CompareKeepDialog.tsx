@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
 import { usePatientMask } from '../lib/usePatientMask'
@@ -21,11 +21,14 @@ export default function CompareKeepDialog(): JSX.Element | null {
   const dialog = useModalDialog({ onClose: () => void resolve(null), open, focusPanelOnOpen: false })
 
   const [ticked, setTicked] = useState<Set<number>>(new Set())
+  // One Add per prompt, however fast the second click comes (CR-32).
+  const addingRef = useRef(false)
   const [patientFor, setPatientFor] = useState<Map<number, string | null>>(new Map())
   const [playlistId, setPlaylistId] = useState<number | null>(null)
 
   useEffect(() => {
     if (!prompt) return
+    addingRef.current = false
     setTicked(new Set(prompt.items.map((i) => i.recording.id)))
     setPatientFor(new Map(prompt.items.map((i) => [i.recording.id, i.patientId])))
     setPlaylistId(null)
@@ -35,7 +38,8 @@ export default function CompareKeepDialog(): JSX.Element | null {
   if (!prompt) return null
 
   function add(): void {
-    if (!prompt) return
+    if (!prompt || addingRef.current) return
+    addingRef.current = true
     void resolve({
       add: prompt.items.filter((i) => ticked.has(i.recording.id)).map((i) => ({ recordingId: i.recording.id, patientId: patientFor.get(i.recording.id) ?? null })),
       playlistId

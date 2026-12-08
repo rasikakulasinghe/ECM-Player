@@ -58,7 +58,7 @@ export default function Search(): JSX.Element {
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase()
     if (!q) return patients
-    return patients.filter((p) => p.name.toLowerCase().includes(q) || p.id.includes(q))
+    return patients.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
   }, [patients, query])
 
   function togglePatient(id: string): void {

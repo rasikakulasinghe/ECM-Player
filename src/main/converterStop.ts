@@ -21,11 +21,12 @@ export function normaliseRestoredOptions<T extends Pick<ConverterJobOptions, 'fo
 
 /**
  * A job saved mid-stop carries the transient "Pausing…" / "Resumes as soon as…" text.
- * After a restart nothing is stopping any more: a pause with a pending Resume goes back
- * to `queued`, a plain pause shows the ordinary paused note.
+ * After a restart nothing is running or stopping any more: a job left `running` by a crash and
+ * a pause with a pending Resume go back to `queued`, a plain pause shows the ordinary paused note.
  */
-export function normaliseRestoredJob<T extends Pick<ConverterJobState, 'status' | 'message' | 'options'>>(saved: T): T {
+export function normaliseRestoredJob<T extends Pick<ConverterJobState, 'status' | 'message' | 'options'> & { progressPct?: number }>(saved: T): T {
   const job = saved.options ? { ...saved, options: normaliseRestoredOptions(saved.options) } : saved
+  if (job.status === 'running') return { ...job, status: 'queued', progressPct: 0, message: null }
   if (job.status !== 'paused') return job
   if (job.message === RESUME_PENDING) return { ...job, status: 'queued', message: null }
   if (job.message === STOPPING) return { ...job, message: PAUSED_NOTE }

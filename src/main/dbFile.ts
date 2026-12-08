@@ -137,6 +137,8 @@ export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
   const tmp = `${path}.tmp`
   // E-62: a crash between persist's two renames (main -> .bak, then .tmp -> main) leaves no main
   // file but a complete, fsynced .tmp holding the newest write. Promote it rather than lose it.
+  let tmpDamaged = false
+  let keptTmp: string | null = null
   if (!existsSync(path) && existsSync(tmp)) {
     const pending = openChecked(SQL, tmp)
     if (pending.state === 'ok') {
@@ -146,6 +148,11 @@ export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
         // Loaded anyway; the next persist writes the main file.
       }
       return { db: pending.db, recovery: null }
+    }
+    if (pending.state === 'bad') {
+      // It may hold the only copy of the latest write: keep it for recovery (CR-38).
+      tmpDamaged = true
+      keptTmp = setAside(tmp, path)
     }
   }
   try {
@@ -157,7 +164,7 @@ export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
   const main = openChecked(SQL, path)
   if (main.state === 'ok') return { db: main.db, recovery: null }
 
-  let corruptPath: string | null = main.state === 'bad' ? setAside(path, path) : null
+  let corruptPath: string | null = main.state === 'bad' ? setAside(path, path) : keptTmp
 
   const backup = openChecked(SQL, bak)
   if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath } }
@@ -168,6 +175,6 @@ export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
 
   const fresh = new SQL.Database()
   // First run (nothing on disk at all) is not a recovery.
-  if (main.state === 'missing' && backup.state === 'missing') return { db: fresh, recovery: null }
+  if (main.state === 'missing' && backup.state === 'missing' && !tmpDamaged) return { db: fresh, recovery: null }
   return { db: fresh, recovery: { kind: 'fresh', corruptPath } }
 }

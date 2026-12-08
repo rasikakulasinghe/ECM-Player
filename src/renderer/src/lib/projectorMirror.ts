@@ -46,7 +46,9 @@ export function planMirror(input: MirrorInput): MirrorPlan {
  */
 export function shownRecordingId(openedWithId: number, sync: ProjectorSyncPayload | null): number | null {
   if (sync?.idle) return null
-  return sync?.recordingId ?? openedWithId
+  const id = sync?.recordingId ?? openedWithId
+  // A window opened with a missing or garbled id stays black instead of asking for it (CR-46).
+  return Number.isInteger(id) && id > 0 ? id : null
 }
 
 /** What the projector button / U does: close an open window, open one on the selection, or nothing. */
@@ -140,9 +142,10 @@ export function frozenPayload(
     compare: compare
       ? {
           ...compare,
+          playing: false,
           time: at.compareTime ?? compare.time,
           shapes: at.discardRight ? [] : withoutLaser(compare.shapes),
-          ...(at.discardRight ? { baseImagePath: null } : {})
+          ...(at.discardRight ? { baseImagePath: null, burnedShapeIds: undefined } : {})
         }
       : compare
   }

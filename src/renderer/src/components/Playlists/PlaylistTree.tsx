@@ -5,13 +5,7 @@ import { toFileUrl } from '../../lib/fileUrl'
 import type { PlaylistItemNode } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
 import Masked from '../Masked'
-
-function formatDuration(seconds: number | null): string {
-  if (!seconds) return ''
-  const m = Math.floor(seconds / 60)
-  const s = Math.round(seconds % 60)
-  return `${m}:${String(s).padStart(2, '0')}`
-}
+import { formatDuration } from '../../lib/formatDuration'
 
 function NewBadge(): JSX.Element {
   return (
@@ -131,7 +125,7 @@ function TreeNode({
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><Masked text={rec.fileName} /></div>
-            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{formatDuration(rec.duration)}</div>
+            <div style={{ fontSize: 11, color: 'var(--text-muted)' }}>{rec.duration ? formatDuration(rec.duration) : ''}</div>
           </div>
         </div>
         {node.addedAt ? <NewBadge /> : null}

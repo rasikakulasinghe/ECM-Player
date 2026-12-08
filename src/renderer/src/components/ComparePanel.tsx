@@ -1,4 +1,5 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
+import { hevcSupported } from '../lib/hevcSupport'
 import type { Annotation, Shape } from '@shared/types'
 import { useAppStore } from '../state/store'
 import { linkApplies, planLinkedFollow, rightVideoLoops } from '../lib/compareRules'
@@ -31,7 +32,7 @@ export interface ComparePanelHandle {
   /** The same, read-only (a label being typed is included but not committed) -- for the Both capture. */
   peekShapes(): Shape[]
   /** Time and live drawings for the projector mirror (read on demand, not kept in Stage state). */
-  getMirror(): { time: number; shapes: Shape[]; baseImagePath: string | null; view: SideView }
+  getMirror(): { time: number; playing: boolean; shapes: Shape[]; baseImagePath: string | null; burnedShapeIds?: string[]; view: SideView }
   /** The saved annotation of the picture on this side (null for videos and un-annotated pictures). */
   getAnnotation(): Annotation | null
   /** This side's version token for `recordingId` (sent with an in-place save); null when none is known. */
@@ -193,11 +194,12 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   // The recording this side's time, drawings and view belong to: it catches up with a new one in the
   // same update that resets them, so the projector never gets the old file's under the new id.
   const [mirrorOwnerId, setMirrorOwnerId] = useState<number | null>(null)
-  const mirrorRef = useRef({ time: 0, shapes: [] as Shape[], baseImagePath: null as string | null, view })
-  mirrorRef.current = whenOwned(
+  type Mirrored = { time: number; shapes: Shape[]; baseImagePath: string | null; burnedShapeIds?: string[]; view: SideView }
+  const mirrorRef = useRef<Mirrored>({ time: 0, shapes: [], baseImagePath: null, view })
+  mirrorRef.current = whenOwned<Mirrored>(
     mirrorOwnerId,
     compareRecording?.id ?? null,
-    () => ({ time: currentTime, shapes: liveShapes, baseImagePath, view }),
+    () => ({ time: currentTime, shapes: liveShapes, baseImagePath, burnedShapeIds: baseImagePath ? [...savedById.keys()] : undefined, view }),
     { time: 0, shapes: [], baseImagePath: null, view: DEFAULT_SIDE_VIEW }
   )
   useEffect(() => {
@@ -241,7 +243,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     // Abortable: changing the right-side recording stops a transcode nobody waits for any more.
     const token = crypto.randomUUID()
     window.api.playback
-      .preview(compareRecording.id, token)
+      .preview(compareRecording.id, token, hevcSupported())
       .then((result) => {
         if (!cancelled) setPlaybackPath(result.path)
       })
@@ -324,7 +326,9 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         // The pan goes to the projector in media px, so its differently sized pane shows the same region (see projectorPan.ts).
         const m = mirrorRef.current
         const scale = mediaDisplayScale(surfaceRef.current?.getBoundingClientRect(), mediaSize?.w, mediaSize?.h, true)
-        return { ...m, view: { ...m.view, pan: panToMedia(m.view.pan, scale) } }
+        const video = videoRef.current
+        const playing = !!video && !video.paused && !video.ended
+        return { ...m, playing, view: { ...m.view, pan: panToMedia(m.view.pan, scale) } }
       },
       getAnnotation: () => annotation,
       getToken: (recordingId) => tokenFor(tokenRef.current, recordingId),
@@ -567,6 +571,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
                 }}
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
                 onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
+                onPlay={onMirrorChange}
+                onPause={onMirrorChange}
               />
             )}
             {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}

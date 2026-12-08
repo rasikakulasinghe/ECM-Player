@@ -3,6 +3,8 @@ import type { Recording } from '@shared/types'
 import { useAppStore } from '../../state/store'
 import { maskForDisplay } from '../../lib/usePatientMask'
 import { idsToLookUp, lookUpRecordings } from '../../lib/bookmarkLookup'
+import { reportFailure } from '../../lib/reportFailure'
+import { cleanIpcError } from '../../lib/ipcError'
 
 export default function Bookmarks(): JSX.Element {
   const marks = useAppStore((s) => s.marks)
@@ -35,15 +37,18 @@ export default function Bookmarks(): JSX.Element {
     if (timer) clearTimeout(timer)
     saveTimers.current.delete(id)
     pendingSaves.current.delete(id)
-    void updateMark(id, value).then(() => {
-      if (!mounted.current) return
-      setDrafts((d) => {
-        if (d[id] !== value) return d
-        const next = { ...d }
-        delete next[id]
-        return next
-      })
-    })
+    reportFailure(
+      updateMark(id, value).then(() => {
+        if (!mounted.current) return
+        setDrafts((d) => {
+          if (d[id] !== value) return d
+          const next = { ...d }
+          delete next[id]
+          return next
+        })
+      }),
+      'Could not save the reminder.'
+    )
   }
   function typeNote(id: number, value: string): void {
     setDrafts((d) => ({ ...d, [id]: value }))
@@ -135,8 +140,14 @@ export default function Bookmarks(): JSX.Element {
     if (timer) clearTimeout(timer)
     saveTimers.current.delete(id)
     pendingSaves.current.delete(id)
-    setUndo({ kind, refId, note: shown })
-    await removeMark(id)
+    try {
+      await removeMark(id)
+      // Only once it is gone: an Undo after a failed delete would add a second bookmark.
+      setUndo({ kind, refId, note: shown })
+    } catch (err) {
+      useAppStore.getState().showToast(cleanIpcError(err) || 'Could not delete the bookmark.', 4000)
+      if (drafts[id] !== undefined) saveNote(id, drafts[id])
+    }
   }
 
   const patientBookmarked = selectedPatientId ? marks.some((m) => m.kind === 'patient' && m.refId === selectedPatientId) : false
@@ -226,7 +237,7 @@ export default function Bookmarks(): JSX.Element {
             className="btn"
             style={{ height: 30, padding: '0 10px' }}
             onClick={() => {
-              void addMark(undo.kind, undo.refId, undo.note)
+              reportFailure(addMark(undo.kind, undo.refId, undo.note), 'Could not restore the bookmark.')
               setUndo(null)
             }}
           >
@@ -241,7 +252,7 @@ export default function Bookmarks(): JSX.Element {
           <button
             className="btn"
             disabled={!selectedPatientId || patientBookmarked}
-            onClick={() => selectedPatientId && void addMark('patient', selectedPatientId, '')}
+            onClick={() => selectedPatientId && reportFailure(addMark('patient', selectedPatientId, ''), 'Could not add the bookmark.')}
             style={{ flex: 1, justifyContent: 'center' }}
           >
             {patientBookmarked ? '✓ Patient' : '+ Patient'}
@@ -249,7 +260,7 @@ export default function Bookmarks(): JSX.Element {
           <button
             className="btn"
             disabled={!selectedRecording || fileBookmarked}
-            onClick={() => selectedRecording && void addMark('file', String(selectedRecording.id), '')}
+            onClick={() => selectedRecording && reportFailure(addMark('file', String(selectedRecording.id), ''), 'Could not add the bookmark.')}
             style={{ flex: 1, justifyContent: 'center' }}
           >
             {fileBookmarked ? '✓ File' : '+ File'}

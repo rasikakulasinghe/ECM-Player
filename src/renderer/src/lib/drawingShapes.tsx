@@ -17,6 +17,18 @@ export const LASER_FADE_MS = 1000
 /** The laser pointer's colour. */
 export const LASER_COLOR = '#ff4d4d'
 
+type TextShape = Extract<Shape, { kind: 'text' }>
+
+/** The box a label is drawn in, shared by the SVG, the canvas and the hit test; `at` is the text's baseline start. */
+export function textBox(shape: TextShape): { x: number; y: number; width: number; height: number } {
+  return {
+    x: shape.at.x - 4,
+    y: shape.at.y - shape.fontSize,
+    width: Math.max(shape.fontSize, shape.text.length * shape.fontSize * 0.6) + 8,
+    height: shape.fontSize * 1.4
+  }
+}
+
 /** 1 for anything permanent; fades to 0 over `LASER_FADE_MS` for a laser stroke. */
 function shapeOpacity(shape: Shape, now: number): number {
   if (shape.kind !== 'laser') return 1
@@ -114,11 +126,9 @@ export function DrawingLayer({
             return <rect key={shape.id} x={x} y={y} width={w} height={h} fill="none" stroke={shape.color} strokeWidth={shape.width} opacity={opacity} />
           }
           case 'text': {
-            const boxW = Math.max(shape.fontSize, shape.text.length * shape.fontSize * 0.6) + 8
-            const boxH = shape.fontSize * 1.4
             return (
               <g key={shape.id} opacity={opacity}>
-                {shape.bg ? <rect x={shape.at.x - 4} y={shape.at.y - shape.fontSize} width={boxW} height={boxH} fill={shape.bg} rx={3} /> : null}
+                {shape.bg ? <rect {...textBox(shape)} fill={shape.bg} rx={3} /> : null}
                 <text x={shape.at.x} y={shape.at.y} fill={shape.color} fontSize={shape.fontSize} fontFamily="Consolas, monospace">
                   {shape.text}
                 </text>
@@ -198,10 +208,9 @@ export function drawShapesToCanvas(ctx: CanvasRenderingContext2D, shapes: Shape[
         ctx.font = `${shape.fontSize}px Consolas, monospace`
         ctx.textBaseline = 'alphabetic'
         if (shape.bg) {
-          const boxW = Math.max(shape.fontSize, shape.text.length * shape.fontSize * 0.6) + 8
-          const boxH = shape.fontSize * 1.4
+          const box = textBox(shape)
           ctx.fillStyle = shape.bg
-          ctx.fillRect(shape.at.x - 4, shape.at.y - shape.fontSize, boxW, boxH)
+          ctx.fillRect(box.x, box.y, box.width, box.height)
           ctx.fillStyle = shape.color
         }
         ctx.fillText(shape.text, shape.at.x, shape.at.y)

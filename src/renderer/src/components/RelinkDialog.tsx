@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { cleanIpcError } from '../lib/ipcError'
 import { useModalDialog } from '../lib/useModalDialog'
 import { useAppStore } from '../state/store'
 import type { RelinkCandidate } from '@shared/types'
@@ -22,13 +23,26 @@ export default function RelinkDialog(): JSX.Element | null {
   const [relinking, setRelinking] = useState(false)
 
   useEffect(() => {
+    // The previous target's matches must not be offered for this one.
+    setCandidates([])
     if (!target) return
+    let cancelled = false
     setLoading(true)
-    void window.api.playlists
+    window.api.playlists
       .findRelinkCandidates(target.deadPath)
-      .then((result) => setCandidates(result.candidates))
-      .finally(() => setLoading(false))
-  }, [target])
+      .then((result) => {
+        if (!cancelled) setCandidates(result.candidates)
+      })
+      .catch((err: unknown) => {
+        if (!cancelled) showToast(`Could not search for the folder: ${cleanIpcError(err) || 'unknown error'}`)
+      })
+      .finally(() => {
+        if (!cancelled) setLoading(false)
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [target, showToast])
 
   const dialog = useModalDialog({ onClose: closeRelink, busy: relinking, open: !!target })
 
@@ -49,15 +63,19 @@ export default function RelinkDialog(): JSX.Element | null {
       }
       closeRelink()
     } catch (err) {
-      showToast((err as Error).message)
+      showToast(cleanIpcError(err))
     } finally {
       setRelinking(false)
     }
   }
 
   async function browse(): Promise<void> {
-    const folder = await window.api.settings.pickFolder('Choose the folder’s new location')
-    if (folder) void relinkTo(folder)
+    try {
+      const folder = await window.api.settings.pickFolder('Choose the folder’s new location')
+      if (folder) await relinkTo(folder)
+    } catch (err) {
+      showToast(`Could not open the folder picker: ${cleanIpcError(err) || 'unknown error'}`)
+    }
   }
 
   return (

@@ -9,12 +9,7 @@ import AddVideosModal from './AddVideosModal'
 import ExportModal from './ExportModal'
 import NewFromFolderDialog from './NewFromFolderDialog'
 import { cleanIpcError } from '../../lib/ipcError'
-
-function formatDuration(seconds: number): string {
-  const m = Math.floor(seconds / 60)
-  const s = Math.round(seconds % 60)
-  return `${m}:${String(s).padStart(2, '0')}`
-}
+import { formatDuration } from '../../lib/formatDuration'
 
 const CTX_MENU_WIDTH = 180
 
@@ -40,8 +35,11 @@ export default function Playlists(): JSX.Element {
 
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
-  const [renamingTitle, setRenamingTitle] = useState(false)
+  // The playlist being renamed: the editor shows only once that playlist is the open one (CR-31).
+  const [renamingId, setRenamingId] = useState<number | null>(null)
   const [titleValue, setTitleValue] = useState('')
+  // Escape closes the editor, and removing it blurs it: that blur must not rename.
+  const renameCancelledRef = useRef(false)
   const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
   const [exportOpen, setExportOpen] = useState(false)
   const [ctxExportTarget, setCtxExportTarget] = useState<number | null>(null)
@@ -98,8 +96,7 @@ export default function Playlists(): JSX.Element {
       if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target) || addVideosTarget !== 'none' || exportOpen || ctxMenu || useAppStore.getState().deleteConfirm) return
       if (e.key === 'F2') {
         e.preventDefault()
-        setTitleValue(playlistDetail.name)
-        setRenamingTitle(true)
+        startRename(playlistDetail.id, playlistDetail.name)
       } else if (e.key === 'Delete') {
         e.preventDefault()
         requestDeletePlaylist(playlistDetail.id)
@@ -108,6 +105,12 @@ export default function Playlists(): JSX.Element {
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [tab, playlistDetail, addVideosTarget, exportOpen, ctxMenu, requestDeletePlaylist])
+
+  function startRename(playlistId: number, name: string): void {
+    renameCancelledRef.current = false
+    setTitleValue(name)
+    setRenamingId(playlistId)
+  }
 
   async function handleCreate(): Promise<void> {
     const name = newName.trim() || 'New playlist'
@@ -122,9 +125,12 @@ export default function Playlists(): JSX.Element {
   }
 
   async function handleNewFromFolder(): Promise<void> {
-    const folder = await window.api.playlists.selectFolder()
-    if (!folder) return
-    setNewFromFolderPath(folder)
+    try {
+      const folder = await window.api.playlists.selectFolder()
+      if (folder) setNewFromFolderPath(folder)
+    } catch (err) {
+      showToast(`Could not open the folder picker: ${cleanIpcError(err) || 'unknown error'}`)
+    }
   }
 
   return (
@@ -210,35 +216,36 @@ export default function Playlists(): JSX.Element {
         ) : (
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
-              {renamingTitle ? (
+              {renamingId === playlistDetail.id ? (
                 <input
                   autoFocus
                   value={titleValue}
                   onChange={(e) => setTitleValue(e.target.value)}
                   onBlur={() => {
-                    setRenamingTitle(false)
-                    if (titleValue.trim()) reportFailure(renamePlaylist(playlistDetail.id, titleValue.trim()))
+                    setRenamingId(null)
+                    if (!renameCancelledRef.current && titleValue.trim()) reportFailure(renamePlaylist(renamingId, titleValue.trim()))
                   }}
-                  onKeyDown={(e) => e.key === 'Enter' && e.currentTarget.blur()}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.currentTarget.blur()
+                    if (e.key === 'Escape') {
+                      e.stopPropagation()
+                      renameCancelledRef.current = true
+                      setRenamingId(null)
+                    }
+                  }}
                   style={{ fontSize: 20, fontWeight: 700, flex: 1, background: 'var(--bg-input)', border: '1px solid var(--accent)', borderRadius: 6, padding: '4px 8px', color: 'var(--text)' }}
                 />
               ) : (
                 <div
                   style={{ fontSize: 20, fontWeight: 700, flex: 1 }}
-                  onDoubleClick={() => {
-                    setTitleValue(playlistDetail.name)
-                    setRenamingTitle(true)
-                  }}
+                  onDoubleClick={() => startRename(playlistDetail.id, playlistDetail.name)}
                 >
                   <Masked text={playlistDetail.name} />
                 </div>
               )}
               <button
                 className="btn"
-                onClick={() => {
-                  setTitleValue(playlistDetail.name)
-                  setRenamingTitle(true)
-                }}
+                onClick={() => startRename(playlistDetail.id, playlistDetail.name)}
               >
                 Rename
               </button>
@@ -355,9 +362,8 @@ export default function Playlists(): JSX.Element {
             role="menuitem"
             className="menu-item"
             onClick={() => {
-              if (activePlaylistId !== ctxMenu.playlistId) void selectPlaylist(ctxMenu.playlistId)
-              setTitleValue(ctxMenu.name)
-              setRenamingTitle(true)
+              if (activePlaylistId !== ctxMenu.playlistId) reportFailure(selectPlaylist(ctxMenu.playlistId))
+              startRename(ctxMenu.playlistId, ctxMenu.name)
               closeCtxMenu(false)
             }}
           >
