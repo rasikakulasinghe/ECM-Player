@@ -1,5 +1,6 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { hevcSupported } from '../lib/hevcSupport'
+import { applyPlaybackSpeed } from '../lib/projectorMirror'
 import type { Annotation, Shape } from '@shared/types'
 import { useAppStore } from '../state/store'
 import { linkApplies, planLinkedFollow, rightVideoLoops } from '../lib/compareRules'
@@ -225,6 +226,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   // Both sides must be videos for linking to do anything (E-87).
   const linkActive = linked && linkApplies(mainKind, compareRecording?.kind)
   const repeat = useAppStore((st) => st.repeat)
+  const speed = useAppStore((st) => st.settings.playbackSpeed)
+  useEffect(() => applyPlaybackSpeed(videoRef.current, speed), [speed, playbackPath])
 
   useEffect(() => {
     setMirrorOwnerId(compareRecording?.id ?? null)
@@ -563,6 +566,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
                 style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget
+                  applyPlaybackSpeed(el, speed)
                   setDuration(el.duration)
                   setMediaSize({ w: el.videoWidth, h: el.videoHeight })
                   const start = startTimeRef.current

@@ -4,7 +4,8 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { cacheKeyFor, createCachedWriter, evictCacheIn, sweepPartsIn } from './cacheWrite'
-import { playsAsIs } from './playableSource'
+import { playsAsIs, type VideoFormat } from './playableSource'
+import type { HevcSupport } from '@shared/types'
 import { PROGRESS_ARGS, progressFraction } from './ffmpegProgress'
 import { runWatched } from './watchedRun'
 import {
@@ -73,6 +74,8 @@ export interface ProbeResult {
   frameCount: number | null
   duration: number | null
   codec: string | null
+  /** ffprobe's profile name ("Main 10", "Rext"), when it gives one. */
+  profile: string | null
   width?: number | null
   height?: number | null
 }
@@ -82,6 +85,7 @@ interface FfprobeStream {
   height?: number
   codec_type?: string
   codec_name?: string
+  profile?: string
   r_frame_rate?: string
   avg_frame_rate?: string
   nb_frames?: string
@@ -125,23 +129,25 @@ export async function probe(filePath: string): Promise<ProbeResult> {
     frameCount,
     duration,
     codec: videoStream?.codec_name ?? null,
+    profile: videoStream?.profile ?? null,
     width: videoStream?.width ?? null,
     height: videoStream?.height ?? null
   }
 }
 
 // By `cacheKey`, so a file is probed again only after it changes.
-const codecs = new Map<string, string | null>()
+const videoFormats = new Map<string, VideoFormat>()
 
-async function videoCodec(filePath: string, key: string): Promise<string | null> {
-  const known = codecs.get(key)
-  if (known !== undefined) return known
+async function videoFormat(filePath: string, key: string): Promise<VideoFormat> {
+  const known = videoFormats.get(key)
+  if (known) return known
   try {
-    const { codec } = await probe(filePath)
-    codecs.set(key, codec)
-    return codec
+    const { codec, profile } = await probe(filePath)
+    const format = { codec, profile }
+    videoFormats.set(key, format)
+    return format
   } catch {
-    return null
+    return { codec: null, profile: null }
   }
 }
 
@@ -150,17 +156,17 @@ async function videoCodec(filePath: string, key: string): Promise<string | null>
  * (Xvid/MJPEG/etc. commonly produced by cardiac imaging equipment), so every
  * other container is transcoded once to an H.264 MP4 proxy and cached by
  * path + size + mtime (`cacheKey`). MP4 and WebM sources are returned as-is
- * unless their codec is one Chromium can't play (`needsTranscode`).
+ * unless their codec or HEVC profile is one Chromium can't play (`needsTranscode`).
  * A caller's `signal` stops waiting at once; the ffmpeg run itself is killed
  * only once every caller waiting on it has aborted (see `createCachedWriter`).
  */
 export async function ensurePlayable(
   filePath: string,
   signal?: AbortSignal,
-  hevcSupported = false
+  hevc: HevcSupport = { main: false, main10: false }
 ): Promise<{ path: string; transcoded: boolean }> {
   const key = cacheKey(filePath)
-  if (await playsAsIs(filePath, () => videoCodec(filePath, key), hevcSupported)) {
+  if (await playsAsIs(filePath, () => videoFormat(filePath, key), hevc)) {
     return { path: filePath, transcoded: false }
   }
 

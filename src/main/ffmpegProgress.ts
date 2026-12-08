@@ -55,18 +55,33 @@ export function progressFraction(done: FfmpegProgress, total: { duration: number
   return fraction === null ? null : Math.min(1, Math.max(0, fraction))
 }
 
-/** Calls `onStall` after `ms` without a `touch()`. */
+/**
+ * Calls `onStall` after `ms` of awake time without a `touch()`. It counts short interval ticks rather
+ * than setting one long timeout: time the PC slept fires at most one tick, so it isn't counted.
+ */
 export function createStallWatchdog(ms: number, onStall: () => void): { touch: () => void; stop: () => void } {
-  let timer: ReturnType<typeof setTimeout> | null = setTimeout(onStall, ms)
+  const tickMs = Math.min(10_000, ms / 10)
+  const ticksToStall = Math.ceil(ms / tickMs)
+  let idle = 0
+  let timer: ReturnType<typeof setInterval> | null = null
   const stop = (): void => {
-    if (timer) clearTimeout(timer)
+    if (timer) clearInterval(timer)
     timer = null
   }
+  const start = (): void => {
+    idle = 0
+    timer = setInterval(() => {
+      if (++idle < ticksToStall) return
+      stop()
+      onStall()
+    }, tickMs)
+  }
+  start()
   return {
     touch() {
       if (!timer) return
-      clearTimeout(timer)
-      timer = setTimeout(onStall, ms)
+      stop()
+      start()
     },
     stop
   }

@@ -76,6 +76,12 @@ export interface Annotation {
   updatedAt: string
 }
 
+/** Which HEVC profiles this machine's renderer can decode. */
+export interface HevcSupport {
+  main: boolean
+  main10: boolean
+}
+
 export interface PlayableResult {
   path: string
   transcoded: boolean
@@ -530,6 +536,8 @@ export interface ProjectorSyncPayload {
   playing?: boolean
   /** The Stage's position in seconds (works without a known frame rate). */
   time?: number
+  /** Settings › Playback speed: both sides play at it. */
+  speed: number
   /** With `baseImagePath`: ids of the shapes already burned into the annotated file, so a fallback to that file does not draw them twice. */
   burnedShapeIds?: string[]
   /** Mirrors Settings › Hide patient names, so the projector follows it live. */
@@ -645,10 +653,10 @@ export interface PreloadApi {
     saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
   }
   playback: {
-    /** `hevc`: this renderer can decode HEVC, so such a file needs no transcode. */
-    ensurePlayable: (recordingId: number, hevc?: boolean) => Promise<PlayableResult>
+    /** `hevc`: the HEVC profiles this renderer can decode; such a file needs no transcode. */
+    ensurePlayable: (recordingId: number, hevc?: HevcSupport) => Promise<PlayableResult>
     /** Like `ensurePlayable`, but `cancelPreview(token)` abandons it (the chooser's preview); the transcode stops if nothing else waits on it. */
-    preview: (recordingId: number, token: string, hevc?: boolean) => Promise<PlayableResult>
+    preview: (recordingId: number, token: string, hevc?: HevcSupport) => Promise<PlayableResult>
     cancelPreview: (token: string) => void
   }
   marks: {
@@ -737,8 +745,13 @@ export interface PreloadApi {
     /**
      * Copies a DICOM disc/folder to a temporary folder on this PC and returns the copy's path (slow or scratched discs).
      * `keepRoots`: DICOM roots still in the source list, so earlier copies among them are not removed.
+     * Null when stopped with `cancelDiscCopy`.
      */
-    copyDiscToTemp: (rootPath: string, keepRoots: string[]) => Promise<string>
+    copyDiscToTemp: (rootPath: string, keepRoots: string[]) => Promise<string | null>
+    /** Stops the running disc copy; given a finished copy's path, removes that copy instead (unless a job reads it). */
+    cancelDiscCopy: (copy?: string) => Promise<void>
+    /** Percent of the disc's bytes copied so far. Returns an unsubscribe function. */
+    onDiscCopyProgress: (cb: (percent: number) => void) => () => void
     getQueueState: () => Promise<ConverterQueueState | null>
     /** The live queue (E-13): what is queued, running or finished right now. */
     getJobs: () => Promise<ConverterJobState[]>

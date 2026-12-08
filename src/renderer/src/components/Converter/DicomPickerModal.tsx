@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useModalDialog } from '../../lib/useModalDialog'
 import { cleanIpcError } from '../../lib/ipcError'
 import type { ConverterSourceItem, DicomSeriesSummary } from '@shared/types'
@@ -22,6 +22,9 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
   const [copyFirst, setCopyFirst] = useState(true)
   const [copying, setCopying] = useState(false)
   const [copyError, setCopyError] = useState<string | null>(null)
+  const [percent, setPercent] = useState<number | null>(null)
+  const stopRef = useRef<AbortController | null>(null)
+  useEffect(() => window.api.converter.onDiscCopyProgress(setPercent), [])
   const dialog = useModalDialog({ onClose, busy: copying })
   const hideNames = useAppStore((s) => s.settings.hidePatientNames)
   const [selected, setSelected] = useState<Set<string>>(new Set())
@@ -57,7 +60,9 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
   }
 
   async function addSelected(): Promise<void> {
-    let items: ConverterSourceItem[]
+    const stop = new AbortController()
+    stopRef.current = stop
+    let items: ConverterSourceItem[] | null
     try {
       items = await itemsForSelection(window.api.converter, {
         series,
@@ -65,8 +70,10 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
         hideNames,
         copyFrom: copyFirst ? discRoot : null,
         keepRoots,
+        signal: stop.signal,
         onCopying: () => {
           setCopying(true)
+          setPercent(null)
           setCopyError(null)
         }
       })
@@ -76,7 +83,8 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
       return
     }
     setCopying(false)
-    onAdd(items)
+    // Stopped: the picker stays open with its ticks.
+    if (items) onAdd(items)
   }
 
   return (
@@ -160,11 +168,19 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
             ) : null}
           </div>
 
-          <button className="btn" onClick={onClose} disabled={copying}>
-            Cancel
+          <button
+            className="btn"
+            onClick={(e) => {
+              // The second click of a double-click on "Stop copying" must not close the picker.
+              if (e.detail > 1) return
+              if (copying) stopRef.current?.abort()
+              else onClose()
+            }}
+          >
+            {copying ? 'Stop copying' : 'Cancel'}
           </button>
           <button className="btn btn-primary" disabled={selected.size === 0 || copying} onClick={() => void addSelected()}>
-            {copying ? 'Copying the disc…' : `Add ${selected.size || ''} series`}
+            {copying ? `Copying the disc…${percent === null ? '' : ` ${percent}%`}` : `Add ${selected.size || ''} series`}
           </button>
         </div>
       </div>

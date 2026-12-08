@@ -8,7 +8,7 @@ import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotIn
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
 import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
-import { frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
+import { applyPlaybackSpeed, frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, isEmptyShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import { advanceStillWanted, arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, seekedByHand, switchBlocked, type PendingAdvance, type PlayCarry } from '../lib/fileStep'
@@ -585,6 +585,7 @@ export default function Stage(): JSX.Element {
 
   // Resume a saved position once, the first time this recording's metadata loads.
   function handleLoadedMetadata(d: number, mediaW: number, mediaH: number): void {
+    applyPlaybackSpeed(videoRef.current, useAppStore.getState().settings.playbackSpeed)
     setDuration(d)
     // The store's current path (not this render's), so a path change mid-load can't mis-match.
     setMetadataLoadedFor(useAppStore.getState().playbackPath)
@@ -1789,7 +1790,7 @@ export default function Stage(): JSX.Element {
     const compare =
       compareOpen && compareRecording ? { recordingId: compareRecording.id, ...(comparePanelRef.current?.getMirror() ?? { time: 0, playing: false, shapes: [] }) } : null
     // Just switched: the view state still belongs to the previous file.
-    const still = { ...stillPayload({ recordingId: selectedRecording.id, frame: 0, hidePatientNames: hide, imageVersion: thumbVersion }), compare }
+    const still = { ...stillPayload({ recordingId: selectedRecording.id, frame: 0, hidePatientNames: hide, imageVersion: thumbVersion, speed: settings.playbackSpeed }), compare }
     return whenOwned<ProjectorSyncPayload>(viewOwnerId, selectedRecording.id, () => ({
       recordingId: selectedRecording.id,
       frame: currentFrame,
@@ -1808,6 +1809,7 @@ export default function Stage(): JSX.Element {
       burnedShapeIds: showingBase && annotation ? [...savedShapeIds] : undefined,
       playing,
       time: currentTime,
+      speed: settings.playbackSpeed,
       imageVersion: thumbVersion,
       hidePatientNames: hide,
       compare
@@ -1823,7 +1825,7 @@ export default function Stage(): JSX.Element {
       if (syncStateRef.current) projectorMemory.send(syncStateRef.current)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectorOpen, selectedRecording, viewOwnerId, currentFrame, playing, currentTime, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick])
+  }, [projectorOpen, selectedRecording, viewOwnerId, currentFrame, playing, currentTime, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick, settings.playbackSpeed])
 
   // Leaving the Player tab freezes the projector, paused where both sides stand. A layout effect:
   // its cleanup runs while the video and the compare panel are still there to be read.
@@ -2150,8 +2152,7 @@ export default function Stage(): JSX.Element {
 
   // Playback speed preference.
   useEffect(() => {
-    const el = videoRef.current
-    if (el) el.playbackRate = settings.playbackSpeed
+    applyPlaybackSpeed(videoRef.current, settings.playbackSpeed)
   }, [settings.playbackSpeed, playbackPath])
 
   // Sync local fullscreen state off the browser event (covers Esc-driven exits

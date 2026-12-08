@@ -78,13 +78,32 @@ export function missingFromCopy(wanted: DicomSeriesSummary[], copied: DicomSerie
 }
 
 export interface DiscCopyApi {
-  copyDiscToTemp: (rootPath: string, keepRoots: string[]) => Promise<string>
+  copyDiscToTemp: (rootPath: string, keepRoots: string[]) => Promise<string | null>
+  cancelDiscCopy: (copy?: string) => Promise<void>
   readDicomDir: (rootPath: string) => Promise<DicomDirResult>
 }
+
+const STOPPED = Symbol('stopped')
+
+/** `work`, or `STOPPED` as soon as `signal` aborts: a read from a bad disc may never return. */
+function orStopped<T>(work: Promise<T>, signal: AbortSignal | undefined): Promise<T | typeof STOPPED> {
+  if (!signal) return work
+  return new Promise((resolve, reject) => {
+    const onAbort = (): void => resolve(STOPPED)
+    if (signal.aborted) onAbort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+    work
+      .then((value) => resolve(signal.aborted ? STOPPED : value), (err) => (signal.aborted ? resolve(STOPPED) : reject(err)))
+      .finally(() => signal.removeEventListener('abort', onAbort))
+  })
+}
+
+const ignore = (): undefined => undefined
 
 /**
  * The source items for the ticked series, copying the disc to this PC first when `copyFrom` names it
  * and any ticked series is on it (guide §17, CR-13). Throws when the copy fails or is incomplete.
+ * Null when `signal` stopped the copy: nothing is to be added.
  */
 export async function itemsForSelection(
   api: DiscCopyApi,
@@ -95,19 +114,55 @@ export async function itemsForSelection(
     copyFrom: string | null
     keepRoots: string[]
     onCopying?: () => void
+    signal?: AbortSignal
   }
-): Promise<ConverterSourceItem[]> {
+): Promise<ConverterSourceItem[] | null> {
   const fromDisc = discSeriesToCopy(o.series, o.selected)
-  if (!o.copyFrom || fromDisc.length === 0) return toSourceItems(o.series, o.selected, o.hideNames)
+  const from = o.copyFrom
+  if (!from || fromDisc.length === 0) return toSourceItems(o.series, o.selected, o.hideNames)
   o.onCopying?.()
-  const copy = await api.copyDiscToTemp(o.copyFrom, o.keepRoots)
+
+  const copying = api.copyDiscToTemp(from, o.keepRoots)
+  const stopCopy = (): void => void api.cancelDiscCopy().catch(ignore)
+  o.signal?.addEventListener('abort', stopCopy, { once: true })
+  let copy: string | null | typeof STOPPED
   try {
-    const missing = missingFromCopy(fromDisc, (await api.readDicomDir(copy)).series)
+    copy = await orStopped(copying, o.signal)
+  } finally {
+    o.signal?.removeEventListener('abort', stopCopy)
+  }
+  if (copy === STOPPED) {
+    // It may have finished just before it was told to stop.
+    void copying.then((late) => (late ? api.cancelDiscCopy(late) : undefined)).catch(ignore)
+    return null
+  }
+  if (copy === null) return null
+
+  const finished = copy
+  const check = (async (): Promise<void> => {
+    const missing = missingFromCopy(fromDisc, (await api.readDicomDir(finished)).series)
     if (missing > 0) throw new Error(`${missing} of the ticked series didn't copy completely`)
+  })()
+  // Reading the copy pointed the main process's series at it: read the disc again so they point back.
+  // The copy goes only after that, so no series is left pointing at removed files.
+  const discard = (): void =>
+    void check
+      .catch(ignore)
+      .then(() => api.readDicomDir(from))
+      .then(() => api.cancelDiscCopy(finished))
+      .catch(ignore)
+
+  try {
+    if ((await orStopped(check, o.signal)) === STOPPED) {
+      discard()
+      return null
+    }
   } catch (err) {
-    // Reading the copy pointed the main process's series at it: read the disc again so they point back.
-    await api.readDicomDir(o.copyFrom).catch(() => undefined)
+    if ((await orStopped(api.readDicomDir(from).catch(ignore), o.signal)) === STOPPED) {
+      discard()
+      return null
+    }
     throw err
   }
-  return toSourceItems(o.series, o.selected, o.hideNames, copy)
+  return toSourceItems(o.series, o.selected, o.hideNames, finished)
 }

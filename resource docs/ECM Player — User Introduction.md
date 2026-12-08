@@ -157,7 +157,7 @@ Click the round **Play** button under the video, or press the **Space** bar. Pre
 - Or turn the **mouse wheel** over the video: one notch = one frame, with Shift = 10 frames.
 - Every recording moves at its own true speed (for example 30, 50 or 60 frames each second), so each step is exactly one frame.
 
-**Stop** (S) goes back to the start. Playback speed (0.25× to 2×) and what happens when a video ends (stop, play the next one, or a random one) are in Settings › Playback.
+**Stop** (S) goes back to the start. Playback speed (0.25× to 2×) and what happens when a video ends (stop, play the next one, or a random one) are in Settings › Playback. The speed also applies to both sides of a compare and to the projector.
 
 **The file list on the right**
 
@@ -624,7 +624,7 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 1. Put the CD in the drive, click **Add source…**, choose **Folder or DICOM CD…** and pick the drive.
 2. The app lists each patient and their series on the disc. DICOM files in an ordinary folder, without a disc index (DICOMDIR), are listed the same way.
-3. Leave **Copy the disc to this PC first** on for slow or scratched discs (offered only for a disc with an index).
+3. Leave **Copy the disc to this PC first** on for slow or scratched discs (offered only for a disc with an index). While it copies, the percentage done is shown; **Stop copying** stops it and keeps your ticks.
 4. Click **Add … series**, then **Start batch**.
 
 &#91;image: Picture 41\]

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import type { ProjectorSyncPayload } from '@shared/types'
 import { createProjectorRelay } from './projectorRelay'
 
-const sync = (recordingId: number): ProjectorSyncPayload => ({ recordingId, frame: 0, zoom: 1, pan: { x: 0, y: 0 }, brightness: 100, contrast: 100, shapes: [] })
+const sync = (recordingId: number): ProjectorSyncPayload => ({ recordingId, frame: 0, zoom: 1, pan: { x: 0, y: 0 }, brightness: 100, contrast: 100, shapes: [], speed: 1 })
 
 function relay() {
   const sent: ProjectorSyncPayload[] = []

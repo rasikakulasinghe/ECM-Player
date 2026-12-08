@@ -17,6 +17,7 @@ import type {
   ExportResult,
   FolderHit,
   FolderPreviewResult,
+  HevcSupport,
   ImportConflicts,
   ImportProgress,
   ImportResolutions,
@@ -131,9 +132,9 @@ const api: PreloadApi = {
       ipcRenderer.invoke('library:saveCompareFrame', recordingId, frame, pngData) as Promise<SaveResult>
   },
   playback: {
-    ensurePlayable: (recordingId: number, hevc?: boolean) =>
+    ensurePlayable: (recordingId: number, hevc?: HevcSupport) =>
       ipcRenderer.invoke('playback:ensurePlayable', recordingId, hevc) as Promise<PlayableResult>,
-    preview: (recordingId: number, token: string, hevc?: boolean) =>
+    preview: (recordingId: number, token: string, hevc?: HevcSupport) =>
       ipcRenderer.invoke('playback:preview', recordingId, token, hevc) as Promise<PlayableResult>,
     cancelPreview: (token: string) => ipcRenderer.send('playback:cancelPreview', token)
   },
@@ -237,7 +238,13 @@ const api: PreloadApi = {
     openOutput: (path: string) => ipcRenderer.invoke('converter:openOutput', path) as Promise<void>,
     showOutputInFolder: (path: string) => ipcRenderer.invoke('converter:showOutputInFolder', path) as Promise<void>,
     copyDiscToTemp: (rootPath: string, keepRoots: string[]) =>
-      ipcRenderer.invoke('converter:copyDiscToTemp', rootPath, keepRoots) as Promise<string>,
+      ipcRenderer.invoke('converter:copyDiscToTemp', rootPath, keepRoots) as Promise<string | null>,
+    cancelDiscCopy: (copy?: string) => ipcRenderer.invoke('converter:cancelDiscCopy', copy) as Promise<void>,
+    onDiscCopyProgress: (cb: (percent: number) => void) => {
+      const listener = (_event: Electron.IpcRendererEvent, percent: number): void => cb(percent)
+      ipcRenderer.on('converter:discCopyProgress', listener)
+      return () => ipcRenderer.removeListener('converter:discCopyProgress', listener)
+    },
     getQueueState: () => ipcRenderer.invoke('converter:getQueueState') as Promise<ConverterQueueState | null>,
     getJobs: () => ipcRenderer.invoke('converter:getJobs') as Promise<ConverterJobState[]>,
     clearQueueState: () => ipcRenderer.invoke('converter:clearQueueState') as Promise<void>,

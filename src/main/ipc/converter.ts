@@ -1,5 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
-import { cp, readdir, rm, stat } from 'node:fs/promises'
+import { readdir, rm, stat } from 'node:fs/promises'
 import { rmSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
 import * as converter from '../converter'
@@ -9,8 +9,8 @@ import { isConverterOutput } from '../converterOutput'
 import { findDicomDir, readDicomDir, seriesFiles } from '../dicom'
 import { CONVERTER_IMAGE_EXTENSIONS, CONVERTER_VIDEO_EXTENSIONS, attachVisits, scanSources } from '../converterSources'
 import { getDb } from '../db'
-import { copyOrDiscard } from '../cacheWrite'
-import { mayRemoveCopy } from '../discCopies'
+import { copyPercent, createCopyRegistry, finishOrRemove, startDiscCopy, untilAborted } from '../discCopy'
+import { isCopyPath, mayRemoveCopy } from '../discCopies'
 import type {
   ConverterEncoderSupport,
   ConverterJobOptions,
@@ -30,6 +30,15 @@ function discCopiesFolder(): string {
 /** Copies still being written (a second "copy the disc" started meanwhile must not remove them). */
 const copiesInProgress = new Set<string>()
 
+const copies = createCopyRegistry()
+
+/** True while a disc copy is running: closing the app asks first. */
+export const isDiscCopyRunning = copies.isRunning
+/** True while any copy, stopped or not, still touches its folder. */
+export const hasUnsettledDiscCopies = copies.hasUnsettled
+export const abortDiscCopies = copies.abortAll
+export const settleDiscCopies = copies.settle
+
 /** Removes every earlier disc copy that is neither in the source list nor read by a queued or running job (A-40, CR-13). */
 async function removeIdleDiscCopies(discCopies: string, keepRoots: readonly string[]): Promise<void> {
   let names: string[]
@@ -45,7 +54,7 @@ async function removeIdleDiscCopies(discCopies: string, keepRoots: readonly stri
   }
 }
 
-/** Quit cleanup (A-40): removes every disc copy. Called after the converter jobs have settled. */
+/** Quit cleanup (A-40): removes every disc copy. Called after the converter jobs and disc copies have settled. */
 export function removeDiscCopies(): void {
   try {
     rmSync(discCopiesFolder(), { recursive: true, force: true })
@@ -146,23 +155,58 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   // the whole folder on quit (`removeDiscCopies`), and an older copy when a newer one is made -- unless
   // the source list still holds series from it, or a queued or running job reads from it.
   const discCopies = discCopiesFolder()
-  void rm(discCopies, { recursive: true, force: true }).catch(() => undefined)
-  ipcMain.handle('converter:copyDiscToTemp', async (_event, rootPath: string, keepRoots: unknown): Promise<string> => {
-    // Only a DICOM root (a DICOMDIR at the root or one folder down -- as `readDicomDir` accepts), never an arbitrary folder.
-    if (!(await findDicomDir(rootPath))) throw new Error('This folder has no DICOMDIR.')
-    await removeIdleDiscCopies(discCopies, Array.isArray(keepRoots) ? keepRoots.filter((r): r is string => typeof r === 'string') : [])
-    const dest = join(discCopies, `${Date.now()}`)
-    // E-59: never leave a partial copy of patient images behind.
-    copiesInProgress.add(dest)
-    try {
-      await copyOrDiscard(
-        () => cp(rootPath, dest, { recursive: true }),
-        () => rm(dest, { recursive: true, force: true })
-      )
-    } finally {
-      copiesInProgress.delete(dest)
+  // Awaited by every copy, so the sweep can never remove one that has just started.
+  const startupSweep = rm(discCopies, { recursive: true, force: true }).catch(() => undefined)
+  const fromMain = (event: Electron.IpcMainInvokeEvent): boolean => {
+    const main = getWindow()
+    return !!main && !main.isDestroyed() && event.sender === main.webContents
+  }
+  const sendProgress = (percent: number): void => {
+    const main = getWindow()
+    if (main && !main.isDestroyed()) main.webContents.send('converter:discCopyProgress', percent)
+  }
+
+  /** Null when stopped. */
+  ipcMain.handle('converter:copyDiscToTemp', async (event, rootPath: string, keepRoots: unknown): Promise<string | null> => {
+    if (!fromMain(event)) return null
+    // A stopped copy stuck on a bad disc holds one of the few file threads: more of them would stall all file work.
+    if (copies.hasUnsettled()) throw new Error('An earlier copy is still waiting for the disc. Try again in a moment, or restart ECM Player')
+    return copies.run(async (signal, track) => {
+      // Only a DICOM root (a DICOMDIR at the root or one folder down -- as `readDicomDir` accepts), never an arbitrary folder.
+      if (!(await untilAborted(findDicomDir(rootPath), signal))) throw new Error('This folder has no DICOMDIR.')
+      await untilAborted(startupSweep, signal)
+      const keep = Array.isArray(keepRoots) ? keepRoots.filter((r): r is string => typeof r === 'string') : []
+      await untilAborted(removeIdleDiscCopies(discCopies, keep), signal)
+
+      const dest = join(discCopies, `${Date.now()}`)
+      copiesInProgress.add(dest)
+      let shown = -1
+      const copy = startDiscCopy(rootPath, dest, {
+        signal,
+        onProgress: (copied, total) => {
+          const percent = copyPercent(copied, total)
+          if (percent === shown) return
+          shown = percent
+          sendProgress(percent)
+        }
+      })
+      track(copy)
+      await finishOrRemove(copy, signal, () => rm(dest, { recursive: true, force: true }), () => copiesInProgress.delete(dest))
+      return dest
+    })
+  })
+
+  // With no argument: stops the running copy. With a finished copy's path (stopped during the
+  // completeness check): removes that copy, unless a job reads it.
+  ipcMain.handle('converter:cancelDiscCopy', async (event, copy: unknown): Promise<void> => {
+    if (!fromMain(event)) return
+    if (copy === undefined) {
+      abortDiscCopies()
+      return
     }
-    return dest
+    if (!isCopyPath(discCopies, copy)) return
+    if (!mayRemoveCopy(copy, { inProgress: copiesInProgress, keepRoots: [], isInUse: converter.isFolderInUse })) return
+    await rm(copy, { recursive: true, force: true }).catch(() => undefined)
   })
 
   ipcMain.handle('converter:getJobs', (): ConverterJobState[] => [...converter.currentJobs()])

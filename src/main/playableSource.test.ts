@@ -1,24 +1,29 @@
 import { describe, expect, it } from 'vitest'
-import { needsTranscode, pictureShortcut, playsAsIs } from './playableSource'
+import { hevcSupportFrom, needsTranscode, pictureShortcut, playsAsIs } from './playableSource'
+
+const none = { main: false, main10: false }
+const mainOnly = { main: true, main10: false }
+const both = { main: true, main10: true }
 
 describe('playsAsIs (CR-19)', () => {
-  const codec = (name: string | null) => async () => name
+  const video = (codec: string | null, profile: string | null = null) => async () => ({ codec, profile })
 
   it('plays an H.264 MP4 or WebM as it is, and transcodes one with an unplayable codec', async () => {
-    expect(await playsAsIs('D:/v/a.MP4', codec('h264'), false)).toBe(true)
-    expect(await playsAsIs('D:/v/a.mp4', codec('mpeg4'), false)).toBe(false)
-    expect(await playsAsIs('D:/v/a.webm', codec('mpeg4'), false)).toBe(false)
+    expect(await playsAsIs('D:/v/a.MP4', video('h264'), none)).toBe(true)
+    expect(await playsAsIs('D:/v/a.mp4', video('mpeg4'), none)).toBe(false)
+    expect(await playsAsIs('D:/v/a.webm', video('mpeg4'), none)).toBe(false)
   })
 
-  it('follows the HEVC flag, and never probes another container', async () => {
-    expect(await playsAsIs('a.mp4', codec('hevc'), true)).toBe(true)
-    expect(await playsAsIs('a.mp4', codec('hevc'), false)).toBe(false)
+  it('follows the HEVC support, and never probes another container', async () => {
+    expect(await playsAsIs('a.mp4', video('hevc', 'Main'), mainOnly)).toBe(true)
+    expect(await playsAsIs('a.mp4', video('hevc', 'Main 10'), mainOnly)).toBe(false)
+    expect(await playsAsIs('a.mp4', video('hevc'), none)).toBe(false)
     let probed = false
     const probe = async () => {
       probed = true
-      return 'h264'
+      return { codec: 'h264', profile: null }
     }
-    expect(await playsAsIs('a.avi', probe, true)).toBe(false)
+    expect(await playsAsIs('a.avi', probe, both)).toBe(false)
     expect(probed).toBe(false)
   })
 })
@@ -34,16 +39,33 @@ describe('pictureShortcut', () => {
 
 describe('needsTranscode', () => {
   it('plays the codecs Chromium always decodes', () => {
-    for (const codec of ['h264', 'vp8', 'vp9', 'av1']) expect(needsTranscode(codec, false)).toBe(false)
+    for (const codec of ['h264', 'vp8', 'vp9', 'av1']) expect(needsTranscode(codec, 'High', none)).toBe(false)
   })
   it('transcodes what imaging equipment puts in an MP4 (CR-19)', () => {
-    for (const codec of ['mpeg4', 'mjpeg', 'ffv1']) expect(needsTranscode(codec, true)).toBe(true)
+    for (const codec of ['mpeg4', 'mjpeg', 'ffv1']) expect(needsTranscode(codec, null, both)).toBe(true)
   })
-  it('plays HEVC only where the renderer can decode it', () => {
-    expect(needsTranscode('hevc', true)).toBe(false)
-    expect(needsTranscode('hevc', false)).toBe(true)
+  it('plays HEVC Main and Main 10 only where the renderer decodes that profile', () => {
+    expect(needsTranscode('hevc', 'Main', mainOnly)).toBe(false)
+    expect(needsTranscode('hevc', 'Main', none)).toBe(true)
+    expect(needsTranscode('hevc', 'Main 10', mainOnly)).toBe(true)
+    expect(needsTranscode('hevc', 'Main 10', both)).toBe(false)
+  })
+  it('always transcodes HEVC range extensions and screen content', () => {
+    expect(needsTranscode('hevc', 'Rext', both)).toBe(true)
+    expect(needsTranscode('hevc', 'Scc', both)).toBe(true)
+  })
+  it('counts an unknown HEVC profile as Main', () => {
+    expect(needsTranscode('hevc', null, mainOnly)).toBe(false)
+    expect(needsTranscode('hevc', null, none)).toBe(true)
   })
   it('leaves an unknown codec to the player', () => {
-    expect(needsTranscode(null, false)).toBe(false)
+    expect(needsTranscode(null, null, none)).toBe(false)
+  })
+})
+
+describe('hevcSupportFrom', () => {
+  it('takes only true flags from what the renderer sent', () => {
+    expect(hevcSupportFrom({ main: true, main10: 'yes' })).toEqual(mainOnly)
+    for (const value of [undefined, null, true]) expect(hevcSupportFrom(value)).toEqual(none)
   })
 })

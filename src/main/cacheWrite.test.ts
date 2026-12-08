@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cacheKeyFor, copyOrDiscard, createCachedWriter, partContainerArgs, pathHash, selectCacheEvictions, sweepPartsIn } from './cacheWrite'
+import { cacheKeyFor, createCachedWriter, partContainerArgs, pathHash, selectCacheEvictions, sweepPartsIn } from './cacheWrite'
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'ecm-cache-'))
 
@@ -216,44 +216,6 @@ describe('sweepPartsIn', () => {
     writeFileSync(join(dir, 'b.thumb.jpg'), 'whole')
     sweepPartsIn(dir)
     expect(readdirSync(dir).sort()).toEqual(['a.mp4', 'b.thumb.jpg'])
-  })
-})
-
-describe('copyOrDiscard', () => {
-  it('removes the destination and rethrows the original error when the copy fails', async () => {
-    const boom = new Error('cp failed')
-    let removed = false
-    await expect(
-      copyOrDiscard(
-        async () => {
-          throw boom
-        },
-        async () => {
-          removed = true
-        }
-      )
-    ).rejects.toBe(boom)
-    expect(removed).toBe(true)
-  })
-
-  it('swallows a removal failure', async () => {
-    const boom = new Error('cp failed')
-    await expect(
-      copyOrDiscard(
-        async () => {
-          throw boom
-        },
-        async () => {
-          throw new Error('rm failed')
-        }
-      )
-    ).rejects.toBe(boom)
-  })
-
-  it('does not remove anything on success', async () => {
-    let removed = false
-    await expect(copyOrDiscard(async () => 'ok', async () => { removed = true })).resolves.toBe('ok')
-    expect(removed).toBe(false)
   })
 })
 

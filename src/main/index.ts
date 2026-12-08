@@ -13,7 +13,7 @@ import { closeProjector } from './ipc/projector'
 import { cancelAll, hasActiveWork, settleAll } from './converter'
 import { sweepCacheParts } from './ffmpeg'
 import { configurePartials, sweepPartials } from './partials'
-import { removeDiscCopies } from './ipc/converter'
+import { abortDiscCopies, hasUnsettledDiscCopies, isDiscCopyRunning, removeDiscCopies, settleDiscCopies } from './ipc/converter'
 import { allowPermission } from './permissions'
 import { repairMissingThumbnails } from './thumbRepair'
 
@@ -103,7 +103,7 @@ function createWindow(): void {
         type: 'warning',
         title: 'ECM Player',
         message: 'Work is still running',
-        detail: 'Conversion, import or export work is still in progress. Quitting now stops it.',
+        detail: 'Conversion, disc copying, import or export work is still in progress. Quitting now stops it.',
         buttons: ['Quit anyway', 'Keep working'],
         defaultId: 1,
         cancelId: 1,
@@ -145,7 +145,7 @@ function createWindow(): void {
 
 function isWorkRunning(): boolean {
   try {
-    return hasActiveWork() || isTransferActive()
+    return hasActiveWork() || isTransferActive() || isDiscCopyRunning()
   } catch {
     return false
   }
@@ -200,6 +200,10 @@ app.on('second-instance', () => {
   win.show()
   win.focus()
 })
+
+// The installer's shortcuts carry this id (package.json `build.appId`): without it a pinned app gets
+// a second taskbar icon.
+app.setAppUserModelId('com.ecmplayer.app')
 
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return
@@ -264,8 +268,9 @@ app.whenReady().then(async () => {
 
 // Quit cleanup (every path, including the no-ack fallback and session end):
 // stop converter jobs and give them up to 10 s to settle -- each run removes
-// its own partial copy -- then remove any partial still registered (e.g. an
-// export folder mid-copy). Anything still locked is removed at next startup.
+// its own partial copy -- and stop any disc copy (up to 3 s: a hung disc read
+// may not return), then remove any partial still registered (e.g. an export
+// folder mid-copy). Anything still locked is removed at next startup.
 /** E-63: a persist that failed earlier gets one last try before the process ends. */
 function flushDb(): void {
   try {
@@ -279,13 +284,18 @@ let quitCleanupStarted = false
 let quitCleanupDone = false
 app.on('before-quit', (e) => {
   if (quitCleanupDone) return
+  if (quitCleanupStarted) {
+    e.preventDefault()
+    return
+  }
+  abortDiscCopies()
   let converterBusy = false
   try {
     converterBusy = hasActiveWork()
   } catch {
     converterBusy = false
   }
-  if (!converterBusy) {
+  if (!converterBusy && !hasUnsettledDiscCopies()) {
     quitCleanupDone = true
     flushDb()
     try {
@@ -298,15 +308,16 @@ app.on('before-quit', (e) => {
     return
   }
   e.preventDefault()
-  if (quitCleanupStarted) return
   quitCleanupStarted = true
   void (async () => {
-    try {
-      cancelAll()
-    } catch {
-      // Window gone / persist failed -- the runs are still aborted.
+    if (converterBusy) {
+      try {
+        cancelAll()
+      } catch {
+        // Window gone / persist failed -- the runs are still aborted.
+      }
     }
-    await settleAll(10000)
+    await Promise.all([converterBusy ? settleAll(10000) : undefined, settleDiscCopies(3000)])
     flushDb()
     try {
       sweepPartials()

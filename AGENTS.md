@@ -35,5 +35,6 @@ Cardiac video review desktop app: browse patient folders, play/transcode recordi
 ## Known pitfalls
 
 - Keep `"signAndEditExecutable": false` in `package.json` `build.win` — the installer build failed with an error without it.
+- Keep the `afterPack` hook (`build/afterPack.cjs`): because of the setting above, it alone puts the app icon and the product/company details into `ECM Player.exe`. Without it the installed app silently shows Electron's.
 
 <!-- /bmad:context -->

@@ -444,9 +444,10 @@ Where an item's text above differs from what was done:
 - **D-3 · Med · Some IPC handlers accept renderer arguments without checking them.**
   - `library:setStudyType` (any string), `marks:add` (any `kind`), `converter:copyDiscToTemp` / `readDicomDir` / `settings:pickFolder` (no string or absolute-path check), and `settings:update` (non-object input).
   - The renderer is sandboxed first-party code, so this is defence in depth. Decide on one validation approach first, for example a small schema helper shared by the handlers.
-- **D-4 · Med · Disc copies can't be followed, cancelled or protected at quit.**
+- **D-4 · Med · Disc copies can't be followed, cancelled or protected at quit.** **FIXED**
   - `converter:copyDiscToTemp` sends no progress and has no cancel. `isTransferActive()` doesn't count it. `removeDiscCopies()` at quit runs `rmSync` on a copy that may still be in progress. The startup `rm` of `discCopies` is fire-and-forget and can race a new copy.
   - This needs a progress and cancel design, as for export.
+  - Fixed: `main/discCopy.ts` copies with progress and "Stop copying"; a running copy counts as work at close and is stopped before quit cleanup; copies wait for the startup sweep.
 - **D-5 · Low · The DICOM frame rate reads only Frame Time (0018,1063), with a fixed fallback of 15 fps.**
   - Cine Rate (0018,0040), Recommended Display Frame Rate (0008,2144) and Frame Time Vector (0018,1065) are ignored, so some cine loops play at the wrong speed.
   - **Clinical decision needed:** the order in which to trust these tags.

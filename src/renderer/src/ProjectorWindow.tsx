@@ -4,7 +4,7 @@ import { viewFilterCss } from './lib/sideView'
 import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
-import { planMirror, shownRecordingId } from './lib/projectorMirror'
+import { applyPlaybackSpeed, planMirror, shownRecordingId } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
@@ -130,6 +130,8 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   // A failed base image is forgotten when the picture or its version changes (E-90).
   useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion])
 
+  useEffect(() => applyPlaybackSpeed(videoRef.current, payload?.speed), [payload?.speed, path])
+
   // Follow the Stage: play and pause with it, correct drift, and land on its exact position when it is
   // paused. This window has no transport controls of its own (A-67).
   useEffect(() => {
@@ -217,7 +219,10 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
               ref={videoRef}
               src={toFileUrl(path)}
               muted
-              onLoadedMetadata={(e) => setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+              onLoadedMetadata={(e) => {
+                applyPlaybackSpeed(e.currentTarget, payload?.speed)
+                setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })
+              }}
               style={{ maxWidth: '100%', maxHeight: '100%', filter: filterCss }}
             />
           )}
@@ -227,7 +232,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
         <div style={{ color: 'var(--text-muted)' }}>{loadFailed ? "Couldn't load this recording." : 'Loading…'}</div>
       )}
       </div>
-      {payload?.compare ? <CompareMirror key={payload.compare.recordingId} compare={payload.compare} imageVersion={payload.imageVersion} /> : null}
+      {payload?.compare ? <CompareMirror key={payload.compare.recordingId} compare={payload.compare} imageVersion={payload.imageVersion} speed={payload.speed} /> : null}
       </div>
     </div>
   )
@@ -238,7 +243,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
  * a compare, mirrored like the main side: same recording, seeked to the
  * Stage's time for it, with that side's own drawings on top.
  */
-function CompareMirror({ compare, imageVersion }: { compare: NonNullable<ProjectorSyncPayload['compare']>; imageVersion?: number }): JSX.Element {
+function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<ProjectorSyncPayload['compare']>; imageVersion?: number; speed?: number }): JSX.Element {
   const [recording, setRecording] = useState<Recording | null>(null)
   const [path, setPath] = useState<string | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
@@ -287,6 +292,8 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
     }
   }, [compare.recordingId])
 
+  useEffect(() => applyPlaybackSpeed(videoRef.current, speed), [speed, path])
+
   // Follow the right side like the main one: play along and correct only a real drift (CR-20).
   useEffect(() => {
     const el = videoRef.current
@@ -333,7 +340,10 @@ function CompareMirror({ compare, imageVersion }: { compare: NonNullable<Project
               ref={videoRef}
               src={toFileUrl(path)}
               muted
-              onLoadedMetadata={(e) => setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })}
+              onLoadedMetadata={(e) => {
+                applyPlaybackSpeed(e.currentTarget, speed)
+                setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })
+              }}
               style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: mediaFilter }}
             />
           )}

@@ -1,5 +1,6 @@
 // Electron-free so it can be unit-tested: whether a "copy the disc to this PC first"
 // folder may be removed (A-40).
+import { dirname, resolve } from 'node:path'
 import { pathKey } from './pathKey'
 
 export interface JobReads {
@@ -25,6 +26,11 @@ export function jobsReadUnder(folder: string, jobs: readonly JobReads[]): boolea
   return jobs.some(
     (job) => (job.status === 'queued' || job.status === 'running' || job.inFlight) && job.paths.some((path) => isUnder(folder, path))
   )
+}
+
+/** True when `path` names one copy: a direct child of the copies folder (what the renderer may ask to remove). */
+export function isCopyPath(copiesFolder: string, path: unknown): path is string {
+  return typeof path === 'string' && pathKey(dirname(resolve(path))) === pathKey(copiesFolder)
 }
 
 /**

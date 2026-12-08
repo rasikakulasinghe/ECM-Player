@@ -41,6 +41,16 @@ export function planMirror(input: MirrorInput): MirrorPlan {
 }
 
 /**
+ * Sets a video's playback speed. The default rate is set too: loading a source resets the rate to it.
+ */
+export function applyPlaybackSpeed(el: { playbackRate: number; defaultPlaybackRate: number } | null, speed: number | undefined): void {
+  if (!el) return
+  const rate = speed && speed > 0 ? speed : 1
+  el.defaultPlaybackRate = rate
+  el.playbackRate = rate
+}
+
+/**
  * The recording the projector window shows: the one it opened with until the first sync, then whatever
  * the latest sync names. Null (black) when no recording is selected.
  */
@@ -94,10 +104,11 @@ interface StillInput {
   frame: number
   hidePatientNames: boolean
   imageVersion?: number
+  speed: number
 }
 
 /** A recording shown paused at `frame` with a default view and nothing drawn. */
-export function stillPayload({ recordingId, frame, hidePatientNames, imageVersion }: StillInput): ProjectorSyncPayload {
+export function stillPayload({ recordingId, frame, hidePatientNames, imageVersion, speed }: StillInput): ProjectorSyncPayload {
   return {
     recordingId,
     frame,
@@ -110,13 +121,14 @@ export function stillPayload({ recordingId, frame, hidePatientNames, imageVersio
     playing: false,
     hidePatientNames,
     imageVersion,
+    speed,
     compare: null
   }
 }
 
 /** No recording selected: the projector shows black. */
 export function idlePayload(hidePatientNames: boolean): ProjectorSyncPayload {
-  return { idle: true, frame: 0, zoom: 1, pan: { x: 0, y: 0 }, brightness: 100, contrast: 100, shapes: [], playing: false, hidePatientNames }
+  return { idle: true, frame: 0, zoom: 1, pan: { x: 0, y: 0 }, brightness: 100, contrast: 100, shapes: [], playing: false, hidePatientNames, speed: 1 }
 }
 
 // A laser stroke fades only while new syncs arrive: left in a frozen picture it would stay for good.
@@ -158,9 +170,10 @@ export function awayPayload(input: {
   frame: number
   hidePatientNames: boolean
   imageVersion?: number
+  speed: number
 }): ProjectorSyncPayload {
-  const { last, selectedId, frame, hidePatientNames, imageVersion } = input
+  const { last, selectedId, frame, hidePatientNames, imageVersion, speed } = input
   if (selectedId === null) return idlePayload(hidePatientNames)
-  if (last && !last.idle && last.recordingId === selectedId) return { ...frozenPayload(last), hidePatientNames, imageVersion }
-  return stillPayload({ recordingId: selectedId, frame, hidePatientNames, imageVersion })
+  if (last && !last.idle && last.recordingId === selectedId) return { ...frozenPayload(last), hidePatientNames, imageVersion, speed }
+  return stillPayload({ recordingId: selectedId, frame, hidePatientNames, imageVersion, speed })
 }

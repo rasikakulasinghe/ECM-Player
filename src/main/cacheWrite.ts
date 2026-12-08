@@ -217,16 +217,6 @@ export function createCachedWriter(): CachedWriter {
   return writer
 }
 
-/** Runs `copy`; if it throws, removes the partial destination via `remove` (its own failure swallowed) and rethrows the original error. */
-export async function copyOrDiscard<T>(copy: () => Promise<T>, remove: () => Promise<unknown>): Promise<T> {
-  try {
-    return await copy()
-  } catch (err) {
-    await remove().catch(() => undefined)
-    throw err
-  }
-}
-
 /**
  * ffmpeg container flags for a converter output: a `.part` name (written, then
  * renamed) hides the real extension, so the container is named explicitly --

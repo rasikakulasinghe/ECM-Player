@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { createProgressReader, createStallWatchdog, progressFraction, type FfmpegProgress } from './ffmpegProgress'
+import { STALL_MS, createProgressReader, createStallWatchdog, progressFraction, type FfmpegProgress } from './ffmpegProgress'
 
 const block = (us: number, frame: number): string => `frame=${frame}\nout_time_us=${us}\ntotal_size=10\nprogress=continue\n`
 
@@ -50,6 +50,21 @@ describe('createStallWatchdog', () => {
     other.stop()
     other.touch()
     vi.advanceTimersByTime(5000)
+    expect(onStall).toHaveBeenCalledTimes(1)
+  })
+
+  it('does not count time the PC slept, yet still fails a real stall after 5 awake minutes', () => {
+    vi.useFakeTimers()
+    const onStall = vi.fn()
+    createStallWatchdog(STALL_MS, onStall)
+    vi.advanceTimersByTime(60_000)
+    // Asleep for an hour: the clock jumps and the overdue timer fires once on waking.
+    vi.setSystemTime(Date.now() + 60 * 60_000)
+    vi.advanceTimersToNextTimer()
+    expect(onStall).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(STALL_MS - 60_000 - 20_000)
+    expect(onStall).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(10_000)
     expect(onStall).toHaveBeenCalledTimes(1)
   })
 })

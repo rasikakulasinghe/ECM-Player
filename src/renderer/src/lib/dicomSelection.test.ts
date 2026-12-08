@@ -83,7 +83,8 @@ describe('missingFromCopy', () => {
 
 describe('itemsForSelection (CR-13)', () => {
   const api = (copied: DicomSeriesSummary[]) => ({
-    copyDiscToTemp: vi.fn(async () => 'C:\\temp\\copy'),
+    copyDiscToTemp: vi.fn(async (): Promise<string | null> => 'C:\\temp\\copy'),
+    cancelDiscCopy: vi.fn(async (_copy?: string) => undefined),
     readDicomDir: vi.fn(async (root: string) => ({ series: root === 'D:\\' ? [disc] : copied, errors: [] }))
   })
   const choice = { series: all, selected: new Set(['d', 'l']), hideNames: false, copyFrom: 'D:\\', keepRoots: ['C:\\temp\\old'] }
@@ -95,7 +96,7 @@ describe('itemsForSelection (CR-13)', () => {
     expect(a.copyDiscToTemp).toHaveBeenCalledWith('D:\\', ['C:\\temp\\old'])
     expect(a.readDicomDir.mock.calls).toEqual([['C:\\temp\\copy']])
     expect(onCopying).toHaveBeenCalled()
-    expect(items[0]).toMatchObject({ dicomRoot: 'C:\\temp\\copy', dicomFallbackRoot: 'D:\\' })
+    expect(items?.[0]).toMatchObject({ dicomRoot: 'C:\\temp\\copy', dicomFallbackRoot: 'D:\\' })
   })
 
   it('reads the disc again when the copy is incomplete, so the series point back at it', async () => {
@@ -114,8 +115,64 @@ describe('itemsForSelection (CR-13)', () => {
   it('copies nothing when not asked to, or when no ticked series is on the disc', async () => {
     const a = api([disc])
     const direct = await itemsForSelection(a, { ...choice, copyFrom: null })
-    expect(direct[0]).toMatchObject({ dicomRoot: 'D:\\' })
+    expect(direct?.[0]).toMatchObject({ dicomRoot: 'D:\\' })
     await itemsForSelection(a, { ...choice, selected: new Set(['l']) })
     expect(a.copyDiscToTemp).not.toHaveBeenCalled()
+  })
+
+  const never = <T>(): Promise<T> => new Promise<T>(() => undefined)
+  const settle = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0))
+
+  it('adds nothing and stops the copy, even when the copy never answers', async () => {
+    const a = api([disc])
+    a.copyDiscToTemp.mockImplementation(() => never())
+    const stop = new AbortController()
+    const items = itemsForSelection(a, { ...choice, signal: stop.signal })
+    stop.abort()
+    await expect(items).resolves.toBeNull()
+    expect(a.cancelDiscCopy.mock.calls).toEqual([[]])
+    expect(a.readDicomDir).not.toHaveBeenCalled()
+  })
+
+  it('adds nothing when main reports the copy stopped', async () => {
+    const a = api([disc])
+    a.copyDiscToTemp.mockResolvedValue(null)
+    await expect(itemsForSelection(a, choice)).resolves.toBeNull()
+    expect(a.readDicomDir).not.toHaveBeenCalled()
+  })
+
+  it('removes a copy that finished just as it was stopped', async () => {
+    const a = api([disc])
+    const stop = new AbortController()
+    const items = itemsForSelection(a, { ...choice, signal: stop.signal })
+    stop.abort()
+    await expect(items).resolves.toBeNull()
+    await settle()
+    expect(a.cancelDiscCopy).toHaveBeenLastCalledWith('C:\\temp\\copy')
+  })
+
+  it('stopped during the completeness check: reads the disc again, then removes the copy, with no error', async () => {
+    const a = api([])
+    const stop = new AbortController()
+    a.readDicomDir.mockImplementationOnce(async () => {
+      stop.abort()
+      return { series: [], errors: [] }
+    })
+    await expect(itemsForSelection(a, { ...choice, signal: stop.signal })).resolves.toBeNull()
+    await settle()
+    expect(a.readDicomDir.mock.calls).toEqual([['C:\\temp\\copy'], ['D:\\']])
+    expect(a.cancelDiscCopy.mock.calls).toEqual([['C:\\temp\\copy']])
+  })
+
+  it('answers a stop at once when reading the disc again hangs, keeping the copy the series point at', async () => {
+    const a = api([])
+    const stop = new AbortController()
+    a.readDicomDir.mockImplementation((root: string) => (root === 'D:\\' ? never() : Promise.resolve({ series: [], errors: [] })))
+    const items = itemsForSelection(a, { ...choice, signal: stop.signal })
+    await settle()
+    stop.abort()
+    await expect(items).resolves.toBeNull()
+    await settle()
+    expect(a.cancelDiscCopy).not.toHaveBeenCalled()
   })
 })

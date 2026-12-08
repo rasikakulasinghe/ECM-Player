@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectorSyncPayload, Shape } from '@shared/types'
-import { awayPayload, blankToggle, createSyncMemory, frozenPayload, idlePayload, planMirror, projectorOpenPatch, projectorToggle, shownRecordingId, stillPayload, whenOwned } from './projectorMirror'
+import { applyPlaybackSpeed, awayPayload, blankToggle, createSyncMemory, frozenPayload, idlePayload, planMirror, projectorOpenPatch, projectorToggle, shownRecordingId, stillPayload, whenOwned } from './projectorMirror'
 
 describe('planMirror', () => {
   it('plays along and tolerates small drift', () => {
@@ -38,6 +38,7 @@ const live: ProjectorSyncPayload = {
   shapes: [line, laser],
   inProgress: line,
   hidePatientNames: false,
+  speed: 1,
   compare: { recordingId: 2, time: 5, shapes: [laser, line] }
 }
 
@@ -98,7 +99,7 @@ describe('whenOwned', () => {
 
 describe('stillPayload', () => {
   it('carries no view state or drawings from another file', () => {
-    expect(stillPayload({ recordingId: 3, frame: 0, hidePatientNames: true })).toMatchObject({
+    expect(stillPayload({ recordingId: 3, frame: 0, hidePatientNames: true, speed: 1 })).toMatchObject({
       recordingId: 3,
       zoom: 1,
       brightness: 100,
@@ -132,8 +133,26 @@ describe('frozenPayload', () => {
   })
 })
 
+describe('playback speed', () => {
+  it('sets the rate and the default rate, which loading a source goes back to', () => {
+    const video = { playbackRate: 1, defaultPlaybackRate: 1 }
+    applyPlaybackSpeed(video, 0.5)
+    expect(video).toEqual({ playbackRate: 0.5, defaultPlaybackRate: 0.5 })
+    applyPlaybackSpeed(video, undefined)
+    expect(video).toEqual({ playbackRate: 1, defaultPlaybackRate: 1 })
+    expect(() => applyPlaybackSpeed(null, 2)).not.toThrow()
+  })
+  it('is carried by every payload that shows a file', () => {
+    expect(stillPayload({ recordingId: 3, frame: 0, hidePatientNames: false, speed: 0.5 }).speed).toBe(0.5)
+    const away = { last: live, selectedId: 1, frame: 50, hidePatientNames: false, speed: 2 }
+    expect(awayPayload(away).speed).toBe(2)
+    expect(awayPayload({ ...away, selectedId: 9 }).speed).toBe(2)
+    expect(frozenPayload({ ...live, speed: 0.5 }).speed).toBe(0.5)
+  })
+})
+
 describe('awayPayload', () => {
-  const base = { last: live, selectedId: 1, frame: 50, hidePatientNames: true }
+  const base = { last: live, selectedId: 1, frame: 50, hidePatientNames: true, speed: 1 }
   it('freezes the last picture of the selected file, following Hide patient names', () => {
     expect(awayPayload(base)).toMatchObject({ recordingId: 1, playing: false, zoom: 2, hidePatientNames: true })
   })

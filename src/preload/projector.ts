@@ -1,6 +1,6 @@
 import { contextBridge, ipcRenderer } from 'electron'
 import { createLatch } from './syncLatch'
-import type { AppSettings, PlayableResult, ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording } from '@shared/types'
+import type { AppSettings, HevcSupport, PlayableResult, ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording } from '@shared/types'
 
 // The latest sync, kept from the start: one sent before the page subscribed (the window was still
 // loading while the user opened another file or blanked the screen) must not be lost.
@@ -17,7 +17,7 @@ const api = {
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>
   },
   playback: {
-    preview: (recordingId: number, token: string, hevc?: boolean) =>
+    preview: (recordingId: number, token: string, hevc?: HevcSupport) =>
       ipcRenderer.invoke('playback:preview', recordingId, token, hevc) as Promise<PlayableResult>,
     cancelPreview: (token: string) => ipcRenderer.send('playback:cancelPreview', token)
   },

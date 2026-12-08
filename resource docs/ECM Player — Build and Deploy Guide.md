@@ -47,7 +47,7 @@ The icon files are in `icons\` (see `icons\README.txt`). The build uses one of t
 
 It reaches the Windows files in two ways:
 - **Installer and uninstaller** — electron-builder applies `build.win.icon` itself.
-- **Installed `ECM Player.exe`** (and so the desktop and Start menu shortcuts and the taskbar) — `build\afterPack.cjs` writes it into the `.exe`, because electron-builder skips that while `signAndEditExecutable` is `false` (2.3). The hook uses `resedit`, which is installed as part of electron-builder.
+- **Installed `ECM Player.exe`** (and so the desktop and Start menu shortcuts and the taskbar) — `build\afterPack.cjs` writes it into the `.exe`, because electron-builder skips that while `signAndEditExecutable` is `false` (2.3). The hook also writes the app's version details (product name, company, version, copyright) into the `.exe`. It uses `resedit`, a dev dependency.
 
 To change the icon, replace `icons\ecm-player.ico` (keep a 256×256 image in it) and rebuild. `npm run dev` still shows Electron's default icon.
 
@@ -92,8 +92,8 @@ The top-level `author` (the installer shows it) and the `build` section:
 }
 ```
 Why each non-obvious line matters:
-- **`signAndEditExecutable: false`** — the build failed with an error without it, so keep it. It stops electron-builder from signing `ECM Player.exe` and from writing the icon and version details into it. The icon is added by `afterPack` instead; the version details stay Electron's.
-- **`afterPack`** — without it the installed app shows Electron's icon (2.2).
+- **`signAndEditExecutable: false`** — the build failed with an error without it, so keep it. It stops electron-builder from signing `ECM Player.exe` and from writing the icon and version details into it. The `afterPack` hook adds both instead.
+- **`afterPack`** — without it the installed app shows Electron's icon and version details (2.2).
 - **`asarUnpack`** — `src/main/ffmpeg.ts` rewrites `app.asar` to `app.asar.unpacked` to find `ffmpeg.exe` / `ffprobe.exe`. If they stay inside the archive, playback, transcoding and thumbnails all fail in the installed app (but work in `npm run dev`, which hides the mistake).
 - **`!node_modules/ffprobe-static/bin/...`** — keeps the installer from shipping Mac/Linux/32-bit probes (tens of MB).
 - **`deleteAppDataOnUninstall: false`** — uninstalling must never delete patient annotations, bookmarks and playlists (see Part 6).
@@ -147,7 +147,7 @@ An unsigned installer works, but Windows shows **"Windows protected your PC — 
   $env:CSC_LINK = "C:\secure\codesign.pfx"
   $env:CSC_KEY_PASSWORD = "<password>"
   ```
-  electron-builder then signs the installer and uninstaller, but **not** the installed `ECM Player.exe`, because `signAndEditExecutable` is `false` (2.3). To sign the app too, that setting has to be removed and the build error it works around fixed first (electron-builder then writes the icon itself, so the `afterPack` hook can go). Never commit the certificate or password.
+  electron-builder then signs the installer and uninstaller, but **not** the installed `ECM Player.exe`, because `signAndEditExecutable` is `false` (2.3). To sign the app too, that setting has to be removed and the build error it works around fixed first (electron-builder then writes the icon and version details itself, so the `afterPack` hook can go). Never commit the certificate or password.
 - **Managed devices**: your IT department can allow-list the installer by hash or deploy it through Intune / SCCM / Group Policy, in which case no signing is required.
 
 ## Part 6 — Deploying to users
@@ -182,9 +182,8 @@ Do this on a **separate branch** (`legacy/win7`), never on `main`.
 
 1. Pin older tooling:
    ```powershell
-   npm install --save-dev electron@22.3.27 electron-builder@24 resedit@1
+   npm install --save-dev electron@22.3.27 electron-builder@24
    ```
-   `resedit` is listed because `build\afterPack.cjs` needs it and electron-builder 24 does not bring it.
 2. Re-run `npm run typecheck` and `npm test`. Expect breakage: the code is written against Electron 33 / Node 22 and may use newer APIs. Fix each error on the legacy branch only.
 3. Decide the architecture:
    - 64-bit Windows 7 → `--x64` (same as above).

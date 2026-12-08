@@ -110,10 +110,11 @@ export default function App(): JSX.Element {
         selectedId: projectedId,
         frame: useAppStore.getState().currentFrame,
         hidePatientNames: settings.hidePatientNames,
-        imageVersion: thumbVersion
+        imageVersion: thumbVersion,
+        speed: settings.playbackSpeed
       })
     )
-  }, [projectorOpen, tab, projectedId, settings.hidePatientNames, thumbVersion])
+  }, [projectorOpen, tab, projectedId, settings.hidePatientNames, settings.playbackSpeed, thumbVersion])
 
   // Closing the window runs the same unsaved-drawings guard as switching recordings.
   useEffect(() => {

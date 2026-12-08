@@ -1,5 +1,6 @@
+import { join, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { jobsReadUnder, type JobReads, mayRemoveCopy } from './discCopies'
+import { jobsReadUnder, type JobReads, mayRemoveCopy, isCopyPath } from './discCopies'
 
 const copy = 'C:\\Temp\\ecm-player-dicom-disc\\1700'
 const inCopy = `${copy}\\DICOM\\IM0001`
@@ -53,5 +54,31 @@ describe('mayRemoveCopy (CR-13)', () => {
   it('keeps one a queued job reads', () => {
     const jobs = [{ status: 'queued', inFlight: false, paths: [`${copy}\\DICOM\\IM1`] }]
     expect(mayRemoveCopy(copy, { ...idle, isInUse: (folder) => jobsReadUnder(folder, jobs) })).toBe(false)
+  })
+})
+
+describe('isCopyPath', () => {
+  const folder = resolve('temp', 'ecm-player-dicom-disc')
+
+  it('accepts a direct child of the copies folder', () => {
+    expect(isCopyPath(folder, join(folder, '1700000000000'))).toBe(true)
+  })
+
+  it('refuses outside paths, the folder itself, nested and ".." paths, and non-strings', () => {
+    for (const path of [
+      resolve('temp', 'other', '1'),
+      `${folder}-evil`,
+      folder,
+      join(folder, '1', 'DICOM'),
+      `${folder}${sep}..`,
+      `${folder}${sep}..${sep}other`,
+      `${folder}${sep}1${sep}..`,
+      `${folder}${sep}1${sep}..${sep}..${sep}other`,
+      '',
+      undefined,
+      5
+    ]) {
+      expect(isCopyPath(folder, path), String(path)).toBe(false)
+    }
   })
 })

@@ -99,8 +99,8 @@ export function ComparePaneHeader({ recording, side, active, onChange }: Compare
   const patients = useAppStore((s) => s.patients)
   const borrowed = useAppStore((s) => s.compareBorrowed.some((b) => b.recordingId === recording?.id))
   const patientId = recording ? patientIdForRecording(patients, recording) : null
-  const patientName = borrowed ? 'On this PC' : patients.find((p) => p.id === patientId)?.name
-  const label = recording ? [mask(recording.fileName), patientName].filter(Boolean).join(' · ') : 'No recording'
+  const shownPatient = borrowed ? 'On this PC' : patients.find((p) => p.id === patientId)?.name
+  const label = recording ? [mask(recording.fileName), shownPatient].filter(Boolean).join(' · ') : 'No recording'
   const badge = recording ? cardBadge(recording) : null
   return (
     <div className="cmp-pane-header">
