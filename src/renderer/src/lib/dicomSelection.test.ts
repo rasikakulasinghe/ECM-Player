@@ -51,6 +51,10 @@ describe('toSourceItems', () => {
     expect(item.label).toBe('DOE JANE — Jane Doe LV')
     expect(item.maskedLabel).toBe('Patient 1 — Patient 1 LV')
   })
+  it('keeps the name out of the label, description included, when names are hidden', () => {
+    const named = series('n', 'MRN9', 'DOE JANE', { seriesDescription: 'Jane Doe LV' })
+    expect(toSourceItems([named], new Set(['n']), true)[0].label).toBe('Patient 1 — Patient 1 LV')
+  })
   it('adds only ticked series', () => {
     expect(toSourceItems(all, new Set(['l']), false).map((i) => i.key)).toEqual(['l'])
   })

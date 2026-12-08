@@ -8,6 +8,7 @@ import { findPatientFolders, visitDate, type PatientFolderSearch } from './patie
 import { thumbCachePath } from './ffmpeg'
 import { getRecordingByPath, probeAndThumbnail } from './recordings'
 import { unchangedSinceScanned } from './scanSkip'
+import { UPSERT_SCANNED_RECORDING } from './recordingRows'
 import type { ScanResult } from '@shared/types'
 
 // Folder and file names follow the convention parsed by `nameParse.ts`.
@@ -29,19 +30,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
       date = COALESCE(excluded.date, assessments.date)
   `)
   const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
-  const upsertRecording = db.prepare(`
-    INSERT INTO recordings (
-      assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(file_path) DO UPDATE SET
-      assessment_id = COALESCE(recordings.assessment_id, excluded.assessment_id),
-      captured_at = COALESCE(excluded.captured_at, recordings.captured_at),
-      fps = COALESCE(excluded.fps, recordings.fps),
-      frame_count = COALESCE(excluded.frame_count, recordings.frame_count),
-      duration = COALESCE(excluded.duration, recordings.duration),
-      codec = COALESCE(excluded.codec, recordings.codec),
-      thumb_path = COALESCE(excluded.thumb_path, recordings.thumb_path)
-  `)
+  const upsertRecording = db.prepare(UPSERT_SCANNED_RECORDING)
 
   let found: PatientFolderSearch
   try {

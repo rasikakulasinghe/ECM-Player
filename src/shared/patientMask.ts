@@ -205,14 +205,15 @@ const PLACEHOLDER_WORDS = new Set(
 
 /**
  * Patients read from a DICOM disc or an import package, ready to add to the mask list while their dialog
- * is open. Placeholder words and bare numbers are dropped, and with them a "name" that holds nothing else.
+ * is open. A "name" holding nothing but placeholder words and numbers is dropped; any other is kept whole,
+ * as words such as Na or Case are also surnames.
  */
 export function incomingPatients(patients: readonly NamedPatient[]): NamedPatient[] {
   return patients.flatMap((p) => {
-    const name = wordsOf(p.name)
-      .filter((w) => !PLACEHOLDER_WORDS.has(w) && !/^\d+$/.test(w))
-      .join(' ')
-    return name.length > 1 ? [{ id: p.id, name }] : []
+    const words = wordsOf(p.name)
+    const name = words.join(' ')
+    const real = words.some((w) => !PLACEHOLDER_WORDS.has(w) && !/^\d+$/.test(w))
+    return real && name.length > 1 ? [{ id: p.id, name }] : []
   })
 }
 

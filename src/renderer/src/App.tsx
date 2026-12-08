@@ -164,6 +164,8 @@ export default function App(): JSX.Element {
         return
       }
       if (isTypingTarget(e.target, e.key)) return
+      // A checkbox or radio in a dialog is no typing target, but P must not act behind the dialog.
+      if (document.querySelector('[aria-modal="true"]')) return
       if ((e.key === 'p' || e.key === 'P') && useAppStore.getState().tab === 'player') {
         e.preventDefault()
         reportFailure(useAppStore.getState().addCurrentRecordingToActivePlaylist(), 'Could not add it to the playlist.')
@@ -292,7 +294,7 @@ export default function App(): JSX.Element {
                 boxShadow: '0 8px 24px rgba(0,0,0,.4)'
               }}
             >
-              {toast}
+              <Masked text={toast} />
             </div>
           ) : null}
           {undoToast ? (
@@ -309,7 +311,7 @@ export default function App(): JSX.Element {
                 boxShadow: '0 8px 24px rgba(0,0,0,.4)'
               }}
             >
-              <span>{undoToast.message}</span>
+              <span><Masked text={undoToast.message} /></span>
               <button
                 className="btn btn-accent"
                 style={{ height: 30, padding: '0 12px', fontSize: 13 }}

@@ -1,6 +1,7 @@
 import { existsSync } from 'node:fs'
 import { getDb } from './db'
 import { thumbnail } from './ffmpeg'
+import { repairedPathToStore } from './scanSkip'
 
 /**
  * Rebuilds thumbnails whose cached file is gone (an earlier build kept the cache in
@@ -26,7 +27,8 @@ export async function repairMissingThumbnails(): Promise<number> {
     if (existsSync(row.thumb_path) || !existsSync(row.file_path)) continue
     try {
       const path = await thumbnail(row.file_path, row.kind === 'image')
-      if (path !== row.thumb_path) changed.push({ id: row.id, path })
+      const store = repairedPathToStore(row.thumb_path, path)
+      if (store) changed.push({ id: row.id, path: store })
       repaired++
       if (changed.length >= 25) save()
     } catch {

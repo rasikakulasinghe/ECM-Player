@@ -4,7 +4,7 @@ import { cleanIpcError } from '../lib/ipcError'
 // Plain create/add calls that don't reload or toast per item (CR-52): the caller refreshes once at the end.
 export interface RestoreActions {
   addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
-  addLinkedFolder: (playlistId: number, parentGroupId: number | null, folderPath?: string) => Promise<void>
+  addLinkedFolder: (playlistId: number, parentGroupId: number | null, folderPath?: string) => Promise<{ skipped: string[] } | void>
   addRecordingToPlaylist: (playlistId: number, recordingId: number, parentGroupId: number | null) => Promise<void>
 }
 
@@ -34,8 +34,10 @@ export async function restorePlaylistItems(
         const group = await actions.addGroup(playlistId, parentGroupId, item.name ?? 'Group')
         await restorePlaylistItems(item.children, playlistId, group.id, actions, failures)
       } else if (item.kind === 'linked_folder') {
-        if (item.folderPath) await actions.addLinkedFolder(playlistId, parentGroupId, item.folderPath)
-        else failures.push(`Skipped a linked folder item (id ${item.id}) -- it has no folder path.`)
+        if (item.folderPath) {
+          const result = await actions.addLinkedFolder(playlistId, parentGroupId, item.folderPath)
+          if (result) failures.push(...result.skipped)
+        } else failures.push(`Skipped a linked folder item (id ${item.id}) -- it has no folder path.`)
       } else {
         failures.push(`Skipped an item of unknown kind (id ${(item as { id: number }).id}).`)
       }

@@ -1,5 +1,27 @@
 import { describe, expect, it } from 'vitest'
-import { needsTranscode, pictureShortcut } from './playableSource'
+import { needsTranscode, pictureShortcut, playsAsIs } from './playableSource'
+
+describe('playsAsIs (CR-19)', () => {
+  const codec = (name: string | null) => async () => name
+
+  it('plays an H.264 MP4 or WebM as it is, and transcodes one with an unplayable codec', async () => {
+    expect(await playsAsIs('D:/v/a.MP4', codec('h264'), false)).toBe(true)
+    expect(await playsAsIs('D:/v/a.mp4', codec('mpeg4'), false)).toBe(false)
+    expect(await playsAsIs('D:/v/a.webm', codec('mpeg4'), false)).toBe(false)
+  })
+
+  it('follows the HEVC flag, and never probes another container', async () => {
+    expect(await playsAsIs('a.mp4', codec('hevc'), true)).toBe(true)
+    expect(await playsAsIs('a.mp4', codec('hevc'), false)).toBe(false)
+    let probed = false
+    const probe = async () => {
+      probed = true
+      return 'h264'
+    }
+    expect(await playsAsIs('a.avi', probe, true)).toBe(false)
+    expect(probed).toBe(false)
+  })
+})
 
 describe('pictureShortcut', () => {
   it('returns a picture as its original file, not transcoded', () => {

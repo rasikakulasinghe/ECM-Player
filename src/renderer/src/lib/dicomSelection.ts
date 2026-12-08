@@ -56,7 +56,8 @@ export function toSourceItems(
     .filter((s) => selected.has(s.seriesUid))
     .map((s) => ({
       key: s.seriesUid,
-      label: `${patientTitle(series, patientKey(s), hideNames)} — ${s.seriesDescription}`,
+      // The label names output files, so with names hidden the description is masked too.
+      label: `${patientTitle(series, patientKey(s), hideNames)} — ${hideNames ? hideIncoming(s.seriesDescription) : s.seriesDescription}`,
       // Made whatever the setting is now: it may be turned on after the series is added.
       maskedLabel: `${patientTitle(series, patientKey(s), true)} — ${hideIncoming(s.seriesDescription)}`,
       filePath: null,

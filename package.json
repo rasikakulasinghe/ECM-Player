@@ -12,7 +12,7 @@
     "typecheck": "tsc --build tsconfig.json",
     "test": "vitest run",
     "check:ffmpeg": "vitest run --config vitest.ffmpeg.config.ts",
-    "dist": "npm run typecheck && npm test && electron-vite build && electron-builder --win --x64",
+    "dist": "npm run typecheck && npm test && npm run check:ffmpeg && electron-vite build && electron-builder --win --x64",
     "dist:dir": "electron-vite build && electron-builder --win --x64 --dir"
   },
   "dependencies": {

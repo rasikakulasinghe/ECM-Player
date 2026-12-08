@@ -10,3 +10,13 @@ export function cleanIpcError(err: unknown): string {
 export function isStaleAnnotationError(err: unknown): boolean {
   return cleanIpcError(err).startsWith(ANNOTATION_STALE_PREFIX)
 }
+
+/**
+ * `error`, unless it names a path or `folder`'s own name, either of which can hold a patient's name.
+ * For use while that name is not yet known and so cannot be masked.
+ */
+export function errorWithoutPaths(error: string, folder: string | null): string {
+  const name = folder?.split(/[\\/]/).filter(Boolean).pop()
+  const naming = /[\\/]/.test(error) || (!!name && error.toLowerCase().includes(name.toLowerCase()))
+  return naming ? 'The package could not be checked. Turn off Hide patient names to see why.' : error
+}

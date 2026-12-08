@@ -4,8 +4,9 @@ import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
 import { cacheKeyFor, createCachedWriter, evictCacheIn, sweepPartsIn } from './cacheWrite'
-import { needsTranscode } from './playableSource'
-import { PROGRESS_ARGS, STALL_MESSAGE, STALL_MS, createProgressReader, createStallWatchdog, progressFraction } from './ffmpegProgress'
+import { playsAsIs } from './playableSource'
+import { PROGRESS_ARGS, progressFraction } from './ffmpegProgress'
+import { runWatched } from './watchedRun'
 import {
   EVEN_SIZE_FILTER,
   convertArgs,
@@ -158,9 +159,8 @@ export async function ensurePlayable(
   signal?: AbortSignal,
   hevcSupported = false
 ): Promise<{ path: string; transcoded: boolean }> {
-  const lower = filePath.toLowerCase()
   const key = cacheKey(filePath)
-  if ((lower.endsWith('.mp4') || lower.endsWith('.webm')) && !needsTranscode(await videoCodec(filePath, key), hevcSupported)) {
+  if (await playsAsIs(filePath, () => videoCodec(filePath, key), hevcSupported)) {
     return { path: filePath, transcoded: false }
   }
 
@@ -255,33 +255,19 @@ export interface ConvertResult {
  */
 async function runEncode(args: string[], inputPath: string, options: ConvertOptions): Promise<void> {
   const total = options.onProgress ? await probe(inputPath).catch(() => null) : null
-  const run = new AbortController()
-  const cancel = (): void => run.abort()
-  if (options.signal?.aborted) cancel()
-  else options.signal?.addEventListener('abort', cancel, { once: true })
-  let stalled = false
-  const watchdog = createStallWatchdog(STALL_MS, () => {
-    stalled = true
-    run.abort()
-  })
-  try {
-    const pending = execFileAsync(ffmpegPath, [...PROGRESS_ARGS, ...args], execOptions('encode', run.signal))
-    pending.child.stdout?.on(
-      'data',
-      createProgressReader((progress) => {
-        watchdog.touch()
+  await runWatched(
+    (signal) => {
+      const pending = execFileAsync(ffmpegPath, [...PROGRESS_ARGS, ...args], execOptions('encode', signal))
+      return { done: pending, stdout: pending.child.stdout }
+    },
+    {
+      signal: options.signal,
+      onProgress: (progress) => {
         const fraction = total ? progressFraction(progress, total) : null
         if (fraction !== null) options.onProgress?.(fraction)
-      })
-    )
-    await pending
-  } catch (err) {
-    if (stalled) throw new Error(STALL_MESSAGE)
-    throw err
-  } finally {
-    watchdog.stop()
-    options.signal?.removeEventListener('abort', cancel)
-  }
+      }
+    }
+  )
 }
 
 /**

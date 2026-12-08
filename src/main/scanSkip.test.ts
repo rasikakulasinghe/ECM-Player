@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest'
-import { unchangedSinceScanned } from './scanSkip'
+import { repairedPathToStore, unchangedSinceScanned } from './scanSkip'
+
+describe('repairedPathToStore', () => {
+  it('stores a moved cache path, but not one for a file that changed on disk', () => {
+    expect(repairedPathToStore('old/cache/abc.thumb.jpg', 'new/abc.thumb.jpg')).toBe('new/abc.thumb.jpg')
+    expect(repairedPathToStore('new/abc.thumb.jpg', 'new/def.thumb.jpg')).toBeNull()
+    expect(repairedPathToStore('new/abc.thumb.jpg', 'new/abc.thumb.jpg')).toBeNull()
+  })
+})
 
 const now = (): string => 'cache/abc.thumb.jpg'
 

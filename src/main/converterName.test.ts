@@ -1,7 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { outputStem } from './converterName'
+import { finalOutputName, outputStem } from './converterName'
 
 const jobId = '3f9a1c2e-7b44-4d1a-9e0f-123456789abc'
+
+describe('finalOutputName (CR-36)', () => {
+  const names = (): (() => string) => {
+    let n = 2
+    return () => `D:/Out/clip_${n++}.mp4`
+  }
+
+  it("keeps the job's own reserved name, whatever its case", () => {
+    expect(finalOutputName('D:/Out/clip.mp4', names(), () => false, new Set(['d:/out/clip.mp4']))).toBe('D:/Out/clip.mp4')
+  })
+
+  it('skips names with a file or reserved by another job', () => {
+    const inUse = new Set(['d:/out/clip.mp4', 'd:/out/clip_2.mp4'])
+    expect(finalOutputName('D:/Out/clip.mp4', names(), (p) => p === 'D:/Out/clip.mp4', inUse)).toBe('D:/Out/clip_3.mp4')
+  })
+})
 
 describe('converter output stem', () => {
   it('de-identified: a neutral stem from the job id, never the source name', () => {

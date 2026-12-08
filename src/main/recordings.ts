@@ -1,4 +1,5 @@
 import { getDb } from './db'
+import { recordingRowByPath } from './recordingRows'
 import { cacheKeyFor } from './cacheWrite'
 import { createFailureMemo } from './failureMemo'
 import { probe, thumbnail } from './ffmpeg'
@@ -44,12 +45,7 @@ export function getRecordingById(id: number): Recording | null {
 }
 
 export function getRecordingByPath(filePath: string): Recording | null {
-  // Windows paths differing only by case are the same file (E-33). Compared
-  // case-insensitively on win32 only; the stored path is left as it was.
-  const where = process.platform === 'win32' ? 'file_path = ? COLLATE NOCASE' : 'file_path = ?'
-  const row = getDb().prepare(`SELECT * FROM recordings WHERE ${where} ORDER BY id LIMIT 1`).get(filePath) as
-    | RecordingRow
-    | undefined
+  const row = recordingRowByPath(getDb(), filePath) as RecordingRow | undefined
   return row ? toRecording(row) : null
 }
 

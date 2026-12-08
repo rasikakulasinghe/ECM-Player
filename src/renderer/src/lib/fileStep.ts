@@ -127,12 +127,17 @@ export interface PendingAdvance {
   chain: number | null
 }
 
-/** Dropped once another file was picked, the countdown was cancelled, or the user went back to this file. */
+/**
+ * Dropped once another file was picked, the countdown was cancelled, or the user went back to this file.
+ * Play all's picture timer ignores Repeat, so Repeat (and the chain it ends) doesn't drop that one.
+ */
 export function advanceStillWanted(
   pending: PendingAdvance,
-  now: { selection: number; chain: number | null; repeat: boolean; comparing: boolean; resumed: boolean }
+  now: { selection: number; chain: number | null; repeat: boolean; comparing: boolean; resumed: boolean; picture?: boolean }
 ): boolean {
-  return now.selection === pending.selection && now.chain === pending.chain && !now.repeat && !now.comparing && !now.resumed
+  if (now.selection !== pending.selection || now.comparing || now.resumed) return false
+  if (now.picture && pending.kind !== 'advance') return true
+  return now.chain === pending.chain && !now.repeat
 }
 
 /**

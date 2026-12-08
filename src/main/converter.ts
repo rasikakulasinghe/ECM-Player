@@ -12,7 +12,7 @@ import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import type { ConverterFormat, ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
-import { outputStem } from './converterName'
+import { finalOutputName, outputStem } from './converterName'
 import { formatPlan } from './converterFormat'
 import { renameWithRetry } from './renameRetry'
 import { finishConversion } from './converterFinish'
@@ -345,12 +345,12 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
       // renaming over it would destroy it, so take the next free name instead (E-72).
       // Nor a name another running job has reserved: its Cancel would delete this copy (CR-36).
       const own = outputPath.toLowerCase()
-      let candidate = outputPath
-      while (existsSync(candidate) || (candidate.toLowerCase() !== own && outputsInUse.has(candidate.toLowerCase()))) {
+      const nextName = (): string => {
         const stem = `${baseName}_${n}`
         n++
-        candidate = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
+        return opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
       }
+      const candidate = finalOutputName(outputPath, nextName, existsSync, outputsInUse)
       if (candidate !== outputPath) {
         outputsInUse.delete(own)
         outputPath = candidate

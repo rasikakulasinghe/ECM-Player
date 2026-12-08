@@ -202,11 +202,11 @@ describe('names that are not in the library yet', () => {
       { id: '4', name: '000123' },
       { id: '5', name: 'A' },
       { id: '6', name: 'DOE JOHN' },
-      { id: '7', name: 'Anonymous Perera' }
+      { id: '7', name: 'Perera Na' }
     ])
     expect(incoming).toEqual([
       { id: '6', name: 'doe john' },
-      { id: '7', name: 'perera' }
+      { id: '7', name: 'perera na' }
     ])
   })
 

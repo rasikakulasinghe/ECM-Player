@@ -14,6 +14,7 @@ import type {
 } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
 import { maskedPatientName } from '@shared/patientMask'
+import { errorWithoutPaths } from '../../lib/ipcError'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
 
@@ -54,6 +55,8 @@ export default function ImportModal(): JSX.Element | null {
   }, [open])
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
+  // Until the package is checked its patient names are unknown, so nothing that may hold one is shown.
+  const namesKnown = !hideNames || !!verifyResult
   // Which check owns the screen: a slower one for a folder since replaced is dropped (CR-21).
   const verifyRequest = useRef(createLatestRequest())
 
@@ -204,7 +207,7 @@ export default function ImportModal(): JSX.Element | null {
             <>
               <div style={{ display: 'flex', gap: 8 }}>
                 <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {folder ? mask(folder) : 'Choose an exported package folder (contains export.json)…'}
+                  {folder ? (namesKnown ? mask(folder) : 'Package folder chosen (path hidden)') : 'Choose an exported package folder (contains export.json)…'}
                 </div>
                 <button className="btn" onClick={() => void pickFolder()} disabled={busy}>
                   Browse&hellip;
@@ -212,7 +215,7 @@ export default function ImportModal(): JSX.Element | null {
               </div>
 
               {busy ? <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>Verifying checksums…</div> : null}
-              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{mask(error)}</div> : null}
+              {error ? <div style={{ color: 'var(--danger-text)', fontSize: 13 }}>{namesKnown ? mask(error) : errorWithoutPaths(error, folder)}</div> : null}
 
               {verifyResult ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>

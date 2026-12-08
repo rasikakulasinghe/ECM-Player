@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest'
-import { cleanIpcError, isStaleAnnotationError } from './ipcError'
+import { cleanIpcError, errorWithoutPaths, isStaleAnnotationError } from './ipcError'
+
+describe('errorWithoutPaths', () => {
+  it('keeps an error that names no path, and replaces one that does', () => {
+    expect(errorWithoutPaths('This package is damaged.', 'D:/DOE JOHN export')).toBe('This package is damaged.')
+    for (const error of ["ENOENT: open 'D:\\DOE JOHN\\export.json'", 'Could not read doe john export']) {
+      expect(errorWithoutPaths(error, 'D:/DOE JOHN export')).not.toMatch(/doe/i)
+    }
+  })
+})
 
 describe('cleanIpcError', () => {
   it("strips Electron's remote-method wrapper", () => {

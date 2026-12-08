@@ -528,6 +528,7 @@ export default function Stage(): JSX.Element {
       chain: autoChain,
       repeat: loop,
       comparing: compareOpen,
+      picture: isImage,
       // Playing, or stepped by hand: the user is back with this video.
       resumed: !!video && (!video.paused || endByHandRef.current)
     })

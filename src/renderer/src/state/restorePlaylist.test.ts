@@ -46,6 +46,16 @@ describe('restoreSummary', () => {
 })
 
 describe('restorePlaylistItems', () => {
+  it('reports the entries a linked folder skipped, even when it added others', async () => {
+    const { actions } = fakeActions()
+    const failures: string[] = []
+    await restorePlaylistItems([node({ id: 1, kind: 'linked_folder', position: 0, folderPath: 'D:/f' })], 7, null, {
+      ...actions,
+      addLinkedFolder: async () => ({ skipped: ['D:/f/bad.avi: unreadable'] })
+    }, failures)
+    expect(failures).toEqual(['D:/f/bad.avi: unreadable'])
+  })
+
   it('recreates nested groups, recordings and linked folders depth-first in position order', async () => {
     const items = [
       node({ id: 3, kind: 'linked_folder', position: 2, folderPath: 'D:/f', children: [node({ id: 9, kind: 'recording', position: 0, recording: rec(9) })] }),

@@ -845,10 +845,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const actions: RestoreActions = {
       addGroup: window.api.playlists.addGroup,
       addRecordingToPlaylist: window.api.playlists.addRecording,
-      addLinkedFolder: async (playlistId, parentGroupId, folderPath) => {
-        const result = await window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folderPath!)
-        if (result.added === 0 && result.skipped.length > 0) throw new Error('the folder could not be read')
-      }
+      addLinkedFolder: (playlistId, parentGroupId, folderPath) => window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folderPath!)
     }
     try {
       await restorePlaylistItems(snapshot.items, playlist.id, null, actions, failures)

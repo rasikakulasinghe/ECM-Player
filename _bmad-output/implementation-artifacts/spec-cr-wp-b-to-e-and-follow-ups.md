@@ -2,7 +2,7 @@
 title: 'CODE-REVIEW-FIXES: WP-B to WP-E (CR-16 to CR-67) and WP-A follow-ups'
 type: 'bugfix'
 created: '2026-12-07'
-status: 'in-progress'
+status: 'done'
 baseline_commit: '25237180aa13090dd462b56b2fb9b1e9bd4c5037'
 route: 'dispatch'
 review_loop_iteration: 0
@@ -79,7 +79,7 @@ Batch 4, WP-E and follow-ups:
 - [x] `vitest.ffmpeg.config.ts`, `package.json` script `check:ffmpeg`, a check file -- run bundled ffmpeg on known DICOM pixels, intermediate and final stages
 - [x] `main/ffmpegExec.ts` -- pad odd-sized DICOM frames to even for H.264
 - [x] `main/index.ts` plus pure `allowPermission`, DICOM error-text tests -- the checks that are testable
-- [ ] `AGENTS.md` -- correct the projector note
+- [x] `AGENTS.md` -- correct the projector note
 - [x] `CODE-REVIEW-FIXES.md`, `deferred-work.md` -- tick items with shas, note corrections, remove closed follow-ups
 
 **Acceptance Criteria:**
@@ -92,7 +92,7 @@ Batch 4, WP-E and follow-ups:
 
 ## Implementation Notes
 
-- `AGENTS.md` was not edited: the implementing agent may not change the project instructions on an agent's instruction. The proposed wording was returned in its report, and the follow-up stays in `deferred-work.md`.
+- The `AGENTS.md` projector note was corrected by the orchestrating session. It sits inside the managed `bmad:context` block, so a context refresh may rewrite it.
 - JPEG series are padded too, in 4:4:4, because `pad` on 4:2:0 input rounds an odd width down.
 - Black padding shares 4:2:0 colour with the last column or row, so a colour series loses saturation there; brightness is kept.
 - `readDicomDir` parsing moved to `main/dicomDir.ts` so its error texts could be tested.
@@ -101,6 +101,40 @@ Batch 4, WP-E and follow-ups:
 ## Spec Change Log
 
 ## Review Triage Log
+
+Layers: VG = verification gap, BH = blind hunter, EC = edge case.
+
+| Finding | Verdict | Route | Evidence |
+|---|---|---|---|
+| VG1 rescan upsert untested | medium | patch | Filed evidence: no test imports `scan.ts`. |
+| VG2 encode cancel/stall wiring untested | medium | patch | Filed evidence: no test imports `ffmpeg.ts`. |
+| VG3 codec transcode use untested | medium | patch | Filed evidence: only `needsTranscode` is asserted. |
+| VG4 reserved-name rename untested | medium | patch | Filed evidence: the loop is a closure in `convertJob`. |
+| VG5 `check:ffmpeg` runs nowhere | medium | patch | Filed evidence: only the script line names it. |
+| VG6 blocked picture advance lost under Repeat | medium | patch | `dwellApplies` has no repeat input; `advanceStillWanted` drops on repeat. |
+| VG7 thumbnail repair leaves stale metadata | medium | patch | `repairMissingThumbnails` stores the new key's path without probing; the rescan skip trusts it. |
+| BH1 Space after a click reloads the row | high | patch | `activateOnKey` stops propagation, so Stage never gets Space; rows had no key handler before. |
+| BH2 same as VG6 | medium | patch | Same code. |
+| BH3 raw series description in label | medium | patch | `toSourceItems` masks only the title in `label`, which `outputStem` uses. |
+| BH4 placeholder filter leaves real names | medium | patch | Words are filtered one by one in `incomingPatients`. |
+| BH5 error toasts unmasked | medium | patch | `showToast` stores the message as-is and `App.tsx` renders it. |
+| BH6 projector ignores playback speed | low | defer | Real, but only Stage sets `playbackRate`; the main mirror had the gap before this change. |
+| BH7 folder name shown during package check | medium | patch | The mask learns names only from `verifyResult`. |
+| BH8 same as VG5 | medium | patch | Same script. |
+| BH9 HEVC checked for one profile | maybe-false (medium) | defer | Needs a Main10 or range-extension file on a Main-only decoder. |
+| BH10 thumbnail-less videos reprobed | low | reject | Meets the criterion as written; fixing it needs a schema change. |
+| BH11 case-insensitive fix only in scan | low | reject | Other inserts follow a case-blind lookup or write new files; a case-variant duplicate is unlikely. |
+| EC1 same as BH1 | high | patch | Same code. |
+| EC2 P acts behind a dialog | medium | patch | `isTypingTarget` now lets `p` through from a checkbox, and the P handler has no modal check. |
+| EC3 Rescan joins a running scan | false | reject | Both Rescan buttons are disabled while `scanning`; another root queues. |
+| EC4 failed set-aside of damaged `.tmp` stops startup | low | reject | Needs a damaged `.tmp`, no main file and a failing rename; the main file's set-aside behaves the same. |
+| EC5 sleep trips the stall timer | maybe-false (medium) | defer | Needs a sleep over 5 minutes during a conversion; no `powerMonitor` handling exists. |
+| EC6 same as BH9 | maybe-false (medium) | defer | Same check. |
+| EC7 older tree load discarded when newer fails | low | reject | `getPatientTree` failing is rare and the fix adds state. |
+| EC8 restore hides partly skipped folder | low | patch | The action throws only when nothing was added. |
+| EC9 same as BH4 | medium | patch | Same code. |
+| EC10 queue saved earlier has no masked label | low | reject | Only a batch interrupted before the upgrade; shown as it was before. |
+| EC11 same as BH7 | medium | patch | Same code. |
 
 ## Design Notes
 

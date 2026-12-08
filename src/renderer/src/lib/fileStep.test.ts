@@ -211,6 +211,14 @@ describe('dwellApplies', () => {
 })
 
 describe('advanceStillWanted (CR-33)', () => {
+  it("keeps Play all's picture advance when Repeat is on", () => {
+    const queued = { kind: 'queueNext' as const, selection: 4, chain: null }
+    const withRepeat = { selection: 4, chain: null, repeat: true, comparing: false, resumed: false }
+    expect(advanceStillWanted(queued, { ...withRepeat, picture: true })).toBe(true)
+    expect(advanceStillWanted(queued, { ...withRepeat, picture: false })).toBe(false)
+    expect(advanceStillWanted(queued, { ...withRepeat, picture: true, selection: 5 })).toBe(false)
+  })
+
   const pending = { kind: 'advance' as const, selection: 4, chain: 4 }
   const now = { selection: 4, chain: 4, repeat: false, comparing: false, resumed: false }
   it('stays pending while nothing about the file changed', () => {

@@ -18,3 +18,8 @@ export function needsTranscode(codec: string | null, hevcSupported: boolean): bo
   if (codec === 'hevc') return !hevcSupported
   return !CHROMIUM_CODECS.has(codec)
 }
+
+/** Whether the file itself can be played: an MP4/WebM (probed only then) whose codec needs no proxy. */
+export async function playsAsIs(filePath: string, probeCodec: () => Promise<string | null>, hevcSupported: boolean): Promise<boolean> {
+  return /\.(mp4|webm)$/i.test(filePath) && !needsTranscode(await probeCodec(), hevcSupported)
+}
