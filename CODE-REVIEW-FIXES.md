@@ -320,16 +320,16 @@ De-identify and Hide patient names change file and folder names, not the media's
 
 ## WP-C: Performance
 
-- [ ] **CR-47 · High · ✔ Library rescan runs ffprobe on every file, even ones that haven't changed.**
+- [x] **CR-47 · High · ✔ Library rescan runs ffprobe on every file, even ones that haven't changed.** **FIXED (071dc1f)**
   - **Where:** `src/main/scan.ts:~107` calls `probeAndThumbnail` for every file on every rescan (only the thumbnail is cached). A large library rescans in minutes. `syncFolderChildren` already skips known files.
   - **Fix:** before probing, look up the existing row and skip the probe when the file's size and mtime are unchanged. This needs size and mtime stored, or a probe cache keyed like `cacheKey`.
   - Also: `scan.ts`, `findPatientFolders`, `syncFolderChildren`, `findDicomDir` and `findRelinkCandidates` still use sync `readdirSync`, which freezes the main process on a slow or network drive. A-39 fixed the same thing in `folderWalk`.
 
-- [ ] **CR-48 · Med · ✔ Startup waits up to 15 s on thumbnail repair before showing a window.**
+- [x] **CR-48 · Med · ✔ Startup waits up to 15 s on thumbnail repair before showing a window.** **FIXED (071dc1f)**
   - **Where:** `src/main/index.ts:237`. The comment says "never delays the window", but `createWindow()` runs after a race with a 15 s timer.
   - **Fix:** create the window first, then repair in the background and send a "thumbnails updated" event so the renderer refreshes.
 
-- [ ] **CR-49 · Med · ✔ Lookup columns and foreign keys have no indexes.**
+- [x] **CR-49 · Med · ✔ Lookup columns and foreign keys have no indexes.** **FIXED (071dc1f)**
   - **Where:** `src/main/dbSchema.ts` has only the `UNIQUE` constraints. These columns have no index:
     - `recordings.assessment_id`
     - `assessments.patient_id`
@@ -344,19 +344,19 @@ De-identify and Hide patient names change file and folder names, not the media's
     - `CREATE INDEX IF NOT EXISTS …` for each column above.
     - A `file_path COLLATE NOCASE` index, or a stored `path_key` column. This also fixes CR-50.
 
-- [ ] **CR-50 · Med · ◐ The same file can be stored twice under paths that differ only in letter case.**
+- [x] **CR-50 · Med · ◐ The same file can be stored twice under paths that differ only in letter case.** **FIXED (071dc1f)**
   - **Where:** `scan.ts` `ON CONFLICT(file_path)` is case-sensitive while lookups ignore case. A file first added through a linked folder with different case then gets a second row (Windows).
   - **Fix:** see CR-49 (`path_key`).
 
-- [ ] **CR-51 · Med · ◐ `library:getPatientTree` blocks the main process.**
+- [x] **CR-51 · Med · ◐ `library:getPatientTree` blocks the main process.** **FIXED (071dc1f)**
   - **Where:** `src/main/ipc/library.ts`. Every rebuild calls `statSync` (and on a cache miss `readdirSync`) for every visit folder, freezing the UI and projector on large or network roots.
   - **Fix:** use async `fs/promises` with a concurrency limit, or load each visit's other files only when needed.
 
-- [ ] **CR-52 · Med · ◐ Restoring a playlist after Undo is slow and noisy.**
+- [x] **CR-52 · Med · ◐ Restoring a playlist after Undo is slow and noisy.** **FIXED (071dc1f)**
   - **Where:** `store.ts` `restorePlaylistFromSnapshot`. Each item calls `addRecordingToPlaylist` or `addGroup`, and each of those reloads the tree and playlists: about two full IPC round trips per item. Each linked folder also shows its own toast. The failure reasons are collected but only a count is shown.
   - **Fix:** add a restore mode that skips the per-item refresh and toast, refresh once at the end, and list the failures.
 
-- [ ] **CR-53 · Low · ◐ A hung ffmpeg holds a Converter slot until the user cancels.**
+- [x] **CR-53 · Low · ◐ A hung ffmpeg holds a Converter slot until the user cancels.** **FIXED (071dc1f)**
   - **Where:** `src/main/ffmpegExec.ts` `execOptions('encode')` has `timeout: 0`. Job progress is fixed at 5 → 40 → 100, so a stuck job looks the same as a slow one.
   - **Fix:** use `-progress pipe:1` for real progress, plus a timeout that fires when no progress arrives.
   - Also: the DICOM JPEG branch in `decodeSeriesToMp4` never checks `signal?.aborted`, so Pause/Cancel waits until every frame is extracted. The uncompressed branch also ignores a short `writeSync`.
