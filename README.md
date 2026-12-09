@@ -73,27 +73,28 @@ The screenshots use sample patients and placeholder images, not real recordings.
 
 <table>
   <tr>
-    <td width="50%"><img src="docs/screenshots/02-search-everything.png" alt="Search everything"><br><sub><b>Search everything</b> (Ctrl+K) finds patients, files, notes, bookmarks and playlists.</sub></td>
-    <td width="50%"><img src="docs/screenshots/03-file-list.png" alt="File list shown as a list with large thumbnails"><br><sub><b>File list</b> as one column, two columns or a list, with Echo/Cath and Images/Videos filters.</sub></td>
+    <td width="50%"><img src="docs/screenshots/06-search-everything.png" alt="Search everything"><br><sub><b>Search everything</b> (Ctrl+K) finds patients, files, notes, bookmarks and playlists.</sub></td>
+    <td width="50%"><img src="docs/screenshots/07-file-list-large.png" alt="File list shown as a list with large thumbnails"><br><sub><b>File list</b> as one column, two columns or a list, with Echo/Cath and Images/Videos filters.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/04-zoom-brightness.png" alt="Zoomed to 220% with the navigation map and brightness and contrast sliders"><br><sub><b>Zoom, brightness and contrast</b> change only what you see, never the recording.</sub></td>
-    <td><img src="docs/screenshots/05-drawing.png" alt="Drawing toolbar with an arrow, circle and line on the video"><br><sub><b>Draw</b> arrows, circles, lines and text; the projector shows every stroke live.</sub></td>
+    <td><img src="docs/screenshots/08-zoom.png" alt="Zoomed in with the navigation map"><br><sub><b>Zoom, brightness and contrast</b> change only what you see, never the recording.</sub></td>
+    <td><img src="docs/screenshots/12-draw.png" alt="Drawing toolbar with an arrow, circle, line and text label on the video"><br><sub><b>Draw</b> arrows, circles, lines and text; the projector shows every stroke live.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/06-compare.png" alt="Two recordings side by side with a linked play bar"><br><sub><b>Compare</b> two recordings side by side, linked or independent.</sub></td>
-    <td><img src="docs/screenshots/07-video-notes.png" alt="Video notes panel with a note marked on the time line"><br><sub><b>Video notes</b> mark an exact moment; pink marks appear on the time line.</sub></td>
+    <td><img src="docs/screenshots/16-compare.png" alt="Two recordings side by side with a linked play bar"><br><sub><b>Compare</b> two recordings side by side, linked or independent.</sub></td>
+    <td><img src="docs/screenshots/17-video-notes.png" alt="Video notes panel with notes marked on the time line"><br><sub><b>Video notes</b> mark an exact moment; pink marks appear on the time line.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/08-playlists-manager.png" alt="Playlists Manager showing groups and a linked folder"><br><sub><b>Playlists Manager</b>: single files, named groups and linked folders.</sub></td>
-    <td><img src="docs/screenshots/09-play-all.png" alt="Play all running with a countdown to the next item"><br><sub><b>Play all</b> runs a whole playlist hands-free, with a countdown on pictures.</sub></td>
+    <td><img src="docs/screenshots/22-playlists-manager.png" alt="Playlists Manager showing a group and a linked folder"><br><sub><b>Playlists Manager</b>: single files, named groups and linked folders.</sub></td>
+    <td><img src="docs/screenshots/25-play-all.png" alt="Play all running with the bar above the video"><br><sub><b>Play all</b> runs a whole playlist hands-free.</sub></td>
   </tr>
   <tr>
-    <td><img src="docs/screenshots/10-projector.png" alt="The projector window showing only the picture and drawings"><br><sub><b>Projector window</b> shows only the picture and your drawings, with no buttons or names.</sub></td>
-    <td><img src="docs/screenshots/11-hide-patient-names.png" alt="The app with patient names replaced by Patient numbers"><br><sub><b>Hide patient names</b> replaces names with "Patient #" and the ID everywhere.</sub></td>
+    <td><img src="docs/screenshots/26-projector.png" alt="The projector window showing the picture"><br><sub><b>Projector window</b> shows the picture and your drawings, with a slim header line.</sub></td>
+    <td><img src="docs/screenshots/27-hide-names.png" alt="The app with patient names replaced by Patient numbers"><br><sub><b>Hide patient names</b> replaces names with "Patient #" and the ID.</sub></td>
   </tr>
   <tr>
-    <td colspan="2"><img src="docs/screenshots/12-export.png" alt="Export dialog: playlists, contents and your data"><br><sub><b>Export</b> a teaching set to one folder: playlists on the left, contents in the middle, your notes and bookmarks on the right.</sub></td>
+    <td><img src="docs/screenshots/28-export.png" alt="Export window: playlists, contents and your data"><br><sub><b>Export</b> a teaching set to one folder: playlists, contents and your notes and bookmarks.</sub></td>
+    <td><img src="docs/screenshots/33-converter-empty.png" alt="The Converter with format and preset choices"><br><sub><b>Converter</b> makes smaller or easier-to-share copies, including from a DICOM CD.</sub></td>
   </tr>
 </table>
 
@@ -113,7 +114,7 @@ Open the page, then under **Assets** download the file named like `ECM Player Se
 ### Install
 
 1. Download `ECM Player Setup x.y.z.exe` from the latest release.
-2. Double-click it. If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**. This appears because the installer is not code-signed yet (see the note below).
+2. Double-click it. If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**. This appears because the installer is signed with a personal (self-signed) certificate that Windows does not know (see the note below).
 3. Choose the install folder if you wish, and keep the desktop and Start menu shortcuts ticked.
 4. Click **Install**, then start **ECM Player** from the Start menu or desktop.
 
@@ -133,7 +134,7 @@ The value printed must match the one in the release notes. If it does not, delet
 - **Uninstall:** Windows **Settings → Apps → ECM Player → Uninstall**. Uninstalling never deletes your notes, bookmarks or playlists.
 - **Where your data lives:** `%APPDATA%\ecm-player\` holds the app's local database and saved annotation images. Your recordings are not stored there. Back this folder up before upgrading on a clinical machine.
 
-> **About the Windows warning and antivirus.** The installer is not yet code-signed, so Windows SmartScreen shows an "Unknown publisher" warning and some antivirus tools may flag it, as they often do for unsigned Electron apps. Only download it from this repository's Releases page and check the SHA-256 value above.
+> **About the Windows warning and antivirus.** The installer is signed by "Dr Rasika Kulasinghe" with a self-signed certificate, not one from a commercial certificate authority. Windows therefore still shows "Unknown publisher" and SmartScreen warns, and some antivirus tools may flag it, as they often do for Electron apps without a trusted signature. Only download it from this repository's Releases page and check the SHA-256 value above.
 
 ### Silent install (IT departments)
 
@@ -145,7 +146,7 @@ The value printed must match the one in the release notes. If it does not, delet
 ## Getting started
 
 1. **Open the app.** The first time, three short tips point to the main controls. Click **Next**, or **Skip tips**. You can replay them in Settings › General.
-2. **Point it at your recordings.** Settings (gear) › General › **Data folder** › **Change…**, then **Rescan folders** so the app indexes your patient folders.
+2. **Point it at your recordings.** Settings (gear) › General › **Data folder** › **Change…**, then **Rescan folders** so the app indexes your patient folders. Patient folders are named like `204817_26_ALVAREZ MARIA_20261209` (`ID_code_NAME_YYYYMMDD`), directly inside the data folder or inside day folders such as `09-12-2026`.
 3. **Find a patient.** Type part of a name or ID in **Find a patient** and click a recording. It plays at once, and the patient's folder appears in the file list on the right.
 4. **Step through it.** Press <kbd>Space</kbd> to play or pause, <kbd>←</kbd>/<kbd>→</kbd> for one frame, <kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd> for one second.
 5. **Press <kbd>?</kbd>** at any time to see every shortcut.
@@ -250,7 +251,7 @@ Click the gear. **General** (data folder, text size, file list position, Hide pa
 
 | Question | Answer |
 | --- | --- |
-| Windows says "Windows protected your PC" | The installer is not code-signed yet. Click **More info → Run anyway**, after checking the SHA-256 value from the release notes. |
+| Windows says "Windows protected your PC" | The installer is signed with a self-signed certificate that Windows does not trust. Click **More info → Run anyway**, after checking the SHA-256 value from the release notes. |
 | Will zoom, brightness or drawing change my recording? | No. They change only what you see. The Converter makes new copies and never touches the original. |
 | I can't see the play buttons on the video | Move the mouse over the video. They appear in its bottom-right corner. |
 | The play bar is grey | A still picture is open. Pictures have no time line. |
