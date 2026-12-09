@@ -21,11 +21,14 @@
   <img src="docs/screenshots/01-main-screen.png" alt="The ECM Player main screen: patient search on the left, the video in the middle, the patient's file list on the right" width="900">
 </p>
 
+<p align="center"><b>Release 1</b> · first public version · Windows installer <code>ECM Player Setup 0.1.0.exe</code></p>
+
 ---
 
 ## Contents
 
 - [What is ECM Player?](#what-is-ecm-player)
+- [Release 1 (first version)](#release-1-first-version)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Download and install](#download-and-install)
@@ -52,6 +55,19 @@ It is made for cardiologists, other doctors, trainers, trainees, physiologists, 
 | **Prepare videos** | Convert recordings (including from a hospital DICOM CD) into smaller copies that are easy to email or put in PowerPoint. |
 
 > **Important — for teaching and review only.** ECM Player is not a diagnostic tool and must not be used to make a diagnosis. Zoom, brightness, drawings and the Converter never change your original recordings.
+
+## Release 1 (first version)
+
+Release 1 is the first complete version of ECM Player, built for Windows. It includes:
+
+- Patient and file browsing, search across everything (`Ctrl+K`), and playback with frame-by-frame stepping at each recording's true frame rate.
+- Bookmarks, notes, drawings (arrows and circles), zoom and brightness, all kept separate from your original recordings.
+- Playlists, side-by-side comparison, and a projector window with patient names hidden.
+- Export and import of teaching sets for carrying on a USB stick.
+- Converter for smaller copies of recordings, including from a DICOM CD.
+- Fully offline: no telemetry and no network calls, and all data stays in a local SQLite file.
+
+The installer for this release is `ECM Player Setup 0.1.0.exe` (app version `0.1.0` in `package.json`). The `release/v1.0` branch holds the source for this release.
 
 ## Features
 
