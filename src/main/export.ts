@@ -1,9 +1,21 @@
 import { randomUUID } from 'node:crypto'
-import { copyFileSync, existsSync, mkdirSync, statSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, promises as fsp, statfsSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { getPlaylistTree } from './playlists'
-import type { ExportPlaylistOption, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
+import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded } from '@shared/exportContents'
+import { exportNeedsSafety } from '@shared/exportSafety'
+import { createExportNamer, createPatientLabeler, slug } from './exportNaming'
+import { withRegisteredPartial } from './partials'
+import { exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
+import { renamePartFolderToFinal, reservePartFolder, sha1Stream } from './partFiles'
+
+/** Streamed SHA-1 (A-15: never the whole file in memory); '' when unreadable, which Import reports as damaged. */
+async function sha1File(filePath: string): Promise<string> {
+  return sha1Stream(filePath).catch(() => '')
+}
 
 interface PatientRow {
   id: string
@@ -46,18 +58,45 @@ export function getExportOptions(): ExportPlaylistOption[] {
   }[]
 
   return playlists.map((playlist) => {
-    const recordings = flattenRecordings(getPlaylistTree(playlist.id).items)
-    const estimatedBytes = recordings.reduce((sum, r) => sum + fileSize(r.filePath), 0)
+    const items = getPlaylistTree(playlist.id).items
+    const recordings = flattenRecordings(items)
+    // Each file on disk once, as the export copies it (a duplicate within a playlist is copied once).
+    const estimatedBytes = neededBytes(exportCopyPlan([items], (r) => existsSync(r.filePath)), (r) => fileSize(r.filePath))
     return { id: playlist.id, name: playlist.name, itemCount: recordings.length, estimatedBytes }
   })
 }
 
-function slug(name: string): string {
-  const cleaned = name
-    .trim()
-    .replace(/[\\/:*?"<>|]/g, '')
-    .replace(/\s+/g, ' ')
-  return cleaned.length > 0 ? cleaned : 'untitled'
+/** Guide §14 checks before Export: free space at the destination, and how many patients are involved. */
+export function exportPreflight(destinationFolder: string | null, playlistIds: number[], excludedItemIds: number[] = []): ExportPreflight {
+  if (!Array.isArray(playlistIds)) playlistIds = []
+  const excluded = new Set(Array.isArray(excludedItemIds) ? excludedItemIds : [])
+  if (typeof destinationFolder !== 'string') destinationFolder = null
+  let freeBytes: number | null = null
+  if (destinationFolder && existsSync(destinationFolder)) {
+    try {
+      const s = statfsSync(destinationFolder)
+      freeBytes = Number(s.bavail) * Number(s.bsize)
+    } catch {
+      freeBytes = null
+    }
+  }
+  const patientIds = new Set<string>()
+  const trees: PlaylistItemNode[][] = []
+  for (const id of playlistIds) {
+    try {
+      const items = pruneExcluded(getPlaylistTree(id).items, excluded)
+      trees.push(items)
+      for (const r of flattenRecordings(items)) {
+        const p = patientForRecording(r)
+        if (p) patientIds.add(p.id)
+      }
+    } catch {
+      // Deleted meanwhile -- the run itself will report it.
+    }
+  }
+  // Sized exactly the way runExport copies: each file on disk once per playlist (E-37).
+  const needed = neededBytes(exportCopyPlan(trees, (r) => existsSync(r.filePath)), (r) => fileSize(r.filePath))
+  return { freeBytes, patientCount: patientIds.size, neededBytes: needed }
 }
 
 /**
@@ -66,122 +105,305 @@ function slug(name: string): string {
  * local filesystem work — nothing here ever leaves the device, per the
  * project's no-network policy for patient data.
  */
-export async function runExport(request: ExportRequest): Promise<ExportResult> {
+export async function runExport(
+  request: ExportRequest,
+  onProgress?: (progress: ExportProgress) => void
+): Promise<ExportResult> {
   const { playlistIds, hidePatientNames, destinationFolder } = request
   if (playlistIds.length === 0) throw new Error('Choose at least one playlist to export.')
+  const confirmed = !!request.confirmedSafe
+  // Counting patients walks the playlists, so only when the answer can matter.
+  const patientCount = hidePatientNames || confirmed ? 0 : exportPreflight(null, playlistIds, request.excludedItemIds).patientCount
+  if (exportNeedsSafety(hidePatientNames, patientCount, confirmed)) {
+    throw new Error('Confirm the drive is kept safe, or turn on Hide patient names.')
+  }
   if (!existsSync(destinationFolder)) throw new Error('Destination folder no longer exists.')
+  const emit = onProgress ?? (() => {})
 
   const playlists = playlistIds.map((id) => {
     const row = getDb().prepare('SELECT id, name FROM playlists WHERE id = ?').get(id) as
       | { id: number; name: string }
       | undefined
     if (!row) throw new Error(`Playlist ${id} not found`)
-    return { ...row, items: getPlaylistTree(id).items }
+    return { ...row, items: pruneExcluded(getPlaylistTree(id).items, new Set(request.excludedItemIds ?? [])) }
   })
+  // Same rule as the dialog: at least one real file left after unticking.
+  if (playlists.every((p) => flattenRecordings(p.items).length === 0)) throw new Error('Nothing ticked to export.')
 
-  const exportName = `${slug(playlists.map((p) => p.name).join(' + '))}_${new Date().toISOString().slice(0, 10)}`
-  const root = join(destinationFolder, exportName)
-  mkdirSync(root, { recursive: true })
-  mkdirSync(join(root, 'media'), { recursive: true })
-  mkdirSync(join(root, 'playlists'), { recursive: true })
-
-  // Assign a stable anonymized label the first time each patient is seen, so
-  // every JSON file and media folder for that patient agrees on it.
-  const patientLabel = new Map<string, string>()
-  const patientName = new Map<string, string>()
-  let nextOrdinal = 1
-  function labelFor(patient: PatientRow | null): { id: string; name: string; folderName: string } {
-    if (!patient) return { id: 'unlinked', name: 'Unlinked files', folderName: 'Unlinked files' }
-    if (!patientLabel.has(patient.id)) {
-      const ordinal = String(nextOrdinal).padStart(2, '0')
-      patientLabel.set(patient.id, `P${ordinal}`)
-      patientName.set(patient.id, hidePatientNames ? `Patient ${ordinal}` : patient.name)
-      nextOrdinal++
-    }
-    const label = patientLabel.get(patient.id)!
-    return { id: hidePatientNames ? label : patient.id, name: patientName.get(patient.id)!, folderName: hidePatientNames ? label : patient.name }
+  // Each file is checked on disk once: a missing one is left out of the whole package (A-42, E-39) --
+  // no checksum, media entry, playlist item, note, bookmark or annotation -- and listed as missing.
+  const onDisk = new Map<number, boolean>()
+  const isOnDisk = (recording: Recording): boolean => {
+    if (!onDisk.has(recording.id)) onDisk.set(recording.id, existsSync(recording.filePath))
+    return onDisk.get(recording.id)!
+  }
+  const plans = exportCopyPlan(playlists.map((p) => p.items), isOnDisk)
+  if (!hasFilesToCopy(plans)) {
+    throw new Error('None of the ticked files were found on this computer, so nothing was exported.')
   }
 
-  let fileCount = 0
-  let totalBytes = 0
-  const copiedByRecordingId = new Map<number, string>()
-  const exportedRecordingIds = new Set<number>()
+  // With names hidden, every name written to disk goes through this (A-11, V-11, E-40): playlist,
+  // group and folder names keep their text with patient names/IDs masked, media get neutral names.
+  const libraryPatients = hidePatientNames ? (getDb().prepare('SELECT id, name FROM patients').all() as PatientRow[]) : []
+  const namer = createExportNamer(hidePatientNames, libraryPatients)
 
-  function copyRecording(recording: Recording): string {
-    const existing = copiedByRecordingId.get(recording.id)
-    if (existing) return existing
+  // Fails closed: a typed folder name is masked too while names are hidden.
+  const wanted = namer.text(request.folderName?.trim() || suggestedFolderName(playlists.map((p) => namer.text(p.name)))).trim()
+  const problem = folderNameProblem(wanted)
+  if (problem) throw new Error(problem)
+  // Never merge into or overwrite an earlier export: "(2)", "(3)"… if the name is taken.
+  // The package is written into "<name>.part" and renamed to "<name>" only once complete (A-46), so the
+  // partials registry only ever lists the ".part" folder -- a stale registry entry can never name a
+  // finished export.
+  const root = reservePartFolder(destinationFolder, wanted)
 
-    const identity = labelFor(patientForRecording(recording))
-    const folder = join(root, 'media', slug(identity.folderName), recording.kind)
-    mkdirSync(folder, { recursive: true })
+  // From here on, any failure removes the folder this run created (E-38) -- never a half-written package.
+  // Registered as a partial too, so a quit or crash mid-export removes it (on quit, or at next startup).
+  // The rename to the final name happens inside the registered work, so once it is unregistered the
+  // registered ".part" path no longer exists.
+  return withRegisteredPartial(
+    root,
+    async () => {
+      const result = await writePackage()
+      return { ...result, destinationPath: await renamePartFolderToFinal(destinationFolder, wanted, root) }
+    },
+    () => fsp.rm(root, { recursive: true, force: true })
+  )
 
-    const destPath = join(folder, `${recording.id}_${slug(recording.fileName)}`)
-    if (existsSync(recording.filePath)) {
-      copyFileSync(recording.filePath, destPath)
+  async function writePackage(): Promise<ExportResult> {
+    mkdirSync(join(root, 'media'), { recursive: true })
+    mkdirSync(join(root, 'playlists'), { recursive: true })
+
+    // Assign a stable anonymized label the first time each patient is seen, so
+    // every JSON file and media folder for that patient agrees on it.
+    const labeler = createPatientLabeler(hidePatientNames)
+    const labelFor = labeler.label
+
+    let fileCount = 0
+    let totalBytes = 0
+    // Guide §14: "A file in two playlists is copied into each playlist's folder, so every folder is
+    // complete on its own" -- media/<playlist>/<patient>/<kind>/<id>_<file>. `mediaPatients` tells
+    // Import each file's patient folder (manifest v3), instead of it parsing the path.
+    const copiesByKey = new Map<string, string>()
+    const copiesByRecordingId = new Map<number, string[]>()
+    const exportedRecordingIds = new Set<number>()
+    const checksums: Record<string, string> = {}
+    const mediaPatients: Record<string, string> = {}
+
+    // Playlist names as written to the package (masked and kept distinct while names are hidden).
+    const playlistNamesOut = namer.playlistNames(playlists.map((p) => p.name))
+
+    const playlistFolders: string[] = []
+    for (const name of playlistNamesOut) {
+      const base = slug(name)
+      let folderName = base
+      // Case-insensitive: "Cases" and "cases" are the same folder on Windows.
+      for (let n = 2; playlistFolders.some((x) => x.toLowerCase() === folderName.toLowerCase()); n++) folderName = `${base} (${n})`
+      playlistFolders.push(folderName)
+    }
+    const totalToCopy = plans.reduce((n, plan) => n + plan.present.length, 0)
+    let copiedSoFar = 0
+
+    async function copyRecording(recording: Recording, playlistFolder: string): Promise<string> {
+      const key = `${playlistFolder}\u0000${recording.id}`
+      const existing = copiesByKey.get(key)
+      if (existing) return existing
+
+      const identity = labelFor(patientForRecording(recording))
+      const patientFolder = slug(identity.folderName)
+      const folder = join(root, 'media', playlistFolder, patientFolder, recording.kind)
+      mkdirSync(folder, { recursive: true })
+
+      const destPath = join(folder, namer.mediaFileName(recording, identity.id))
+      // Async so the main process (and the progress bar) keeps running during big copies (E-32).
+      // Only files found on disk get here; one that vanished since throws and the export is undone.
+      await fsp.copyFile(recording.filePath, destPath)
       fileCount++
       totalBytes += fileSize(destPath)
+
+      const relative = destPath.slice(root.length + 1).replace(/\\/g, '/')
+      checksums[relative] = await sha1File(destPath)
+      // The exported patient id (the anonymised label when names are hidden), so Import matches by id.
+      mediaPatients[relative] = identity.id
+      copiesByKey.set(key, relative)
+      copiesByRecordingId.set(recording.id, [...(copiesByRecordingId.get(recording.id) ?? []), relative])
+      exportedRecordingIds.add(recording.id)
+      copiedSoFar++
+      emit({ phase: 'copying', current: copiedSoFar, total: totalToCopy, label: hidePatientNames ? relative.slice(relative.lastIndexOf('/') + 1) : recording.fileName })
+      return relative
     }
 
-    const relative = destPath.slice(root.length + 1).replace(/\\/g, '/')
-    copiedByRecordingId.set(recording.id, relative)
-    exportedRecordingIds.add(recording.id)
-    return relative
-  }
-
-  function serializeItems(items: PlaylistItemNode[]): unknown[] {
-    return items.map((item) => {
-      if (item.kind === 'recording' && item.recording) {
-        return { kind: 'recording', name: item.recording.fileName, mediaPath: copyRecording(item.recording) }
+    async function serializeItems(items: PlaylistItemNode[], playlistFolder: string): Promise<unknown[]> {
+      const out: unknown[] = []
+      for (const item of items) {
+        if (item.kind === 'recording' && item.recording) {
+          // A file missing on this computer has no entry at all (it's listed in summary.txt instead).
+          if (!isOnDisk(item.recording)) continue
+          const mediaPath = await copyRecording(item.recording, playlistFolder)
+          out.push({ kind: 'recording', name: namer.recordingItemName(item.recording.fileName, mediaPath), mediaPath })
+        } else {
+          out.push({ kind: item.kind, name: namer.itemName(item.name), children: await serializeItems(item.children, playlistFolder) })
+        }
       }
-      return { kind: item.kind, name: item.name, children: serializeItems(item.children) }
-    })
-  }
+      return out
+    }
 
-  const playlistManifests: { name: string; fileName: string }[] = []
-  for (const playlist of playlists) {
-    const fileName = `${slug(playlist.name)}.json`
-    writeFileSync(
-      join(root, 'playlists', fileName),
-      JSON.stringify({ name: playlist.name, items: serializeItems(playlist.items) }, null, 2)
+    const playlistManifests: { name: string; fileName: string }[] = []
+    for (const [index, playlist] of playlists.entries()) {
+      const fileName = `${playlistFolders[index]}.json`
+      const items = await serializeItems(playlist.items, playlistFolders[index])
+      writeFileSync(join(root, 'playlists', fileName), JSON.stringify({ name: playlistNamesOut[index], items }, null, 2))
+      playlistManifests.push({ name: playlistNamesOut[index], fileName: `playlists/${fileName}` })
+    }
+
+    // Patients in the package, and the real id -> exported id mapping that patient bookmarks use too.
+    const exportedPatients = labeler.exported()
+    const exportedPatientIds = exportedPatients.map((p) => p.realId)
+    const patientMarks = request.includeBookmarks !== false ? exportPatientMarks(getDb(), exportedPatientIds) : []
+    // With names hidden, patient names in a patient bookmark's note are masked too.
+    const { patientsOut, patientBookmarks } = exportPatientRecords(
+      exportedPatients,
+      patientMarks.map((m) => ({ refId: m.ref_id, note: m.note })),
+      hidePatientNames ? namer.text : undefined
     )
-    playlistManifests.push({ name: playlist.name, fileName: `playlists/${fileName}` })
+    writeFileSync(join(root, 'patients.json'), JSON.stringify(patientsOut, null, 2))
+
+    const recordingIds = Array.from(exportedRecordingIds)
+    // `mediaPath` (not the exporter-local numeric id, which is meaningless to
+    // an importer) is what lets `import.ts` re-attach a note/bookmark to the
+    // right recording once it's been re-inserted under new local ids.
+    let notesOut: { mediaPath: string | null; frame: number; note: string }[] = []
+    // File bookmarks carry `mediaPath`; patient bookmarks carry the exported patient id instead.
+    let bookmarksOut: ({ mediaPath: string; note: string } | { patientId: string; note: string })[] = []
+    // Guide §14 "3 · Your data": notes and bookmarks can each be left out.
+    const includeNotes = request.includeNotes !== false
+    const includeBookmarks = request.includeBookmarks !== false
+    if (recordingIds.length > 0) {
+      if (includeNotes) {
+        const noteRows = exportVideoNotes(getDb(), recordingIds)
+        // Every copy is its own recording on the other computer, so each gets the note.
+        notesOut = noteRows.flatMap((r) => (copiesByRecordingId.get(r.recording_id) ?? []).map((mediaPath) => ({ mediaPath, frame: r.frame, note: hidePatientNames ? namer.text(r.note) : r.note })))
+      }
+
+      if (includeBookmarks) {
+        // Every bookmark counts, whatever its note -- an empty note is the default (A-26, E-36).
+        const markRows = exportFileMarks(getDb(), recordingIds)
+        bookmarksOut = markRows.flatMap((m) => (copiesByRecordingId.get(Number(m.ref_id)) ?? []).map((mediaPath) => ({ mediaPath, note: hidePatientNames ? namer.text(m.note) : m.note })))
+      }
+    }
+    // Patient bookmarks of every exported patient, keyed by the exported id (the P01 label with names hidden).
+    if (includeBookmarks) bookmarksOut.push(...patientBookmarks)
+    writeFileSync(join(root, 'notes.json'), JSON.stringify(notesOut, null, 2))
+
+    // Guide §14 "Your data: annotations (pictures saved with your drawings)": each annotated
+    // picture's shapes plus its pristine base, so it stays re-editable on the other computer.
+    const includeAnnotations = request.includeAnnotations !== false
+    const annotationsOut: { mediaPath: string; shapesJson: string; basePath: string }[] = []
+    let annotationsSkipped = 0
+    if (includeAnnotations && recordingIds.length > 0) {
+      const placeholders = recordingIds.map(() => '?').join(',')
+      const rows = getDb()
+        .prepare(`SELECT recording_id, base_path, shapes_json FROM annotations WHERE recording_id IN (${placeholders})`)
+        .all(...recordingIds) as { recording_id: number; base_path: string; shapes_json: string }[]
+      for (const row of rows) {
+        if (!existsSync(row.base_path)) {
+          annotationsSkipped++
+          continue
+        }
+        mkdirSync(join(root, 'annotations'), { recursive: true })
+        const baseRel = `annotations/${row.recording_id}.png`
+        await fsp.copyFile(row.base_path, join(root, baseRel))
+        fileCount++
+        totalBytes += fileSize(join(root, baseRel))
+        checksums[baseRel] = await sha1File(join(root, baseRel))
+        for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? []) annotationsOut.push({ mediaPath, shapesJson: row.shapes_json, basePath: baseRel })
+      }
+    }
+    writeFileSync(join(root, 'annotations.json'), JSON.stringify(annotationsOut, null, 2))
+    writeFileSync(join(root, 'bookmarks.json'), JSON.stringify(bookmarksOut, null, 2))
+
+    emit({ phase: 'writing-manifest', current: totalToCopy, total: totalToCopy, label: 'export.json' })
+
+    const manifest = {
+      packageId: 'ECM Player Export',
+      // v3: per-playlist media folders + `mediaPatients`; annotations.json.
+      manifestVersion: 3,
+      exportId: randomUUID(),
+      exportedAt: new Date().toISOString(),
+      hidePatientNames,
+      playlists: playlistManifests,
+      // Lets the receiver tell "none" from "left out" (guide §14 Your data).
+      includesNotes: includeNotes,
+      includesBookmarks: includeBookmarks,
+      includesAnnotations: includeAnnotations,
+      mediaPatients,
+      fileCount,
+      totalBytes,
+      checksums
+    }
+    // Named `export.json` (not `manifest.json`) to match the Import flow's
+    // expectation of "importing its export.json".
+    writeFileSync(join(root, 'export.json'), JSON.stringify(manifest, null, 2))
+
+    // Guide §14: "summary.txt, a plain list you can read".
+    const lines: string[] = [
+      'ECM Player export',
+      `Exported: ${new Date(manifest.exportedAt).toLocaleString()}`,
+      `Files: ${fileCount} (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`,
+      `Patients: ${patientsOut.length}${hidePatientNames ? ' (names hidden)' : ''}`,
+      `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'} · Annotations: ${includeAnnotations ? `${annotationsOut.length}${annotationsSkipped ? ` (${annotationsSkipped} left out: original picture missing)` : ''}` : 'not included'}`,
+      ''
+    ]
+    // With names hidden, file names are left out of this readable file and group/folder names are masked.
+    let counter = 0
+    // Never assigns a new patient label: patients.json is already written, so a missing file whose
+    // patient has no file in the package is named "patient not in this export".
+    const whoFor = (recording: Recording): string => {
+      const patient = patientForRecording(recording)
+      if (!patient) return labelFor(null).name
+      return labeler.nameOf(patient.id) ?? 'patient not in this export'
+    }
+    const fileLabel = (recording: Recording): string => {
+      counter++
+      if (!hidePatientNames) return recording.fileName
+      return `${recording.kind === 'image' ? 'Picture' : 'Video'} ${counter} (${whoFor(recording)})`
+    }
+    const describe = (items: PlaylistItemNode[], depth: number): void => {
+      for (const item of items) {
+        const pad = '  '.repeat(depth)
+        if (item.kind === 'recording' && item.recording) {
+          // Missing files aren't in the package; they're listed under "Left out (missing)" below.
+          if (isOnDisk(item.recording)) lines.push(`${pad}- ${fileLabel(item.recording)}`)
+        } else {
+          const label = namer.summaryLabel(item.kind, item.name)
+          lines.push(`${pad}+ ${label}${item.kind === 'linked_folder' ? ' (folder)' : ''}`)
+          describe(item.children, depth + 1)
+        }
+      }
+    }
+    for (const [index, p] of playlists.entries()) {
+      lines.push(`Playlist: ${playlistNamesOut[index]}`)
+      describe(p.items, 1)
+      lines.push('')
+    }
+    // Named the same way as the files above (masked with names hidden), each once.
+    const missingFiles: string[] = []
+    const listedMissing = new Set<number>()
+    for (const plan of plans) {
+      for (const recording of plan.missing) {
+        if (listedMissing.has(recording.id)) continue
+        listedMissing.add(recording.id)
+        missingFiles.push(fileLabel(recording))
+      }
+    }
+    if (missingFiles.length > 0) {
+      lines.push(`Left out (missing on this computer): ${missingFiles.length}`)
+      for (const name of missingFiles) lines.push(`  - ${name}`)
+      lines.push('')
+    }
+    writeFileSync(join(root, 'summary.txt'), lines.join('\r\n'))
+
+    emit({ phase: 'done', current: totalToCopy, total: totalToCopy, label: 'Done' })
+    return { destinationPath: root, fileCount, totalBytes, missingFiles }
   }
-
-  const patientsOut = Array.from(patientLabel.keys()).map((realId) => ({
-    id: hidePatientNames ? patientLabel.get(realId)! : realId,
-    name: patientName.get(realId) ?? ''
-  }))
-  writeFileSync(join(root, 'patients.json'), JSON.stringify(patientsOut, null, 2))
-
-  const recordingIds = Array.from(exportedRecordingIds)
-  let notesOut: { recordingId: number; frame: number; note: string }[] = []
-  let bookmarksOut: { note: string }[] = []
-  if (recordingIds.length > 0) {
-    const placeholders = recordingIds.map(() => '?').join(',')
-    const noteRows = getDb()
-      .prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${placeholders}) AND note != ''`)
-      .all(...recordingIds) as { recording_id: number; frame: number; note: string }[]
-    notesOut = noteRows.map((r) => ({ recordingId: r.recording_id, frame: r.frame, note: r.note }))
-
-    const markRows = getDb()
-      .prepare(`SELECT note FROM marks WHERE kind = 'file' AND ref_id IN (${placeholders}) AND note != ''`)
-      .all(...recordingIds) as { note: string }[]
-    bookmarksOut = markRows.map((m) => ({ note: m.note }))
-  }
-  writeFileSync(join(root, 'notes.json'), JSON.stringify(notesOut, null, 2))
-  writeFileSync(join(root, 'bookmarks.json'), JSON.stringify(bookmarksOut, null, 2))
-
-  const manifest = {
-    packageId: 'ECM Player Export',
-    manifestVersion: 1,
-    exportId: randomUUID(),
-    exportedAt: new Date().toISOString(),
-    hidePatientNames,
-    playlists: playlistManifests,
-    fileCount,
-    totalBytes
-  }
-  writeFileSync(join(root, 'manifest.json'), JSON.stringify(manifest, null, 2))
-
-  return { destinationPath: root, fileCount, totalBytes }
 }

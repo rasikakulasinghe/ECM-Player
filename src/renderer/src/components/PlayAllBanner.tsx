@@ -1,3 +1,5 @@
+import Masked from './Masked'
+
 interface Props {
   playlistName: string
   position: number
@@ -7,6 +9,7 @@ interface Props {
   onNext: () => void
   onStop: () => void
 }
+
 
 export default function PlayAllBanner(props: Props): JSX.Element {
   return (
@@ -21,7 +24,7 @@ export default function PlayAllBanner(props: Props): JSX.Element {
         flex: 'none'
       }}
     >
-      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-light)' }}>▶ Playing: {props.playlistName}</span>
+      <span style={{ fontSize: 13, fontWeight: 600, color: 'var(--accent-light)' }}>▶ Playing: <Masked text={props.playlistName} /></span>
       <span style={{ fontSize: 13, color: 'var(--text-muted)' }}>
         {props.position} of {props.total}
       </span>
@@ -29,10 +32,10 @@ export default function PlayAllBanner(props: Props): JSX.Element {
         <span style={{ fontSize: 12, color: 'var(--text-muted)' }}>Next in {Math.ceil(props.dwellLeft)}s</span>
       ) : null}
       <div style={{ flex: 1 }} />
-      <button className="icon-btn" onClick={props.onPrev} title="Previous">
+      <button className="icon-btn" onClick={props.onPrev} title="Previous" aria-label="Previous">
         ⏮
       </button>
-      <button className="icon-btn" onClick={props.onNext} title="Next">
+      <button className="icon-btn" onClick={props.onNext} title="Next" aria-label="Next">
         ⏭
       </button>
       <button className="btn" style={{ height: 32 }} onClick={props.onStop}>

@@ -1,0 +1,82 @@
+import { describe, expect, it } from 'vitest'
+import type { Shape } from '@shared/types'
+import { applyRedo, applyUndo, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, isEmptyShape } from './drawingEngine'
+
+const line: Shape = { id: 'a', kind: 'line', from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, color: '#fff', width: 2 }
+const box: Shape = { id: 'b', kind: 'rect', from: { x: 20, y: 20 }, to: { x: 30, y: 30 }, color: '#fff', width: 2 }
+
+describe('drawing engine', () => {
+  it('fits media "contain" and maps the screen centre to the media centre', () => {
+    const rect = { left: 100, top: 50, width: 800, height: 400 }
+    const scale = computeFitScale(rect, 1600, 400)
+    expect(scale).toBe(0.5)
+    expect(clientToMediaPoint(500, 250, rect, { x: 0, y: 0 }, 1, scale, 1600, 400)).toEqual({ x: 800, y: 200 })
+    // Zoomed 2x: the same screen offset covers half the media distance.
+    expect(clientToMediaPoint(600, 250, rect, { x: 0, y: 0 }, 2, scale, 1600, 400)).toEqual({ x: 900, y: 200 })
+  })
+
+  it('hit-tests lines and boxes with a radius', () => {
+    expect(hitTestShape(line, { x: 5, y: 1 }, 2)).toBe(true)
+    expect(hitTestShape(line, { x: 5, y: 5 }, 2)).toBe(false)
+    expect(hitTestShape(box, { x: 31, y: 25 }, 2)).toBe(true)
+  })
+
+  it('builds the dragged shape for the tool', () => {
+    const d = { id: 'x', tool: 'arrow' as const, start: { x: 1, y: 1 }, points: [{ x: 1, y: 1 }], widthNative: 3, eraserRadiusNative: 5, erased: [] }
+    expect(buildDraggableShape(d, { x: 4, y: 5 }, '#f00')).toEqual({ id: 'x', kind: 'arrow', from: { x: 1, y: 1 }, to: { x: 4, y: 5 }, color: '#f00', width: 3 })
+  })
+
+  it('undo/redo round-trips add, erase and replace', () => {
+    const moved: Shape = { ...box, from: { x: 0, y: 0 } }
+    for (const action of [
+      { type: 'add' as const, shape: box },
+      { type: 'erase' as const, removed: [box] },
+      { type: 'replace' as const, before: box, after: moved }
+    ]) {
+      const after = action.type === 'add' ? [line, box] : action.type === 'erase' ? [line] : [line, moved]
+      const undone = applyUndo(after, action)
+      expect(applyRedo(undone, action).map((s) => s.id).sort()).toEqual(after.map((s) => s.id).sort())
+    }
+    expect(applyUndo([line, box], { type: 'add', shape: box })).toEqual([line])
+    // Replace keeps the id, so check the shape itself comes back.
+    const replace = { type: 'replace' as const, before: box, after: moved }
+    expect(applyUndo([line, moved], replace)).toEqual([line, box])
+    expect(applyRedo([line, box], replace)).toEqual([line, moved])
+  })
+
+  it('hit-tests pen points, circles and text labels', () => {
+    const pen: Shape = { id: 'p', kind: 'pen', points: [{ x: 50, y: 50 }], color: '#fff', width: 2 }
+    expect(hitTestShape(pen, { x: 52, y: 50 }, 3)).toBe(true)
+    expect(hitTestShape(pen, { x: 60, y: 50 }, 3)).toBe(false)
+    const circle: Shape = { id: 'c', kind: 'circle', from: { x: 0, y: 0 }, to: { x: 10, y: 10 }, color: '#fff', width: 2 }
+    expect(hitTestShape(circle, { x: 5, y: 5 }, 0)).toBe(true)
+    const label: Shape = { id: 't', kind: 'text', at: { x: 100, y: 100 }, text: 'MV', color: '#fff', width: 20, fontSize: 20, bg: null }
+    expect(hitTestShape(label, { x: 105, y: 95 }, 0)).toBe(true)
+    expect(hitTestShape(label, { x: 105, y: 120 }, 0)).toBe(false)
+  })
+})
+
+describe('isEmptyShape (CR-42)', () => {
+  const a = { x: 5, y: 5 }
+  const stroke = { id: 's', color: '#fff', width: 2 }
+  it('drops what a click without movement leaves', () => {
+    expect(isEmptyShape({ ...stroke, kind: 'pen', points: [a] })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'pen', points: [a, { ...a }] })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'line', from: a, to: a })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'rect', from: a, to: { x: 9, y: 5 } })).toBe(true)
+    expect(isEmptyShape({ ...stroke, kind: 'circle', from: a, to: a })).toBe(true)
+  })
+  it('keeps anything visible, including a flat line', () => {
+    expect(isEmptyShape({ ...stroke, kind: 'pen', points: [a, { x: 6, y: 5 }] })).toBe(false)
+    expect(isEmptyShape({ ...stroke, kind: 'arrow', from: a, to: { x: 9, y: 5 } })).toBe(false)
+    expect(isEmptyShape({ ...stroke, kind: 'rect', from: a, to: { x: 9, y: 9 } })).toBe(false)
+  })
+})
+
+describe('text hit test', () => {
+  const label = { id: 't', kind: 'text', text: 'AB', color: '#fff', fontSize: 20, width: 2, at: { x: 100, y: 100 } } as unknown as Shape
+  it('matches the drawn box: it reaches below the baseline, not far above the letters', () => {
+    expect(hitTestShape(label, { x: 98, y: 106 }, 0)).toBe(true)
+    expect(hitTestShape(label, { x: 100, y: 77 }, 0)).toBe(false)
+  })
+})

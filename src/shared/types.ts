@@ -29,6 +29,9 @@ export interface Recording {
   duration: number | null
   codec: string | null
   thumbPath: string | null
+  /** NULL for an imported/scanned recording; `'capture'` for a frame saved by the stage's capture/annotate/compare tools. */
+  /** 'capture': saved from the stage; 'converted': made by the Converter (green CONVERTED badge). */
+  source: 'capture' | 'converted' | null
 }
 
 export interface OtherFile {
@@ -60,6 +63,25 @@ export interface VideoNote {
   createdAt: string
 }
 
+/**
+ * Saved drawing shapes for one annotated picture (AD-10). `basePath` is a
+ * hidden, shapes-free copy of the picture's pixels (set once, never changed)
+ * that re-edits composite onto, so erased shapes genuinely disappear.
+ */
+export interface Annotation {
+  recordingId: number
+  basePath: string
+  shapesJson: string
+  createdAt: string
+  updatedAt: string
+}
+
+/** Which HEVC profiles this machine's renderer can decode. */
+export interface HevcSupport {
+  main: boolean
+  main10: boolean
+}
+
 export interface PlayableResult {
   path: string
   transcoded: boolean
@@ -72,17 +94,206 @@ export interface ScanResult {
   skipped: string[]
 }
 
+export type TextSize = 'small' | 'medium' | 'large'
+export type FileListPosition = 'left' | 'right'
+export type AfterVideoEndsMode = 'stop' | 'loop' | 'next' | 'random'
+
+export interface ImportedPackageStatus {
+  id: string
+  name: string
+  folderPath: string
+  importedAt: string
+  missing: boolean
+}
+
 export interface AppSettings {
   rootFolder: string | null
   lastRecordingId: number | null
   lastPositionSeconds: number | null
+
+  // General
+  textSize: TextSize
+  fileListPosition: FileListPosition
+  hidePatientNames: boolean
+  /** Guide §5: save frame captures in the visit's `images` folder instead of next to the video. */
+  saveCapturesToImagesFolder: boolean
+  firstRunTips: boolean
+
+  // Playback
+  playAllPictureDurationSeconds: number
+  afterVideoEndsMode: AfterVideoEndsMode
+  /** How long a picture reached by auto-advance stays; 0 = pictures are skipped. */
+  autoAdvancePictureSeconds: number
+  playbackSpeed: number
+  wheelStepFramesEnabled: boolean
+  rememberPosition: boolean
+
+  // Import & export
+  recentExportFolders: string[]
+  recentImportFolders: string[]
+  importedPackages: ImportedPackageStatus[]
+  rememberLastExportFolder: boolean
+
+  // Compare (guide §7 "Choose folders…"): folders the chooser's search box also looks in.
+  compareSearchFolders: string[]
 }
+
+/** Guide §7: a media file found in one of the user's chosen folders (not in the library yet). */
+export interface FolderHit {
+  path: string
+  fileName: string
+  /** Path relative to the chosen folder it was found in (what the search matched). */
+  relPath: string
+  /** The chosen folder it was found in. */
+  root: string
+  kind: 'video' | 'image'
+}
+
+/** Guide §7: a file the compare chooser added to the library as borrowed (asked about when compare closes). */
+export interface BorrowedRecording {
+  recordingId: number
+  /** True when its folder visit was new (it may then be filed under another patient); false when the visit pre-existed. */
+  visitCreated: boolean
+}
+
+/** What the compare chooser's add calls return; `borrowed` is filled only with `{ borrow: true }`. */
+export interface LibraryAddResult {
+  recordings: Recording[]
+  skipped: string[]
+  borrowed?: BorrowedRecording[]
+}
+
+/** `importedPackages` is written only by the main process (Import, relink): a renderer update could race it (E-68). */
+export type AppSettingsUpdate = Partial<
+  Omit<AppSettings, 'rootFolder' | 'lastRecordingId' | 'lastPositionSeconds' | 'importedPackages'>
+>
+
+// Converter -----------------------------------------------------------------
+
+/** 'same' (guide §17 "Same as input"): videos and DICOM → MP4 (H.264), pictures → PNG. 'lossless-mkv' is for DICOM only. */
+export type ConverterFormat = 'same' | 'h264' | 'h265' | 'lossless-mkv' | 'png-sequence' | 'png-still'
+
+/** Guide §17 quality presets (a UI choice that sets quality/scale; 'lossless' also picks the lossless MKV format). */
+export type ConverterPreset = 'visually-lossless' | 'balanced' | 'small' | 'lossless' | 'custom'
+
+/** Converter destination meaning "each copy goes into its patient's own folder" (guide §17 default). */
+export const PATIENT_FOLDER_DESTINATION = '@patient-folder'
+
+export interface ConverterEncoderSupport {
+  h265: boolean
+  ffv1: boolean
+}
+
+export interface ConverterSourceItem {
+  /** A stable key for this source item within the batch (file path, or `${seriesUid}` for a DICOM series). */
+  key: string
+  label: string
+  /** A DICOM series' label with its patient hidden, shown instead while Hide patient names is on. */
+  maskedLabel?: string
+  /** null for a DICOM series that hasn't been materialized into a file yet. */
+  filePath: string | null
+  kind: 'video' | 'image' | 'dicom-series'
+  isDicom: boolean
+  /** A DICOM series' root folder/disc: lets it be read again after a restart, when the in-memory series map is gone (E-14). */
+  dicomRoot?: string
+  /** Set when `dicomRoot` is a "copy the disc to this PC first" copy: the original disc, read when the copy is gone (CR-13). */
+  dicomFallbackRoot?: string
+  /** A series found without a DICOMDIR: its instance files in order, so a restarted batch needs no rescan. */
+  dicomFiles?: string[]
+  /** The visit of a picked file that is already in the library -- lets the converted output be re-linked to the same patient. Null otherwise, and for DICOM. */
+  assessmentId: number | null
+}
+
+/** Guide §17 one-file view: what the Converter knows about a single source (unknowns null). */
+export interface SourceDetails {
+  width: number | null
+  height: number | null
+  fps: number | null
+  duration: number | null
+  frameCount: number | null
+  sizeBytes: number | null
+  kind: 'video' | 'image'
+}
+
+export interface ConverterJobOptions {
+  format: ConverterFormat
+  /** Remembered so a resumed batch shows the same preset. */
+  preset?: ConverterPreset
+  quality: number // CRF-ish, 0-51 (lower = better) for h264/h265; ignored for png/lossless-mkv
+  scalePercent: number // 25-200, 100 = source size
+  stripAudio: boolean
+  deIdentify: boolean
+}
+
+/** 'paused': held by the user (a running job is stopped and restarts from the beginning on resume). */
+export type ConverterJobStatus = 'queued' | 'running' | 'paused' | 'done' | 'error' | 'skipped' | 'canceled'
+
+export interface ConverterJobState {
+  id: string
+  sourceLabel: string
+  /** The source's `maskedLabel`, so the row stays hidden after the source list is gone. */
+  sourceMaskedLabel?: string
+  sourceKey: string
+  status: ConverterJobStatus
+  progressPct: number
+  outputPath: string | null
+  message: string | null
+  /** Set once the output has been inserted into the library (only when the source had an assessmentId and the format produces a single playable file). */
+  outputRecordingId: number | null
+  /** The destination and options this job was queued with: a later batch must not change them (A-9/E-12). */
+  destination?: string
+  options?: ConverterJobOptions
+}
+
+export interface ConverterQueueState {
+  destinationFolder: string
+  options: ConverterJobOptions
+  jobs: ConverterJobState[]
+  sources: ConverterSourceItem[]
+}
+
+export interface DicomSeriesSummary {
+  seriesUid: string
+  seriesDescription: string
+  patientName: string
+  patientId: string
+  studyDate: string | null
+  instanceCount: number
+  /** The folder holding the DICOMDIR (disc series only). */
+  rootPath?: string
+  /** The instance files, in order (loose series only). */
+  dicomFiles?: string[]
+}
+
+export interface DicomDirResult {
+  series: DicomSeriesSummary[]
+  errors: string[]
+}
+
+/** What "Add source…" found in the picked files or folder. */
+export interface ConverterSourceScan {
+  /** Videos and pictures, ready to add. */
+  media: ConverterSourceItem[]
+  /** DICOM series, added only when ticked. */
+  series: DicomSeriesSummary[]
+  /** The folder holding the DICOMDIR, when one gave series. */
+  discRoot: string | null
+  dicomErrors: string[]
+  /** Files that couldn't be used (unreadable or non-image DICOM, or an unsupported picked file). */
+  skipped: number
+  /** True when the folder walk stopped early. */
+  truncated: boolean
+}
+
+// Import / Export -------------------------------------------------------
 
 export interface PlaylistSummary {
   id: number
   name: string
   itemCount: number
   totalDuration: number
+  /** ISO timestamp -- backs the Lists panel's "Newest first" sort. */
+  createdAt: string
 }
 
 export type PlaylistItemKind = 'recording' | 'group' | 'linked_folder'
@@ -101,6 +312,8 @@ export interface PlaylistItemNode {
   missing: boolean
   // kind === 'group' | 'linked_folder'
   children: PlaylistItemNode[]
+  /** Set when this row was inserted by a *rescan* of an already-linked folder (never on the initial link) — backs the "NEW" badge until the playlist is next selected. */
+  addedAt: string | null
 }
 
 export interface PlaylistDetail extends PlaylistSummary {
@@ -110,6 +323,17 @@ export interface PlaylistDetail extends PlaylistSummary {
 export interface LinkedFolderScanResult {
   added: number
   skipped: string[]
+}
+
+/** Read-only recursive scan of a candidate folder, for the "New playlist from folder…" preview dialog. */
+export interface FolderPreviewResult {
+  mediaCount: number
+  alreadyInLibraryCount: number
+  /** Guide §11: "how many videos, pictures and patients it found". */
+  videoCount: number
+  pictureCount: number
+  /** Distinct patients, from patient-named folders (ID + name + date) inside the folder. */
+  patientCount: number
 }
 
 export interface ExportPlaylistOption {
@@ -123,12 +347,113 @@ export interface ExportRequest {
   playlistIds: number[]
   hidePatientNames: boolean
   destinationFolder: string
+  /** Guide §14 "Folder name" (validated with folderNameProblem); "(2)" is added if it's taken. Defaults to a suggestion. */
+  folderName?: string
+  /** The user confirmed the drive is kept safe (required for 3+ named patients; checked in main too). */
+  confirmedSafe?: boolean
+  /** Guide §14 "2 · Contents": playlist item ids left out (an unticked group/folder leaves out everything inside it). */
+  excludedItemIds?: number[]
+  /** Guide §14 "3 · Your data" (both default on). */
+  includeNotes?: boolean
+  includeBookmarks?: boolean
+  /** Pictures saved with drawings stay re-editable after import (default on). */
+  includeAnnotations?: boolean
+}
+
+/** Checked before Export (guide §14): free space at the destination and how many patients the chosen playlists include. */
+export interface ExportPreflight {
+  /** Null when it couldn't be measured. */
+  freeBytes: number | null
+  patientCount: number
+  /** Bytes the export will copy (each file on disk once per playlist, as it copies them; no headroom). Null when it couldn't be measured. */
+  neededBytes: number | null
 }
 
 export interface ExportResult {
   destinationPath: string
   fileCount: number
   totalBytes: number
+  /** Ticked files left out because they're missing on this computer, named as in summary.txt (masked with names hidden). */
+  missingFiles: string[]
+}
+
+/** Pushed from the main process during `export:run` via `export:progress`. */
+export interface ExportProgress {
+  phase: 'copying' | 'writing-manifest' | 'done'
+  current: number
+  total: number
+  label: string
+}
+
+// Import ------------------------------------------------------------------
+
+export interface ImportMediaCheck {
+  relativePath: string
+  status: 'ok' | 'mismatch' | 'missing'
+}
+
+export interface ImportVerifyResult {
+  ok: boolean
+  packageName: string
+  patients: { id: string; name: string }[]
+  playlistNames: string[]
+  files: ImportMediaCheck[]
+  badFileCount: number
+}
+
+/** Pushed from the main process during `import:verify` via `import:progress`. */
+export interface ImportProgress {
+  phase: 'verifying' | 'importing' | 'done'
+  current: number
+  total: number
+  label: string
+}
+
+export interface PatientConflict {
+  importedId: string
+  importedName: string
+  localName: string
+}
+
+export interface PlaylistConflict {
+  importedName: string
+}
+
+export interface ImportConflicts {
+  patientConflicts: PatientConflict[]
+  playlistConflicts: PlaylistConflict[]
+  /** When this package (by exportId) was last imported, or null if never; a re-import adds only what is missing. */
+  alreadyImportedAt: string | null
+}
+
+export type PatientConflictResolution = 'merge' | 'keep-separate'
+export type PlaylistConflictResolution = 'merge' | 'keep-separate'
+
+export interface ImportResolutions {
+  patients: Record<string, PatientConflictResolution>
+  playlists: Record<string, PlaylistConflictResolution>
+  /** Guide §15 "Copy files to": the folder to keep the imported videos in (default: `<data folder>/_Imported`). */
+  copyTo?: string | null
+}
+
+export interface ImportRunResult {
+  /** Pictures that came with re-editable drawings (v3 packages). */
+  annotations: number
+  /** The playlists created or merged into, in export order (guide §15 "Open playlist"). */
+  playlistIds: number[]
+  patients: number
+  playlists: number
+  recordings: number
+  notes: number
+  bookmarks: number
+}
+
+export interface RelinkCandidate {
+  path: string
+}
+
+export interface RelinkResult {
+  candidates: RelinkCandidate[]
 }
 
 // Draw/Annotate overlay + projector mirror -------------------------------
@@ -165,43 +490,174 @@ export type Shape =
   | (ShapeBase & { kind: 'text'; at: Point; text: string; fontSize: number; bg: string | null })
   | (ShapeBase & { kind: 'laser'; points: Point[]; createdAt: number })
 
+/** Bookkeeping that didn't happen after a capture/annotation file was written (the save itself succeeded). */
+export type SaveWarning = 'not-in-library' | 'not-re-editable' | 'shapes-not-recorded' | 'saved-elsewhere'
+
+/** Result of a capture/annotation save: the written file, plus any bookkeeping that failed. */
+export interface SaveResult {
+  path: string
+  warnings?: SaveWarning[]
+  /** The library row created for the saved picture, when it was added to the library. */
+  recordingId?: number
+  /** The saved annotation's new `updatedAt` (its version token for the next in-place save), when one was recorded. */
+  annotationUpdatedAt?: string
+}
+
+/** Options for `library.saveAnnotatedFrame`. */
+export interface SaveAnnotatedOptions {
+  /** `updatedAt` of the annotation the renderer composited from (null when it had none loaded). */
+  expectedUpdatedAt: string | null
+  /** Save as a separate `_annotated` copy on the annotation's pristine base instead of overwriting in place. */
+  asNewCopy?: boolean
+}
+
+/** Error-message prefix of an in-place save refused because the annotation was saved elsewhere meanwhile. */
+export const ANNOTATION_STALE_PREFIX = 'ANNOTATION_STALE:'
+
 /** Pushed from the main renderer (Stage) to the main process and forwarded to the projector window. */
 export interface ProjectorSyncPayload {
   frame: number
   zoom: number
+  /** Zoom pan in the recording's native media px (not the Stage's CSS px), so a differently sized projector pane shows the same region. */
   pan: Point
   brightness: number
   contrast: number
+  /** Drawn over the projected image: every shape when `baseImagePath` is set, otherwise only shapes not yet burned into the file. */
   shapes: Shape[]
   /** The shape currently being drawn, if any -- so the projector mirrors mid-stroke too. */
   inProgress?: Shape | null
+  /**
+   * Set while the Stage shows an annotated picture's pristine base (draw mode):
+   * the projector shows this image with `shapes` (all of them) instead of the
+   * burned-in file, so erased/moved saved drawings match the presenter's screen.
+   */
+  baseImagePath?: string | null
+  /** The Stage is playing (the projector plays along instead of only seeking). */
+  playing?: boolean
+  /** The Stage's position in seconds (works without a known frame rate). */
+  time?: number
+  /** Settings › Playback speed: both sides play at it. */
+  speed: number
+  /** With `baseImagePath`: ids of the shapes already burned into the annotated file, so a fallback to that file does not draw them twice. */
+  burnedShapeIds?: string[]
+  /** Mirrors Settings › Hide patient names, so the projector follows it live. */
+  hidePatientNames?: boolean
+  /** Library-wide counter bumped after any in-place overwrite (so the projector re-reads the image; occasionally needlessly). */
+  imageVersion?: number
   /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */
   blank?: boolean
+  /** The recording on the main (left) side; the projector window follows it, whichever file is opened. */
+  recordingId?: number
+  /** No recording is selected: the projector shows black. */
+  idle?: boolean
+  /** Compare is open: the projector shows the right side too, at this time, with its own drawings (guide §7). */
+  compare?: {
+    recordingId: number
+    time: number
+    /** The right side's video is running: the projector plays it too instead of seeking along. */
+    playing?: boolean
+    shapes: Shape[]
+    /** Set while drawing on an annotated picture: show its pristine base. */
+    baseImagePath?: string | null
+    /** With `baseImagePath`: shapes already in the annotated file, left out if that file has to stand in. */
+    burnedShapeIds?: string[]
+    /** That side's magnifier and sun; `pan` in native media px, like the main side's. */
+    view?: { zoom: number; pan: Point; brightness: number; contrast: number }
+  } | null
+}
+
+/** The projector's header for one recording, already masked when names are hidden (CR-6). */
+export interface ProjectorHeader {
+  /** Null for a file that belongs to no patient (a linked folder). */
+  patientLabel: string | null
+  fileName: string
+}
+
+/**
+ * The reduced `window.api` of the projector window (`src/preload/projector.ts`). An audience sees that
+ * window, so add only what it needs.
+ */
+export interface ProjectorApi {
+  settings: Pick<PreloadApi['settings'], 'get'>
+  library: Pick<PreloadApi['library'], 'getRecording'>
+  playback: Pick<PreloadApi['playback'], 'preview' | 'cancelPreview'>
+  projector: Pick<PreloadApi['projector'], 'onSync' | 'headerFor'>
 }
 
 // The API surface exposed on `window.api` by the preload script.
 export interface PreloadApi {
+  /** The disk path of a `File` from a drop (Electron's `webUtils.getPathForFile`; `File.path` is gone). Empty when it has none. */
+  getPathForFile: (file: File) => string
   windowControls: {
+    /**
+     * The user asked to close the main window. Subscribing tells main the
+     * renderer will answer (before that, closes go straight through); each
+     * request is acked automatically, which stops main's 5 s fallback, so the
+     * callback must eventually call `confirmClose()` or leave the window open
+     * on purpose (Cancel). Subscribe once (App.tsx) -- several subscribers
+     * could confirm while another is still asking.
+     */
+    onCloseRequested: (cb: () => void) => () => void
+    confirmClose: () => void
     minimize: () => void
+    /** Maximizes, or restores a maximized window. */
     maximize: () => void
     close: () => void
+    isMaximized: () => Promise<boolean>
+    onMaximizedChange: (cb: (maximized: boolean) => void) => () => void
   }
   settings: {
     get: () => Promise<AppSettings>
+    update: (partial: AppSettingsUpdate) => Promise<AppSettings>
     selectRootFolder: () => Promise<string | null>
     setResume: (recordingId: number | null, positionSeconds: number) => Promise<void>
+    /** Generic native folder picker, used for the Import & export tab's default-folder fields. */
+    pickFolder: (title: string) => Promise<string | null>
   }
   library: {
+    /** Called once missing thumbnails were rebuilt after startup, also when that happened before subscribing. */
+    onThumbnailsRepaired: (cb: () => void) => () => void
     scan: () => Promise<ScanResult>
     getPatientTree: () => Promise<PatientTreeNode[]>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>
-    saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
-    saveAnnotatedFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
-    saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<{ path: string }>
+    /** Undo of a capture: removes a `source = 'capture'` recording, its file, thumbnail, annotation base and playlist rows. */
+    deleteCapture: (recordingId: number) => Promise<void>
+    /** Guide §11 "Browse files on disk…": opens a file picker; picked files join the library (empty when cancelled). */
+    importFiles: (options?: { borrow?: boolean }) => Promise<LibraryAddResult>
+    /**
+     * Guide §7 drag from Windows Explorer: the dropped files join the library exactly as `importFiles` picks do.
+     * Paths must be absolute; a folder or missing path comes back in `skipped`, never walked.
+     * With `borrow`, newly added rows are registered as borrowed (guide §7: asked about when compare closes).
+     */
+    addPaths: (paths: string[], options?: { borrow?: boolean }) => Promise<LibraryAddResult>
+    /** Guide §7 "Don't add": removes borrowed rows (files on disk untouched); rows with notes, bookmarks, drawings or playlist rows are kept and listed. */
+    releaseBorrowed: (recordingIds: number[]) => Promise<{ removed: number[]; kept: { recordingId: number; fileName: string }[] }>
+    /** Guide §7 "Add": keeps borrowed rows, filing each under `patientId` when its visit was borrow-created; `stayed` lists those that couldn't move. */
+    keepBorrowed: (requests: { recordingId: number; patientId?: string | null }[]) => Promise<{ moved: number[]; stayed: number[] }>
+    /** Guide §7 "Choose folders…": media files in the chosen folders matching `query` (not already in the library). */
+    searchFolders: (query: string) => Promise<FolderHit[]>
+    /** Desktop, Documents, Downloads, Videos and Pictures -- those that exist on this PC. */
+    defaultSearchFolders: () => Promise<string[]>
+    saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
+    saveAnnotatedFrame: (
+      recordingId: number,
+      frame: number,
+      pngData: ArrayBuffer,
+      shapesJson: string,
+      baseData: ArrayBuffer | null,
+      /** True when the renderer composited onto the annotation's pristine base (it had the annotation loaded). */
+      compositedFromBase: boolean,
+      options: SaveAnnotatedOptions
+    ) => Promise<SaveResult>
+    saveCompareFrame: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
   }
   playback: {
-    ensurePlayable: (recordingId: number) => Promise<PlayableResult>
+    /** `hevc`: the HEVC profiles this renderer can decode; such a file needs no transcode. */
+    ensurePlayable: (recordingId: number, hevc?: HevcSupport) => Promise<PlayableResult>
+    /** Like `ensurePlayable`, but `cancelPreview(token)` abandons it (the chooser's preview); the transcode stops if nothing else waits on it. */
+    preview: (recordingId: number, token: string, hevc?: HevcSupport) => Promise<PlayableResult>
+    cancelPreview: (token: string) => void
   }
   marks: {
     list: () => Promise<Mark[]>
@@ -214,6 +670,11 @@ export interface PreloadApi {
     add: (recordingId: number, frame: number, note: string) => Promise<VideoNote>
     update: (id: number, note: string) => Promise<void>
     remove: (id: number) => Promise<void>
+    listAll: () => Promise<VideoNote[]>
+    setFrame: (id: number, frame: number) => Promise<void>
+  }
+  annotations: {
+    get: (recordingId: number) => Promise<Annotation | null>
   }
   playlists: {
     list: () => Promise<PlaylistSummary[]>
@@ -222,6 +683,8 @@ export interface PreloadApi {
     rename: (playlistId: number, name: string) => Promise<void>
     remove: (playlistId: number) => Promise<void>
     addRecording: (playlistId: number, recordingId: number, parentGroupId: number | null) => Promise<void>
+    /** Inserts `recordingId` right after `afterRecordingId`'s row (captures made during Play all, guide §5). */
+    insertRecordingAfter: (playlistId: number, afterRecordingId: number, recordingId: number) => Promise<void>
     addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
     renameItem: (itemId: number, name: string) => Promise<void>
     removeItem: (itemId: number) => Promise<void>
@@ -233,21 +696,82 @@ export interface PreloadApi {
       folderPath: string
     ) => Promise<LinkedFolderScanResult>
     rescanLinkedFolder: (itemId: number) => Promise<LinkedFolderScanResult>
+    /** Read-only recursive media/dedup count for the "New playlist from folder…" preview dialog. */
+    previewFolder: (folderPath: string) => Promise<FolderPreviewResult>
+    /** Clears the one-time "NEW" badge (added_at) on every item in this playlist, after the user has viewed it once. */
+    clearNewBadges: (playlistId: number) => Promise<void>
     selectFolder: () => Promise<string | null>
+    /** Points a linked folder item (or an imported package, via `import.relink`) at a new path and rescans it. */
+    relinkFolder: (itemId: number, newFolderPath: string) => Promise<LinkedFolderScanResult>
+    findRelinkCandidates: (deadPath: string) => Promise<RelinkResult>
   }
   export: {
     estimate: () => Promise<ExportPlaylistOption[]>
     selectDestination: () => Promise<string | null>
     run: (request: ExportRequest) => Promise<ExportResult>
+    preflight: (destinationFolder: string | null, playlistIds: number[], excludedItemIds?: number[]) => Promise<ExportPreflight>
+    onProgress: (cb: (progress: ExportProgress) => void) => () => void
+  }
+  import: {
+    selectPackageFolder: () => Promise<string | null>
+    verify: (folderPath: string) => Promise<ImportVerifyResult>
+    resolveConflicts: (folderPath: string) => Promise<ImportConflicts>
+    run: (folderPath: string, resolutions: ImportResolutions) => Promise<ImportRunResult>
+    /** The default "Copy files to" folder, and a folder picker for changing it. */
+    defaultCopyTo: () => Promise<string>
+    selectCopyTo: () => Promise<string | null>
+    relink: (packageId: string, newFolderPath: string) => Promise<void>
+    onProgress: (cb: (progress: ImportProgress) => void) => () => void
+  }
+  converter: {
+    listEncoders: () => Promise<ConverterEncoderSupport>
+    readDicomDir: (rootPath: string) => Promise<DicomDirResult>
+    /** Picks files, or a folder / DICOM CD, and sorts what is there. null when the dialog is cancelled. */
+    selectSources: (mode: 'files' | 'folder') => Promise<ConverterSourceScan | null>
+    selectDestination: () => Promise<string | null>
+    enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) => Promise<ConverterJobState[]>
+    cancelJob: (jobId: string) => Promise<void>
+    /** Guide §17 queue controls. */
+    pauseJob: (jobId: string) => Promise<void>
+    /** Guide §17 one-file view: resolution, frame rate, duration and size of a source file. */
+    sourceDetails: (filePath: string, kind: 'video' | 'image') => Promise<SourceDetails>
+    resumeJob: (jobId: string) => Promise<void>
+    removeJob: (jobId: string) => Promise<void>
+    pauseAll: () => Promise<void>
+    cancelAll: () => Promise<void>
+    clearFinished: () => Promise<void>
+    openOutput: (path: string) => Promise<void>
+    showOutputInFolder: (path: string) => Promise<void>
+    /**
+     * Copies a DICOM disc/folder to a temporary folder on this PC and returns the copy's path (slow or scratched discs).
+     * `keepRoots`: DICOM roots still in the source list, so earlier copies among them are not removed.
+     * Null when stopped with `cancelDiscCopy`.
+     */
+    copyDiscToTemp: (rootPath: string, keepRoots: string[]) => Promise<string | null>
+    /** Stops the running disc copy; given a finished copy's path, removes that copy instead (unless a job reads it). */
+    cancelDiscCopy: (copy?: string) => Promise<void>
+    /** Percent of the disc's bytes copied so far. Returns an unsubscribe function. */
+    onDiscCopyProgress: (cb: (percent: number) => void) => () => void
+    getQueueState: () => Promise<ConverterQueueState | null>
+    /** The live queue (E-13): what is queued, running or finished right now. */
+    getJobs: () => Promise<ConverterJobState[]>
+    clearQueueState: () => Promise<void>
+    onProgress: (cb: (jobs: ConverterJobState[]) => void) => () => void
   }
   projector: {
-    /** Opens the projector window for this recording, or closes it if already open. */
-    toggle: (recordingId: number) => void
+    /** Opens the projector window for this recording (brings it forward if it is already open). */
+    open: (recordingId: number) => void
+    /** Closes the projector window if it is open. */
+    close: () => void
+    /** Whether the projector window is open right now (the Stage asks when it mounts). */
+    isOpen: () => Promise<boolean>
     setBlank: (blank: boolean) => void
     pushSync: (payload: ProjectorSyncPayload) => void
+    /** The header text for a recording; null when it is not in the library. */
+    headerFor: (recordingId: number, hideNames: boolean) => Promise<ProjectorHeader | null>
     /** Returns an unsubscribe function. */
     onSync: (cb: (payload: ProjectorSyncPayload) => void) => () => void
-    /** Fires when the projector window closes, however that happened (toggle, or the user closing it directly). Returns an unsubscribe function. */
+    /** Fires when the projector window closes, however that happened (Close, or the user closing it directly). Returns an unsubscribe function. */
     onClosed: (cb: () => void) => () => void
   }
 }

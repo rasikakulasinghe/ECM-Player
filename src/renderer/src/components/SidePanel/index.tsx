@@ -1,8 +1,12 @@
-import { useAppStore } from '../../state/store'
+import { useAppStore, type SideTab } from '../../state/store'
 import Search from './Search'
 import Bookmarks from './Bookmarks'
 import VideoNotes from './VideoNotes'
 import Lists from './Lists'
+
+export const SIDE_PANEL_CONTENT_ID = 'side-panel-content'
+
+export const sideRailItemId = (tab: SideTab): string => `side-rail-${tab}`
 
 export default function SidePanel(): JSX.Element | null {
   const panelOpen = useAppStore((s) => s.panelOpen)
@@ -12,6 +16,10 @@ export default function SidePanel(): JSX.Element | null {
 
   return (
     <div
+      id={SIDE_PANEL_CONTENT_ID}
+      role="region"
+      aria-labelledby={sideRailItemId(sideTab)}
+      tabIndex={-1}
       style={{
         width: 300,
         flex: 'none',

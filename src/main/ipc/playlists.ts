@@ -1,6 +1,14 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import * as playlists from '../playlists'
-import type { LinkedFolderScanResult, PlaylistDetail, PlaylistItemNode, PlaylistSummary } from '@shared/types'
+import { findRelinkCandidates } from '../import'
+import type {
+  FolderPreviewResult,
+  LinkedFolderScanResult,
+  PlaylistDetail,
+  PlaylistItemNode,
+  PlaylistSummary,
+  RelinkResult
+} from '@shared/types'
 
 export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('playlists:list', (): PlaylistSummary[] => playlists.listPlaylists())
@@ -21,6 +29,12 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     'playlists:addRecording',
     (_event, playlistId: number, recordingId: number, parentGroupId: number | null): void =>
       playlists.addRecordingToPlaylist(playlistId, recordingId, parentGroupId)
+  )
+
+  ipcMain.handle(
+    'playlists:insertRecordingAfter',
+    (_event, playlistId: number, afterRecordingId: number, recordingId: number): void =>
+      playlists.insertRecordingAfter(playlistId, afterRecordingId, recordingId)
   )
 
   ipcMain.handle(
@@ -54,6 +68,14 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     async (_event, itemId: number): Promise<LinkedFolderScanResult> => playlists.rescanLinkedFolder(itemId)
   )
 
+  ipcMain.handle('playlists:previewFolder', async (_event, folderPath: string): Promise<FolderPreviewResult> =>
+    playlists.previewFolder(folderPath)
+  )
+
+  ipcMain.handle('playlists:clearNewBadges', (_event, playlistId: number): void =>
+    playlists.clearNewBadges(playlistId)
+  )
+
   ipcMain.handle('playlists:selectFolder', async (): Promise<string | null> => {
     const win = getWindow()
     const options = { properties: ['openDirectory' as const], title: 'Choose a folder to link' }
@@ -61,4 +83,16 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     if (result.canceled || result.filePaths.length === 0) return null
     return result.filePaths[0]
   })
+
+  // Relink (shared by Playlists' linked folders and imported packages) ---
+
+  ipcMain.handle(
+    'playlists:relinkFolder',
+    async (_event, itemId: number, newFolderPath: string): Promise<LinkedFolderScanResult> =>
+      playlists.relinkFolder(itemId, newFolderPath)
+  )
+
+  ipcMain.handle('playlists:findRelinkCandidates', (_event, deadPath: string): Promise<RelinkResult> =>
+    findRelinkCandidates(deadPath)
+  )
 }

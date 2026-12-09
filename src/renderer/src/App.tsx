@@ -1,15 +1,32 @@
-import { useEffect } from 'react'
-import { useAppStore } from './state/store'
+import { reportFailure } from './lib/reportFailure'
+import { useEffect, useMemo } from 'react'
+import { projectorMemory, useAppStore } from './state/store'
+import { awayPayload } from './lib/projectorMirror'
 import TitleBar from './components/TitleBar'
+import Masked from './components/Masked'
+import { MAIN_TABPANEL_ID, mainTabId } from './components/TabBar'
+import FirstRunTour from './components/FirstRunTour'
 import SideRail from './components/SideRail'
-import SidePanel from './components/SidePanel'
+import SidePanel, { SIDE_PANEL_CONTENT_ID, sideRailItemId } from './components/SidePanel'
 import Stage from './components/Stage'
 import FileListPanel from './components/FileListPanel'
 import SettingsModal from './components/SettingsModal'
-import ComingSoon from './components/ComingSoon'
+import SearchEverything from './components/SearchEverything'
+import ImportModal from './components/Import'
+import CompareChooser from './components/CompareChooser'
+import CompareDiscardDialog from './components/CompareDiscardDialog'
+import CompareKeepDialog from './components/CompareKeepDialog'
+import ExportModal from './components/Playlists/ExportModal'
+import RelinkDialog from './components/RelinkDialog'
 import Playlists from './components/Playlists'
+import Converter from './components/Converter'
 import ResumeDialog from './components/ResumeDialog'
 import { isTypingTarget } from './lib/isTypingTarget'
+import { opensShortcuts } from './lib/shortcutsKey'
+import { cleanIpcError } from './lib/ipcError'
+import ConfirmDeletePlaylistDialog from './components/Playlists/ConfirmDeletePlaylistDialog'
+
+const TEXT_SIZE_PX: Record<string, number> = { small: 13, medium: 14.5, large: 16.5 }
 
 export default function App(): JSX.Element {
   const tab = useAppStore((s) => s.tab)
@@ -20,56 +37,202 @@ export default function App(): JSX.Element {
   const settings = useAppStore((s) => s.settings)
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const toast = useAppStore((s) => s.toast)
+  const undoToast = useAppStore((s) => s.undoToast)
+  const dismissUndoToast = useAppStore((s) => s.dismissUndoToast)
   const checkResumePrompt = useAppStore((s) => s.checkResumePrompt)
+  const openSearch = useAppStore((s) => s.openSearch)
+  const openImport = useAppStore((s) => s.openImport)
+  const exportOpen = useAppStore((s) => s.exportOpen)
+  const exportInitialPlaylistId = useAppStore((s) => s.exportInitialPlaylistId)
+  const closeExport = useAppStore((s) => s.closeExport)
 
   useEffect(() => {
+    let unmounted = false
+    let offRepaired: (() => void) | null = null
     void (async () => {
-      await loadSettings()
-      await loadPatients()
-      await loadMarks()
-      await loadPlaylists()
+      // One failing load must not stop the others (A-65): each runs, and the failures are reported.
+      const failures: string[] = []
+      const step = async (what: string, load: () => Promise<unknown>): Promise<void> => {
+        try {
+          await load()
+        } catch (err) {
+          failures.push(`${what}: ${cleanIpcError(err) || 'failed'}`)
+        }
+      }
+      await step('settings', loadSettings)
+      await step('patients', loadPatients)
+      await step('bookmarks', loadMarks)
+      await step('playlists', loadPlaylists)
       if (!useAppStore.getState().settings.rootFolder) openSettings()
       else checkResumePrompt()
+      if (failures.length) useAppStore.getState().showToast(`Some data could not be loaded (${failures.join('; ')}).`, 8000)
+      // Subscribed only now: the reload must not run before the settings (Hide patient names) are in.
+      if (!unmounted) {
+        offRepaired = window.api.library.onThumbnailsRepaired(() => void useAppStore.getState().refreshAfterLibrarySave({ bustThumbs: true }))
+      }
     })()
+    return () => {
+      unmounted = true
+      offRepaired?.()
+    }
     // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // Text-size preference scales the whole UI from its CSS root font-size.
+  useEffect(() => {
+    document.documentElement.style.fontSize = `${TEXT_SIZE_PX[settings.textSize] ?? TEXT_SIZE_PX.medium}px`
+  }, [settings.textSize])
+
+  // The projector window outlives the Stage, so its open state is followed here (App is always mounted).
+  const setProjectorOpen = useAppStore((s) => s.setProjectorOpen)
+  useEffect(() => {
+    const off = window.api.projector.onClosed(() => setProjectorOpen(false))
+    // After a renderer reload: take the real state from the main process (A-68).
+    void window.api.projector
+      .isOpen()
+      .then((open) => {
+        if (open) setProjectorOpen(true)
+      })
+      .catch(() => undefined)
+    return off
+  }, [setProjectorOpen])
+
+  // On another tab there is no Stage to mirror: the projector stays paused on its picture (black with
+  // no recording selected), and still follows the selection and Hide patient names.
+  const projectorOpen = useAppStore((s) => s.projectorOpen)
+  const projectedId = useAppStore((s) => s.selectedRecording?.id ?? null)
+  const thumbVersion = useAppStore((s) => s.thumbVersion)
+  useEffect(() => {
+    if (!projectorOpen || tab === 'player') return
+    projectorMemory.send(
+      awayPayload({
+        last: projectorMemory.last(),
+        selectedId: projectedId,
+        frame: useAppStore.getState().currentFrame,
+        hidePatientNames: settings.hidePatientNames,
+        imageVersion: thumbVersion,
+        speed: settings.playbackSpeed
+      })
+    )
+  }, [projectorOpen, tab, projectedId, settings.hidePatientNames, settings.playbackSpeed, thumbVersion])
+
+  // Closing the window runs the same unsaved-drawings guard as switching recordings.
+  useEffect(() => {
+    return window.api.windowControls.onCloseRequested(() => {
+      const confirm = (): void => window.api.windowControls.confirmClose()
+      const guard = useAppStore.getState().navigationGuard
+      if (guard && guard(confirm, 'close')) return
+      confirm()
+    })
   }, [])
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      if (e.key === '?' || (e.key === 'h' && (e.metaKey || e.ctrlKey))) {
-        openSettings()
+      if ((e.key === 'k' || e.key === 'K') && (e.metaKey || e.ctrlKey)) {
+        e.preventDefault()
+        openSearch()
+        return
+      }
+      if (opensShortcuts(e, isTypingTarget(e.target, e.key))) {
+        e.preventDefault()
+        openSettings('shortcuts')
         return
       }
       if (e.key === 'Escape') {
+        // A dialog mid-operation (relink, import run, export…) can't be closed from here either.
+        if (document.querySelector('[role="dialog"][data-busy="true"]')) return
         const state = useAppStore.getState()
-        if (state.settingsOpen) state.closeSettings()
+        if (state.searchOpen) state.closeSearch()
+        else if (state.relinkTarget) state.closeRelink()
+        else if (state.importOpen) state.closeImport()
+        else if (state.exportOpen) state.closeExport()
+        else if (state.settingsOpen) state.closeSettings()
         else if (state.query) state.setQuery('')
+        else if (
+          state.panelOpen &&
+          !isTypingTarget(document.activeElement, e.key) &&
+          document.getElementById(SIDE_PANEL_CONTENT_ID)?.contains(document.activeElement)
+        ) {
+          // Keyboard users who tabbed into the side panel close it here and land back on its rail button
+          // (not while typing in one of its inputs -- Escape there shouldn't discard the panel).
+          const tab = state.sideTab
+          state.togglePanel(tab)
+          document.getElementById(sideRailItemId(tab))?.focus()
+        } else if (state.compareOpen && !state.compareChooser && state.tab === 'player' && !document.querySelector('[aria-modal="true"]')) {
+          // Guide §7: Esc closes compare -- the last Escape layer.
+          state.toggleCompare()
+        }
         return
       }
-      if (isTypingTarget(e.target)) return
+      if (isTypingTarget(e.target, e.key)) return
+      // A checkbox or radio in a dialog is no typing target, but P must not act behind the dialog.
+      if (document.querySelector('[aria-modal="true"]')) return
       if ((e.key === 'p' || e.key === 'P') && useAppStore.getState().tab === 'player') {
         e.preventDefault()
-        void useAppStore.getState().addCurrentRecordingToActivePlaylist()
+        reportFailure(useAppStore.getState().addCurrentRecordingToActivePlaylist(), 'Could not add it to the playlist.')
       }
     }
     window.addEventListener('keydown', onKeyDown)
     return () => window.removeEventListener('keydown', onKeyDown)
-  }, [openSettings])
+  }, [openSettings, openSearch])
+
+  // The folder of the recording on screen (masked where names are hidden), else the data folder.
+  const selectedRecording = useAppStore((s) => s.selectedRecording)
+  const allPatients = useAppStore((s) => s.patients)
+  const statusFolder = useMemo(() => {
+    if (selectedRecording?.assessmentId != null) {
+      for (const p of allPatients) {
+        const visit = p.assessments.find((a) => a.id === selectedRecording.assessmentId)
+        if (visit) return visit.folderPath
+      }
+    }
+    return settings.rootFolder
+  }, [selectedRecording, allPatients, settings.rootFolder])
+
+  const statusHint = useMemo(() => {
+    if (tab === 'playlists') return 'F2 rename · Delete remove · drag to reorder/group · ? shortcuts'
+    if (tab === 'converter') return 'Pick sources and a format, then start the conversion · ? shortcuts'
+    return 'Space play · ←/→ frame · C capture · Ctrl+D compare · Ctrl+K search · ? shortcuts'
+  }, [tab])
+
+  function onDrop(e: React.DragEvent): void {
+    e.preventDefault()
+    // Guide §15: drag the export folder onto the window. `File.path` is gone in Electron 33+; ask preload.
+    const file = e.dataTransfer.files[0]
+    const path = file ? window.api.getPathForFile(file) : ''
+    if (path) openImport(path)
+  }
 
   return (
-    <div style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}>
+    <div
+      onDragOver={(e) => e.preventDefault()}
+      onDrop={onDrop}
+      style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}
+    >
       <TitleBar />
-      <div style={{ flex: 1, display: 'flex', minHeight: 0 }}>
+      <FirstRunTour />
+      <div role="tabpanel" id={MAIN_TABPANEL_ID} aria-labelledby={mainTabId(tab)} style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {tab === 'player' ? (
-          <>
-            <SideRail />
-            <SidePanel />
-            <Stage />
-            <FileListPanel />
-          </>
+          settings.fileListPosition === 'left' ? (
+            // Keyed so switching the layout reorders these instead of remounting them
+            // (a remount would drop the Stage's state, e.g. unsaved compare drawings).
+            <>
+              <SideRail key="rail" />
+              <FileListPanel key="files" />
+              <SidePanel key="side" />
+              <Stage key="stage" />
+            </>
+          ) : (
+            <>
+              <SideRail key="rail" />
+              <SidePanel key="side" />
+              <Stage key="stage" />
+              <FileListPanel key="files" />
+            </>
+          )
         ) : null}
         {tab === 'playlists' ? <Playlists /> : null}
-        {tab === 'converter' ? <ComingSoon title="Converter" /> : null}
+        {tab === 'converter' ? <Converter /> : null}
       </div>
       <div
         style={{
@@ -84,33 +247,86 @@ export default function App(): JSX.Element {
           gap: 6
         }}
       >
-        <span style={{ width: 8, height: 8, borderRadius: '50%', background: settings.rootFolder ? '#1f9d55' : '#9fb0c0' }} />
-        <span>{settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}</span>
-        <span>&middot; Folder: {settings.rootFolder ?? '—'}</span>
+        <span
+          style={{ width: 8, height: 8, borderRadius: '50%', background: settings.rootFolder ? '#1f9d55' : '#9fb0c0' }}
+          title={settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}
+        />
+        <span>
+          Folder: {statusFolder ? <Masked text={statusFolder} /> : '—'}
+        </span>
         <span style={{ flex: 1 }} />
-        <span>Space play &middot; &larr;/&rarr; frame &middot; F full screen &middot; ? shortcuts</span>
+        <span>{statusHint}</span>
       </div>
       <SettingsModal />
+      <SearchEverything />
+      <ImportModal />
+      {exportOpen ? <ExportModal initialPlaylistId={exportInitialPlaylistId} onClose={closeExport} /> : null}
+      <RelinkDialog />
+      <ConfirmDeletePlaylistDialog />
+      <CompareChooser />
+      <CompareDiscardDialog />
+      <CompareKeepDialog />
       <ResumeDialog />
-      {toast ? (
+      {/* Always mounted: a live region added together with its text is not announced (CR-57). */}
         <div
+          role="status"
+          aria-live="polite"
+          aria-atomic={false}
           style={{
             position: 'fixed',
             bottom: 40,
             left: '50%',
             transform: 'translateX(-50%)',
-            background: 'var(--bg-button)',
-            border: '1px solid var(--border)',
-            borderRadius: 8,
-            padding: '10px 16px',
-            fontSize: 14,
-            boxShadow: '0 8px 24px rgba(0,0,0,.4)',
+            display: 'flex',
+            flexDirection: 'column',
+            alignItems: 'center',
+            gap: 10,
             zIndex: 50
           }}
         >
-          {toast}
+          {toast ? (
+            <div
+              style={{
+                background: 'var(--bg-button)',
+                border: '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '10px 16px',
+                fontSize: 14,
+                boxShadow: '0 8px 24px rgba(0,0,0,.4)'
+              }}
+            >
+              <Masked text={toast} />
+            </div>
+          ) : null}
+          {undoToast ? (
+            <div
+              style={{
+                background: undoToast.tone === 'success' ? 'var(--toast-success-bg)' : 'var(--bg-button)',
+                border: undoToast.tone === 'success' ? '1px solid var(--toast-success-border)' : '1px solid var(--border)',
+                borderRadius: 8,
+                padding: '10px 10px 10px 16px',
+                fontSize: 14,
+                display: 'flex',
+                alignItems: 'center',
+                gap: 14,
+                boxShadow: '0 8px 24px rgba(0,0,0,.4)'
+              }}
+            >
+              <span><Masked text={undoToast.message} /></span>
+              <button
+                className="btn btn-accent"
+                style={{ height: 30, padding: '0 12px', fontSize: 13 }}
+                onClick={() => {
+                  const onUndo = undoToast.onUndo
+                  dismissUndoToast()
+                  onUndo()
+                }}
+              >
+                Undo
+              </button>
+            </div>
+          ) : null}
         </div>
-      ) : null}
     </div>
   )
 }

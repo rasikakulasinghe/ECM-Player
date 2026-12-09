@@ -1,4 +1,7 @@
 :root {
+  /* Green "Saved" toast (capture, guide §5). Light text on it passes WCAG AA. */
+  --toast-success-bg: #16402b;
+  --toast-success-border: #2f9e62;
   --bg-app: #0e1621;
   --bg-titlebar: #0a1118;
   --bg-header: #121c27;
@@ -21,13 +24,18 @@
   --danger-text: #f08a7e;
   --mark-green: #7fe0a8;
   --mark-pink: #ff6b81;
+  /* Yellow warnings (e.g. export files left out); AA on the panel background. */
+  --warning: #e8c547;
   --badge-echo: #2fa3bf;
   --badge-cath: #8b5fd1;
   --badge-img: #b9842f;
+  /* Green CONVERTED badge (guide §17); white label text on it is AA. */
+  --badge-converted: #1f7a45;
   --badge-video: #5a4fb0;
   --radius: 8px;
   --radius-sm: 6px;
-  --titlebar-height: 48px;
+  --titlebar-height: 28px;
+  --navbar-height: 46px;
 }
 
 * {
@@ -72,6 +80,15 @@ select:focus-visible,
 [role='button']:focus-visible {
   outline: 2px solid var(--accent-light);
   outline-offset: 2px;
+}
+
+/* Side panel region (tabIndex=-1): visible ring only for keyboard-driven focus. */
+#side-panel-content:focus {
+  outline: none;
+}
+#side-panel-content:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
 }
 
 input::placeholder {
@@ -166,10 +183,757 @@ input[type='range'] {
   background: var(--bg-button-hover);
 }
 
+/* Shared dropdown/context-menu item (the Playlists
+   sidebar context menu): consistent hover + keyboard-focus feedback instead
+   of relying on each menu's own duplicated inline style. */
+.menu-item {
+  text-align: left;
+  padding: 8px 10px;
+  border-radius: 6px;
+  border: none;
+  background: transparent;
+  color: var(--text);
+  font-size: 13.5px;
+}
+
+.menu-item:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+}
+
+.menu-item:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: -2px;
+  background: var(--bg-button-hover);
+}
+
+.menu-item:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
 .badge {
   font-size: 11px;
   font-weight: 700;
   padding: 1px 6px;
   border-radius: 999px;
   color: #fff;
+}
+
+/* Drawing toolbar (DrawToolbar.tsx) -- the background lives here, not
+   inline, so the hover and active states can override it. */
+.draw-tb-btn {
+  background: transparent;
+  border: 1px solid transparent;
+  color: #c9d6e2;
+  cursor: pointer;
+}
+
+.draw-tb-btn:hover {
+  background: rgba(255, 255, 255, 0.08);
+  color: #fff;
+}
+
+.draw-tb-btn.is-active {
+  background: #1f7f99;
+  border-color: #2fa3bf;
+  color: #fff;
+}
+
+.draw-tb-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+  background: transparent;
+}
+
+.draw-tb-more {
+  background: rgba(14, 22, 33, 0.9);
+  color: #7fd6ea;
+  cursor: pointer;
+}
+
+.draw-tb-more:hover {
+  background: #1f7f99;
+  color: #fff;
+}
+
+.draw-tb-save {
+  background: #2e9e63;
+  color: #fff;
+  cursor: pointer;
+}
+
+.draw-tb-save:hover {
+  filter: brightness(1.12);
+}
+
+.draw-tb-save:disabled {
+  opacity: 0.4;
+  cursor: default;
+  filter: none;
+}
+
+/* Windows High Contrast / forced colors: author background/color tints are
+   replaced by system colors, which erases tint-only "active" cues -- the
+   active side-rail item, the selected tab in any tablist (main tabs, Settings
+   sections) and pressed toggle buttons (drawing toolbar, Settings choices).
+   Give them an inset Highlight outline (outlines survive forced colors), and
+   keep keyboard focus distinguishable with an outer ring on top of that. */
+@media (forced-colors: active) {
+  [data-rail-item][aria-current='page'],
+  [role='tablist'] [role='tab'][aria-selected='true'],
+  button[aria-pressed='true'] {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  [data-rail-item][aria-current='page']:focus-visible,
+  [role='tablist'] [role='tab'][aria-selected='true']:focus-visible,
+  button[aria-pressed='true']:focus-visible {
+    outline: 3px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
+/* Capture feedback (guide §5): a brief white flash over the stage. */
+@keyframes capture-flash {
+  from {
+    opacity: 0.85;
+  }
+  to {
+    opacity: 0;
+  }
+}
+.capture-flash {
+  position: absolute;
+  inset: 0;
+  background: #fff;
+  pointer-events: none;
+  z-index: 30;
+  animation: capture-flash 280ms ease-out forwards;
+}
+@media (prefers-reduced-motion: reduce) {
+  .capture-flash {
+    animation-duration: 1ms;
+  }
+}
+
+/* Top toolbar's projector button: lit while the window is open. */
+.nav-toggle {
+  width: 36px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-button);
+  color: var(--text);
+}
+
+.nav-toggle:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+}
+
+.nav-toggle[aria-pressed='true'] {
+  border-color: var(--accent-light);
+  background: var(--accent);
+  color: #fff;
+}
+
+/* Projector blank button: amber while the window is blanked (K). */
+.nav-toggle.is-blank[aria-pressed='true'] {
+  border-color: var(--warning);
+  background: var(--warning);
+  color: #1a1400;
+}
+
+.nav-toggle.is-blank[aria-pressed='true']:hover:not(:disabled) {
+  background: #f0d366;
+}
+
+.nav-toggle:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* File list (guide §3): segmented controls, list cards, grid tiles. */
+.seg {
+  display: flex;
+  gap: 2px;
+  padding: 3px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+.seg-btn {
+  height: 32px;
+  min-width: 36px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.seg-fill .seg-btn {
+  flex: 1;
+}
+
+.seg-btn:hover {
+  background: var(--bg-button-hover);
+  color: var(--text);
+}
+
+.seg-btn[aria-pressed='true'] {
+  background: #1f7f99;
+  color: #fff;
+}
+
+.seg-dot {
+  width: 9px;
+  height: 9px;
+  flex: none;
+  border-radius: 3px;
+}
+
+.file-card,
+.file-tile {
+  position: relative;
+  border: 2px solid var(--border);
+  border-radius: 10px;
+  overflow: hidden;
+  cursor: pointer;
+}
+
+.file-card {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px;
+  background: #16212d;
+}
+
+.file-card:hover,
+.file-tile:hover {
+  filter: brightness(1.12);
+}
+
+.file-card.is-playing {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.file-tile {
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: #000;
+}
+
+.file-tile.is-playing {
+  border: 4px solid var(--accent);
+}
+
+.file-card.is-picked,
+.file-tile.is-picked {
+  border: 2px dashed var(--mark-green);
+}
+
+/* The playing item keeps its accent frame when Ctrl+picked too. */
+.file-card.is-playing.is-picked,
+.file-tile.is-playing.is-picked {
+  border: 4px dashed var(--accent);
+}
+
+.file-card-thumb {
+  position: relative;
+  flex: none;
+  aspect-ratio: 4 / 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  border-radius: var(--radius-sm);
+  background: #000;
+}
+
+.file-card-thumb img,
+.file-tile > img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.file-no-thumb {
+  color: var(--text-faint);
+  font-size: 11px;
+  text-align: center;
+}
+
+.file-badge {
+  flex: none;
+  padding: 1px 7px;
+  border-radius: 4px;
+  color: #fff;
+  font-size: 10.5px;
+  font-weight: 700;
+}
+
+/* Gold CAPTURE f<n> chip on a saved frame. */
+.file-chip {
+  padding: 1px 6px;
+  border-radius: 4px;
+  background: #5a4410;
+  color: #f2d68a;
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  white-space: nowrap;
+}
+
+.file-line {
+  min-width: 0;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.file-play-dot {
+  position: absolute;
+  top: 4px;
+  right: 4px;
+  width: 22px;
+  height: 22px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background: var(--accent);
+  color: #fff;
+}
+
+.file-tile-label {
+  position: absolute;
+  right: 5px;
+  bottom: 5px;
+  padding: 2px 6px;
+  border-radius: 4px;
+  background: rgba(0, 0, 0, 0.75);
+  color: #fff;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 11px;
+}
+
+/* Compare view (guide §7): one toolbar, two pane cards, overlays on each picture. */
+.cmp-toolbar {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding: 0 16px 8px;
+}
+
+.cmp-btn {
+  height: 40px;
+  min-width: 42px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 0 12px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-button);
+  color: var(--text);
+  font-size: 14px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.cmp-btn:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+}
+
+.cmp-btn[aria-pressed='true'],
+.cmp-btn[aria-expanded='true'] {
+  border-color: var(--accent);
+  background: var(--accent-bg);
+}
+
+.cmp-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.cmp-status {
+  flex: 1;
+  min-width: 110px;
+  color: var(--text-muted);
+  font-size: 14px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.cmp-pane {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  min-height: 0;
+  padding: 6px;
+  border: 2px solid #16212d;
+  border-radius: 10px;
+}
+
+.cmp-pane.is-active {
+  border-color: #24566a;
+}
+
+.cmp-pane.is-active.is-unlinked {
+  border-color: var(--accent);
+  background: rgba(47, 163, 191, 0.07);
+}
+
+.cmp-pane-header {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  height: 28px;
+}
+
+/* An outline, not a border: drawing positions are measured from the surface's own box. */
+.cmp-surface {
+  outline: 1px solid var(--border);
+  border-radius: var(--radius);
+}
+
+/* "00:00.00 / 00:09.00" at a compare picture's bottom-left. */
+.cmp-time {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  z-index: 15;
+  pointer-events: none;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 12.5px;
+  color: #fff;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+/* Video Player stage (guide §3–§4) ------------------------------------------ */
+
+/* The black stage, inset as a rounded panel. */
+.stage-frame {
+  flex: 1;
+  display: flex;
+  min-width: 0;
+  min-height: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  overflow: hidden;
+  background: #000;
+}
+
+/* Icon-only tool row in the stage's bottom-right corner: shown while the
+   pointer is over the stage, while keyboard focus is inside it, or while a
+   popover from it is open. Opacity only, so the buttons stay in the Tab order
+   (Tabbing in is what reveals them for keyboard users). */
+.stage-tools {
+  position: absolute;
+  right: 12px;
+  bottom: 12px;
+  z-index: 16;
+  display: flex;
+  gap: 6px;
+  opacity: 0;
+  transition: opacity 120ms ease-out;
+}
+
+.stage-surface:hover .stage-tools,
+.stage-tools:has(:focus-visible),
+.stage-tools.is-open {
+  opacity: 1;
+}
+
+.stage-tool {
+  width: 40px;
+  height: 40px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: rgba(18, 28, 39, 0.92);
+  color: var(--text);
+  cursor: pointer;
+}
+
+.stage-tool:hover:not(:disabled) {
+  background: var(--bg-button-hover);
+}
+
+.stage-tool.is-on {
+  background: var(--accent);
+  border-color: var(--accent-light);
+  color: #fff;
+}
+
+.stage-tool.is-on:hover:not(:disabled) {
+  background: var(--accent-light);
+}
+
+.stage-tool:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Monospace info lines at the stage's top-left (patient · frame · fps, zoom). */
+.stage-info {
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 12.5px;
+  color: #9fe0c0;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.8);
+}
+
+/* Zoom mode: help line, box being dragged, mini-map. */
+.zoom-help {
+  position: absolute;
+  top: 10px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 16;
+  max-width: calc(100% - 24px);
+  padding: 5px 12px;
+  border-radius: 999px;
+  background: rgba(14, 22, 33, 0.88);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 12.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+}
+
+.zoom-box {
+  position: absolute;
+  z-index: 14;
+  border: 1.5px dashed var(--accent-light);
+  background: rgba(92, 195, 220, 0.12);
+  pointer-events: none;
+}
+
+.zoom-map {
+  position: absolute;
+  bottom: 12px;
+  z-index: 16;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: rgba(14, 22, 33, 0.88);
+  cursor: pointer;
+  overflow: hidden;
+  touch-action: none;
+}
+
+.zoom-map-view {
+  position: absolute;
+  border: 1.5px solid var(--accent-light);
+  background: rgba(92, 195, 220, 0.18);
+  pointer-events: none;
+}
+
+/* Play bar (guide §3): a rounded card under the stage. */
+.play-bar {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 14px;
+  margin: 10px 16px 14px;
+  padding: 8px 14px 8px 10px;
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  background: var(--bg-panel);
+}
+
+/* Dim the bar's controls, but not the previous / next file arrows: they stay usable on a picture. */
+.play-bar.is-disabled > :not(.play-bar-step) {
+  opacity: 0.55;
+}
+
+.play-bar-play {
+  width: 44px;
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border-radius: 50%;
+  border: 0;
+  background: var(--accent);
+  color: #fff;
+}
+
+.play-bar-play:hover:not(:disabled) {
+  background: var(--accent-light);
+}
+
+.play-bar-play:disabled {
+  background: var(--bg-button);
+  color: var(--text-muted);
+  cursor: not-allowed;
+}
+
+.play-bar-time {
+  flex: none;
+  font-family: Consolas, 'Cascadia Mono', monospace;
+  font-size: 13px;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.play-bar.is-disabled .play-bar-time {
+  color: var(--text-muted);
+}
+
+.play-bar-divider {
+  width: 1px;
+  height: 26px;
+  flex: none;
+  background: var(--border);
+}
+
+.seek {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: 28px;
+  cursor: pointer;
+  touch-action: none;
+}
+
+.play-bar.is-disabled .seek {
+  cursor: not-allowed;
+}
+
+.seek:focus-visible {
+  outline: 2px solid var(--accent-light);
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+.seek-track {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 50%;
+  height: 4px;
+  transform: translateY(-50%);
+  border-radius: 2px;
+  background: var(--bg-button-hover);
+  overflow: hidden;
+}
+
+.seek-fill {
+  height: 100%;
+  background: var(--accent);
+}
+
+.seek-dot {
+  position: absolute;
+  top: 50%;
+  width: 14px;
+  height: 14px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background: #fff;
+  border: 3px solid var(--accent);
+  pointer-events: none;
+}
+
+.seek-mark {
+  position: absolute;
+  top: 50%;
+  width: 10px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  cursor: pointer;
+  z-index: 1;
+}
+
+.seek-mark:disabled {
+  pointer-events: none;
+}
+
+.seek-mark > span {
+  display: block;
+  margin: 0 auto;
+  width: 2px;
+  height: 14px;
+  border-radius: 1px;
+  background: var(--mark-pink);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stage-tools {
+    transition: none;
+  }
+}
+
+/* Forced colors: tints vanish, so give the lit tool buttons, the time line and
+   the mini-map's visible region system-colour outlines/fills. */
+@media (forced-colors: active) {
+  .stage-tool,
+  .play-bar-play {
+    border: 1px solid ButtonText;
+  }
+  .stage-tool.is-on {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  .file-card.is-playing,
+  .file-tile.is-playing,
+  .cmp-pane.is-active {
+    border-color: Highlight;
+  }
+  .seek-track {
+    border: 1px solid CanvasText;
+  }
+  .seek-fill,
+  .seek-dot {
+    forced-color-adjust: none;
+    background: Highlight;
+  }
+  .seek-mark > span {
+    forced-color-adjust: none;
+    background: LinkText;
+  }
+  .zoom-map,
+  .zoom-help {
+    border: 1px solid CanvasText;
+  }
+  .zoom-map-view,
+  .zoom-box {
+    border-color: Highlight;
+  }
 }

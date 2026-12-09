@@ -1,17 +1,82 @@
 import { create } from 'zustand'
 import type {
+  Annotation,
   AppSettings,
+  AppSettingsUpdate,
+  BorrowedRecording,
   Mark,
   PatientTreeNode,
   PlaylistDetail,
   PlaylistItemNode,
   PlaylistSummary,
+  ProjectorSyncPayload,
   Recording,
   VideoNote
 } from '@shared/types'
+import { annotationAfterLoad } from '../lib/annotationAfterLoad'
+import { queueIndexAfterReload, queueIndexAfterRemove } from '../lib/playQueueIndex'
+import { restorePlaylistItems, restoreSummary, type RestoreActions } from './restorePlaylist'
+import { maskPatientNames, maskText } from '@shared/patientMask'
+import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
+import { createLatestRequest } from '../lib/latestRequest'
+import { cleanIpcError } from '../lib/ipcError'
+import { hevcSupported } from '../lib/hevcSupport'
+import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
+import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import type { KindFilter, StudyFilter } from '../lib/fileStep'
+import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
+import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
+import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
+export type SettingsSection = 'general' | 'playback' | 'importExport' | 'shortcuts' | 'about'
+
+export type RelinkTarget =
+  | { kind: 'linked_folder'; itemId: number; deadPath: string }
+  | { kind: 'imported_package'; packageId: string; deadPath: string }
+
+const RECENT_RECORDINGS_KEY = 'ecm.recentRecordingIds'
+
+function loadRecentRecordingIds(): number[] {
+  try {
+    const raw = localStorage.getItem(RECENT_RECORDINGS_KEY)
+    const parsed = raw ? (JSON.parse(raw) as unknown) : []
+    return Array.isArray(parsed) ? parsed.filter((n): n is number => typeof n === 'number') : []
+  } catch {
+    return []
+  }
+}
+
+function saveRecentRecordingIds(ids: number[]): void {
+  try {
+    localStorage.setItem(RECENT_RECORDINGS_KEY, JSON.stringify(ids))
+  } catch {
+    // per-viewer convenience only -- ignore storage failures
+  }
+}
+
+const DEFAULT_SETTINGS: AppSettings = {
+  rootFolder: null,
+  lastRecordingId: null,
+  lastPositionSeconds: null,
+  textSize: 'medium',
+  fileListPosition: 'right',
+  hidePatientNames: false,
+  saveCapturesToImagesFolder: false,
+  firstRunTips: true,
+  playAllPictureDurationSeconds: 5,
+  afterVideoEndsMode: 'next',
+  autoAdvancePictureSeconds: 5,
+  playbackSpeed: 1,
+  wheelStepFramesEnabled: true,
+  rememberPosition: true,
+  recentExportFolders: [],
+  recentImportFolders: [],
+  importedPackages: [],
+  rememberLastExportFolder: true,
+  compareSearchFolders: []
+}
 
 export function flattenRecordings(items: PlaylistItemNode[]): Recording[] {
   const out: Recording[] = []
@@ -22,7 +87,7 @@ export function flattenRecordings(items: PlaylistItemNode[]): Recording[] {
   return out
 }
 
-function patientIdForRecording(patients: PatientTreeNode[], recording: Recording): string | null {
+export function patientIdForRecording(patients: PatientTreeNode[], recording: Recording): string | null {
   if (recording.assessmentId === null) return null
   for (const p of patients) {
     if (p.assessments.some((a) => a.id === recording.assessmentId)) return p.id
@@ -40,6 +105,14 @@ function findRecordingById(patients: PatientTreeNode[], recordingId: number): Re
   return null
 }
 
+export interface CompareKeepItem {
+  recording: Recording
+  /** The patient it's filed under now. */
+  patientId: string | null
+  /** False when its folder visit was already in the library: it can't be filed under another patient. */
+  visitCreated: boolean
+}
+
 interface PlayQueue {
   playlistId: number
   playlistName: string
@@ -47,21 +120,61 @@ interface PlayQueue {
   index: number
 }
 
+// Identifies a given `undoToast` independent of its text, so two toasts
+// with identical wording (e.g. deleting two same-named playlists within the
+// 6s window) can't dismiss each other's timer early via string equality.
+let undoToastSeq = 0
+let toastSeq = 0
+/** The resume point last sent to main, so an unchanged one (e.g. while paused) isn't re-written every 5 s. */
+let lastSavedResume: ResumePoint | null = null
+
 interface AppState {
   tab: Tab
   setTab: (tab: Tab) => void
 
   settings: AppSettings
   settingsOpen: boolean
-  openSettings: () => void
+  settingsSection: SettingsSection
+  openSettings: (section?: SettingsSection) => void
   closeSettings: () => void
+  setSettingsSection: (section: SettingsSection) => void
   loadSettings: () => Promise<void>
+  updateSettings: (partial: AppSettingsUpdate) => Promise<void>
   chooseRootFolder: () => Promise<void>
 
+  searchOpen: boolean
+  openSearch: () => void
+  closeSearch: () => void
+
+  importOpen: boolean
+  importInitialFolder: string | null
+  openImport: (initialFolder?: string | null) => void
+  closeImport: () => void
+
+  exportOpen: boolean
+  exportInitialPlaylistId: number | null
+  openExport: (initialPlaylistId?: number | null) => void
+  closeExport: () => void
+
+  relinkTarget: RelinkTarget | null
+  openRelink: (target: RelinkTarget) => void
+  closeRelink: () => void
+
+  /** The tree as displayed: names masked when Settings › Hide patient names is on (see lib/patientMask). */
   patients: PatientTreeNode[]
+  /** The unmasked tree, for masking display text (paths, folder names) -- never render names from it. */
+  rawPatients: PatientTreeNode[]
   scanning: boolean
   scanError: string | null
   loadPatients: () => Promise<void>
+  /** Bumped after a capture/annotation save so thumbnails re-load even when the file path is unchanged. */
+  thumbVersion: number
+  /**
+   * Re-fetch the patient tree (and the open playlist) after a save added or
+   * overwrote a picture. `bustThumbs` (an in-place overwrite: same path, new
+   * pixels) also bumps `thumbVersion` so images at unchanged paths re-load.
+   */
+  refreshAfterLibrarySave: (opts?: { bustThumbs?: boolean }) => Promise<void>
   rescan: () => Promise<void>
 
   query: string
@@ -72,15 +185,49 @@ interface AppState {
   togglePanel: (tab: SideTab) => void
 
   selectedPatientId: string | null
+  /** The file list's filters; kept here so the Stage's previous / next arrows walk the same visible list. */
+  fileKindFilter: KindFilter
+  fileStudyFilter: StudyFilter
+  setFileKindFilter: (kind: KindFilter) => void
+  setFileStudyFilter: (studyType: StudyFilter) => void
   selectedRecording: Recording | null
-  selectRecording: (recording: Recording, patientId: string | null) => void
+  /** Bumped by every `selectRecording` that goes through, so Stage can tell a later pick from its own. */
+  selectionSeq: number
+  /** The Repeat button (R). Here so Compare can turn it on and put it back. */
+  repeat: boolean
+  repeatBeforeCompare: boolean
+  toggleRepeat: () => void
+  /**
+   * Opens a recording. If a navigation guard is set (Stage, while drawings are
+   * unsaved) it may hold the switch for a Save / Discard / Cancel choice;
+   * `onSelected` runs only when the switch actually happens.
+   */
+  selectRecording: (recording: Recording, patientId: string | null, onSelected?: () => void) => void
+  /** Returns true if it took over (and will call `proceed` itself, or never on Cancel). `reason` 'close' = closing the app. */
+  navigationGuard: ((proceed: () => void, reason?: 'navigate' | 'close') => boolean) | null
+  setNavigationGuard: (guard: ((proceed: () => void, reason?: 'navigate' | 'close') => boolean) | null) => void
+  /** Most-recently-opened recording ids, newest first -- backs the Search-everything modal's empty state. */
+  recentRecordingIds: number[]
 
   playbackPath: string | null
   playbackLoading: boolean
+  /** Why the selected video couldn't be made playable (transcode failed). Reset by each loadPlayback; pictures never set it. */
+  playbackError: string | null
   loadPlayback: (recordingId: number) => Promise<void>
+
+  /** Saved drawing annotation for the selected picture (null for videos or un-annotated pictures). */
+  annotation: Annotation | null
+  loadAnnotation: (recordingId: number) => Promise<void>
 
   currentFrame: number
   setCurrentFrame: (frame: number) => void
+  /** Ask the Stage to jump to a frame (note times, time-line marks, search). It clears this once done. */
+  /** `recordingId`: the recording the frame belongs to -- applied only once that recording's media has loaded. */
+  seekRequest: { frame: number; recordingId: number; nonce: number; at: number } | null
+  requestSeekToFrame: (frame: number, recordingId?: number) => void
+  clearSeekRequest: () => void
+  /** Show a patient in the side Search panel (bookmarks, search results). */
+  goToPatient: (patientId: string) => void
 
   marks: Mark[]
   loadMarks: () => Promise<void>
@@ -93,15 +240,34 @@ interface AppState {
   addVideoNote: (recordingId: number, frame: number, note: string) => Promise<void>
   updateVideoNote: (id: number, note: string) => Promise<void>
   removeVideoNote: (id: number) => Promise<void>
+  moveVideoNote: (id: number, frame: number) => Promise<void>
 
   toast: string | null
-  showToast: (message: string) => void
+  /** `durationMs` defaults to 2.5 s; use longer for messages the user must read (e.g. save warnings). */
+  showToast: (message: string, durationMs?: number) => void
+
+  /** A toast with an "Undo" action, auto-dismissed after `durationMs` unless clicked first. `id` (not `message`) is what identifies a given toast, so two toasts with identical text (e.g. deleting two same-named playlists within the window) can't dismiss each other early. */
+  undoToast: { id: number; message: string; onUndo: () => void; tone?: 'success'; key?: string } | null
+  /** `key` lets a caller dismiss this specific toast later (e.g. a capture's Undo once that picture is edited). */
+  showUndoToast: (message: string, onUndo: () => void, durationMs?: number, tone?: 'success', key?: string) => void
+  dismissUndoToast: () => void
 
   playlists: PlaylistSummary[]
   loadPlaylists: () => Promise<void>
   createPlaylist: (name: string) => Promise<PlaylistSummary>
   renamePlaylist: (playlistId: number, name: string) => Promise<void>
   removePlaylist: (playlistId: number) => Promise<void>
+  /** Deletes a playlist immediately, then offers a 6s "Undo" toast that recreates it (best-effort) from a pre-delete snapshot. */
+  deletePlaylistWithUndo: (playlistId: number) => Promise<void>
+  /** Bumped by Settings › "Show tips again" so the first-run tips restart from tip 1. */
+  tipsReplay: number
+  replayTips: () => void
+  /** Guide §10: deleting asks first (App renders the confirm), then offers Undo. */
+  deleteConfirm: { playlistId: number; name: string } | null
+  requestDeletePlaylist: (playlistId: number) => void
+  cancelDeletePlaylist: () => void
+  /** Recreates a deleted playlist from a pre-delete `PlaylistDetail` snapshot, using the normal create/add actions in original depth-first order. Best-effort -- partial failures are reported, not retried. */
+  restorePlaylistFromSnapshot: (snapshot: PlaylistDetail) => Promise<void>
 
   activePlaylistId: number | null
   playlistDetail: PlaylistDetail | null
@@ -109,51 +275,246 @@ interface AppState {
   refreshActivePlaylist: () => Promise<void>
 
   addRecordingToPlaylist: (playlistId: number, recordingId: number, parentGroupId: number | null) => Promise<void>
-  addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<void>
+  addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
   renameItem: (itemId: number, name: string) => Promise<void>
   removeItem: (itemId: number) => Promise<void>
   moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
   moveItemToGroup: (itemId: number, newParentGroupId: number) => Promise<void>
-  addLinkedFolder: (playlistId: number, parentGroupId: number | null) => Promise<void>
+  /** With an explicit `folderPath` (e.g. Undo restoration), skips the native folder picker. */
+  addLinkedFolder: (playlistId: number, parentGroupId: number | null, folderPath?: string) => Promise<void>
   rescanLinkedFolder: (itemId: number) => Promise<void>
   addCurrentRecordingToActivePlaylist: () => Promise<void>
 
   playQueue: PlayQueue | null
   startPlayAll: (playlistId: number) => Promise<void>
   stopPlayAll: () => void
-  playQueueNext: () => void
-  playQueuePrev: () => void
+  /**
+   * Re-reads the playing playlist after it changed (e.g. a capture inserted
+   * during Play all, guide §5), keeping the current position: the same
+   * recording, at the same occurrence count if it appears more than once.
+   */
+  reloadPlayQueue: () => Promise<void>
+  removeFromPlayQueue: (recordingId: number) => void
+  /** `onSelected` runs only if the switch happens (unsaved drawings may hold it for a choice). */
+  playQueueNext: (onSelected?: () => void) => void
+  playQueuePrev: (onSelected?: () => void) => void
+  playQueueRandom: () => void
 
   compareOpen: boolean
   compareRecording: Recording | null
   compareLinked: boolean
   compareActivePane: 0 | 1
+  /** Ctrl+D / the compare button: closes compare when open, otherwise opens the chooser. */
   toggleCompare: () => void
-  setCompareRecording: (recording: Recording | null) => void
-  toggleCompareLink: () => void
+  /** `recordingId` was deleted: compare closes if its right side shows it, with no question to ask. */
+  dropCompareRecording: (recordingId: number) => void
+  /** Guide §7 chooser window: 'open' starts compare; 'right' replaces only the right side. */
+  compareChooser: { target: 'open' | 'right' } | null
+  openCompareChooser: (target: 'open' | 'right') => void
+  closeCompareChooser: () => void
+  /** Puts `recording` on the right side and shows compare. */
+  chooseCompareRecording: (recording: Recording) => void
+  /** Swap: the right recording moves to the left and vice versa, each side's unsaved drawings travelling with its recording (no prompt). */
+  swapCompare: () => void
+  /** Right side, reported by ComparePanel: unsaved drawings (incl. a typed label) and its time in seconds. */
+  compareRightUnsaved: number
+  compareRightTime: number
+  /** Seconds the next right-side recording should start at (Swap keeps each side where it was). */
+  compareStartTime: number | null
+  /** Linked playback keeps this gap: right time = left time + offset (seconds). A new file on either side resets it. */
+  compareOffset: number
+  /** Asked before an action would drop the right side's unsaved drawings. */
+  compareDiscardPrompt: { proceed: () => void } | null
+  resolveCompareDiscard: (discard: boolean) => void
+  /** L / the Linked button. Linking again keeps the gap between `times` (where the two sides stand), when given. */
+  toggleCompareLink: (times?: { left: number; right: number } | null) => void
   setCompareActivePane: (pane: 0 | 1) => void
+  /** Guide §7: files the chooser added from This PC as borrowed (asked about, or released, when compare closes). */
+  compareBorrowed: BorrowedRecording[]
+  /** Recordings put on the right side during this compare session. */
+  compareShownIds: number[]
+  /** Reports files the chooser just borrowed; released at once if compare and the chooser have both closed meanwhile. */
+  addCompareBorrowed: (borrowed: BorrowedRecording[]) => void
+  /** Guide §7 "add the file to a patient (and, if you like, to a playlist)?" -- asked after compare closes. */
+  compareKeepPrompt: { items: CompareKeepItem[] } | null
+  /** `null` = "Don't add" for all (also Esc/backdrop). Unticked files are declined too. */
+  resolveCompareKeep: (decision: { add: { recordingId: number; patientId: string | null }[]; playlistId: number | null } | null) => Promise<void>
+
+  /** The projector window: toggled from the top toolbar or U; it follows whichever file is opened. */
+  projectorOpen: boolean
+  projectorBlank: boolean
+  /** Closes it when open; otherwise opens it on the selected recording (nothing without one). */
+  toggleProjector: () => void
+  /** K: black screen on / off (only while open). */
+  toggleProjectorBlank: () => void
+  /** The window's real state, from the main process (it closed, or this renderer just started). */
+  setProjectorOpen: (open: boolean) => void
 
   resumePrompt: { recording: Recording; patientId: string | null; positionSeconds: number } | null
   checkResumePrompt: () => void
   dismissResumePrompt: () => void
   applyResumePrompt: () => void
 
-  resumeSeekSeconds: number | null
-  consumeResumeSeek: () => number | null
+  resumeSeek: { recordingId: number; seconds: number } | null
+  /** The saved position for `recordingId`, once; null when the pending one belongs to another recording. */
+  consumeResumeSeek: (recordingId: number | null | undefined) => number | null
   saveResumePoint: (recordingId: number, positionSeconds: number) => void
 }
 
+/** Syncs to the open projector window; the last one is what it freezes on while another tab is open. */
+export const projectorMemory = createSyncMemory(
+  (payload) => window.api.projector.pushSync(payload),
+  () => useAppStore.getState().projectorOpen
+)
+
+const patientsRequest = createLatestRequest()
+let patientsLoad: Promise<void> = Promise.resolve()
+
+function closeCompareNow(): void {
+  const { getState: get, setState: set } = useAppStore
+  set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0, repeat: get().repeatBeforeCompare })
+  void settleCompareBorrows()
+}
+
+/** Runs `proceed` now, or after the user agrees to drop the right side's unsaved drawings. */
+function guardRightDrawings(proceed: () => void): void {
+  const state = useAppStore.getState()
+  if (state.compareRightUnsaved > 0) useAppStore.setState({ compareDiscardPrompt: { proceed } })
+  else proceed()
+}
+
+/**
+ * True while Swap itself selects the right recording, so `selectRecording` doesn't turn that
+ * back into a swap and skips the navigation guard (Swap carries both sides' drawings over).
+ */
+let swapping = false
+
+/**
+ * Swap: the right recording moves to the left and vice versa, each keeping its
+ * place and its own drawings (guide §7) -- no discard or leave prompt. When the
+ * recordings differ, each side's layer is snapshotted and handed to the side that
+ * receives its recording. `then` runs after the swap's own selection callback
+ * (e.g. a caller's seek request).
+ */
+function swapSides(then?: () => void): void {
+  const { getState: get, setState: set } = useAppStore
+  const left = get().selectedRecording
+  const right = get().compareRecording
+  if (!left || !right) return
+  setHandoff(swapHandoffEntries(left.id, right.id, snapshotSide('left'), snapshotSide('right')))
+  // Each side keeps its place: the left frame becomes the right start time and vice versa.
+  const plan = swapPlan(left, right, get().currentFrame, get().compareRightTime)
+  const offset = get().compareOffset
+  swapping = true
+  try {
+    get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
+      set({
+        compareRecording: left,
+        compareOffset: swapOffset(offset),
+        ...(plan.compareStartTime !== undefined ? { compareStartTime: plan.compareStartTime } : {})
+      })
+      if (plan.seekFrame !== undefined) get().requestSeekToFrame(plan.seekFrame, right.id)
+      then?.()
+    })
+  } finally {
+    swapping = false
+  }
+}
+
+function displayName(text: string): string {
+  const { settings, rawPatients } = useAppStore.getState()
+  return settings.hidePatientNames ? maskText(text, rawPatients) : text
+}
+
+function keptMessages(kept: { fileName: string }[]): string[] {
+  return kept.map((k) => `Kept ${displayName(k.fileName)} — it has notes, bookmarks or drawings.`)
+}
+
+/** Releases borrowed files without asking; only a file kept for its saved data, or a failure, is mentioned. */
+async function releaseQuietly(recordingIds: number[]): Promise<void> {
+  const { getState: get } = useAppStore
+  try {
+    const { removed, kept } = await window.api.library.releaseBorrowed(recordingIds)
+    if (kept.length) get().showToast(keptMessages(kept).join(' '), 5000)
+    if (removed.length || kept.length) await get().refreshAfterLibrarySave()
+  } catch (err) {
+    get().showToast(cleanIpcError(err) || 'Couldn’t remove the files borrowed for compare.', 5000)
+  }
+}
+
+/**
+ * Guide §7, compare (or its chooser, before compare opened) has closed: the
+ * borrowed file now on the left is kept, borrowed files never shown on the
+ * right are released silently, and the ones shown there are asked about.
+ */
+async function settleCompareBorrows(): Promise<void> {
+  const { getState: get, setState: set } = useAppStore
+  const { compareBorrowed, compareShownIds, selectedRecording } = get()
+  set({ compareShownIds: [] })
+  if (compareBorrowed.length === 0) return
+  set({ compareBorrowed: [] })
+  const plan = planCompareClose({ borrowed: compareBorrowed.map((b) => b.recordingId), shown: compareShownIds, leftId: selectedRecording?.id ?? null })
+  try {
+    if (plan.keepSilently.length) await window.api.library.keepBorrowed(plan.keepSilently.map((recordingId) => ({ recordingId })))
+  } catch (err) {
+    // Left registered, it would be removed at the next startup: say so.
+    get().showToast(cleanIpcError(err) || 'Couldn’t keep the file on the left in the library; it may be removed when the app restarts.', 6000)
+  }
+  if (plan.release.length) await releaseQuietly(plan.release)
+  if (plan.prompt.length === 0) return
+  // The prompt shows each file as it is filed now.
+  await get().loadPatients().catch(() => undefined)
+  const raw = get().rawPatients
+  const visitCreated = new Map(compareBorrowed.map((b) => [b.recordingId, b.visitCreated]))
+  const items: CompareKeepItem[] = []
+  const gone: number[] = []
+  for (const id of plan.prompt) {
+    const recording = findRecordingById(raw, id)
+    if (recording) items.push({ recording, patientId: patientIdForRecording(raw, recording), visitCreated: visitCreated.get(id) ?? false })
+    else gone.push(id)
+  }
+  if (gone.length) await releaseQuietly(gone)
+  // A prompt still open from an earlier close gets these files too.
+  if (items.length) set({ compareKeepPrompt: { items: mergeKeepItems(get().compareKeepPrompt?.items ?? null, items) } })
+}
+
+/** Newest-request trackers for the per-recording loads (see loadPlayback / loadVideoNotes). */
+const playbackRequests = createLatestRequest()
+const videoNoteRequests = createLatestRequest()
+/** Recording the current `videoNotes` list belongs to, so a failed reload of it keeps the list. */
+let videoNotesRecordingId: number | null = null
+
 export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
-  setTab: (tab) => set({ tab }),
+  setTab: (tab) => {
+    // Leaving the Player unmounts the Stage (and the compare panel): the left side's unsaved drawings
+    // get the same Save / Discard / Cancel question as switching recordings (A-61).
+    const leave = (): void => {
+      // Leaving the Player unmounts the compare panel, dropping its right-side drawings.
+      if (tabChangeNeedsRightGuard(get().tab, tab, get().compareOpen)) guardRightDrawings(() => set({ tab }))
+      else set({ tab })
+    }
+    if (get().tab === 'player' && tab !== 'player') {
+      const guard = get().navigationGuard
+      if (guard && guard(leave)) return
+    }
+    leave()
+  },
 
-  settings: { rootFolder: null, lastRecordingId: null, lastPositionSeconds: null },
+  settings: DEFAULT_SETTINGS,
   settingsOpen: false,
-  openSettings: () => set({ settingsOpen: true }),
+  settingsSection: 'general',
+  openSettings: (section) => set((state) => ({ settingsOpen: true, settingsSection: section ?? state.settingsSection })),
   closeSettings: () => set({ settingsOpen: false }),
+  setSettingsSection: (section) => set({ settingsSection: section }),
   loadSettings: async () => {
     const settings = await window.api.settings.get()
-    set({ settings })
+    set({ settings, patients: settings.hidePatientNames ? maskPatientNames(get().rawPatients) : get().rawPatients })
+  },
+  updateSettings: async (partial) => {
+    const settings = await window.api.settings.update(partial)
+    // Re-derive the displayed tree so toggling Hide patient names applies at once.
+    set({ settings, patients: settings.hidePatientNames ? maskPatientNames(get().rawPatients) : get().rawPatients })
   },
   chooseRootFolder: async () => {
     const folder = await window.api.settings.selectRootFolder()
@@ -163,12 +524,51 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
   },
 
+  searchOpen: false,
+  openSearch: () => set({ searchOpen: true }),
+  closeSearch: () => set({ searchOpen: false }),
+
+  importOpen: false,
+  importInitialFolder: null,
+  openImport: (initialFolder) => set({ importOpen: true, importInitialFolder: initialFolder ?? null }),
+  closeImport: () => set({ importOpen: false, importInitialFolder: null }),
+
+  exportOpen: false,
+  exportInitialPlaylistId: null,
+  openExport: (initialPlaylistId) => set({ exportOpen: true, exportInitialPlaylistId: initialPlaylistId ?? null }),
+  closeExport: () => set({ exportOpen: false, exportInitialPlaylistId: null }),
+
+  relinkTarget: null,
+  openRelink: (target) => set({ relinkTarget: target }),
+  closeRelink: () => set({ relinkTarget: null }),
+
   patients: [],
+  rawPatients: [],
   scanning: false,
   scanError: null,
-  loadPatients: async () => {
-    const patients = await window.api.library.getPatientTree()
-    set({ patients })
+  thumbVersion: 0,
+  refreshAfterLibrarySave: async (opts) => {
+    if (opts?.bustThumbs) set((s) => ({ thumbVersion: s.thumbVersion + 1 }))
+    // Independent: one failing must not skip the other. A stale view is
+    // acceptable (the save itself succeeded), but leave a local trace.
+    const results = await Promise.allSettled([
+      get().loadPatients(),
+      get().activePlaylistId !== null ? get().refreshActivePlaylist() : Promise.resolve(),
+      // Item counts in the playlist list can change too (captures added during Play all, or undone).
+      get().loadPlaylists()
+    ])
+    for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after save failed:', r.reason)
+  },
+  loadPatients: () => {
+    const token = patientsRequest.begin()
+    const load = (async () => {
+      const rawPatients = await window.api.library.getPatientTree()
+      // Loads can finish out of order: an overtaken one leaves the screen to the newer one, and waits for it.
+      if (!patientsRequest.isLatest(token)) return patientsLoad
+      set({ rawPatients, patients: get().settings.hidePatientNames ? maskPatientNames(rawPatients) : rawPatients })
+    })()
+    patientsLoad = load
+    return load
   },
   rescan: async () => {
     set({ scanning: true, scanError: null })
@@ -176,7 +576,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       await window.api.library.scan()
       await get().loadPatients()
     } catch (err) {
-      set({ scanError: (err as Error).message })
+      set({ scanError: cleanIpcError(err) })
     } finally {
       set({ scanning: false })
     }
@@ -191,33 +591,109 @@ export const useAppStore = create<AppState>((set, get) => ({
     set((state) => (state.sideTab === tab && state.panelOpen ? { panelOpen: false } : { panelOpen: true, sideTab: tab })),
 
   selectedPatientId: null,
+  fileKindFilter: 'all',
+  fileStudyFilter: 'all',
+  setFileKindFilter: (fileKindFilter) => set({ fileKindFilter }),
+  setFileStudyFilter: (fileStudyFilter) => set({ fileStudyFilter }),
   selectedRecording: null,
-  selectRecording: (recording, patientId) => {
-    set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0 })
-    void get().loadPlayback(recording.id)
-    void get().loadVideoNotes(recording.id)
+  selectionSeq: 0,
+  repeat: false,
+  repeatBeforeCompare: false,
+  toggleRepeat: () => set((state) => ({ repeat: !state.repeat })),
+  selectRecording: (recording, patientId, onSelected) => {
+    // Guide §7 (A-31): opening the recording already on the compare right side swaps the sides.
+    const { compareOpen, compareRecording, selectedRecording } = get()
+    if (reopensRightSide({ compareOpen, compareRecordingId: compareRecording?.id ?? null, selectedRecordingId: selectedRecording?.id ?? null }, recording.id, swapping)) {
+      swapSides(onSelected)
+      return
+    }
+    // Read now: `swapping` is only set during the synchronous call.
+    const isSwap = swapping
+    const doSelect = (): void => {
+      set((state) => ({ selectionSeq: state.selectionSeq + 1 }))
+      onSelected?.()
+      // A new file on the left starts linked playback level again (Swap sets its own offset).
+      set({ compareOffset: offsetAfterLeftSelect(get().compareOffset, get().selectedRecording?.id ?? null, recording.id, isSwap) })
+      // A jump queued for some other recording must not fire later, out of the blue.
+      const pending = get().seekRequest
+      if (pending && pending.recordingId !== recording.id) set({ seekRequest: null })
+      set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0, annotation: null })
+      void get().loadPlayback(recording.id)
+      void get().loadVideoNotes(recording.id)
+      void get().loadAnnotation(recording.id)
+      const nextRecent = [recording.id, ...get().recentRecordingIds.filter((id) => id !== recording.id)].slice(0, 8)
+      set({ recentRecordingIds: nextRecent })
+      saveRecentRecordingIds(nextRecent)
+    }
+    const current = get().selectedRecording
+    const guard = get().navigationGuard
+    // Swap carries both sides' drawings over, so it never asks to leave them.
+    if (leaveGuardApplies({ swapping, hasGuard: !!guard, currentId: current?.id ?? null, nextId: recording.id }) && guard!(doSelect)) return
+    doSelect()
   },
+  navigationGuard: null,
+  setNavigationGuard: (guard) => set({ navigationGuard: guard }),
+  recentRecordingIds: loadRecentRecordingIds(),
 
   playbackPath: null,
   playbackLoading: false,
+  playbackError: null,
   loadPlayback: async (recordingId) => {
-    set({ playbackLoading: true, playbackPath: null })
+    // Only the newest request may touch playback state: an older one finishing (or failing) late
+    // must not clear the spinner, or show its path/error, while a newer recording is still preparing.
+    const token = playbackRequests.begin()
+    const answer = (rest: { path?: string; error?: string }): void => {
+      const patch = playbackAnswerPatch({ latest: playbackRequests.isLatest(token), stillSelected: get().selectedRecording?.id === recordingId, ...rest })
+      if (patch) set(patch)
+    }
+    set({ playbackLoading: true, playbackPath: null, playbackError: null })
     try {
       if (get().selectedRecording?.kind === 'image') {
         set({ playbackPath: get().selectedRecording!.filePath })
         return
       }
-      const result = await window.api.playback.ensurePlayable(recordingId)
-      if (get().selectedRecording?.id === recordingId) {
-        set({ playbackPath: result.path })
-      }
+      const result = await window.api.playback.ensurePlayable(recordingId, hevcSupported())
+      answer({ path: result.path })
+    } catch (err) {
+      answer({ error: cleanIpcError(err) || 'Unknown error.' })
     } finally {
-      set({ playbackLoading: false })
+      if (mayClearPlaybackLoading(playbackRequests.isLatest(token))) set({ playbackLoading: false })
+    }
+  },
+
+  annotation: null,
+  loadAnnotation: async (recordingId) => {
+    if (get().selectedRecording?.kind !== 'image') {
+      set({ annotation: null })
+      return
+    }
+    const read = await window.api.annotations.get(recordingId).then(
+      (found) => ({ ok: true as const, annotation: found }),
+      () => ({ ok: false as const })
+    )
+    const annotation = annotationAfterLoad(get().annotation, recordingId, read)
+    if (annotation === undefined) return
+    // Same staleness guard as loadPlayback: drop a late response for a recording that's no longer selected.
+    if (get().selectedRecording?.id === recordingId) {
+      set({ annotation })
     }
   },
 
   currentFrame: 0,
   setCurrentFrame: (frame) => set({ currentFrame: frame }),
+  seekRequest: null,
+  requestSeekToFrame: (frame, recordingId) => {
+    const target = recordingId ?? get().selectedRecording?.id
+    if (target === undefined) return
+    set((s) => ({ seekRequest: { frame, recordingId: target, nonce: (s.seekRequest?.nonce ?? 0) + 1, at: Date.now() } }))
+  },
+  clearSeekRequest: () => set({ seekRequest: null }),
+  goToPatient: (patientId) => {
+    // Force the side panel open on Search (togglePanel would close it if already open there).
+    // Search by the (displayed) name: the side search matches names exactly, IDs only by substring.
+    const name = get().patients.find((p) => p.id === patientId)?.name ?? patientId
+    set({ tab: 'player', panelOpen: true, sideTab: 'search', query: name, selectedPatientId: patientId })
+  },
 
   marks: [],
   loadMarks: async () => {
@@ -239,8 +715,27 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   videoNotes: [],
   loadVideoNotes: async (recordingId) => {
-    const videoNotes = await window.api.videoNotes.list(recordingId)
-    set({ videoNotes })
+    // A late list for a recording that's no longer selected (or overtaken by a newer load) is dropped.
+    const token = videoNoteRequests.begin()
+    let videoNotes: VideoNote[] | null = null
+    try {
+      videoNotes = await window.api.videoNotes.list(recordingId)
+    } catch (err) {
+      console.error('Could not load video notes', err)
+    }
+    // A failed reload of the same recording keeps its list (the notes weren't deleted);
+    // a failed load of another recording shows none rather than the previous recording's.
+    const outcome = videoNotesAfterLoad({
+      latest: videoNoteRequests.isLatest(token),
+      stillSelected: get().selectedRecording?.id === recordingId,
+      loaded: videoNotes,
+      shownFor: videoNotesRecordingId,
+      requestedFor: recordingId
+    })
+    if (outcome) {
+      videoNotesRecordingId = recordingId
+      set({ videoNotes: outcome.notes })
+    }
   },
   addVideoNote: async (recordingId, frame, note) => {
     await window.api.videoNotes.add(recordingId, frame, note)
@@ -251,6 +746,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const recId = get().selectedRecording?.id
     if (recId) await get().loadVideoNotes(recId)
   },
+  moveVideoNote: async (id, frame) => {
+    await window.api.videoNotes.setFrame(id, frame)
+    const recId = get().selectedRecording?.id
+    if (recId) await get().loadVideoNotes(recId)
+  },
   removeVideoNote: async (id) => {
     await window.api.videoNotes.remove(id)
     const recId = get().selectedRecording?.id
@@ -258,12 +758,24 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   toast: null,
-  showToast: (message) => {
+  showToast: (message, durationMs = 2500) => {
+    // Each toast has its own id: an older timer must not dismiss the same text shown again later (E-82).
+    const id = ++toastSeq
     set({ toast: message })
     setTimeout(() => {
-      if (get().toast === message) set({ toast: null })
-    }, 2500)
+      if (toastSeq === id && get().toast === message) set({ toast: null })
+    }, durationMs)
   },
+
+  undoToast: null,
+  showUndoToast: (message, onUndo, durationMs = 6000, tone, key) => {
+    const id = ++undoToastSeq
+    set({ undoToast: { id, message, onUndo, tone, key } })
+    setTimeout(() => {
+      if (get().undoToast?.id === id) set({ undoToast: null })
+    }, durationMs)
+  },
+  dismissUndoToast: () => set({ undoToast: null }),
 
   playlists: [],
   loadPlaylists: async () => {
@@ -286,17 +798,88 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().activePlaylistId === playlistId) set({ activePlaylistId: null, playlistDetail: null })
     if (get().playQueue?.playlistId === playlistId) get().stopPlayAll()
   },
+  tipsReplay: 0,
+  replayTips: () => {
+    set((s) => ({ tipsReplay: s.tipsReplay + 1, tab: 'player' }))
+    void get().updateSettings({ firstRunTips: true })
+  },
+  deleteConfirm: null,
+  requestDeletePlaylist: (playlistId) => {
+    const name = get().playlists.find((p) => p.id === playlistId)?.name ?? get().playlistDetail?.name ?? ''
+    set({ deleteConfirm: { playlistId, name } })
+  },
+  cancelDeletePlaylist: () => set({ deleteConfirm: null }),
+  deletePlaylistWithUndo: async (playlistId) => {
+    // Best-effort snapshot for Undo -- if this fails, fall back to a plain
+    // (non-undoable) delete rather than blocking the deletion on it.
+    let snapshot: PlaylistDetail | null = null
+    try {
+      snapshot = await window.api.playlists.getTree(playlistId)
+    } catch {
+      snapshot = null
+    }
+    try {
+      await get().removePlaylist(playlistId)
+    } catch (err) {
+      get().showToast(`Could not delete playlist: ${cleanIpcError(err)}`)
+      return
+    }
+    if (!snapshot) {
+      get().showToast('Playlist deleted.')
+      return
+    }
+    get().showUndoToast(`Deleted "${displayName(snapshot.name)}".`, () => {
+      void get().restorePlaylistFromSnapshot(snapshot!)
+    })
+  },
+  restorePlaylistFromSnapshot: async (snapshot) => {
+    const failures: string[] = []
+    let playlist: PlaylistSummary | null = null
+    try {
+      playlist = await get().createPlaylist(snapshot.name)
+    } catch (err) {
+      get().showToast(`Could not restore "${displayName(snapshot.name)}": ${cleanIpcError(err)}`)
+      return
+    }
+    // Straight IPC calls: the store actions would reload the tree and toast for every item.
+    const actions: RestoreActions = {
+      addGroup: window.api.playlists.addGroup,
+      addRecordingToPlaylist: window.api.playlists.addRecording,
+      addLinkedFolder: (playlistId, parentGroupId, folderPath) => window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folderPath!)
+    }
+    try {
+      await restorePlaylistItems(snapshot.items, playlist.id, null, actions, failures)
+      await get().loadPlaylists()
+      await get().selectPlaylist(playlist.id)
+    } catch (err) {
+      failures.push(cleanIpcError(err))
+    }
+    get().showToast(displayName(restoreSummary(snapshot.name, failures)), failures.length > 0 ? 8000 : undefined)
+  },
 
   activePlaylistId: null,
   playlistDetail: null,
   selectPlaylist: async (playlistId) => {
     set({ activePlaylistId: playlistId, playlistDetail: null })
-    if (playlistId !== null) await get().refreshActivePlaylist()
+    if (playlistId !== null) {
+      try {
+        await get().refreshActivePlaylist()
+      } catch (err) {
+        if (get().activePlaylistId === playlistId) get().showToast(cleanIpcError(err) || 'Could not open that playlist.')
+        return
+      }
+      // One-time "seen" clear: this view still shows any NEW badges just
+      // fetched above, but persist the clear now so the *next* time this
+      // playlist is selected, they're gone -- never on a rescan.
+      window.api.playlists.clearNewBadges(playlistId).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not clear the NEW badges.'))
+    }
   },
   refreshActivePlaylist: async () => {
     const id = get().activePlaylistId
     if (id === null) return
     const playlistDetail = await window.api.playlists.getTree(id)
+    // A quicker switch to another playlist must not be overwritten by this slower answer (A-64).
+    if (get().activePlaylistId !== id) return
     set({ playlistDetail })
     await get().loadPlaylists()
   },
@@ -307,8 +890,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     else await get().loadPlaylists()
   },
   addGroup: async (playlistId, parentGroupId, name) => {
-    await window.api.playlists.addGroup(playlistId, parentGroupId, name)
+    const node = await window.api.playlists.addGroup(playlistId, parentGroupId, name)
     await get().refreshActivePlaylist()
+    return node
   },
   renameItem: async (itemId, name) => {
     await window.api.playlists.renameItem(itemId, name)
@@ -326,8 +910,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     await window.api.playlists.moveItemToGroup(itemId, newParentGroupId)
     await get().refreshActivePlaylist()
   },
-  addLinkedFolder: async (playlistId, parentGroupId) => {
-    const folder = await window.api.playlists.selectFolder()
+  addLinkedFolder: async (playlistId, parentGroupId, folderPath) => {
+    const folder = folderPath ?? (await window.api.playlists.selectFolder())
     if (!folder) return
     const result = await window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folder)
     await get().refreshActivePlaylist()
@@ -361,7 +945,28 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().selectRecording(items[0], patientIdForRecording(get().patients, items[0]))
   },
   stopPlayAll: () => set({ playQueue: null }),
-  playQueueNext: () => {
+  reloadPlayQueue: async () => {
+    const q = get().playQueue
+    if (!q) return
+    const detail = await window.api.playlists.getTree(q.playlistId)
+    const latest = get().playQueue
+    if (!latest || latest.playlistId !== q.playlistId) return
+    const items = flattenRecordings(detail.items)
+    set({ playQueue: items.length ? { ...latest, items, index: queueIndexAfterReload(latest.items, latest.index, items) } : null })
+  },
+  removeFromPlayQueue: (recordingId) => {
+    const q = get().playQueue
+    if (!q) return
+    const at = q.items.findIndex((r) => r.id === recordingId)
+    if (at === -1) return
+    const items = q.items.filter((_, i) => i !== at)
+    if (items.length === 0) {
+      set({ playQueue: null })
+      return
+    }
+    set({ playQueue: { ...q, items, index: queueIndexAfterRemove(q.index, at, items.length) } })
+  },
+  playQueueNext: (onSelected) => {
     const q = get().playQueue
     if (!q) return
     if (q.index + 1 >= q.items.length) {
@@ -369,37 +974,195 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     const index = q.index + 1
-    set({ playQueue: { ...q, index } })
-    get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
+    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
+    const target = q.items[index]
+    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      onSelected?.()
+      const latest = get().playQueue
+      if (!latest || latest.playlistId !== q.playlistId) return
+      // The queue may have been reloaded meanwhile: point at the item actually opened.
+      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
+      if (at !== -1) set({ playQueue: { ...latest, index: at } })
+    })
   },
-  playQueuePrev: () => {
+  playQueuePrev: (onSelected) => {
     const q = get().playQueue
     if (!q || q.index === 0) return
     const index = q.index - 1
-    set({ playQueue: { ...q, index } })
-    get().selectRecording(q.items[index], patientIdForRecording(get().patients, q.items[index]))
+    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
+    const target = q.items[index]
+    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      onSelected?.()
+      const latest = get().playQueue
+      if (!latest || latest.playlistId !== q.playlistId) return
+      // The queue may have been reloaded meanwhile: point at the item actually opened.
+      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
+      if (at !== -1) set({ playQueue: { ...latest, index: at } })
+    })
+  },
+  playQueueRandom: () => {
+    const q = get().playQueue
+    if (!q) return
+    if (q.items.length <= 1) {
+      set({ playQueue: null })
+      return
+    }
+    let index = q.index
+    do {
+      index = Math.floor(Math.random() * q.items.length)
+    } while (index === q.index)
+    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
+    const target = q.items[index]
+    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
+      const latest = get().playQueue
+      if (!latest || latest.playlistId !== q.playlistId) return
+      // The queue may have been reloaded meanwhile: point at the item actually opened.
+      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
+      if (at !== -1) set({ playQueue: { ...latest, index: at } })
+    })
   },
 
   compareOpen: false,
   compareRecording: null,
   compareLinked: true,
   compareActivePane: 0,
-  toggleCompare: () =>
-    set((state) =>
-      state.compareOpen
-        ? { compareOpen: false, compareRecording: null, compareLinked: true, compareActivePane: 0 }
-        : { compareOpen: true }
-    ),
-  setCompareRecording: (recording) => set({ compareRecording: recording }),
-  toggleCompareLink: () => {
-    set((state) => ({ compareLinked: !state.compareLinked }))
+  toggleCompare: () => {
+    const state = get()
+    if (state.compareOpen) {
+      guardRightDrawings(closeCompareNow)
+      return
+    }
+    if (!state.selectedRecording) {
+      state.showToast('Open a recording first; it goes on the left.')
+      return
+    }
+    set({ compareChooser: { target: 'open' } })
+  },
+  dropCompareRecording: (recordingId) => {
+    if (get().compareRecording?.id === recordingId) closeCompareNow()
+  },
+  compareChooser: null,
+  openCompareChooser: (target) => set({ compareChooser: { target } }),
+  closeCompareChooser: () => {
+    set({ compareChooser: null })
+    // Cancelled before compare opened: nothing borrowed was shown, so it's all released silently.
+    if (!get().compareOpen) void settleCompareBorrows()
+  },
+  chooseCompareRecording: (recording) => {
+    const current = get().compareRecording
+    const apply = (): void =>
+      set((state) => ({
+        compareRecording: recording,
+        compareOffset: offsetAfterRightSelect(state.compareOffset, state.compareRecording?.id ?? null, recording.id),
+        compareOpen: true,
+        compareChooser: null,
+        compareShownIds: markShown(state.compareShownIds, recording.id),
+        ...repeatOnCompareOpen(state.compareOpen, state.repeat, state.repeatBeforeCompare)
+      }))
+    if (current && current.id !== recording.id) guardRightDrawings(apply)
+    else apply()
+  },
+  swapCompare: () => swapSides(),
+  compareRightUnsaved: 0,
+  compareRightTime: 0,
+  compareStartTime: null,
+  compareOffset: 0,
+  compareDiscardPrompt: null,
+  resolveCompareDiscard: (discard) => {
+    const prompt = get().compareDiscardPrompt
+    set({ compareDiscardPrompt: null })
+    if (discard && prompt) prompt.proceed()
+  },
+  toggleCompareLink: (times) => {
+    set((state) => ({
+      compareLinked: !state.compareLinked,
+      compareOffset: offsetAfterLinkToggle(state.compareLinked, state.compareOffset, times)
+    }))
     get().showToast(get().compareLinked ? 'Panes linked.' : 'Panes unlinked.')
   },
   setCompareActivePane: (pane) => set({ compareActivePane: pane }),
+  compareBorrowed: [],
+  compareShownIds: [],
+  addCompareBorrowed: (borrowed) => {
+    if (borrowed.length === 0) return
+    const state = get()
+    if (!state.compareOpen && !state.compareChooser) {
+      // The add finished after compare and its chooser were closed: never shown, so release it now.
+      void releaseQuietly(borrowed.map((b) => b.recordingId))
+      return
+    }
+    const known = new Set(state.compareBorrowed.map((b) => b.recordingId))
+    set({ compareBorrowed: [...state.compareBorrowed, ...borrowed.filter((b) => !known.has(b.recordingId))] })
+  },
+  compareKeepPrompt: null,
+  resolveCompareKeep: async (decision) => {
+    const prompt = get().compareKeepPrompt
+    if (!prompt) return
+    set({ compareKeepPrompt: null })
+    const { keep, declined } = partitionKeepDecision(
+      prompt.items.map((i) => ({ recordingId: i.recording.id, visitCreated: i.visitCreated })),
+      decision
+    )
+    const messages: string[] = []
+    // Keep first, on its own: a failed release must never stop the ticked files being kept.
+    let keptOk = false
+    if (keep.length) {
+      try {
+        const { stayed } = await window.api.library.keepBorrowed(keep)
+        keptOk = true
+        messages.push(keep.length === 1 ? 'Added to the library.' : `${keep.length} files added to the library.`)
+        if (stayed.length) messages.push(`${stayed.length === 1 ? 'One file stays' : `${stayed.length} files stay`} with the patient its folder already belongs to.`)
+      } catch (err) {
+        messages.push(cleanIpcError(err) || 'Couldn’t add the files to the library.')
+      }
+    }
+    if (keptOk && decision?.playlistId != null) {
+      try {
+        for (const k of keep) await window.api.playlists.addRecording(decision.playlistId, k.recordingId, null)
+      } catch (err) {
+        messages.push(cleanIpcError(err) || 'Couldn’t add the files to the playlist.')
+      }
+    }
+    if (declined.length) {
+      try {
+        messages.push(...keptMessages((await window.api.library.releaseBorrowed(declined)).kept))
+      } catch (err) {
+        messages.push(cleanIpcError(err) || 'Couldn’t remove the files you didn’t add.')
+      }
+    }
+    await get().refreshAfterLibrarySave()
+    if (messages.length) get().showToast(messages.join(' '), 5000)
+  },
+
+  projectorOpen: false,
+  projectorBlank: false,
+  toggleProjector: () => {
+    const { projectorOpen, selectedRecording, setProjectorOpen } = get()
+    // Explicit open / close (A-68), never a blind toggle.
+    const action = projectorToggle(projectorOpen, !!selectedRecording)
+    if (action === 'close') {
+      window.api.projector.close()
+      setProjectorOpen(false)
+    } else if (action === 'open' && selectedRecording) {
+      window.api.projector.open(selectedRecording.id)
+      setProjectorOpen(true)
+    }
+  },
+  toggleProjectorBlank: () => {
+    const next = blankToggle(get().projectorOpen, get().projectorBlank)
+    if (next === null) return
+    set({ projectorBlank: next })
+    window.api.projector.setBlank(next)
+  },
+  setProjectorOpen: (open) => {
+    if (!open) projectorMemory.forget()
+    set(projectorOpenPatch(open))
+  },
 
   resumePrompt: null,
   checkResumePrompt: () => {
     const { settings, patients } = get()
+    if (!settings.rememberPosition) return
     if (!settings.lastRecordingId || !settings.lastPositionSeconds || settings.lastPositionSeconds < 3) return
     const recording = findRecordingById(patients, settings.lastRecordingId)
     if (!recording) return
@@ -407,22 +1170,30 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   dismissResumePrompt: () => {
     set({ resumePrompt: null })
-    void window.api.settings.setResume(null, 0)
+    lastSavedResume = null
+    window.api.settings.setResume(null, 0).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not clear the resume position.'))
   },
   applyResumePrompt: () => {
     const prompt = get().resumePrompt
     if (!prompt) return
-    set({ resumePrompt: null, resumeSeekSeconds: prompt.positionSeconds })
+    // Tied to the recording: a cancelled navigation or a picture must not leak it onto the next video (A-63).
+    set({ resumePrompt: null, resumeSeek: prompt.recording.kind === 'image' ? null : { recordingId: prompt.recording.id, seconds: prompt.positionSeconds } })
     get().selectRecording(prompt.recording, prompt.patientId)
   },
 
-  resumeSeekSeconds: null,
-  consumeResumeSeek: () => {
-    const value = get().resumeSeekSeconds
-    set({ resumeSeekSeconds: null })
-    return value
+  resumeSeek: null,
+  consumeResumeSeek: (recordingId) => {
+    const pending = get().resumeSeek
+    if (!pending) return null
+    if (pending.recordingId !== recordingId) return null
+    set({ resumeSeek: null })
+    return pending.seconds
   },
   saveResumePoint: (recordingId, positionSeconds) => {
-    void window.api.settings.setResume(recordingId, positionSeconds)
+    if (!get().settings.rememberPosition) return
+    const next = { recordingId, positionSeconds }
+    if (!shouldSaveResume(lastSavedResume, next)) return
+    lastSavedResume = next
+    window.api.settings.setResume(recordingId, positionSeconds).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not save the resume position.'))
   }
 }))

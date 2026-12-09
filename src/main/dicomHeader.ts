@@ -1,0 +1,86 @@
+import { open } from 'node:fs/promises'
+import * as dicomParser from 'dicom-parser'
+
+// Electron-free reading of one loose DICOM file's header (no DICOMDIR). Only the part before the
+// pixel data is read, so a long cine loop is not pulled into memory just to list it.
+
+// Most headers fit the first read; each retry reads 4 times as much, ending exactly at the cap.
+const FIRST_READ = 16 * 1024
+const MAX_HEADER = 64 * 1024 * 1024
+const PIXEL_DATA = 'x7fe00010'
+
+export interface DicomInstanceHeader {
+  path: string
+  /** Empty when the file carries none. */
+  seriesUid: string
+  sopUid: string
+  seriesDescription: string
+  seriesNumber: string
+  instanceNumber: number | null
+  patientName: string
+  patientId: string
+  studyDate: string | null
+}
+
+/** True when `bytes` (the start of a file) carry the `DICM` marker after the 128-byte preamble. */
+export function hasDicomMarker(bytes: Uint8Array): boolean {
+  return bytes.length >= 132 && bytes[128] === 0x44 && bytes[129] === 0x49 && bytes[130] === 0x43 && bytes[131] === 0x4d
+}
+
+async function readStart(path: string, length: number): Promise<{ bytes: Uint8Array; whole: boolean }> {
+  const handle = await open(path, 'r')
+  try {
+    const size = (await handle.stat()).size
+    const bytes = new Uint8Array(Math.min(size, length))
+    let filled = 0
+    while (filled < bytes.length) {
+      const { bytesRead } = await handle.read(bytes, filled, bytes.length - filled, filled)
+      if (bytesRead === 0) break
+      filled += bytesRead
+    }
+    return { bytes: bytes.subarray(0, filled), whole: filled >= size }
+  } finally {
+    await handle.close()
+  }
+}
+
+/** Whether the file at `path` starts like a DICOM file; throws when it can't be read. */
+export async function isDicomFile(path: string): Promise<boolean> {
+  return hasDicomMarker((await readStart(path, 132)).bytes)
+}
+
+/** The header of the DICOM image at `path`; null when it can't be read or holds no picture. */
+export async function readInstanceHeader(path: string): Promise<DicomInstanceHeader | null> {
+  try {
+    for (let length = FIRST_READ; length <= MAX_HEADER; length *= 4) {
+      const { bytes, whole } = await readStart(path, length)
+      if (!hasDicomMarker(bytes)) return null
+      let ds: dicomParser.DataSet | null = null
+      try {
+        ds = dicomParser.parseDicom(bytes, { untilTag: PIXEL_DATA })
+      } catch {
+        // Cut off mid-element: read further (below), unless this was already the whole file.
+      }
+      if (!ds?.elements[PIXEL_DATA]) {
+        if (whole) return null
+        continue
+      }
+      if (!ds.uint16('x00280010') || !ds.uint16('x00280011')) return null
+      const instanceNumber = Number.parseInt(ds.string('x00200013') ?? '', 10)
+      return {
+        path,
+        seriesUid: ds.string('x0020000e') ?? '',
+        sopUid: ds.string('x00080018') ?? '',
+        seriesDescription: ds.string('x0008103e') ?? '',
+        seriesNumber: ds.string('x00200011') ?? '',
+        instanceNumber: Number.isNaN(instanceNumber) ? null : instanceNumber,
+        patientName: (ds.string('x00100010') ?? '').replace(/\^/g, ' ').trim(),
+        patientId: ds.string('x00100020') ?? '',
+        studyDate: ds.string('x00080020') ?? null
+      }
+    }
+    return null
+  } catch {
+    return null
+  }
+}

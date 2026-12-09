@@ -4,13 +4,19 @@
   "description": "ECM Player — cardiac video review desktop app",
   "main": "out/main/index.js",
   "private": true,
+  "author": "Dr Rasika Kulasinghe",
   "scripts": {
     "dev": "electron-vite dev",
     "build": "electron-vite build",
     "preview": "electron-vite preview",
-    "typecheck": "tsc --build tsconfig.json"
+    "typecheck": "tsc --build tsconfig.json",
+    "test": "vitest run",
+    "check:ffmpeg": "vitest run --config vitest.ffmpeg.config.ts",
+    "dist": "npm run typecheck && npm test && npm run check:ffmpeg && electron-vite build && electron-builder --win --x64",
+    "dist:dir": "electron-vite build && electron-builder --win --x64 --dir"
   },
   "dependencies": {
+    "dicom-parser": "^1.8.21",
     "ffmpeg-static": "^5.2.0",
     "ffprobe-static": "^3.1.0",
     "react": "^18.3.1",
@@ -20,13 +26,56 @@
   },
   "devDependencies": {
     "@types/node": "^22.15.0",
-    "@types/sql.js": "^1.4.9",
     "@types/react": "^18.3.26",
     "@types/react-dom": "^18.3.7",
+    "@types/sql.js": "^1.4.9",
+    "@vitejs/plugin-react": "^4.3.4",
     "electron": "^33.4.11",
+    "electron-builder": "^25.1.8",
     "electron-vite": "^2.3.0",
+    "resedit": "^1.7.2",
     "typescript": "^5.7.3",
     "vite": "^5.4.21",
-    "@vitejs/plugin-react": "^4.3.4"
+    "vitest": "^2.1.9"
+  },
+  "build": {
+    "appId": "com.ecmplayer.app",
+    "productName": "ECM Player",
+    "directories": {
+      "output": "dist",
+      "buildResources": "build"
+    },
+    "files": [
+      "out/**/*",
+      "package.json",
+      "!node_modules/ffprobe-static/bin/{darwin,linux}/**",
+      "!node_modules/ffprobe-static/bin/win32/ia32/**"
+    ],
+    "asarUnpack": [
+      "node_modules/ffmpeg-static/**",
+      "node_modules/ffprobe-static/**"
+    ],
+    "afterPack": "./build/afterPack.cjs",
+    "win": {
+      "icon": "icons/ecm-player.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "ECM Player",
+      "deleteAppDataOnUninstall": false
+    }
   }
 }

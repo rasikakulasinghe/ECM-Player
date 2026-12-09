@@ -1,19 +1,23 @@
-import { app, BrowserWindow, ipcMain, screen, shell } from 'electron'
+import { app, BrowserWindow, dialog, ipcMain, session, shell } from 'electron'
 import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { isAllowedExternalUrl, isOwnPage } from './navGuard'
 import { is } from './is-dev'
-import { initDb } from './db'
+import { getDb, getStartupRecovery, initDb, type DbRecovery } from './db'
+import { releaseAllBorrowed } from './borrowed'
+import { sweepOrphanedAnnotationBases } from './annotations'
+import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
-import type { ProjectorSyncPayload } from '@shared/types'
+import { isTransferActive } from './ipc/export'
+import { closeProjector } from './ipc/projector'
+import { cancelAll, hasActiveWork, settleAll } from './converter'
+import { sweepCacheParts } from './ffmpeg'
+import { configurePartials, sweepPartials } from './partials'
+import { abortDiscCopies, hasUnsettledDiscCopies, isDiscCopyRunning, removeDiscCopies, settleDiscCopies } from './ipc/converter'
+import { allowPermission } from './permissions'
+import { repairMissingThumbnails } from './thumbRepair'
 
 let mainWindow: BrowserWindow | null = null
-let projectorWindow: BrowserWindow | null = null
-// Last payload pushed by the main renderer via `projector:sync`, and the
-// current blank-screen flag set via `projector:setBlank` -- merged together
-// whenever either changes and forwarded to the projector window, so toggling
-// blank doesn't have to wait for the next sync tick, and a fresh sync push
-// doesn't clobber an active blank. Both reset when the window closes.
-let projectorSync: ProjectorSyncPayload | null = null
-let projectorBlank = false
 
 function createWindow(): void {
   mainWindow = new BrowserWindow({
@@ -26,18 +30,110 @@ function createWindow(): void {
     backgroundColor: '#0e1621',
     webPreferences: {
       preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
+      sandbox: true,
+      // Dev only: the renderer is served from http://localhost, and Chromium refuses
+      // to load file:// media (<video>/<img>) from an http origin. The packaged app
+      // loads index.html from disk, so it keeps full web security.
+      webSecurity: !(is.dev && !!process.env['ELECTRON_RENDERER_URL'])
     }
   })
 
   mainWindow.on('ready-to-show', () => mainWindow?.show())
+  // Closing asks the renderer first, so unsaved drawings get the same
+  // Save / Discard / Cancel prompt as switching recordings. Falls back to
+  // closing outright when the renderer can't answer: not subscribed yet
+  // (startup/reload), crashed, unresponsive, no ack within 5 s, or the OS is
+  // ending the session.
+  let allowClose = false
+  let guardReady = false
+  let ackTimer: NodeJS.Timeout | null = null
+  const win = mainWindow
+  const forceClose = (): void => {
+    allowClose = true
+    if (ackTimer) clearTimeout(ackTimer)
+    ackTimer = null
+    if (!win.isDestroyed()) win.close()
+  }
+  win.on('close', (e) => {
+    if (allowClose || !guardReady || win.webContents.isCrashed()) return
+    e.preventDefault()
+    win.webContents.send('window:closeRequested')
+    if (ackTimer) clearTimeout(ackTimer)
+    ackTimer = setTimeout(forceClose, 5000)
+  })
+  win.on('maximize', () => win.webContents.send('window:maximizedChanged', true))
+  win.on('unmaximize', () => win.webContents.send('window:maximizedChanged', false))
+  win.on('unresponsive', () => {
+    // Only while a close request is still waiting for the renderer's ack (pressing X again re-arms this).
+    if (ackTimer) forceClose()
+  })
+  win.on('session-end', () => {
+    allowClose = true
+  })
+  win.webContents.on('did-start-navigation', (_e, _url, _inPlace, isMainFrame) => {
+    // A reload drops the renderer's subscription until it re-subscribes.
+    if (isMainFrame) guardReady = false
+  })
+  const fromThisWindow = (event: Electron.IpcMainEvent): boolean => !win.isDestroyed() && event.sender === win.webContents
+  ipcMain.removeAllListeners('window:closeGuardReady')
+  ipcMain.on('window:closeGuardReady', (event) => {
+    if (fromThisWindow(event)) guardReady = true
+  })
+  ipcMain.removeAllListeners('window:closeAck')
+  ipcMain.on('window:closeAck', (event) => {
+    if (!fromThisWindow(event)) return
+    if (ackTimer) clearTimeout(ackTimer)
+    ackTimer = null
+  })
+  // After the renderer's drawings prompt (if any): while conversion, import or
+  // export work is running, ask before closing. The no-ack fallback,
+  // `unresponsive` and `session-end` paths still close without asking.
+  let busyPromptOpen = false
+  ipcMain.removeAllListeners('window:confirmClose')
+  ipcMain.on('window:confirmClose', (event) => {
+    if (!fromThisWindow(event)) return
+    if (!isWorkRunning()) {
+      forceClose()
+      return
+    }
+    if (busyPromptOpen) return
+    busyPromptOpen = true
+    void dialog
+      .showMessageBox(win, {
+        type: 'warning',
+        title: 'ECM Player',
+        message: 'Work is still running',
+        detail: 'Conversion, disc copying, import or export work is still in progress. Quitting now stops it.',
+        buttons: ['Quit anyway', 'Keep working'],
+        defaultId: 1,
+        cancelId: 1,
+        noLink: true
+      })
+      .then(({ response }) => {
+        if (response === 0) forceClose()
+      })
+      .catch(() => undefined)
+      .finally(() => {
+        busyPromptOpen = false
+      })
+  })
   mainWindow.on('closed', () => {
+    if (ackTimer) clearTimeout(ackTimer)
     mainWindow = null
+    // The projector alone must not keep the app (and patient media on screen) running.
+    closeProjector()
+    app.quit()
   })
 
   mainWindow.webContents.setWindowOpenHandler((details) => {
-    shell.openExternal(details.url)
+    if (isAllowedExternalUrl(details.url)) void shell.openExternal(details.url)
     return { action: 'deny' }
+  })
+
+  // A-16: the window may only ever show the app's own page; links go to the OS only if https/mailto.
+  const ownIndex = pathToFileURL(join(__dirname, '../renderer/index.html')).toString()
+  mainWindow.webContents.on('will-navigate', (event, url) => {
+    if (!isOwnPage(url, process.env['ELECTRON_RENDERER_URL'], ownIndex)) event.preventDefault()
   })
 
   if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
@@ -47,86 +143,191 @@ function createWindow(): void {
   }
 }
 
-function createProjectorWindow(recordingId: number): void {
-  const displays = screen.getAllDisplays()
-  const external = displays.find((d) => d.id !== screen.getPrimaryDisplay().id) ?? displays[0]
-
-  projectorWindow = new BrowserWindow({
-    x: external.bounds.x + 40,
-    y: external.bounds.y + 40,
-    width: Math.min(1280, external.bounds.width - 80),
-    height: Math.min(800, external.bounds.height - 80),
-    backgroundColor: '#000',
-    title: 'ECM Player — Projector',
-    autoHideMenuBar: true,
-    webPreferences: {
-      preload: join(__dirname, '../preload/index.js'),
-      sandbox: false
-    }
-  })
-  projectorWindow.on('closed', () => {
-    projectorWindow = null
-    projectorSync = null
-    projectorBlank = false
-    mainWindow?.webContents.send('projector:closed')
-  })
-
-  const query = { projector: '1', recordingId: String(recordingId) }
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    const url = new URL(process.env['ELECTRON_RENDERER_URL'])
-    url.searchParams.set('projector', '1')
-    url.searchParams.set('recordingId', String(recordingId))
-    projectorWindow.loadURL(url.toString())
-  } else {
-    projectorWindow.loadFile(join(__dirname, '../renderer/index.html'), { query })
+function isWorkRunning(): boolean {
+  try {
+    return hasActiveWork() || isTransferActive() || isDiscCopyRunning()
+  } catch {
+    return false
   }
 }
 
-// `U` in the Stage toolbar: close an already-open projector instead of always
-// recreating it (matches the mockup's openProj() toggle semantics).
-ipcMain.on('projector:toggle', (_event, recordingId: number) => {
-  if (projectorWindow) {
-    projectorWindow.close()
-  } else {
-    createProjectorWindow(recordingId)
-  }
-})
+/** A-44: window controls only answer the main window's own renderer. */
+function fromMainWindow(event: Electron.IpcMainEvent | Electron.IpcMainInvokeEvent): boolean {
+  return !!mainWindow && !mainWindow.isDestroyed() && event.sender === mainWindow.webContents
+}
 
-ipcMain.on('projector:setBlank', (_event, blank: boolean) => {
-  projectorBlank = blank
-  if (projectorWindow && !projectorWindow.isDestroyed() && projectorSync) {
-    projectorWindow.webContents.send('projector:sync', { ...projectorSync, blank: projectorBlank })
-  }
+ipcMain.on('window:minimize', (event) => {
+  if (fromMainWindow(event)) mainWindow?.minimize()
 })
-
-// One-way, high-frequency broadcast from the main renderer's Stage -- not an
-// invoke/response round trip, matching the `projector:open`-style precedent.
-ipcMain.on('projector:sync', (_event, payload: ProjectorSyncPayload) => {
-  projectorSync = payload
-  // A sync can arrive in the gap between `.close()` being called and the
-  // 'closed' event actually firing (which is when `projectorWindow` is
-  // nulled) -- guard against sending into an already-destroyed window.
-  if (projectorWindow && !projectorWindow.isDestroyed()) {
-    projectorWindow.webContents.send('projector:sync', { ...payload, blank: projectorBlank })
-  }
-})
-
-ipcMain.on('window:minimize', () => mainWindow?.minimize())
-ipcMain.on('window:maximize', () => {
-  if (!mainWindow) return
+ipcMain.on('window:maximize', (event) => {
+  if (!mainWindow || !fromMainWindow(event)) return
   if (mainWindow.isMaximized()) mainWindow.unmaximize()
   else mainWindow.maximize()
 })
-ipcMain.on('window:close', () => mainWindow?.close())
+ipcMain.handle('window:isMaximized', (event) => fromMainWindow(event) && !!mainWindow?.isMaximized())
+ipcMain.on('window:close', (event) => {
+  if (fromMainWindow(event)) mainWindow?.close()
+})
+
+/** Tells the user, without blocking, that the library file was damaged and what was loaded instead. */
+function showRecoveryNotice(recovery: DbRecovery): void {
+  const kept = recovery.corruptPath ? `\n\nThe damaged file was kept at:\n${recovery.corruptPath}` : ''
+  const message =
+    recovery.kind === 'backup'
+      ? 'Your library was restored from backup.'
+      : 'Your library could not be read and has been reset to empty.'
+  const detail =
+    recovery.kind === 'backup'
+      ? `The library file was damaged or missing, so the previous saved copy was loaded. Recent changes may be lost.${kept}`
+      : `Neither the library file nor its backup could be read, so ECM Player started with an empty library. Rescanning your data folder brings back patients and recordings, but notes, bookmarks, playlists, drawings and settings can't be rebuilt that way. Damaged copies are kept next to the library file, named ecm-player.sqlite.corrupt-<date>.${kept}`
+  const win = mainWindow
+  const show = (): void => {
+    const options = { type: 'warning' as const, title: 'ECM Player', message, detail, buttons: ['OK'] }
+    void (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
+  }
+  if (win && win.webContents.isLoading()) win.webContents.once('did-finish-load', show)
+  else show()
+}
+
+// A second instance would load the same DB file and overwrite the first one's
+// writes (A-4): it quits and the first window is brought forward instead.
+const gotSingleInstanceLock = app.requestSingleInstanceLock()
+if (!gotSingleInstanceLock) app.quit()
+app.on('second-instance', () => {
+  const win = mainWindow
+  if (!win || win.isDestroyed()) return
+  if (win.isMinimized()) win.restore()
+  win.show()
+  win.focus()
+})
+
+// The installer's shortcuts carry this id (package.json `build.appId`): without it a pinned app gets
+// a second taskbar icon.
+app.setAppUserModelId('com.ecmplayer.app')
 
 app.whenReady().then(async () => {
-  await initDb()
-  registerAllIpcHandlers(() => mainWindow)
-  createWindow()
+  if (!gotSingleInstanceLock) return
+  try {
+    await initDb()
+    try {
+      markImportedPackagesMissing()
+    } catch {
+      // Status flags only -- a bad stored list must not stop the app opening.
+    }
+    try {
+      // Guide §7: files borrowed for compare when the app quit or crashed are released
+      // under the same rules as "Don't add" (files on disk are never touched).
+      const leftovers = releaseAllBorrowed(getDb())
+      if (leftovers.removed.length || leftovers.kept.length) {
+        // Local log only (AGENTS.md: nothing leaves the device).
+        console.info(`[borrowed] released ${leftovers.removed.length} left-over compare file(s), kept ${leftovers.kept.length} with saved data`)
+      }
+    } catch (err) {
+      console.error('[borrowed] startup release failed:', err)
+    }
+    try {
+      // Before any IPC handler runs, so no save can be mid-way through writing a new base.
+      sweepOrphanedAnnotationBases()
+    } catch {
+      // Housekeeping only -- never block startup on it.
+    }
+    try {
+      // Partly written converter copies / export folders and cache writes a
+      // crash or quit interrupted -- before any IPC handler can start new ones.
+      configurePartials(app.getPath('userData'))
+      sweepPartials()
+      sweepCacheParts()
+    } catch {
+      // Housekeeping only -- never block startup on it.
+    }
+    // CR-8: these windows show patient data and need no camera, microphone or other permission --
+    // only full screen (the Stage's F key).
+    session.defaultSession.setPermissionRequestHandler((_webContents, permission, callback) => callback(allowPermission(permission)))
+    registerAllIpcHandlers(() => mainWindow)
+    createWindow()
+    // After the window, so a large library never delays it (CR-48); the renderer then reloads the pictures.
+    void repairMissingThumbnails()
+      .then((repaired) => {
+        if (repaired > 0 && mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send('library:thumbnailsRepaired')
+      })
+      .catch(() => undefined) // Housekeeping only.
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    dialog.showErrorBox('ECM Player could not start', message)
+    app.quit()
+    return
+  }
+
+  const recovery = getStartupRecovery()
+  if (recovery) showRecoveryNotice(recovery)
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow()
   })
+})
+
+// Quit cleanup (every path, including the no-ack fallback and session end):
+// stop converter jobs and give them up to 10 s to settle -- each run removes
+// its own partial copy -- and stop any disc copy (up to 3 s: a hung disc read
+// may not return), then remove any partial still registered (e.g. an export
+// folder mid-copy). Anything still locked is removed at next startup.
+/** E-63: a persist that failed earlier gets one last try before the process ends. */
+function flushDb(): void {
+  try {
+    getDb().flush()
+  } catch (err) {
+    console.error('[db] final save failed:', err)
+  }
+}
+
+let quitCleanupStarted = false
+let quitCleanupDone = false
+app.on('before-quit', (e) => {
+  if (quitCleanupDone) return
+  if (quitCleanupStarted) {
+    e.preventDefault()
+    return
+  }
+  abortDiscCopies()
+  let converterBusy = false
+  try {
+    converterBusy = hasActiveWork()
+  } catch {
+    converterBusy = false
+  }
+  if (!converterBusy && !hasUnsettledDiscCopies()) {
+    quitCleanupDone = true
+    flushDb()
+    try {
+      sweepPartials()
+    } catch {
+      // Retried at next startup.
+    }
+    // A-40: "copy the disc to this PC" copies hold patient images -- none outlives the session.
+    removeDiscCopies()
+    return
+  }
+  e.preventDefault()
+  quitCleanupStarted = true
+  void (async () => {
+    if (converterBusy) {
+      try {
+        cancelAll()
+      } catch {
+        // Window gone / persist failed -- the runs are still aborted.
+      }
+    }
+    await Promise.all([converterBusy ? settleAll(10000) : undefined, settleDiscCopies(3000)])
+    flushDb()
+    try {
+      sweepPartials()
+    } catch {
+      // Retried at next startup.
+    }
+    removeDiscCopies()
+    quitCleanupDone = true
+    app.quit()
+  })()
 })
 
 app.on('window-all-closed', () => {

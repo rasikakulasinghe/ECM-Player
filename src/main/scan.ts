@@ -1,56 +1,19 @@
-import { readdirSync, statSync, type Dirent } from 'node:fs'
-import { basename, extname, join } from 'node:path'
+import { existsSync, type Dirent } from 'node:fs'
+import { readdir } from 'node:fs/promises'
+import { basename, extname, join, relative } from 'node:path'
 import { getDb } from './db'
-import { probe, thumbnail } from './ffmpeg'
 import { classify } from './mediaTypes'
+import { parseName } from './nameParse'
+import { findPatientFolders, visitDate, type PatientFolderSearch } from './patientFolders'
+import { thumbCachePath } from './ffmpeg'
+import { getRecordingByPath, probeAndThumbnail } from './recordings'
+import { unchangedSinceScanned } from './scanSkip'
+import { UPSERT_SCANNED_RECORDING } from './recordingRows'
 import type { ScanResult } from '@shared/types'
 
-// Real naming convention confirmed by the user:
-//   folder: 05074_26_YUHAS SULAKSHANA_20260817        -> id_code_NAME_YYYYMMDD
-//   file:   05996_26_BONAKA_20261031120551887         -> id_code_NAME_YYYYMMDDHHMMSSfff
-const NAME_PATTERN = /^(\d+)_(\d+)_(.+?)_(\d{8}(?:\d{9})?)$/
-
-// Frame captures saved by the Video Player's "Save frame as PNG" tool
-// (`<stem>_f<frame>.png`, see `src/main/ipc/library.ts`'s `library:saveCapture`
-// handler), its annotated variant (`<stem>_f<frame>_annotated.png`, from
-// `library:saveAnnotatedFrame`), or the Compare mode combined-pane save
-// (`<stem>_f<frame>_compare.png`, from `library:saveCompareFrame`) must never
-// be re-ingested as clinical recordings on a rescan.
-const CAPTURE_FILE_PATTERN = /_f\d+(_annotated|_compare)?$/i
-
-interface ParsedName {
-  patientId: string
-  code: string
-  name: string
-  date: string | null // ISO date
-  dateTime: string | null // ISO datetime, when the trailing group had a time component
-}
-
-function parseName(stem: string): ParsedName | null {
-  const match = NAME_PATTERN.exec(stem)
-  if (!match) return null
-
-  const [, patientId, code, name, trailing] = match
-  const year = trailing.slice(0, 4)
-  const month = trailing.slice(4, 6)
-  const day = trailing.slice(6, 8)
-  const isoDate = `${year}-${month}-${day}`
-
-  let dateTime: string | null = null
-  if (trailing.length === 17) {
-    const hh = trailing.slice(8, 10)
-    const mm = trailing.slice(10, 12)
-    const ss = trailing.slice(12, 14)
-    const ms = trailing.slice(14, 17)
-    dateTime = `${isoDate}T${hh}:${mm}:${ss}.${ms}`
-  }
-
-  return { patientId, code, name: name.trim(), date: isoDate, dateTime }
-}
-
+// Folder and file names follow the convention parsed by `nameParse.ts`.
 export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   const db = getDb()
-  const skipped: string[] = []
   let patientCount = 0
   let assessmentCount = 0
   let recordingCount = 0
@@ -64,65 +27,54 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
     ON CONFLICT(folder_path) DO UPDATE SET
       patient_id = excluded.patient_id,
       raw_folder_name = excluded.raw_folder_name,
-      date = excluded.date
+      date = COALESCE(excluded.date, assessments.date)
   `)
   const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
-  const upsertRecording = db.prepare(`
-    INSERT INTO recordings (
-      assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-    ON CONFLICT(file_path) DO UPDATE SET
-      captured_at = excluded.captured_at,
-      fps = excluded.fps,
-      frame_count = excluded.frame_count,
-      duration = excluded.duration,
-      codec = excluded.codec,
-      thumb_path = excluded.thumb_path
-  `)
+  const upsertRecording = db.prepare(UPSERT_SCANNED_RECORDING)
 
-  let entries: Dirent[]
+  let found: PatientFolderSearch
   try {
-    entries = readdirSync(rootFolder, { withFileTypes: true })
+    found = await findPatientFolders(rootFolder, (path) => readdir(path, { withFileTypes: true }))
   } catch (err) {
     throw new Error(`Could not read root folder "${rootFolder}": ${(err as Error).message}`)
   }
 
+  const { skipped } = found
   const seenPatients = new Set<string>()
 
-  for (const entry of entries) {
-    if (!entry.isDirectory()) continue
+  for (const folder of found.folders) {
+    const { path: folderPath, folderName, parsed } = folder
 
-    const folderName = entry.name
-    const parsed = parseName(folderName)
-    if (!parsed) {
-      skipped.push(folderName)
-      continue
+    // The visit folder itself, plus its `images` subfolder (where saved pictures can go, guide §5).
+    const fileEntries: { dir: string; file: Dirent }[] = []
+    for (const dir of [folderPath, join(folderPath, 'images')]) {
+      try {
+        for (const file of await readdir(dir, { withFileTypes: true })) fileEntries.push({ dir, file })
+      } catch (err) {
+        // No images folder is normal; anything else (e.g. no permission) is reported.
+        if ((err as NodeJS.ErrnoException).code !== 'ENOENT') skipped.push(`${relative(rootFolder, dir)} (could not read: ${(err as Error).message})`)
+      }
     }
 
-    const folderPath = join(rootFolder, folderName)
+    // Probe every new or changed file first (async), then record the whole visit folder in one
+    // transaction, so a crash mid-scan leaves each folder fully recorded or not at all.
+    const probed: {
+      filePath: string
+      fileName: string
+      kind: 'video' | 'image'
+      capturedAt: string | null
+      fps: number | null
+      frameCount: number | null
+      duration: number | null
+      codec: string | null
+      thumbPath: string | null
+    }[] = []
 
-    if (!seenPatients.has(parsed.patientId)) {
-      upsertPatient.run(parsed.patientId, parsed.name)
-      seenPatients.add(parsed.patientId)
-      patientCount++
-    }
-
-    upsertAssessment.run(parsed.patientId, folderPath, folderName, parsed.date)
-    const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
-    assessmentCount++
-
-    let files: Dirent[]
-    try {
-      files = readdirSync(folderPath, { withFileTypes: true })
-    } catch {
-      continue
-    }
-
-    for (const file of files) {
+    for (const { dir, file } of fileEntries) {
       if (!file.isFile()) continue
 
       const fileName = file.name
-      const filePath = join(folderPath, fileName)
+      const filePath = join(dir, fileName)
       const ext = extname(fileName)
       const stem = basename(fileName, ext)
       const kind = classify(ext)
@@ -134,11 +86,9 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
         continue
       }
 
-      if (ext.toLowerCase() === '.png' && CAPTURE_FILE_PATTERN.test(stem)) {
-        // A PNG saved by the stage's frame-capture tool, not a clinical recording.
-        skipped.push(`${filePath} (skipped: looks like a saved frame capture, not a clinical recording)`)
-        continue
-      }
+      // A row stored under another letter case is the same file: keep its path, so it isn't added twice (CR-50).
+      const known = getRecordingByPath(filePath)
+      const storedPath = known?.filePath ?? filePath
 
       let fps: number | null = null
       let frameCount: number | null = null
@@ -146,48 +96,61 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
       let codec: string | null = null
       let thumbPath: string | null = null
 
-      if (kind === 'video') {
-        try {
-          const info = await probe(filePath)
-          fps = info.fps
-          frameCount = info.frameCount
-          duration = info.duration
-          codec = info.codec
-          thumbPath = await thumbnail(filePath, false)
-        } catch (err) {
-          skipped.push(`${filePath} (probe failed: ${(err as Error).message})`)
+      // probeAndThumbnail swallows thumbnail failures internally and only ever
+      // throws from a failed probe, so this catch (and its "probe failed"
+      // message) is accurate for both kinds -- a thumbnail-only failure on a
+      // video file no longer gets mislabeled as a probe failure here.
+      try {
+        // Unchanged files are not probed again; the upsert keeps what is stored for them.
+        if (!unchangedSinceScanned(known, () => thumbCachePath(storedPath), existsSync)) {
+          const result = await probeAndThumbnail(storedPath, kind)
+          fps = result.fps
+          frameCount = result.frameCount
+          duration = result.duration
+          codec = result.codec
+          thumbPath = result.thumbPath
         }
-      } else {
-        try {
-          thumbPath = await thumbnail(filePath, true)
-        } catch {
-          // thumbnail is best-effort
-        }
+      } catch (err) {
+        skipped.push(`${filePath} (probe failed: ${(err as Error).message})`)
       }
 
-      upsertRecording.run(
-        assessmentRow.id,
-        filePath,
-        fileName,
-        kind,
-        capturedAt,
-        fps,
-        frameCount,
-        duration,
-        codec,
-        thumbPath
-      )
-      recordingCount++
+      probed.push({ filePath: storedPath, fileName, kind, capturedAt, fps, frameCount, duration, codec, thumbPath })
     }
+
+    const date = visitDate(folder, probed.map((r) => r.fileName))
+
+    db.transaction(() => {
+      if (!seenPatients.has(parsed.patientId)) {
+        upsertPatient.run(parsed.patientId, parsed.name)
+      }
+
+      upsertAssessment.run(parsed.patientId, folderPath, folderName, date)
+      const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
+
+      for (const r of probed) {
+        upsertRecording.run(
+          assessmentRow.id,
+          r.filePath,
+          r.fileName,
+          r.kind,
+          r.capturedAt,
+          r.fps,
+          r.frameCount,
+          r.duration,
+          r.codec,
+          r.thumbPath
+        )
+      }
+    })
+
+    if (!seenPatients.has(parsed.patientId)) {
+      seenPatients.add(parsed.patientId)
+      patientCount++
+    }
+    assessmentCount++
+    recordingCount += probed.length
   }
 
   return { patients: patientCount, assessments: assessmentCount, recordings: recordingCount, skipped }
 }
 
-export function statOrNull(path: string): ReturnType<typeof statSync> | null {
-  try {
-    return statSync(path)
-  } catch {
-    return null
-  }
-}
