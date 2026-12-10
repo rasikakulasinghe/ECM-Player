@@ -1,5 +1,5 @@
 <!-- bmad:context -->
-<!-- Verified 2026-12-10 against c4788e6. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
+<!-- Verified 2026-12-10 against 9fa08c9. Managed by bmad-project-context; edits inside this block are replaced on refresh. Keep anything you want preserved outside the markers. -->
 
 ## ECM Player
 
@@ -38,5 +38,6 @@ Cardiac video review desktop app: browse patient folders, play/transcode recordi
 - Keep `"signAndEditExecutable": false` in `package.json` `build.win` — the installer build failed with an error without it.
 - Keep the `afterPack` hook (`build/afterPack.cjs`): because of the setting above, it alone puts the app icon and the product/company details into `ECM Player.exe`. Without it the installed app silently shows Electron's.
 - Keep `ffmpeg-static` and `ffprobe-static` in `package.json` `build.asarUnpack` — `ffmpeg.ts` looks for the binaries in `app.asar.unpacked`. Packed inside the archive, playback, transcoding and thumbnails all fail in the installed app while `npm run dev` still works.
+- Upgrade the bmad-loop skills with `bmad setup bmad-loop`, never `bmad-loop init --force-skills`: the `.claude/skills/` entries are junctions into `.agents/skills/` (BMAD v7) and init aborts on them ("Cannot call rmtree on a symbolic link"). When re-running `bmad-loop init`, pass `--no-skills`.
 
 <!-- /bmad:context -->
