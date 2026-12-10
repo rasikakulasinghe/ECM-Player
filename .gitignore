@@ -9,3 +9,8 @@ dist/
 *.pfx
 *.p12
 *.pwd
+
+# BMAD (local agent tooling, planning docs and agent instructions)
+_bmad/
+_bmad-output/
+AGENTS.md
