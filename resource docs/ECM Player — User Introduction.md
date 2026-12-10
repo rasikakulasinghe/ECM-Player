@@ -8,7 +8,7 @@ Guide for version 0.1.0 · December 2026 · Dr Rasika Kulasinghe
 
 ECM Player (Echo Cath Media Player) helps doctors and teaching staff find, study, mark up and present heart videos (echo and cath), and carry them to another hospital on a USB stick. This guide explains every screen in plain language, with a picture of each one.
 
-*The pictures in this guide use made-up sample patients and generated placeholder images in place of real echo and angiogram recordings.*
+*The pictures in this guide show real echo recordings that have been de-identified. The patient names, IDs and dates are made up, and **Hide patient names** is switched on, so patients appear as "Patient #" and a number.*
 
 ## Goal
 
@@ -73,7 +73,7 @@ The app has three main tabs along the top: **Video Player**, **Playlists Manager
 
 ### Install
 
-1. Download **ECM Player Setup** (a file ending in `.exe`) from the **Releases** page of the project on GitHub.
+1. Download the **ECM Player** installer (a file such as `ECM.Player.0.1.0.exe`) from the **Releases** page of the project on GitHub.
 2. Double-click it. Windows may show **"Windows protected your PC — Unknown publisher"** because the installer is not yet signed by a commercial certificate authority. Click **More info**, then **Run anyway**.
 3. Choose the install folder if you wish, keep the desktop and Start menu shortcuts ticked, and click **Install**.
 4. To update later, run the newer installer over the old one. It keeps all your notes, bookmarks and playlists. Uninstalling also keeps them.
@@ -123,13 +123,13 @@ The first time you open the app, the list on the left says **"No patients yet. O
 Type part of a name or patient ID in the search box, then click the recording you want.
 
 1. Click **Search** in the side menu (it is open when the app starts).
-2. Type part of the patient's name or ID, for example `chen` or `2109`. The list shrinks as you type.
+2. Type part of the patient's name or ID, for example `chen` or `2109`. The list shrinks as you type. (While names are hidden, search by ID.)
 3. Click a patient to open their visits. Click a visit date (for example *2026-12-09 · 3 files*) to see its recordings.
 4. Click a recording. It starts in the player, and the patient's folder appears in the file list on the right.
 
-<img src="../docs/screenshots/04-search-chen.png" alt="Searching for chen" width="100%">
+<img src="../docs/screenshots/04-search-chen.png" alt="Searching for the ID 2109" width="100%">
 
-*Picture 4 — Searching for "chen". The list shows only matching patients.*
+*Picture 4 — Searching for "2109". The list shows only matching patients.*
 
 **Labels.** Each recording has a coloured label: teal **ECHO**, purple **CATH**, gold **IMG** (still picture), a grey-blue **VIDEO** for a video that has no type yet, a gold **CAPTURE** (a frame you saved) and a green **CONVERTED** (a copy made by the Converter).
 
@@ -303,7 +303,7 @@ Compare shows two recordings next to each other, for example before and after a 
 
 <img src="../docs/screenshots/14-compare-chooser.png" alt="Choosing the recording for the right side, with a preview and warnings" width="100%">
 
-*Picture 15 — Choosing the recording for the right side. The preview warns about a different frame rate and study type.*
+*Picture 15 — Choosing the recording for the right side. The preview warns about a different frame rate.*
 
 **A file that is not in the app yet.** Choose **This PC**, then click **Browse this PC…** for the normal Windows window, or drag a file from Windows Explorer onto the window. When you close compare, the app asks whether to add the file to a patient (and, if you like, to a playlist); the file itself stays where it is. To let the search box look in your own folders too, click **Choose folders…** once and tick the folders.
 
@@ -507,6 +507,8 @@ Before teaching or sharing your screen, turn on **Hide patient names by default*
 - Folder names that contain a patient's name are hidden too. Ordinary folder names such as "echo" or "images" stay.
 - It also ticks **Hide patient names** for you in Export (section 14) and **De-identify copies** in the Converter (section 17).
 - Turn it off again in the same place.
+
+**What it does not hide.** On screen and on the projector, patient IDs and study dates stay visible. Text burned into the picture itself (such as a name strip from the scanner) is never hidden, even in exports. Check these before you show or share a recording outside your team.
 
 <img src="../docs/screenshots/27-hide-names.png" alt="The app with patient names replaced by Patient numbers" width="100%">
 

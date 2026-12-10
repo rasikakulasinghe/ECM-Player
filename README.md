@@ -8,7 +8,7 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/rasikakulasinghe/ECM-Player/releases/latest"><b>⬇ Download for Windows</b></a>
+  <a href="https://github.com/rasikakulasinghe/ECM-Player/releases"><b>⬇ Download for Windows</b></a>
   &nbsp;·&nbsp;
   <a href="#getting-started">Getting started</a>
   &nbsp;·&nbsp;
@@ -21,7 +21,7 @@
   <img src="docs/screenshots/01-main-screen.png" alt="The ECM Player main screen: patient search on the left, the video in the middle, the patient's file list on the right" width="900">
 </p>
 
-<p align="center"><b>Release 1</b> · first public version · Windows installer <code>ECM Player Setup 0.1.0.exe</code></p>
+<p align="center"><b>Release 1</b> · first public version · Windows installer <code>ECM.Player.0.1.0.exe</code></p>
 
 ---
 
@@ -67,7 +67,7 @@ Release 1 is the first complete version of ECM Player, built for Windows. It inc
 - Converter for smaller copies of recordings, including from a DICOM CD.
 - Fully offline: no telemetry and no network calls, and all data stays in a local SQLite file.
 
-The installer for this release is `ECM Player Setup 0.1.0.exe` (app version `0.1.0` in `package.json`). The `release/v1.0` branch holds the source for this release.
+The installer for this release is `ECM.Player.0.1.0.exe` (app version `0.1.0` in `package.json`). The `release/v1.0` branch holds the source for this release.
 
 ## Features
 
@@ -85,7 +85,7 @@ The installer for this release is `ECM Player Setup 0.1.0.exe` (app version `0.1
 
 ## Screenshots
 
-The screenshots use sample patients and placeholder images, not real recordings.
+The screenshots show real echo recordings that have been de-identified: the patient names, IDs and dates are made up, and **Hide patient names** is switched on.
 
 <table>
   <tr>
@@ -116,9 +116,9 @@ The screenshots use sample patients and placeholder images, not real recordings.
 
 ## Download and install
 
-**Latest release:** <https://github.com/rasikakulasinghe/ECM-Player/releases/latest>
+**Releases page:** <https://github.com/rasikakulasinghe/ECM-Player/releases>
 
-Open the page, then under **Assets** download the file named like `ECM Player Setup x.y.z.exe`. (GitHub may show spaces as dots.) Older versions are listed on the [Releases page](https://github.com/rasikakulasinghe/ECM-Player/releases).
+Open the page, then under **Assets** of the newest release download the installer, named like `ECM.Player.x.y.z.exe`.
 
 | | |
 | --- | --- |
@@ -129,7 +129,7 @@ Open the page, then under **Assets** download the file named like `ECM Player Se
 
 ### Install
 
-1. Download `ECM Player Setup x.y.z.exe` from the latest release.
+1. Download `ECM.Player.x.y.z.exe` from the newest release.
 2. Double-click it. If Windows shows **"Windows protected your PC"**, click **More info**, then **Run anyway**. This appears because the installer is signed with a personal (self-signed) certificate that Windows does not know (see the note below).
 3. Choose the install folder if you wish, and keep the desktop and Start menu shortcuts ticked.
 4. Click **Install**, then start **ECM Player** from the Start menu or desktop.
@@ -139,7 +139,7 @@ Open the page, then under **Assets** download the file named like `ECM Player Se
 Each release lists a SHA-256 checksum. To check yours, open PowerShell and run:
 
 ```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\ECM Player Setup 0.1.0.exe" -Algorithm SHA256
+Get-FileHash "$env:USERPROFILE\Downloads\ECM.Player.0.1.0.exe" -Algorithm SHA256
 ```
 
 The value printed must match the one in the release notes. If it does not, delete the file and download it again.
@@ -155,8 +155,8 @@ The value printed must match the one in the release notes. If it does not, delet
 ### Silent install (IT departments)
 
 ```powershell
-"ECM Player Setup 0.1.0.exe" /S                    # silent, per user
-"ECM Player Setup 0.1.0.exe" /S /D=C:\ECMPlayer    # custom folder (must be the last argument)
+.\ECM.Player.0.1.0.exe /S                    # silent, per user
+.\ECM.Player.0.1.0.exe /S /D=C:\ECMPlayer    # custom folder (must be the last argument)
 ```
 
 ## Getting started
@@ -220,7 +220,7 @@ A playlist is your own list of recordings for a talk or review. Adding a recordi
 2. Open a recording and press <kbd>U</kbd> (or click the screen button in the top bar). A clean black window opens showing only the picture, with your drawings, zoom and laser pointer.
 3. Drag it to the projector and double-click to fill the screen. Press <kbd>K</kbd> to blank it while you look for the next case.
 
-Before teaching or screen-sharing, turn on **Hide patient names** in Settings › General.
+Before teaching or screen-sharing, turn on **Hide patient names** in Settings › General. On screen and on the projector, patient IDs and study dates stay visible, and text burned into the picture itself is never hidden, even in exports.
 
 ### Export and Import a teaching set
 
@@ -282,7 +282,7 @@ Click the gear. **General** (data folder, text size, file list position, Hide pa
 ## Privacy and patient data
 
 - **Everything stays on your device.** ECM Player has no telemetry, no analytics, no accounts and no cloud features. It makes no network calls, and patient and assessment data stay in a local SQLite file on your computer.
-- **Hide patient names** replaces names with "Patient #" and the ID on screen, on the projector and in exports. The Converter can de-identify copies.
+- **Hide patient names** replaces names with "Patient #" and the ID on screen and on the projector, and with neutral labels in exports. The Converter can de-identify copies. On screen and on the projector, patient IDs and study dates stay visible, and text burned into the picture itself is never hidden, even in exports. Check these before showing or sharing a recording.
 - **Your originals are never modified.** Exports and converted copies are new files.
 - **Please do not post real patient data in issues or pull requests**, including screenshots. Use sample or de-identified material only.
 - You are responsible for following your institution's rules on storing and sharing patient recordings, including who may hold an exported USB stick.
@@ -330,7 +330,7 @@ src/renderer/    React UI: components/, state/store.ts
 src/shared/      Types shared by both sides, including the PreloadApi contract
 build/           electron-builder afterPack hook (app icon and version details)
 icons/           App icon sources
-resource docs/   User guide, build and deploy guide, design mockup
+resource docs/   User guide (Markdown and PDF), build and deploy guide
 ```
 
 Before changing the installer, read [`resource docs/ECM Player — Build and Deploy Guide.md`](<resource docs/ECM Player — Build and Deploy Guide.md>). It also holds the release checklist.
