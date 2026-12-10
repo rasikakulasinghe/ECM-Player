@@ -10,7 +10,6 @@ dist/
 *.p12
 *.pwd
 
-# BMAD (local agent tooling, planning docs and agent instructions)
+# BMAD (local agent tooling and planning docs)
 _bmad/
 _bmad-output/
-AGENTS.md
