@@ -637,6 +637,8 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 3. Leave **Copy the disc to this PC first** on for slow or scratched discs. While it copies, the percentage done is shown; **Stop copying** stops it and keeps your ticks.
 4. Click **Add … series**, then **Start batch**.
 
+The Converter reads series stored uncompressed, as RLE, as lossless JPEG or as ordinary JPEG. A series stored another way (for example JPEG 2000 or JPEG-LS) fails with a message that names its format; ask for the study in one of these, or open it in a DICOM viewer.
+
 ## 18. Settings
 
 Click the **gear** at the top right (or **Setup** in the side menu). Changes take effect straight away; close the window with **✕** or <kbd>Esc</kbd>.

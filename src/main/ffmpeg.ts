@@ -310,15 +310,50 @@ export async function encodeRawVideo(
   outPath: string,
   signal?: AbortSignal,
   videoFilter?: string | null,
-  lossless?: boolean
+  lossless?: boolean,
+  watch?: DicomEncodeWatch
 ): Promise<void> {
   const args = rawEncodeArgs({ input: rawFilePath, width, height, pixelFormat, fps, output: outPath, filter: videoFilter, lossless })
-  await execFileAsync(ffmpegPath, args, execOptions('dicomEncode', signal))
+  await runDicomEncode(args, signal, watch)
 }
 
 /** The same for numbered baseline JPEG frame files (`frame_%05d.jpg` in `frameDir`); lossless copies the frames as they are. */
-export async function encodeJpegSequence(frameDir: string, fps: number, outPath: string, signal?: AbortSignal, lossless?: boolean): Promise<void> {
-  await execFileAsync(ffmpegPath, jpegSequenceArgs(join(frameDir, 'frame_%05d.jpg'), fps, outPath, lossless), execOptions('dicomEncode', signal))
+export async function encodeJpegSequence(
+  frameDir: string,
+  fps: number,
+  outPath: string,
+  signal?: AbortSignal,
+  lossless?: boolean,
+  watch?: DicomEncodeWatch,
+  negate = false
+): Promise<void> {
+  await runDicomEncode(jpegSequenceArgs(join(frameDir, 'frame_%05d.jpg'), fps, outPath, lossless, negate), signal, watch)
+}
+
+/** How a DICOM encode reports progress: `fraction` is frames written over `totalFrames`. */
+export interface DicomEncodeWatch {
+  totalFrames: number
+  onProgress?: (fraction: number) => void
+}
+
+/**
+ * F27: a DICOM encode reports progress and, like any other encode, is ended by the stall watchdog when
+ * it stops getting anywhere -- not only by the 30-minute `dicomEncode` timeout.
+ */
+async function runDicomEncode(args: string[], signal: AbortSignal | undefined, watch: DicomEncodeWatch | undefined): Promise<void> {
+  await runWatched(
+    (runSignal) => {
+      const pending = execFileAsync(ffmpegPath, [...PROGRESS_ARGS, ...args], execOptions('dicomEncode', runSignal))
+      return { done: pending, stdout: pending.child.stdout }
+    },
+    {
+      signal,
+      onProgress: (progress) => {
+        if (!watch?.onProgress || !progress.frame || watch.totalFrames <= 0) return
+        watch.onProgress(Math.min(1, progress.frame / watch.totalFrames))
+      }
+    }
+  )
 }
 
 /**

@@ -1,6 +1,6 @@
 // dicom-parser ships no TypeScript types and no @types package exists for it
 // (checked at implementation time). This covers only the subset of its API
-// used by src/main/dicom.ts.
+// used here (src/main/dicom.ts, dicomDir.ts, dicomHeader.ts).
 declare module 'dicom-parser' {
   export interface DicomSequenceItem {
     tag: string
@@ -36,6 +36,13 @@ declare module 'dicom-parser' {
     dataSet: DataSet,
     pixelDataElement: DicomElement,
     frameIndex: number
+  ): Uint8Array
+
+  export function readEncapsulatedPixelDataFromFragments(
+    dataSet: DataSet,
+    pixelDataElement: DicomElement,
+    startFragmentIndex: number,
+    numFragments?: number
   ): Uint8Array
 
   export function createJPEGBasicOffsetTable(dataSet: DataSet, pixelDataElement: DicomElement): number[]

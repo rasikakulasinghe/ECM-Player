@@ -168,14 +168,20 @@ function emitProgress(): void {
 }
 
 /** The file `convert()` reads: the source itself, or -- for a DICOM series -- its decode into `intermediatePath`. */
-async function materializeSource(item: ConverterSourceItem, intermediatePath: string | null, signal: AbortSignal, lossless: boolean): Promise<string> {
+async function materializeSource(
+  item: ConverterSourceItem,
+  intermediatePath: string | null,
+  signal: AbortSignal,
+  lossless: boolean,
+  onProgress?: (fraction: number) => void
+): Promise<string> {
   if (!item.isDicom) {
     if (!item.filePath) throw new Error('No source file.')
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
   await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
-  const result = await decodeSeries(item.key, intermediatePath, signal, lossless)
+  const result = await decodeSeries(item.key, intermediatePath, signal, lossless, onProgress)
   if ('error' in result) throw new Error(result.error)
   return result.path
 }
@@ -307,7 +313,13 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // Created before the DICOM decode so Pause/Cancel can stop its ffmpeg encode too.
   const abort = new AbortController()
   runningAborts.set(job.id, abort)
-  const sourcePath = await materializeSource(item, files.intermediatePath, abort.signal, plan.lossless)
+  // F27: the DICOM decode moves the bar from 5 % to 40 % instead of sitting at 5 %.
+  const sourcePath = await materializeSource(item, files.intermediatePath, abort.signal, plan.lossless, (fraction) => {
+    const pct = 5 + Math.round(fraction * 35)
+    if (pct === job.progressPct || stopRequested()) return
+    job.progressPct = pct
+    emitProgress()
+  })
   // Paused or canceled while the source was being prepared.
   if (stopRequested()) return
 

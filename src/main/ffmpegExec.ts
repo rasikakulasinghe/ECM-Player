@@ -22,7 +22,9 @@ export const MAX_BUFFER = 64 * 1024 * 1024
 /**
  * - `probe` / `encoders` / `thumbnail`: short-lived; a hung ffmpeg is killed after a timeout.
  * - `encode`: may legitimately run a long time; stopped only by its AbortSignal.
- * - `dicomEncode`: a DICOM series' intermediate MP4; long, but a hung ffmpeg is killed after 30 minutes.
+ * - `dicomEncode`: a DICOM series' intermediate (an MP4, or the lossless MKV archive); long, but a hung
+ *   ffmpeg is stopped by the stall watchdog, and killed after 30 minutes in any case.
+ * - `proxy`: the playback proxy of a recording Chromium can't play; killed after two hours.
  */
 export type ExecKind = 'probe' | 'encoders' | 'thumbnail' | 'encode' | 'dicomEncode' | 'proxy'
 
@@ -150,10 +152,13 @@ export function rawEncodeArgs(o: {
   return quiet(['-y', '-f', 'rawvideo', '-pix_fmt', o.pixelFormat, '-s', `${o.width}x${o.height}`, '-r', String(o.fps), '-i', o.input, ...codec, ...filter, '-an', o.output])
 }
 
-/** The same for a series of JPEG frame files: re-encoded to H.264, or stream-copied for the lossless archive. */
-export function jpegSequenceArgs(framePattern: string, fps: number, output: string, lossless = false): string[] {
+/**
+ * The same for a series of JPEG frame files: re-encoded to H.264, or stream-copied for the lossless
+ * archive. `negate` shows a MONOCHROME1 series the right way round (F25; not possible with a copy).
+ */
+export function jpegSequenceArgs(framePattern: string, fps: number, output: string, lossless = false, negate = false): string[] {
   // Padding in 4:4:4 keeps the last column and row of a JPEG whose chroma is stored at half size.
-  const codec = lossless ? ['-c:v', 'copy'] : ['-vf', `format=yuvj444p,${EVEN_PAD_FILTER}`, ...H264_INTERMEDIATE]
+  const codec = lossless ? ['-c:v', 'copy'] : ['-vf', `${negate ? 'negate,' : ''}format=yuvj444p,${EVEN_PAD_FILTER}`, ...H264_INTERMEDIATE]
   return quiet(['-y', '-f', 'image2', '-framerate', String(fps), '-i', framePattern, ...codec, '-an', output])
 }
 

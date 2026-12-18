@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { frameByteSize, planRawPixels } from './dicomPixels'
+import { DEFAULT_DICOM_FPS, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels } from './dicomPixels'
 
 describe('planRawPixels', () => {
   it('plain 8-bit gray and RGB need no filter', () => {
@@ -28,5 +28,26 @@ describe('frameByteSize', () => {
     expect(frameByteSize(4, 5, 3, 8)).toBe(60)
     expect(frameByteSize(4, 5, 1, 16)).toBe(40)
     expect(frameByteSize(0, 5, 1, 8)).toBe(0)
+  })
+})
+
+describe('frameRateFor (F24)', () => {
+  it('prefers Frame Time, then the Frame Time Vector, Cine Rate and the recommended rate', () => {
+    expect(frameRateFor({ frameTime: 20, cineRate: 30 })).toBe(50)
+    expect(frameRateFor({ frameTimeVector: '0\\40\\40\\40', cineRate: 30 })).toBe(25)
+    expect(frameRateFor({ cineRate: 30, recommendedRate: 60 })).toBe(30)
+    expect(frameRateFor({ recommendedRate: 60 })).toBe(60)
+  })
+  it('falls back to 15 and skips nonsense', () => {
+    expect(frameRateFor({})).toBe(DEFAULT_DICOM_FPS)
+    expect(frameRateFor({ frameTime: 0, cineRate: -1, recommendedRate: 25 })).toBe(25)
+  })
+})
+
+describe('fragmentsForFrame', () => {
+  it('one frame takes every fragment; matching counts take one each; otherwise unknown', () => {
+    expect(fragmentsForFrame(0, 1, 3)).toEqual({ start: 0, count: 3 })
+    expect(fragmentsForFrame(2, 4, 4)).toEqual({ start: 2, count: 1 })
+    expect(fragmentsForFrame(1, 4, 9)).toBeNull()
   })
 })

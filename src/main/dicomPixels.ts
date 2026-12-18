@@ -56,3 +56,49 @@ export function frameByteSize(rows: number, columns: number, samplesPerPixel: nu
   if (!rows || !columns || !samplesPerPixel || !bitsAllocated) return 0
   return rows * columns * samplesPerPixel * (bitsAllocated / 8)
 }
+
+/** The timing tags a frame rate can come from (F24); each undefined when absent. */
+export interface TimingTags {
+  /** Frame Time (0018,1063), ms. */
+  frameTime?: number
+  /** Frame Time Vector (0018,1065), ms: the first entry is 0, each other the time since the frame before. */
+  frameTimeVector?: string
+  /** Cine Rate (0018,0040), frames per second. */
+  cineRate?: number
+  /** Recommended Display Frame Rate (0008,2144), frames per second. */
+  recommendedRate?: number
+}
+
+/** Fallback when an instance says nothing about timing. */
+export const DEFAULT_DICOM_FPS = 15
+
+/**
+ * Playback rate of a cine loop (F24): Frame Time, else the mean of the Frame Time Vector, else Cine Rate,
+ * else the Recommended Display Frame Rate, else 15. Nonsensical values (0, negative, over 1000) are skipped.
+ */
+export function frameRateFor(tags: TimingTags): number {
+  const fromMs = (ms: number | undefined): number | null => (ms !== undefined && ms > 0 ? 1000 / ms : null)
+  const vector = (tags.frameTimeVector ?? '')
+    .split('\\')
+    .slice(1)
+    .map(Number)
+    .filter((v) => Number.isFinite(v) && v > 0)
+  const candidates = [
+    fromMs(tags.frameTime),
+    vector.length ? fromMs(vector.reduce((a, b) => a + b, 0) / vector.length) : null,
+    tags.cineRate ?? null,
+    tags.recommendedRate ?? null
+  ]
+  return candidates.find((fps): fps is number => fps !== null && Number.isFinite(fps) && fps > 0 && fps <= 1000) ?? DEFAULT_DICOM_FPS
+}
+
+/**
+ * Which fragments of encapsulated Pixel Data hold frame `index` when there is no Basic Offset Table:
+ * one fragment per frame when the counts match, all of them for a single frame; null when it can't be
+ * told (a JPEG stream is then split at its end-of-image markers instead).
+ */
+export function fragmentsForFrame(index: number, frames: number, fragments: number): { start: number; count: number } | null {
+  if (frames === 1) return { start: 0, count: fragments }
+  if (frames === fragments) return { start: index, count: 1 }
+  return null
+}

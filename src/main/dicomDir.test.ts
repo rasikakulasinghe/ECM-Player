@@ -2,7 +2,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { parseDicomDir } from './dicomDir'
+import { parseDicomDir, seriesKeys } from './dicomDir'
 
 const NAME = 'DOE JOHN'
 
@@ -65,5 +65,22 @@ describe('parseDicomDir error texts (CR-11)', () => {
     expect(result.errors).toEqual(['1 referenced file could not be found on disk.'])
     expect(result.series).toMatchObject([{ seriesUid: '1.2.3', patientName: NAME, instanceCount: 1, rootPath: root }])
     expect(result.files.get('1.2.3')).toEqual([join(root, 'IMAGES', 'HERE')])
+  })
+})
+
+describe('seriesKeys (F23)', () => {
+  const s = (seriesUid: string, patientId: string, refs: string[] = ['A\\1']) => ({ seriesUid, patientId, patientName: 'X', studyDate: null, seriesDescription: 'S', refs })
+  it('gives a series without a UID the same key on every read', () => {
+    const [a] = seriesKeys([s('', 'p1')])
+    const [b] = seriesKeys([s('', 'p1')])
+    expect(a).toBe(b)
+    expect(a).toMatch(/^dicomdir-/)
+    expect(seriesKeys([s('', 'p1', ['A\\2'])])[0]).not.toBe(a)
+  })
+  it('keeps a plain UID, and tells two patients sharing one apart', () => {
+    expect(seriesKeys([s('1.2', 'p1')])).toEqual(['1.2'])
+    const [k1, k2] = seriesKeys([s('1.2', 'p1'), s('1.2', 'p2')])
+    expect(k1).not.toBe(k2)
+    expect(k1.startsWith('1.2#')).toBe(true)
   })
 })

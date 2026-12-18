@@ -1,20 +1,43 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
-import { randomUUID } from 'node:crypto'
+import { createHash } from 'node:crypto'
 import * as dicomParser from 'dicom-parser'
 import { resolveReferencedFile } from './dicomRefs'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
 
 // Electron-free reading of a DICOMDIR, so its error texts (CR-11) can be tested.
 
-interface SeriesAccumulator {
+export interface SeriesAccumulator {
   seriesUid: string
   seriesDescription: string
   patientName: string
   patientId: string
   studyDate: string | null
   instanceFiles: string[]
+  /** The DICOMDIR's own references (Referenced File ID): the same on the disc and on a copy of it. */
+  refs: string[]
+}
+
+const sha1 = (value: unknown): string => createHash('sha1').update(JSON.stringify(value)).digest('hex').slice(0, 16)
+
+/**
+ * Each series' key (F23). A missing Series UID gets one derived from what the DICOMDIR says about it, so
+ * reading the disc again finds the same series and a saved job still resolves. A UID that two patients
+ * share (a faulty anonymiser) is told apart by the patient, so neither replaces the other.
+ */
+export function seriesKeys(list: readonly Pick<SeriesAccumulator, 'seriesUid' | 'patientId' | 'patientName' | 'studyDate' | 'seriesDescription' | 'refs'>[]): string[] {
+  const patientsByUid = new Map<string, Set<string>>()
+  for (const s of list) {
+    if (!s.seriesUid) continue
+    const set = patientsByUid.get(s.seriesUid) ?? new Set<string>()
+    set.add(JSON.stringify([s.patientId, s.patientName]))
+    patientsByUid.set(s.seriesUid, set)
+  }
+  return list.map((s) => {
+    if (!s.seriesUid) return `dicomdir-${sha1([s.patientId, s.patientName, s.studyDate, s.seriesDescription, s.refs])}`
+    return patientsByUid.get(s.seriesUid)!.size > 1 ? `${s.seriesUid}#${sha1([s.patientId, s.patientName])}` : s.seriesUid
+  })
 }
 
 /** The DICOMDIR at `rootPath`, or one folder down (some media nest everything under a vendor folder); null if none. */
@@ -88,29 +111,36 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
     if (recordType === 'PATIENT') {
       currentPatientName = (rec.string('x00100010') ?? 'Unknown patient').replace(/\^/g, ' ').trim()
       currentPatientId = rec.string('x00100020') ?? ''
+      // A study date belongs to its own patient's studies (F23).
+      currentStudyDate = null
     } else if (recordType === 'STUDY') {
       currentStudyDate = rec.string('x00080020') ?? null
     } else if (recordType === 'SERIES') {
       if (current && current.instanceFiles.length > 0) seriesList.push(current)
       current = {
-        seriesUid: rec.string('x0020000e') ?? randomUUID(),
+        seriesUid: rec.string('x0020000e') ?? '',
         seriesDescription: rec.string('x0008103e') ?? 'Series',
         patientName: currentPatientName,
         patientId: currentPatientId,
         studyDate: currentStudyDate,
-        instanceFiles: []
+        instanceFiles: [],
+        refs: []
       }
     } else if (recordType === 'IMAGE' || recordType === 'PRIVATE') {
       if (!current) continue
-      const filePath = resolveReferencedFile(folder, rec.string('x00041500'))
-      if (filePath) current.instanceFiles.push(filePath)
-      else missingFiles++
+      const ref = rec.string('x00041500')
+      const filePath = resolveReferencedFile(folder, ref)
+      if (filePath) {
+        current.instanceFiles.push(filePath)
+        current.refs.push(ref ?? '')
+      } else missingFiles++
     }
   }
   if (current && current.instanceFiles.length > 0) seriesList.push(current)
 
-  const series: DicomSeriesSummary[] = seriesList.map((s) => ({
-    seriesUid: s.seriesUid,
+  const keys = seriesKeys(seriesList)
+  const series: DicomSeriesSummary[] = seriesList.map((s, i) => ({
+    seriesUid: keys[i],
     seriesDescription: s.seriesDescription,
     patientName: s.patientName,
     patientId: s.patientId,
@@ -120,5 +150,5 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
   }))
 
   const errors = missingFiles > 0 ? [`${missingFiles} referenced file${missingFiles === 1 ? '' : 's'} could not be found on disk.`] : []
-  return { series, errors, files: new Map(seriesList.map((s) => [s.seriesUid, s.instanceFiles])) }
+  return { series, errors, files: new Map(seriesList.map((s, i) => [keys[i], s.instanceFiles])) }
 }

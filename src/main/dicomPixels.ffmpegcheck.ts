@@ -152,6 +152,26 @@ const CASES: Case[] = [
     shownFormat: 'gray'
   },
   {
+    name: '16-bit MONOCHROME1 (shown inverted)',
+    tags: { samplesPerPixel: 1, bitsAllocated: 16, photometric: 'MONOCHROME1' },
+    source: [[10240], [32768], [56320]],
+    bytesPerSample: 2,
+    stored: [[55295], [32767], [9215]],
+    storedFormat: 'gray16le',
+    shown: [[215], [127], [35]],
+    shownFormat: 'gray'
+  },
+  {
+    name: '12-bit MONOCHROME1 in 16 bits (scaled, then inverted)',
+    tags: { samplesPerPixel: 1, bitsAllocated: 16, bitsStored: 12, photometric: 'MONOCHROME1' },
+    source: [[640], [2048], [3520]],
+    bytesPerSample: 2,
+    stored: [[55295], [32767], [9215]],
+    storedFormat: 'gray16le',
+    shown: [[215], [127], [35]],
+    shownFormat: 'gray'
+  },
+  {
     name: 'RGB',
     tags: { samplesPerPixel: 3, bitsAllocated: 8, photometric: 'RGB' },
     source: colours,

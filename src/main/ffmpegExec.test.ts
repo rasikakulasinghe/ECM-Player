@@ -194,6 +194,11 @@ describe('lossless MKV (CR-14)', () => {
     expect(after(jpegSequenceArgs('frame_%05d.jpg', 15, 'o.mp4'), '-c:v')).toBe('libx264')
   })
 
+  it('inverts a MONOCHROME1 JPEG series (F25)', () => {
+    expect(after(jpegSequenceArgs('frame_%05d.jpg', 15, 'o.mp4', false, true), '-vf')).toMatch(/^negate,/)
+    expect(after(jpegSequenceArgs('frame_%05d.jpg', 15, 'o.mp4'), '-vf')).not.toMatch(/negate/)
+  })
+
   it('the playable copy stays H.264 yuv420p', () => {
     const args = rawEncodeArgs({ ...raw, pixelFormat: 'gray8', output: 'o.mp4' })
     expect(after(args, '-c:v')).toBe('libx264')
