@@ -86,12 +86,17 @@ export default function App(): JSX.Element {
   // The projector window outlives the Stage, so its open state is followed here (App is always mounted).
   const setProjectorOpen = useAppStore((s) => s.setProjectorOpen)
   useEffect(() => {
-    const off = window.api.projector.onClosed(() => setProjectorOpen(false))
+    // F54: a close that arrives before the isOpen answer wins over that (now stale) answer.
+    let closedMeanwhile = false
+    const off = window.api.projector.onClosed(() => {
+      closedMeanwhile = true
+      setProjectorOpen(false)
+    })
     // After a renderer reload: take the real state from the main process (A-68).
     void window.api.projector
       .isOpen()
       .then((open) => {
-        if (open) setProjectorOpen(true)
+        if (open && !closedMeanwhile) setProjectorOpen(true)
       })
       .catch(() => undefined)
     return off

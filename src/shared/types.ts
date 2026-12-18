@@ -770,8 +770,8 @@ export interface PreloadApi {
     onProgress: (cb: (jobs: ConverterJobState[]) => void) => () => void
   }
   projector: {
-    /** Opens the projector window for this recording (brings it forward if it is already open). */
-    open: (recordingId: number) => void
+    /** Opens the projector window for this recording (brings it forward if it is already open). True once it is open. */
+    open: (recordingId: number) => Promise<boolean>
     /** Closes the projector window if it is open. */
     close: () => void
     /** Whether the projector window is open right now (the Stage asks when it mounts). */

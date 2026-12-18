@@ -928,7 +928,7 @@ export default function Stage(): JSX.Element {
               if (s.selectedRecording?.id === recordingId) {
                 const nq = useAppStore.getState().playQueue
                 const next = nq?.items[nq.index]
-                if (next) useAppStore.getState().selectRecording(next, patientIdForRecording(useAppStore.getState().patients, next))
+                if (next) useAppStore.getState().selectRecording(next, patientIdForRecording(useAppStore.getState().patients, next), undefined, { playAllStep: true })
                 else
                   useAppStore.setState({
                     selectedRecording: null,

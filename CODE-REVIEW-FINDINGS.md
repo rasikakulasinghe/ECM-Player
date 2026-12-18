@@ -244,22 +244,22 @@
   - `PlaylistTree.tsx:232` group names (linked folders are masked; groups are not, **verified**).
 
   Route these through `maskForDisplay`/`displayName`. `maskingCallSites.test.ts` misses them all because the variables are named `err`/`scanError`; add these names to its sensitive lists. *(blind-hunter G4/G5/G6 + edge-case G6 + verification-gap G6)*
-- [ ] **F50 · Medium · Verified · Fix. Play all doesn't stop when another recording is clicked or Compare opens.** Guide §12 and its troubleshooting table say it should stop. `store.ts` `selectRecording` (603) and `chooseCompareRecording` (1051) never clear `playQueue`. Only Stop, the leave-prompt Cancel, playlist delete and queue end do. Clear the queue on a user-initiated select or compare, but not on Play all's own steps. *(verification-gap)*
-- [ ] **F51 · Medium · Reported · Fix. Play all loses its place when a recording appears twice.**
+- [x] **F50 · Medium · Verified · Fix. Play all doesn't stop when another recording is clicked or Compare opens.** Guide §12 and its troubleshooting table say it should stop. `store.ts` `selectRecording` (603) and `chooseCompareRecording` (1051) never clear `playQueue`. Only Stop, the leave-prompt Cancel, playlist delete and queue end do. Clear the queue on a user-initiated select or compare, but not on Play all's own steps. *(verification-gap)* **Resolution:** selectRecording clears playQueue on a user-opened other recording (selectionStopsPlayAll, tested); Play all's own steps pass playAllStep; chooseCompareRecording clears it.
+- [x] **F51 · Medium · Reported · Fix. Play all loses its place when a recording appears twice.** **Resolution:** One stepPlayQueue for next/prev/random (random now takes onSelected) realigns with queueIndexAfterSelect (same occurrence); removeFromPlayQueue drops every occurrence of a deleted file (queueAfterRemoveAll). Tested.
   - In `playQueueNext`/`Prev`/`Random` (`store.ts` ~984/999/1020), `onSelected` realigns with `findIndex` (the first occurrence) instead of the same-occurrence rule of `queueIndexAfterReload` (E-83).
   - Removal also uses `findIndex` (~1007).
   - `playQueueRandom` takes no `onSelected`, so Stage's carry is skipped on random steps.
   - The three steppers are copy-pasted.
 
   Extract a pure `queueIndexAfterSelect` with tests. *(verification-gap + edge-case + blind-hunter)*
-- [ ] **F52 · Medium · Reported · Fix. `selectRecording` ordering.** `doSelect` runs `onSelected?.()` before `selectedRecording` is set, across five `set` calls. During Swap, both sides briefly show the same recording (the projector and compare can act on that), and a Play all started behind a cancelled leave prompt stays active on another recording (~4260). Make the selection one `set` and run `onSelected` after it. *(blind-hunter + edge-case)*
-- [ ] **F53 · Medium · Reported · Fix. `loadAnnotation` has no newest-request guard.** Going A→B→A, or a re-read after an in-place save, lets an older answer overwrite the newer one. Use `createLatestRequest`, as `loadPlayback` does. *(blind-hunter)*
-- [ ] **F54 · Medium · Reported · Fix. Projector state is optimistic.**
+- [x] **F52 · Medium · Reported · Fix. `selectRecording` ordering.** `doSelect` runs `onSelected?.()` before `selectedRecording` is set, across five `set` calls. During Swap, both sides briefly show the same recording (the projector and compare can act on that), and a Play all started behind a cancelled leave prompt stays active on another recording (~4260). Make the selection one `set` and run `onSelected` after it. *(blind-hunter + edge-case)* **Resolution:** doSelect makes the selection in one set, then runs onSelected; startPlayAll sets the queue only in onSelected, so a cancelled leave prompt starts nothing.
+- [x] **F53 · Medium · Reported · Fix. `loadAnnotation` has no newest-request guard.** Going A→B→A, or a re-read after an in-place save, lets an older answer overwrite the newer one. Use `createLatestRequest`, as `loadPlayback` does. *(blind-hunter)* **Resolution:** loadAnnotation uses createLatestRequest; an overtaken read writes nothing.
+- [x] **F54 · Medium · Reported · Fix. Projector state is optimistic.** **Resolution:** projector:open is now an invoke answering whether the window opened; the store lights the button from that answer and toasts a failure. App ignores a stale isOpen=true after a close event.
   - `toggleProjector`/`toggleProjectorBlank` set the state without awaiting or catching the call, so a failed open shows the projector as on (unhandled rejection).
   - In `App.tsx` ~91-95, if `onClosed` arrives before the `isOpen()` reply, `projectorOpen` stays stuck at true.
 
   *(blind-hunter + edge-case G7)*
-- [ ] **F55 · Medium · Reported · Fix. Store races on async results.**
+- [x] **F55 · Medium · Reported · Fix. Store races on async results.** **Resolution:** selectPlaylist clears NEW badges only if still on that playlist; settleCompareBorrows doesn't release 'gone' files after a failed loadPatients; closeCompareNow resets compareStartTime, compareRightTime and compareDiscardPrompt.
   - `refreshActivePlaylist` clears NEW badges for a playlist the user has already left; check `activePlaylistId` after the await.
   - In `settleCompareBorrows`, a failed `loadPatients` makes borrowed files look gone, so they are released without asking.
   - `closeCompareNow` doesn't reset `compareStartTime`, `compareRightTime` or `compareDiscardPrompt`, so the next compare starts at a leftover time.
@@ -488,9 +488,9 @@ Group 3 (IPC/preload/shared)
 - [ ] **T19** Preload channel names vs `ipcMain.handle`/`on` registrations: add `src/main/ipcChannels.test.ts`, a source-scan test like `maskingCallSites.test.ts`.
 
 Group 4 (state/lib)
-- [ ] **T20** `store.ts` Play all realignment keeps the same occurrence (see F51).
-- [ ] **T21** `store.ts` ~512/517/568: the `patients` masking rule, inline three times. Extract `displayedPatients(raw, hide)`.
-- [ ] **T22** `store.ts` ~1163-1195: the resume-prompt gates (`rememberPosition`, <3 s, no seek for pictures).
+- [x] **T20** `store.ts` Play all realignment keeps the same occurrence (see F51). **Resolution:** queueIndexAfterSelect tests in playQueueIndex.test.ts.
+- [x] **T21** `store.ts` ~512/517/568: the `patients` masking rule, inline three times. Extract `displayedPatients(raw, hide)`. **Resolution:** displayedPatients in lib/storeRules.ts, used at all three sites (tested).
+- [x] **T22** `store.ts` ~1163-1195: the resume-prompt gates (`rememberPosition`, <3 s, no seek for pictures). **Resolution:** resumeOffer / resumeSeekFor in lib/storeRules.ts (tested).
 - [ ] **T23** `useSideDrawing` `commitText`/`withDraft` pinned to `commitLabelDraft`; z-order preserved.
 - [ ] **T24** No tests for `useSideDrawing.ts`, `trapTabKey.ts`, `folderPath.ts`, `drawingShapes.tsx` or `store.ts`. The `staleLoads.mayClearPlaybackLoading` test checks an identity function.
 

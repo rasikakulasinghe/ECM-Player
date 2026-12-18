@@ -118,13 +118,23 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
 
   // Explicit open / close / isOpen instead of a blind toggle: the Stage's own idea of "open" can be
   // stale after a tab switch or a close still in flight, and a toggle would then do the opposite (A-68).
-  ipcMain.on('projector:open', (event, recordingId: number) => {
-    if (!fromMain(event)) return
+  // F54: answers whether the window is open, so the renderer lights the button only when it is.
+  ipcMain.handle('projector:open', (event, recordingId: unknown): boolean => {
+    if (!fromMainInvoke(event)) return false
     if (projectorWindow && !projectorWindow.isDestroyed()) {
       projectorWindow.focus()
-    } else {
-      createProjectorWindow(recordingId)
+      return true
     }
+    if (typeof recordingId !== 'number' || !Number.isInteger(recordingId)) return false
+    try {
+      createProjectorWindow(recordingId)
+    } catch (err) {
+      console.error('[projector] could not open the window:', err)
+      if (projectorWindow && !projectorWindow.isDestroyed()) projectorWindow.destroy()
+      projectorWindow = null
+      return false
+    }
+    return isProjectorOpen()
   })
 
   ipcMain.on('projector:close', (event) => {

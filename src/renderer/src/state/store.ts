@@ -14,9 +14,10 @@ import type {
   VideoNote
 } from '@shared/types'
 import { annotationAfterLoad } from '../lib/annotationAfterLoad'
-import { queueIndexAfterReload, queueIndexAfterRemove } from '../lib/playQueueIndex'
+import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from '../lib/playQueueIndex'
+import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll } from '../lib/storeRules'
 import { restorePlaylistItems, restoreSummary, type RestoreActions } from './restorePlaylist'
-import { maskPatientNames, maskText } from '@shared/patientMask'
+import { maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
@@ -113,6 +114,11 @@ export interface CompareKeepItem {
   visitCreated: boolean
 }
 
+export interface SelectOptions {
+  /** Play all's own step (next, previous, random, start): it doesn't stop Play all (guide §12). */
+  playAllStep?: boolean
+}
+
 interface PlayQueue {
   playlistId: number
   playlistName: string
@@ -202,7 +208,7 @@ interface AppState {
    * unsaved) it may hold the switch for a Save / Discard / Cancel choice;
    * `onSelected` runs only when the switch actually happens.
    */
-  selectRecording: (recording: Recording, patientId: string | null, onSelected?: () => void) => void
+  selectRecording: (recording: Recording, patientId: string | null, onSelected?: () => void, opts?: SelectOptions) => void
   /** Returns true if it took over (and will call `proceed` itself, or never on Cancel). `reason` 'close' = closing the app. */
   navigationGuard: ((proceed: () => void, reason?: 'navigate' | 'close') => boolean) | null
   setNavigationGuard: (guard: ((proceed: () => void, reason?: 'navigate' | 'close') => boolean) | null) => void
@@ -298,7 +304,7 @@ interface AppState {
   /** `onSelected` runs only if the switch happens (unsaved drawings may hold it for a choice). */
   playQueueNext: (onSelected?: () => void) => void
   playQueuePrev: (onSelected?: () => void) => void
-  playQueueRandom: () => void
+  playQueueRandom: (onSelected?: () => void) => void
 
   compareOpen: boolean
   compareRecording: Recording | null
@@ -372,7 +378,20 @@ let patientsLoad: Promise<void> = Promise.resolve()
 
 function closeCompareNow(): void {
   const { getState: get, setState: set } = useAppStore
-  set({ compareOpen: false, compareRecording: null, compareLinked: true, compareOffset: 0, compareActivePane: 0, compareChooser: null, compareRightUnsaved: 0, repeat: get().repeatBeforeCompare })
+  set({
+    compareOpen: false,
+    compareRecording: null,
+    compareLinked: true,
+    compareOffset: 0,
+    compareActivePane: 0,
+    compareChooser: null,
+    compareRightUnsaved: 0,
+    // F55: the next compare starts fresh, not at a leftover time or with a stale question.
+    compareStartTime: null,
+    compareRightTime: 0,
+    compareDiscardPrompt: null,
+    repeat: get().repeatBeforeCompare
+  })
   void settleCompareBorrows()
 }
 
@@ -467,7 +486,10 @@ async function settleCompareBorrows(): Promise<void> {
   if (plan.release.length) await releaseQuietly(plan.release)
   if (plan.prompt.length === 0) return
   // The prompt shows each file as it is filed now.
-  await get().loadPatients().catch(() => undefined)
+  const loaded = await get().loadPatients().then(
+    () => true,
+    () => false
+  )
   const raw = get().rawPatients
   const visitCreated = new Map(compareBorrowed.map((b) => [b.recordingId, b.visitCreated]))
   const items: CompareKeepItem[] = []
@@ -477,14 +499,38 @@ async function settleCompareBorrows(): Promise<void> {
     if (recording) items.push({ recording, patientId: patientIdForRecording(raw, recording), visitCreated: visitCreated.get(id) ?? false })
     else gone.push(id)
   }
-  if (gone.length) await releaseQuietly(gone)
+  // F55: after a failed load a file only looks gone -- don't release it without asking (it stays
+  // registered as borrowed, so the next startup tidies it up).
+  if (gone.length && loaded) await releaseQuietly(gone)
   // A prompt still open from an earlier close gets these files too.
   if (items.length) set({ compareKeepPrompt: { items: mergeKeepItems(get().compareKeepPrompt?.items ?? null, items) } })
+}
+
+/**
+ * One Play all step to `q.items[index]`, made only if the switch happens (unsaved drawings may hold it for
+ * a choice). The queue may be re-read meanwhile: it then points at the same occurrence actually opened (F51).
+ */
+function stepPlayQueue(q: PlayQueue, index: number, onSelected?: () => void): void {
+  const { getState: get, setState: set } = useAppStore
+  const target = q.items[index]
+  get().selectRecording(
+    target,
+    patientIdForRecording(get().patients, target),
+    () => {
+      onSelected?.()
+      const latest = get().playQueue
+      if (!latest || latest.playlistId !== q.playlistId) return
+      const at = queueIndexAfterSelect(q.items, index, latest.items)
+      if (at !== null) set({ playQueue: { ...latest, index: at } })
+    },
+    { playAllStep: true }
+  )
 }
 
 /** Newest-request trackers for the per-recording loads (see loadPlayback / loadVideoNotes). */
 const playbackRequests = createLatestRequest()
 const videoNoteRequests = createLatestRequest()
+const annotationRequests = createLatestRequest()
 /** Recording the current `videoNotes` list belongs to, so a failed reload of it keeps the list. */
 let videoNotesRecordingId: number | null = null
 
@@ -513,12 +559,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSettingsSection: (section) => set({ settingsSection: section }),
   loadSettings: async () => {
     const settings = await window.api.settings.get()
-    set({ settings, patients: settings.hidePatientNames ? maskPatientNames(get().rawPatients) : get().rawPatients })
+    set({ settings, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
   },
   updateSettings: async (partial) => {
     const settings = await window.api.settings.update(partial)
     // Re-derive the displayed tree so toggling Hide patient names applies at once.
-    set({ settings, patients: settings.hidePatientNames ? maskPatientNames(get().rawPatients) : get().rawPatients })
+    set({ settings, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
   },
   chooseRootFolder: async () => {
     const folder = await window.api.settings.selectRootFolder()
@@ -569,7 +615,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       const rawPatients = await window.api.library.getPatientTree()
       // Loads can finish out of order: an overtaken one leaves the screen to the newer one, and waits for it.
       if (!patientsRequest.isLatest(token)) return patientsLoad
-      set({ rawPatients, patients: get().settings.hidePatientNames ? maskPatientNames(rawPatients) : rawPatients })
+      set({ rawPatients, patients: displayedPatients(rawPatients, get().settings.hidePatientNames) })
     })()
     patientsLoad = load
     return load
@@ -604,7 +650,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   repeat: false,
   repeatBeforeCompare: false,
   toggleRepeat: () => set((state) => ({ repeat: !state.repeat })),
-  selectRecording: (recording, patientId, onSelected) => {
+  selectRecording: (recording, patientId, onSelected, opts) => {
     // Guide §7 (A-31): opening the recording already on the compare right side swaps the sides.
     const { compareOpen, compareRecording, selectedRecording } = get()
     if (reopensRightSide({ compareOpen, compareRecordingId: compareRecording?.id ?? null, selectedRecordingId: selectedRecording?.id ?? null }, recording.id, swapping)) {
@@ -613,15 +659,27 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     // Read now: `swapping` is only set during the synchronous call.
     const isSwap = swapping
+    const playAllStep = !!opts?.playAllStep
     const doSelect = (): void => {
-      set((state) => ({ selectionSeq: state.selectionSeq + 1 }))
+      // One update (F52): nothing between them sees a half-made selection (during Swap, both sides on one recording).
+      set((state) => {
+        const previousId = state.selectedRecording?.id ?? null
+        const pending = state.seekRequest
+        return {
+          selectionSeq: state.selectionSeq + 1,
+          // A new file on the left starts linked playback level again (Swap sets its own offset).
+          compareOffset: offsetAfterLeftSelect(state.compareOffset, previousId, recording.id, isSwap),
+          // A jump queued for some other recording must not fire later, out of the blue.
+          seekRequest: pending && pending.recordingId !== recording.id ? null : pending,
+          // Guide §12 (F50): opening another recording stops Play all; its own steps don't.
+          playQueue: selectionStopsPlayAll({ playAllStep, swapping: isSwap, currentId: previousId, nextId: recording.id }) ? null : state.playQueue,
+          selectedRecording: recording,
+          selectedPatientId: patientId,
+          currentFrame: 0,
+          annotation: null
+        }
+      })
       onSelected?.()
-      // A new file on the left starts linked playback level again (Swap sets its own offset).
-      set({ compareOffset: offsetAfterLeftSelect(get().compareOffset, get().selectedRecording?.id ?? null, recording.id, isSwap) })
-      // A jump queued for some other recording must not fire later, out of the blue.
-      const pending = get().seekRequest
-      if (pending && pending.recordingId !== recording.id) set({ seekRequest: null })
-      set({ selectedRecording: recording, selectedPatientId: patientId, currentFrame: 0, annotation: null })
       void get().loadPlayback(recording.id)
       void get().loadVideoNotes(recording.id)
       void get().loadAnnotation(recording.id)
@@ -667,6 +725,8 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   annotation: null,
   loadAnnotation: async (recordingId) => {
+    // F53: only the newest read may write (A -> B -> A, or a re-read after an in-place save).
+    const token = annotationRequests.begin()
     if (get().selectedRecording?.kind !== 'image') {
       set({ annotation: null })
       return
@@ -675,6 +735,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       (found) => ({ ok: true as const, annotation: found }),
       () => ({ ok: false as const })
     )
+    if (!annotationRequests.isLatest(token)) return
     const annotation = annotationAfterLoad(get().annotation, recordingId, read)
     if (annotation === undefined) return
     // Same staleness guard as loadPlayback: drop a late response for a recording that's no longer selected.
@@ -873,6 +934,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         if (get().activePlaylistId === playlistId) get().showToast(cleanIpcError(err) || 'Could not open that playlist.')
         return
       }
+      // F55: the user has already moved on to another playlist -- that one's badges stay until it is opened.
+      if (get().activePlaylistId !== playlistId) return
       // One-time "seen" clear: this view still shows any NEW badges just
       // fetched above, but persist the clear now so the *next* time this
       // playlist is selected, they're gone -- never on a rescan.
@@ -950,8 +1013,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast('This playlist is empty.')
       return
     }
-    set({ tab: 'player', playQueue: { playlistId, playlistName: detail.name, items, index: 0 } })
-    get().selectRecording(items[0], patientIdForRecording(get().patients, items[0]))
+    set({ tab: 'player' })
+    // F52: Play all starts only if the switch happens -- a Cancel on the leave prompt starts nothing.
+    get().selectRecording(
+      items[0],
+      patientIdForRecording(get().patients, items[0]),
+      () => set({ playQueue: { playlistId, playlistName: detail.name, items, index: 0 } }),
+      { playAllStep: true }
+    )
   },
   stopPlayAll: () => set({ playQueue: null }),
   reloadPlayQueue: async () => {
@@ -966,14 +1035,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   removeFromPlayQueue: (recordingId) => {
     const q = get().playQueue
     if (!q) return
-    const at = q.items.findIndex((r) => r.id === recordingId)
-    if (at === -1) return
-    const items = q.items.filter((_, i) => i !== at)
-    if (items.length === 0) {
-      set({ playQueue: null })
-      return
-    }
-    set({ playQueue: { ...q, items, index: queueIndexAfterRemove(q.index, at, items.length) } })
+    if (!q.items.some((r) => r.id === recordingId)) return
+    // The file is gone, so every occurrence of it goes (F51).
+    const next = queueAfterRemoveAll(q.items, q.index, recordingId)
+    set({ playQueue: next ? { ...q, ...next } : null })
   },
   playQueueNext: (onSelected) => {
     const q = get().playQueue
@@ -982,34 +1047,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       set({ playQueue: null })
       return
     }
-    const index = q.index + 1
-    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
-    const target = q.items[index]
-    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
-      onSelected?.()
-      const latest = get().playQueue
-      if (!latest || latest.playlistId !== q.playlistId) return
-      // The queue may have been reloaded meanwhile: point at the item actually opened.
-      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
-      if (at !== -1) set({ playQueue: { ...latest, index: at } })
-    })
+    stepPlayQueue(q, q.index + 1, onSelected)
   },
   playQueuePrev: (onSelected) => {
     const q = get().playQueue
     if (!q || q.index === 0) return
-    const index = q.index - 1
-    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
-    const target = q.items[index]
-    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
-      onSelected?.()
-      const latest = get().playQueue
-      if (!latest || latest.playlistId !== q.playlistId) return
-      // The queue may have been reloaded meanwhile: point at the item actually opened.
-      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
-      if (at !== -1) set({ playQueue: { ...latest, index: at } })
-    })
+    stepPlayQueue(q, q.index - 1, onSelected)
   },
-  playQueueRandom: () => {
+  playQueueRandom: (onSelected) => {
     const q = get().playQueue
     if (!q) return
     if (q.items.length <= 1) {
@@ -1020,15 +1065,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     do {
       index = Math.floor(Math.random() * q.items.length)
     } while (index === q.index)
-    // Advance only if the switch happens (unsaved drawings may hold it for a choice).
-    const target = q.items[index]
-    get().selectRecording(target, patientIdForRecording(get().patients, target), () => {
-      const latest = get().playQueue
-      if (!latest || latest.playlistId !== q.playlistId) return
-      // The queue may have been reloaded meanwhile: point at the item actually opened.
-      const at = latest.items[index]?.id === target.id ? index : latest.items.findIndex((r) => r.id === target.id)
-      if (at !== -1) set({ playQueue: { ...latest, index: at } })
-    })
+    stepPlayQueue(q, index, onSelected)
   },
 
   compareOpen: false,
@@ -1066,6 +1103,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         compareOpen: true,
         compareChooser: null,
         compareShownIds: markShown(state.compareShownIds, recording.id),
+        // Guide §12 (F50): opening Compare stops Play all.
+        playQueue: null,
         ...repeatOnCompareOpen(state.compareOpen, state.repeat, state.repeatBeforeCompare)
       }))
     if (current && current.id !== recording.id) guardRightDrawings(apply)
@@ -1153,8 +1192,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       window.api.projector.close()
       setProjectorOpen(false)
     } else if (action === 'open' && selectedRecording) {
-      window.api.projector.open(selectedRecording.id)
-      setProjectorOpen(true)
+      // F54: lit only once the window really opened; a failure says so instead of showing it as on.
+      window.api.projector.open(selectedRecording.id).then(
+        (opened) => setProjectorOpen(opened),
+        (err: unknown) => {
+          setProjectorOpen(false)
+          get().showToast(cleanIpcError(err) || 'Could not open the projector window.')
+        }
+      )
     }
   },
   toggleProjectorBlank: () => {
@@ -1171,11 +1216,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   resumePrompt: null,
   checkResumePrompt: () => {
     const { settings, patients } = get()
-    if (!settings.rememberPosition) return
-    if (!settings.lastRecordingId || !settings.lastPositionSeconds || settings.lastPositionSeconds < 3) return
-    const recording = findRecordingById(patients, settings.lastRecordingId)
+    const offer = resumeOffer(settings)
+    if (!offer) return
+    const recording = findRecordingById(patients, offer.recordingId)
     if (!recording) return
-    set({ resumePrompt: { recording, patientId: patientIdForRecording(patients, recording), positionSeconds: settings.lastPositionSeconds } })
+    set({ resumePrompt: { recording, patientId: patientIdForRecording(patients, recording), positionSeconds: offer.positionSeconds } })
   },
   dismissResumePrompt: () => {
     set({ resumePrompt: null })
@@ -1186,7 +1231,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const prompt = get().resumePrompt
     if (!prompt) return
     // Tied to the recording: a cancelled navigation or a picture must not leak it onto the next video (A-63).
-    set({ resumePrompt: null, resumeSeek: prompt.recording.kind === 'image' ? null : { recordingId: prompt.recording.id, seconds: prompt.positionSeconds } })
+    set({ resumePrompt: null, resumeSeek: resumeSeekFor(prompt.recording, prompt.positionSeconds) })
     get().selectRecording(prompt.recording, prompt.patientId)
   },
 
