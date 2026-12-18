@@ -334,6 +334,8 @@ export interface FolderPreviewResult {
   pictureCount: number
   /** Distinct patients, from patient-named folders (ID + name + date) inside the folder. */
   patientCount: number
+  /** True when the folder was too big or too deep to count in full (the counts are then a lower bound). */
+  truncated?: boolean
 }
 
 export interface ExportPlaylistOption {

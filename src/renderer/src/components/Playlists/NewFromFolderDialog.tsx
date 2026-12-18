@@ -224,6 +224,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
               {preview.pictureCount === 1 ? '' : 's'}
               {preview.patientCount > 0 ? ` and ${preview.patientCount} patient${preview.patientCount === 1 ? '' : 's'}` : ''}
               {preview.alreadyInLibraryCount > 0 ? ` (${preview.alreadyInLibraryCount} already in the library)` : ''}.
+              {preview.truncated ? ' The folder is very large or deep, so only part of it was counted.' : ''}
             </>
           ) : null}
         </div>

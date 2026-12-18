@@ -78,8 +78,8 @@
 ## Group 1 — Main process: storage, import, library (`src/main/` db*, import*, scan, recordings, playlists, partFiles…)
 
 - [x] **F1 · High · Verified · Fix. Database loader throws away a newer, complete `.tmp`.** `src/main/dbFile.ts` `loadDbFile` (~137-160) promotes `.tmp` only when the main file is missing. A crash after `.tmp` is fsynced but before main is rotated to `.bak` leaves the newest write in `.tmp`, and the loader then `rmSync`s it, so the last write is lost silently. Writes are sequential and a failed write removes `.tmp`, so a `.tmp` that passes `openChecked` is always the newest. Fix: when main exists, still validate `.tmp` with `openChecked`. If it is valid, rotate main to `.bak` and promote `.tmp`, using the same recovery notice. Add a case to `dbFile.test.ts`. *(blind-hunter)* **Resolution:** loadDbFile now promotes a valid .tmp even when main exists (main rotated to .bak); test added.
-- [ ] **F2 · Medium · Verified · Fix. A capture lands inside a linked folder when its video is in a nested linked subfolder.** `src/main/playlists.ts` `insertRecordingAfter` (~184-187) climbs only one parent. Loop while `parent.kind === 'linked_folder'` up to the outermost linked folder. *(verification-gap + edge-case)*
-- [ ] **F3 · Medium · Verified · Decide (D5). `relinkFolder` rewrites linked folders that aren't its descendants.** `playlists.ts` ~467: the query uses `playlist_id = ? AND kind='linked_folder' AND id <> ?`. *(blind-hunter + edge-case)*
+- [x] **F2 · Medium · Verified · Fix. A capture lands inside a linked folder when its video is in a nested linked subfolder.** `src/main/playlists.ts` `insertRecordingAfter` (~184-187) climbs only one parent. Loop while `parent.kind === 'linked_folder'` up to the outermost linked folder. *(verification-gap + edge-case)* **Resolution:** insertRecordingAfterRows climbs to the outermost linked folder (tested).
+- [x] **F3 · Medium · Verified · Decide (D5). `relinkFolder` rewrites linked folders that aren't its descendants.** `playlists.ts` ~467: the query uses `playlist_id = ? AND kind='linked_folder' AND id <> ?`. *(blind-hunter + edge-case)* **Resolution:** Per D5: relinkFolderRows rewrites only rows reachable through parent_group_id (tested).
 - [ ] **F4 · Medium · Reported · Fix. Adding files can leave empty visits and patients, and borrow can't clean them up.** `src/main/diskImport.ts` `importFilesIntoLibrary`:
   - `visitFor()` inserts the patient and visit *before* `insertRecordingForAssessment` probes the file. A probe failure leaves an empty visit and patient, not recorded in `added`.
   - Later files reuse that visit with `createdVisit:false` (`importVisits.ts`), so compare's "Don't add" can't remove it (guide §7).
@@ -118,7 +118,7 @@
   Use `pathKey` consistently. *(blind-hunter + edge-case)*
 - [ ] **F11 · Medium · Reported · Fix. `thumbRepair.ts` over-counts and redoes work at every startup.** `repaired++` runs even when `repairedPathToStore` returns null. When the source has changed, the new thumbnail is built and then thrown away, so ffmpeg reruns for that file at every start. Count only stored rows. For a changed source, store the path or mark the row for a re-probe. *(blind-hunter + edge-case)*
 - [ ] **F12 · Medium · Reported · Decide (D11). Cache eviction gaps.** `cacheWrite.ts` `selectCacheEvictions` never evicts `*.thumb.jpg`, but counts them toward the total, so they push out proxies that are in use. A cache or base file with an mtime in the future is never evicted or swept (`cacheWrite.ts` ~age compare, `annotationBases.ts:25`): clamp mtime to now. *(blind-hunter + edge-case)*
-- [ ] **F13 · Medium · Reported · Fix. Linked-folder scale and robustness.** `playlists.ts`:
+- [x] **F13 · Medium · Reported · Fix. Linked-folder scale and robustness.** `playlists.ts`: **Resolution:** syncFolderChildren: depth 12 / 50k-file caps and hidden (. and $) folder skip, with a 'only part linked' note; previewFolder returns truncated and the dialog says so; tree uses childrenByParent; getTree checks linked folders async in parallel (3 s cap); addLinkedFolder refuses a missing path. No abort signal added: there is no cancel control for a link scan.
   - `syncFolderChildren` recurses with no depth or file cap, no abort and no hidden-folder skip, unlike `previewFolder`/`walkFiles` (12 levels, 50k files, A-39).
   - `previewFolder` discards `truncated`, so the preview undercounts silently. Show it to the user.
   - `getPlaylistTree` calls `existsSync` for each linked folder on the main thread, which stalls on offline network paths.
@@ -463,8 +463,8 @@
 ## Test-coverage gaps (verification-gap lens; all Medium, Fix = extract the logic into a pure module and add a colocated test)
 
 Group 1 (main storage/import)
-- [ ] **T1** `playlists.ts` `insertRecordingAfter`: capture placement (sibling shift, linked-folder anchor, append fallback). Move it to an Electron-free `playlistRows.ts` that takes a `Db`, and test it with sql.js.
-- [ ] **T2** `playlists.ts` `syncFolderChildren` and `relinkFolder`: no duplicates on rescan, `added_at` set only on rescan, the descendant path rewrite.
+- [x] **T1** `playlists.ts` `insertRecordingAfter`: capture placement (sibling shift, linked-folder anchor, append fallback). Move it to an Electron-free `playlistRows.ts` that takes a `Db`, and test it with sql.js. **Resolution:** playlistRows.ts insertRecordingAfterRows + playlistRows.test.ts.
+- [x] **T2** `playlists.ts` `syncFolderChildren` and `relinkFolder`: no duplicates on rescan, `added_at` set only on rescan, the descendant path rewrite. **Resolution:** relinkFolderRows and writeFolderLevel (the sync's DB step) tested in playlistRows.test.ts.
 - [ ] **T3** `import.ts` ~448-484: re-import reuses the same patient (E-27), and keep-separate ids don't mint `P1-3`. Extract `resolveImportedPatient(db, …)`.
 - [ ] **T4** `scan.ts` ~300-328: the case-variant `storedPath` (CR-50) is only tested by a copy of the logic. Extract the folder write step.
 - [ ] **T5** `diskImport.ts` `importFilesIntoLibrary`: attach for `assessment_id NULL`, existing rows untouched, `.dcm` skipped. Inject `Db`.

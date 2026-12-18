@@ -13,8 +13,8 @@ import type {
 export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('playlists:list', (): PlaylistSummary[] => playlists.listPlaylists())
 
-  ipcMain.handle('playlists:getTree', (_event, playlistId: number): PlaylistDetail =>
-    playlists.getPlaylistTree(playlistId)
+  ipcMain.handle('playlists:getTree', (_event, playlistId: number): Promise<PlaylistDetail> =>
+    playlists.getPlaylistTreeChecked(playlistId)
   )
 
   ipcMain.handle('playlists:create', (_event, name: string): PlaylistSummary => playlists.createPlaylist(name))
