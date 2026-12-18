@@ -104,7 +104,7 @@
 
   *(blind-hunter + edge-case)*
 - [x] **F8 · Medium · Reported · Fix. `renameRetry.ts` blocks the Electron main process.** It sleeps with `Atomics.wait`, up to about 500 ms, which freezes all IPC. It is called from async code (`cacheWrite.ts`). Make it async, or reuse one async retry helper. *(blind-hunter)* **Resolution:** renameWithRetry is async (setTimeout back-off); cacheWrite, converter and converterFinish await it.
-- [ ] **F9 · Medium · Reported · Fix. Settings writes are not atomic, and one setting is not validated.** `src/main/settingsCodec.ts`:
+- [x] **F9 · Medium · Reported · Fix. Settings writes are not atomic, and one setting is not validated.** `src/main/settingsCodec.ts`: **Resolution:** Transaction part false: ipc/settings.ts already wraps writeSettings/writeResume in getDb().transaction. readSettings now uses parseImportedPackages (test added).
   - `writeSettings`/`writeResume` issue one `setSetting` per key. Each one rewrites the whole DB file, and a failure partway leaves a mix of old and new values. Wrap them in `getDb().transaction` (AGENTS rule).
   - `readSettings` passes `importedPackages` through `parseJson` as a bare cast. Use the existing `parseImportedPackages`.
 

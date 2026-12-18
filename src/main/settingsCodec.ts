@@ -1,4 +1,5 @@
-import type { AfterVideoEndsMode, AppSettings, AppSettingsUpdate, FileListPosition, ImportedPackageStatus, TextSize } from '@shared/types'
+import type { AfterVideoEndsMode, AppSettings, AppSettingsUpdate, FileListPosition, TextSize } from '@shared/types'
+import { parseImportedPackages } from './importDedupe'
 
 // Electron-free translation between the `settings` table's text values and `AppSettings` (CR-27, CR-64).
 
@@ -67,7 +68,8 @@ export function readSettings(get: GetSetting): AppSettings {
 
     recentExportFolders: stringList(parseJson<unknown>(get('recent_export_folders'), [])),
     recentImportFolders: stringList(parseJson<unknown>(get('recent_import_folders'), [])),
-    importedPackages: parseJson<ImportedPackageStatus[]>(get('imported_packages'), []),
+    // F9: validated like everywhere else the list is read, not a bare cast.
+    importedPackages: parseImportedPackages(get('imported_packages')),
     rememberLastExportFolder: get('remember_last_export_folder') !== '0',
 
     compareSearchFolders: stringList(parseJson<unknown>(get('compare_search_folders'), []))
@@ -108,6 +110,8 @@ const SETTABLE: Record<keyof AppSettingsUpdate, Encoder> = {
 
 /** Stores the settable keys of `partial`; a value of the wrong kind is refused and the old one stays. */
 export function writeSettings(set: SetSetting, partial: AppSettingsUpdate): void {
+  // F46: a null or non-object update changes nothing.
+  if (!partial || typeof partial !== 'object') return
   for (const [key, [column, encode]] of Object.entries(SETTABLE) as [keyof AppSettingsUpdate, Encoder][]) {
     if (!(key in partial)) continue
     const stored = encode(partial[key])

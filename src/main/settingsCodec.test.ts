@@ -80,6 +80,17 @@ describe('writeSettings', () => {
     }
     expect([...s.values]).toEqual([['playback_speed', '2'], ['after_video_ends_mode', 'stop'], ['hide_patient_names', '1']])
   })
+
+  it('ignores a null or non-object update (F46)', () => {
+    const s = store({ playback_speed: '2' })
+    expect(() => writeSettings(s.set, null as unknown as AppSettingsUpdate)).not.toThrow()
+    writeSettings(s.set, 'x' as unknown as AppSettingsUpdate)
+    expect([...s.values]).toEqual([['playback_speed', '2']])
+  })
+
+  it('reads importedPackages through the validating parser, dropping malformed entries (F9)', () => {
+    expect(readSettings(store({ imported_packages: '[{"id":5},"x"]' }).get).importedPackages).toEqual([])
+  })
 })
 
 describe('writeResume', () => {
