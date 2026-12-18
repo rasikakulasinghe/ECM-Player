@@ -37,7 +37,8 @@ export async function findPatientFolders(root: string, readdir: (path: string) =
   async function search(dir: string, rel: string, entries: readonly FolderEntry[], depth: number, enclosingDate: string | null): Promise<void> {
     for (const entry of entries) {
       const folderName = entry.name
-      if (!entry.isDirectory() || folderName.startsWith('.') || APP_FOLDERS.has(folderName.toLowerCase())) continue
+      // Hidden and system folders (`.git`, `$RECYCLE.BIN`) are never searched, as in folderSearch.ts (F17).
+      if (!entry.isDirectory() || folderName.startsWith('.') || folderName.startsWith('$') || APP_FOLDERS.has(folderName.toLowerCase())) continue
       const path = join(dir, folderName)
       const parsed = parsePatientFolder(folderName)
       if (parsed) {

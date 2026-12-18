@@ -210,11 +210,8 @@ app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return
   try {
     await initDb()
-    try {
-      markImportedPackagesMissing()
-    } catch {
-      // Status flags only -- a bad stored list must not stop the app opening.
-    }
+    // Status flags only -- a bad stored list or a slow share must not stop or delay the app opening (F17).
+    void markImportedPackagesMissing().catch(() => undefined)
     try {
       // Guide §7: files borrowed for compare when the app quit or crashed are released
       // under the same rules as "Don't add" (files on disk are never touched).

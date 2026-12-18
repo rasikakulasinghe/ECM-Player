@@ -25,14 +25,20 @@ function isOptionalMediaPath(value: unknown): boolean {
   return value === undefined || value === null || typeof value === 'string'
 }
 
-function invalidItems(items: unknown, where: string): string | null {
+/** Deeper nesting than any real playlist: refused as damaged rather than overflowing the stack (F6). */
+const MAX_ITEM_DEPTH = 64
+const ITEM_KINDS = new Set(['recording', 'group', 'linked_folder'])
+
+function invalidItems(items: unknown, where: string, depth = 0): string | null {
+  if (depth > MAX_ITEM_DEPTH) return `${where}: items are nested too deeply`
   if (!Array.isArray(items)) return `${where}: items is not a list`
   for (const item of items) {
     if (!isObject(item) || typeof item.kind !== 'string') return `${where}: an item has no kind`
+    if (!ITEM_KINDS.has(item.kind)) return `${where}: an item has an unknown kind`
     if (item.name !== undefined && item.name !== null && typeof item.name !== 'string') return `${where}: an item name is not text`
     if (!isOptionalMediaPath(item.mediaPath)) return `${where}: an item mediaPath is not text`
     if (item.children !== undefined) {
-      const nested = invalidItems(item.children, where)
+      const nested = invalidItems(item.children, where, depth + 1)
       if (nested) return nested
     }
   }
@@ -44,6 +50,8 @@ export function findInvalidPackageShape({ manifest, patients, playlists, notes, 
   if (!isObject(manifest)) return 'export.json is not an object'
   if (typeof manifest.exportedAt !== 'string') return 'export.json has no exportedAt'
   if (!Array.isArray(manifest.playlists)) return 'export.json has no playlist list'
+  // A string "false" would be truthy and send every file to Unlinked (F6).
+  if (manifest.hidePatientNames !== undefined && typeof manifest.hidePatientNames !== 'boolean') return 'export.json hidePatientNames is not true/false'
   for (const ref of manifest.playlists) {
     if (!isObject(ref) || typeof ref.name !== 'string') return 'export.json names a playlist without a name'
   }
@@ -55,8 +63,12 @@ export function findInvalidPackageShape({ manifest, patients, playlists, notes, 
   }
 
   if (!Array.isArray(patients)) return 'patients.json is not a list'
+  const seenPatientIds = new Set<string>()
   for (const p of patients) {
     if (!isObject(p) || typeof p.id !== 'string' || typeof p.name !== 'string') return 'patients.json has a patient without a text id and name'
+    // Two entries with one id would overwrite each other and share a visit (F6).
+    if (seenPatientIds.has(p.id)) return 'patients.json lists the same patient id twice'
+    seenPatientIds.add(p.id)
   }
 
   for (const playlist of playlists) {
@@ -68,7 +80,7 @@ export function findInvalidPackageShape({ manifest, patients, playlists, notes, 
 
   if (!Array.isArray(notes)) return 'notes.json is not a list'
   for (const n of notes) {
-    if (!isObject(n) || !isOptionalMediaPath(n.mediaPath) || typeof n.frame !== 'number' || !Number.isFinite(n.frame) || typeof n.note !== 'string') {
+    if (!isObject(n) || !isOptionalMediaPath(n.mediaPath) || typeof n.frame !== 'number' || !Number.isInteger(n.frame) || n.frame < 0 || typeof n.note !== 'string') {
       return 'notes.json has a malformed note'
     }
   }

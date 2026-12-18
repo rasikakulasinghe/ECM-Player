@@ -1,10 +1,10 @@
 import { existsSync, type Dirent } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { readdir, stat } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
 import { parseName } from './nameParse'
-import { findPatientFolders, visitDate, type PatientFolderSearch } from './patientFolders'
+import { findPatientFolders, visitDate, type FolderEntry, type PatientFolderSearch } from './patientFolders'
 import { thumbCachePath } from './ffmpeg'
 import { getRecordingByPath, probeAndThumbnail } from './recordings'
 import { unchangedSinceScanned } from './scanSkip'
@@ -12,6 +12,24 @@ import { UPSERT_SCANNED_RECORDING } from './recordingRows'
 import type { ScanResult } from '@shared/types'
 
 // Folder and file names follow the convention parsed by `nameParse.ts`.
+/**
+ * A folder listing in which a junction or symbolic link to a folder counts as a folder (F17): a
+ * patient folder linked into the data folder is scanned like any other.
+ */
+async function readdirFollowingLinks(path: string): Promise<FolderEntry[]> {
+  const entries = await readdir(path, { withFileTypes: true })
+  return Promise.all(
+    entries.map(async (entry): Promise<FolderEntry> => {
+      if (!entry.isSymbolicLink()) return entry
+      const isDir = await stat(join(path, entry.name)).then(
+        (s) => s.isDirectory(),
+        () => false
+      )
+      return { name: entry.name, isDirectory: () => isDir }
+    })
+  )
+}
+
 export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   const db = getDb()
   let patientCount = 0
@@ -34,7 +52,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
   let found: PatientFolderSearch
   try {
-    found = await findPatientFolders(rootFolder, (path) => readdir(path, { withFileTypes: true }))
+    found = await findPatientFolders(rootFolder, readdirFollowingLinks)
   } catch (err) {
     throw new Error(`Could not read root folder "${rootFolder}": ${(err as Error).message}`)
   }

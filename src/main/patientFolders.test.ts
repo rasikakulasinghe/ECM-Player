@@ -81,7 +81,7 @@ describe('findPatientFolders', () => {
     const inner: Tree = { '2_26_OTHER': {} }
     const result = await findPatientFolders(
       ROOT,
-      fakeReaddir({ '1_26_NAME': inner, '.cache': inner, images: inner, Converted: inner, _Imported: inner }, read)
+      fakeReaddir({ '1_26_NAME': inner, '.cache': inner, '$RECYCLE.BIN': inner, images: inner, Converted: inner, _Imported: inner }, read)
     )
     expect(result.folders.map((f) => f.folderName)).toEqual(['1_26_NAME'])
     expect(result.skipped).toEqual([])

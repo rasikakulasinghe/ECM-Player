@@ -88,8 +88,8 @@
   - The catch reports DB errors as "could not read this file".
 
   Fix: probe first, then create the visit and insert inside one transaction. Record created visits before any step that can fail. *(blind-hunter + edge-case ×2 + verification-gap)*
-- [ ] **F5 · Medium · Reported · Fix. `readAnnotations` silently drops a damaged `annotations.json`.** `src/main/import.ts`: any parse error returns `[]`, so drawings are lost without warning. This contradicts the module's own rule "Unparseable or malformed JSON refuses the package". Treat only ENOENT as "no annotations". *(blind-hunter)*
-- [ ] **F6 · Medium · Reported · Fix. Package shape validation gaps.** `src/main/importShape.ts` `findInvalidPackageShape`:
+- [x] **F5 · Medium · Reported · Fix. `readAnnotations` silently drops a damaged `annotations.json`.** `src/main/import.ts`: any parse error returns `[]`, so drawings are lost without warning. This contradicts the module's own rule "Unparseable or malformed JSON refuses the package". Treat only ENOENT as "no annotations". *(blind-hunter)* **Resolution:** readAnnotations: only ENOENT means no annotations; unparseable or non-list JSON refuses the package (DAMAGED_PACKAGE_MESSAGE).
+- [x] **F6 · Medium · Reported · Fix. Package shape validation gaps.** `src/main/importShape.ts` `findInvalidPackageShape`: **Resolution:** findInvalidPackageShape now refuses non-boolean hidePatientNames, negative/fractional note frames, unknown item kinds, nesting deeper than 64, and duplicate patient ids (tests added).
   - `manifest.hidePatientNames` type is not checked. A string `"false"` is truthy and sends files to Unlinked.
   - `notes[].frame` may be negative or fractional, but goes into an INTEGER column.
   - Playlist item `kind` is not checked; unknown kinds are dropped silently.
@@ -126,14 +126,14 @@
   - `addLinkedFolder` accepts a path that doesn't exist.
 
   *(blind-hunter + edge-case)*
-- [ ] **F14 · Medium · Unverified · Fix. Import creates an empty "Unlinked files" patient and visit even when every file matched.** `src/main/import.ts` (around the unlinked-patient creation). Settle it by checking whether that patient and visit are created unconditionally. If so, create them only when some file has no match. *(edge-case)*
+- [x] **F14 · Medium · Unverified · Fix. Import creates an empty "Unlinked files" patient and visit even when every file matched.** `src/main/import.ts` (around the unlinked-patient creation). Settle it by checking whether that patient and visit are created unconditionally. If so, create them only when some file has no match. *(edge-case)* **Resolution:** Confirmed (created unconditionally). The Unlinked patient, visit and folder are now created only when some file matches no imported patient.
 - [ ] **F15 · Medium · Unverified · Fix. The `recordings` NOT NULL rebuild migration copies with `SELECT *` by position.** `src/main/dbSchema.ts`: if the old table's column order differs, the columns misalign or the migration fails. Copy with an explicit column list from `PRAGMA table_info`, as the source-CHECK rebuild below it does. *(edge-case)*
 - [x] **F16 · Low · Reported · Fix. Short-write handling.** **Resolution:** dbFile write loop throws on n<=0; partials registry uses writeAll.
   - `dbFile.ts` write loop: `writeSync` returning 0 loops forever. Throw on `n <= 0`.
   - `partials.ts` writes the registry with `writeSync(fd, string)` without checking the byte count; use `writeAll`.
 
   *(edge-case)*
-- [ ] **F17 · Low · Reported · Fix. Related import and folder issues.**
+- [x] **F17 · Low · Reported · Fix. Related import and folder issues.** **Resolution:** relinkImportedPackage checks export.json exportId; startup package check is async with a 3 s cap per folder; patientFolders skips $-prefixed folders; scan follows junctions/symlinked folders (readdirFollowingLinks).
   - `relinkImportedPackage` accepts any folder that exists. Validate that `export.json`'s `exportId === packageId`.
   - `import.ts` calls `existsSync` per package at startup, which blocks on offline shares.
   - `patientFolders.ts` doesn't skip `$`-prefixed system folders as `folderSearch.ts` does.
@@ -465,7 +465,7 @@
 Group 1 (main storage/import)
 - [x] **T1** `playlists.ts` `insertRecordingAfter`: capture placement (sibling shift, linked-folder anchor, append fallback). Move it to an Electron-free `playlistRows.ts` that takes a `Db`, and test it with sql.js. **Resolution:** playlistRows.ts insertRecordingAfterRows + playlistRows.test.ts.
 - [x] **T2** `playlists.ts` `syncFolderChildren` and `relinkFolder`: no duplicates on rescan, `added_at` set only on rescan, the descendant path rewrite. **Resolution:** relinkFolderRows and writeFolderLevel (the sync's DB step) tested in playlistRows.test.ts.
-- [ ] **T3** `import.ts` ~448-484: re-import reuses the same patient (E-27), and keep-separate ids don't mint `P1-3`. Extract `resolveImportedPatient(db, …)`.
+- [x] **T3** `import.ts` ~448-484: re-import reuses the same patient (E-27), and keep-separate ids don't mint `P1-3`. Extract `resolveImportedPatient(db, …)`. **Resolution:** resolveImportedPatient(db, ...) extracted to importIds.ts and tested (re-import reuses the folder's patient, keep-separate never mints P1-3).
 - [ ] **T4** `scan.ts` ~300-328: the case-variant `storedPath` (CR-50) is only tested by a copy of the logic. Extract the folder write step.
 - [x] **T5** `diskImport.ts` `importFilesIntoLibrary`: attach for `assessment_id NULL`, existing rows untouched, `.dcm` skipped. Inject `Db`. **Resolution:** importFilesCore tested against sql.js (attach for assessment_id NULL, known rows untouched, .dcm skipped, no empty visit on probe failure).
 

@@ -63,7 +63,21 @@ describe('findInvalidPackageShape', () => {
     ['bookmarks not an array', (p) => ({ ...p, bookmarks: 'nope' })],
     ['a bookmark note not a string', (p) => ({ ...p, bookmarks: [{ mediaPath: 'x', note: 5 }] })],
     ['a patient bookmark id not a string', (p) => ({ ...p, bookmarks: [{ patientId: 1, note: '' }] })],
-    ['a patient bookmark for a patient not in patients.json', (p) => ({ ...p, bookmarks: [{ patientId: 'p9', note: '' }] })]
+    ['a patient bookmark for a patient not in patients.json', (p) => ({ ...p, bookmarks: [{ patientId: 'p9', note: '' }] })],
+    // F6
+    ['hidePatientNames not a boolean', (p) => ({ ...p, manifest: { ...(p.manifest as object), hidePatientNames: 'false' } })],
+    ['a negative note frame', (p) => ({ ...p, notes: [{ mediaPath: 'x', frame: -1, note: '' }] })],
+    ['a fractional note frame', (p) => ({ ...p, notes: [{ mediaPath: 'x', frame: 1.5, note: '' }] })],
+    ['an unknown item kind', (p) => ({ ...p, playlists: [{ name: 'Teaching', items: [{ kind: 'folder' }] }] })],
+    ['the same patient id twice', (p) => ({ ...p, patients: [{ id: 'p1', name: 'Ann' }, { id: 'p1', name: 'Bob' }] })],
+    [
+      'items nested deeper than any real playlist',
+      (p) => {
+        let items: unknown[] = [{ kind: 'recording', mediaPath: 'x' }]
+        for (let i = 0; i < 100; i++) items = [{ kind: 'group', name: 'g', children: items }]
+        return { ...p, playlists: [{ name: 'Teaching', items }] }
+      }
+    ]
   ]
 
   it.each(broken)('refuses a package with %s', (_label, mutate) => {

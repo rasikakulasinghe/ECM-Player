@@ -6,13 +6,13 @@ import {
   mkdirSync,
   readFileSync,
 } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { access, readdir } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
 import { probeAndThumbnail } from './recordings'
 import { copyViaPart, sha1Stream } from './partFiles'
-import { assessmentFolderNames, localPatientIdFor } from './importIds'
+import { assessmentFolderNames, localPatientIdFor, resolveImportedPatient } from './importIds'
 import * as playlists from './playlists'
 import type {
   ImportConflicts,
@@ -184,17 +184,27 @@ function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: s
   // A link inside the package that leads outside it is refused like any other unsafe path (E-67).
   const path = packageFile(folderPath, 'annotations.json')
   if (!path) throw new Error(UNSAFE_PACKAGE_MESSAGE)
+  let text: string
   try {
-    const parsed: unknown = JSON.parse(readFileSync(path, 'utf-8'))
-    return Array.isArray(parsed)
-      ? (parsed as { mediaPath: unknown; shapesJson: unknown; basePath: unknown }[]).filter(
-          (a): a is { mediaPath: string; shapesJson: string; basePath: string } =>
-            typeof a?.mediaPath === 'string' && typeof a?.shapesJson === 'string' && typeof a?.basePath === 'string' && /^annotations\/[^\\/]+\.png$/.test(a.basePath)
-        )
-      : []
-  } catch {
-    return [] // Older packages have no annotations.json.
+    text = readFileSync(path, 'utf-8')
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [] // Older packages have no annotations.json.
+    throw err
   }
+  // F5: a damaged annotations.json refuses the package like any other damaged JSON, rather than
+  // silently importing it without its drawings.
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(text)
+  } catch (err) {
+    console.warn(`[import] refusing a package: unreadable annotations.json (${(err as Error).message})`)
+    throw new Error(DAMAGED_PACKAGE_MESSAGE)
+  }
+  if (!Array.isArray(parsed)) throw new Error(DAMAGED_PACKAGE_MESSAGE)
+  return (parsed as { mediaPath: unknown; shapesJson: unknown; basePath: unknown }[]).filter(
+    (a): a is { mediaPath: string; shapesJson: string; basePath: string } =>
+      typeof a?.mediaPath === 'string' && typeof a?.shapesJson === 'string' && typeof a?.basePath === 'string' && /^annotations\/[^\\/]+\.png$/.test(a.basePath)
+  )
 }
 
 export async function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void): Promise<ImportVerifyResult> {
@@ -289,16 +299,6 @@ export function defaultImportCopyTo(): string {
   return join(root && existsSync(root) ? root : app.getPath('userData'), '_Imported')
 }
 
-function uniquePatientId(desiredId: string): string {
-  const exists = (id: string): boolean => !!getDb().prepare('SELECT 1 FROM patients WHERE id = ?').get(id)
-  if (!exists(desiredId)) return desiredId
-  // Numeric suffix (matches `uniquePlaylistName`) -- a letter suffix would
-  // overflow past 'Z' into non-alphanumeric characters after 25 collisions.
-  let n = 2
-  while (exists(`${desiredId}-${n}`)) n++
-  return `${desiredId}-${n}`
-}
-
 function uniquePlaylistName(desiredName: string): string {
   const exists = (name: string): boolean => !!getDb().prepare('SELECT 1 FROM playlists WHERE name = ?').get(name)
   if (!exists(desiredName)) return desiredName
@@ -383,7 +383,6 @@ export async function runImport(
   // in export.ts never appears in patients.json, so it needs its own local
   // patient row rather than going through the conflict-resolution path).
   const unlinkedFolder = join(destRoot, 'Unlinked files')
-  mkdirSync(unlinkedFolder, { recursive: true })
 
   // Annotation base images (v3) are checksummed but are not recordings -- they're used further down.
   const allMediaPaths = mediaKeysToImport(manifest.checksums)
@@ -438,6 +437,10 @@ export async function runImport(
     }
   }
 
+  if (probedFiles.some((f) => f.importedPatientId === null || !assessmentFolderByImportedPatientId.has(f.importedPatientId))) {
+    mkdirSync(unlinkedFolder, { recursive: true })
+  }
+
   // Phase 3: every DB write, in one transaction ---------------------------------
   const result = getDb().transaction((): ImportRunResult => {
     // Resolve each imported patient to a local patient id -- either an
@@ -448,27 +451,13 @@ export async function runImport(
     let patientCount = 0
     for (const p of importedPatients) {
       const assessmentFolder = assessmentFolderByImportedPatientId.get(p.id)!
-      const desiredId = localPatientIdFor(manifest, p.id)
-      const localExists = !!getDb().prepare('SELECT 1 FROM patients WHERE id = ?').get(desiredId)
-      const resolution = resolutions.patients[p.id]
-      // A re-import of this package: its folder already belongs to the patient the earlier import chose
-      // (merged, kept separate or new), so that patient is reused instead of making another one (E-27).
-      const earlier = getDb().prepare('SELECT patient_id FROM assessments WHERE folder_path = ?').get(assessmentFolder) as
-        | { patient_id: string }
-        | undefined
-      let localPatientId = desiredId
-
-      if (earlier) {
-        localPatientId = earlier.patient_id
-      } else if (localExists && resolution === 'keep-separate') {
-        localPatientId = uniquePatientId(desiredId)
-        getDb().prepare('INSERT INTO patients (id, name) VALUES (?, ?)').run(localPatientId, p.name)
-        patientCount++
-      } else if (!localExists) {
-        getDb().prepare('INSERT INTO patients (id, name) VALUES (?, ?)').run(desiredId, p.name)
-        patientCount++
-      }
-      // else: merge -- reuse the existing local patient as-is.
+      const { localPatientId, created } = resolveImportedPatient(getDb(), {
+        desiredId: localPatientIdFor(manifest, p.id),
+        name: p.name,
+        resolution: resolutions.patients[p.id],
+        assessmentFolder
+      })
+      if (created) patientCount++
       localPatientIdByImportedPatientId.set(p.id, localPatientId)
 
       const info = getDb()
@@ -484,17 +473,21 @@ export async function runImport(
       assessmentIdByImportedPatientId.set(p.id, row?.id ?? Number(info.lastInsertRowid))
     }
 
-    if (!getDb().prepare("SELECT 1 FROM patients WHERE id = 'unlinked'").get()) {
+    // F14: the "Unlinked files" patient and visit only when some file matches no imported patient.
+    const needsUnlinked = probedFiles.some((f) => f.importedPatientId === null || !assessmentIdByImportedPatientId.get(f.importedPatientId))
+    if (needsUnlinked && !getDb().prepare("SELECT 1 FROM patients WHERE id = 'unlinked'").get()) {
       getDb().prepare("INSERT INTO patients (id, name) VALUES ('unlinked', 'Unlinked files')").run()
     }
-    getDb()
-      .prepare(
-        `INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)
-         VALUES ('unlinked', ?, ?, NULL)
-         ON CONFLICT(folder_path) DO NOTHING`
-      )
-      .run(unlinkedFolder, importedLabel)
-    const unlinkedRow = getDb().prepare('SELECT id FROM assessments WHERE folder_path = ?').get(unlinkedFolder) as
+    if (needsUnlinked) {
+      getDb()
+        .prepare(
+          `INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)
+           VALUES ('unlinked', ?, ?, NULL)
+           ON CONFLICT(folder_path) DO NOTHING`
+        )
+        .run(unlinkedFolder, importedLabel)
+    }
+    const unlinkedRow = (needsUnlinked ? getDb().prepare('SELECT id FROM assessments WHERE folder_path = ?').get(unlinkedFolder) : undefined) as
       | { id: number }
       | undefined
     const unlinkedAssessmentId = unlinkedRow?.id ?? null
@@ -603,6 +596,11 @@ export async function runImport(
 
 export function relinkImportedPackage(packageId: string, newFolderPath: string): void {
   if (!existsSync(newFolderPath)) throw new Error('That folder does not exist.')
+  // F17: only the same export may take its place -- not any folder that happens to exist.
+  const manifest = readManifest(newFolderPath)
+  if (typeof manifest.exportId === 'string' && manifest.exportId !== packageId) {
+    throw new Error('That folder holds a different export, not the one imported here.')
+  }
   const list = parseImportedPackages(getSetting('imported_packages'))
   const next = list.map((p) => (p.id === packageId ? { ...p, folderPath: newFolderPath, missing: false } : p))
   setSetting('imported_packages', JSON.stringify(next))
@@ -633,10 +631,39 @@ export async function findRelinkCandidates(deadPath: string): Promise<RelinkResu
   return { candidates: Array.from(candidates).map((path) => ({ path })) }
 }
 
-export function markImportedPackagesMissing(): void {
+/** How long one package folder check may take at startup before it counts as missing (an offline share). */
+const PACKAGE_CHECK_MS = 3000
+
+/**
+ * Flags imported packages whose folder is gone. Checked asynchronously and in parallel, so an offline
+ * network share never blocks startup (F17); the list is re-read before writing so nothing changed
+ * meanwhile is lost.
+ */
+export async function markImportedPackagesMissing(): Promise<void> {
   const list = parseImportedPackages(getSetting('imported_packages'))
   if (list.length === 0) return
-  const next = list.map((p) => ({ ...p, missing: !existsSync(p.folderPath) }))
+  const missingById = new Map<string, boolean>()
+  await Promise.all(
+    list.map(async (p) => {
+      let timer: NodeJS.Timeout | undefined
+      const present = await Promise.race([
+        access(p.folderPath).then(
+          () => true,
+          () => false
+        ),
+        new Promise<boolean>((resolve) => {
+          timer = setTimeout(() => resolve(false), PACKAGE_CHECK_MS)
+        })
+      ])
+      if (timer) clearTimeout(timer)
+      missingById.set(`${p.id}\u0000${p.folderPath}`, !present)
+    })
+  )
+  const current = parseImportedPackages(getSetting('imported_packages'))
+  const next = current.map((p) => {
+    const missing = missingById.get(`${p.id}\u0000${p.folderPath}`)
+    return missing === undefined ? p : { ...p, missing }
+  })
   setSetting('imported_packages', JSON.stringify(next))
 }
 
