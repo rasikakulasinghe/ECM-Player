@@ -16,3 +16,28 @@ export function assertPngData(pngData: unknown): void {
     throw new Error('The picture data is not a PNG image.')
   }
 }
+
+/** Throws unless `value` is a study type the app knows (F46). */
+export function assertStudyType(value: unknown): asserts value is 'ECHO' | 'CATH' | 'IMG' | null {
+  if (value !== null && value !== 'ECHO' && value !== 'CATH' && value !== 'IMG') throw new Error('Invalid study type.')
+}
+
+/** Throws unless `value` is a positive whole number, as every row id is (F46). */
+export function assertId(value: unknown): asserts value is number {
+  if (typeof value !== 'number' || !Number.isInteger(value) || value <= 0) throw new Error('Invalid id.')
+}
+
+/** Longest note or bookmark text accepted. */
+export const MAX_NOTE_LENGTH = 10_000
+
+/** Throws unless `value` is note text (a string of reasonable length) (F46). */
+export function assertNoteText(value: unknown): asserts value is string {
+  if (typeof value !== 'string' || value.length > MAX_NOTE_LENGTH) throw new Error('Invalid note text.')
+}
+
+/** Throws unless the bookmark is of a patient or a file, with a non-empty reference (F46). */
+export function assertMarkInput(kind: unknown, refId: unknown, note: unknown): asserts kind is 'patient' | 'file' {
+  if (kind !== 'patient' && kind !== 'file') throw new Error('Invalid bookmark kind.')
+  if (typeof refId !== 'string' || !refId.trim()) throw new Error('Invalid bookmark reference.')
+  assertNoteText(note)
+}

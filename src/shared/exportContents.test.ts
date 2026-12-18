@@ -51,6 +51,12 @@ describe('exportCopyPlan / neededBytes', () => {
     expect(neededBytes(plans, () => size)).toBe(2 * size)
   })
 
+  it('counts a recording item whose recording is gone instead of dropping it silently (F43)', () => {
+    const plans = exportCopyPlan([[file(1, 1), node(2, 'recording'), node(3, 'group', [node(4, 'recording')])]], () => true)
+    expect(plans[0].unavailable).toBe(2)
+    expect(ids(plans[0].present)).toEqual([1])
+  })
+
   it('has nothing to copy when every ticked file is missing', () => {
     expect(hasFilesToCopy(exportCopyPlan([[file(1, 1)], [file(2, 2)]], () => false))).toBe(false)
     expect(hasFilesToCopy(exportCopyPlan([[file(1, 1)], [file(2, 2)]], (r) => r.id === 2))).toBe(true)

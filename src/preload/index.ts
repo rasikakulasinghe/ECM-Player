@@ -33,6 +33,7 @@ import type {
   PlaylistSummary,
   PreloadApi,
   ProjectorHeader,
+  ProjectorSettings,
   ProjectorSyncPayload,
   Recording,
   RelinkResult,
@@ -50,7 +51,14 @@ let thumbsRepaired = false
 const thumbsListeners = new Set<() => void>()
 ipcRenderer.on('library:thumbnailsRepaired', () => {
   thumbsRepaired = true
-  for (const cb of thumbsListeners) cb()
+  // One throwing subscriber must not stop the rest (F47).
+  for (const cb of thumbsListeners) {
+    try {
+      cb()
+    } catch (err) {
+      console.error(err)
+    }
+  }
 })
 
 const api: PreloadApi = {
@@ -262,6 +270,7 @@ const api: PreloadApi = {
     pushSync: (payload: ProjectorSyncPayload) => ipcRenderer.send('projector:sync', payload),
     headerFor: (recordingId: number, hideNames: boolean) =>
       ipcRenderer.invoke('projector:headerFor', recordingId, hideNames) as Promise<ProjectorHeader | null>,
+    settings: () => ipcRenderer.invoke('projector:settings') as Promise<ProjectorSettings>,
     onSync: (cb: (payload: ProjectorSyncPayload) => void) => {
       const listener = (_event: Electron.IpcRendererEvent, payload: ProjectorSyncPayload): void => cb(payload)
       ipcRenderer.on('projector:sync', listener)

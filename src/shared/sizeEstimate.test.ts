@@ -10,6 +10,11 @@ describe('estimateOutputBytes', () => {
     expect(estimateOutputBytes(video, 'h264', 26, 100)).toBe(Math.round(at20 / 2))
   })
 
+  it('gives no estimate for a scale or quality that is not a number (F48)', () => {
+    expect(estimateOutputBytes(video, 'h264', Number.NaN, 100)).toBeNull()
+    expect(estimateOutputBytes(video, 'h264', 20, Number.NaN)).toBeNull()
+  })
+
   it('scales with the square of the size and is smaller for H.265', () => {
     const full = estimateOutputBytes(video, 'h264', 20, 100)!
     expect(estimateOutputBytes(video, 'h264', 20, 50)).toBe(Math.round(full / 4))

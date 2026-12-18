@@ -524,7 +524,7 @@ Export saves the playlists you choose into **one folder** that you can copy to a
 2. **Playlists to export:** tick one or more playlists.
 3. **Contents:** every group, linked folder and file of the ticked playlists has a tick box. Untick anything you want to leave out; unticking a group or folder unticks everything inside it.
 4. **Your data:** video notes, bookmarks and annotations (pictures saved with your drawings). Untick a type to leave it out. Tags and player view settings are not part of exports yet.
-5. **Hide patient names:** turn it on before sharing outside your team. Names become Patient 01, 02… and folder names P01, P02…. Video note and bookmark text is exported exactly as written, so check it contains no names.
+5. **Hide patient names:** turn it on before sharing outside your team. Names become Patient 01, 02… and folder names P01, P02…. A patient's name or ID written in video note or bookmark text is replaced by "Patient" too, but only names and IDs of patients in your library are found, so still check the text. While Hide patient names is on in Settings, this box is always ticked.
 6. Under **Save to**, choose the place with **Browse…** and check the **Folder name**.
 7. Check the numbers along the bottom (playlists, files and total size), then click **Export**.
 

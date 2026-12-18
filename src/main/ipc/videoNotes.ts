@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 import { getDb } from '../db'
+import { assertId, assertNoteText } from '../captureInput'
 import type { VideoNote } from '@shared/types'
 
 interface VideoNoteRow {
@@ -25,6 +26,8 @@ export function registerVideoNoteHandlers(): void {
   ipcMain.handle(
     'videoNotes:add',
     (_event, recordingId: number, frame: number, note: string): VideoNote => {
+      assertId(recordingId)
+      assertNoteText(note)
       if (!Number.isFinite(frame)) throw new Error('Invalid frame.')
       const at = Math.max(0, Math.round(frame))
       const createdAt = new Date().toISOString()
@@ -36,6 +39,8 @@ export function registerVideoNoteHandlers(): void {
   )
 
   ipcMain.handle('videoNotes:update', (_event, id: number, note: string): void => {
+    assertId(id)
+    assertNoteText(note)
     getDb().prepare('UPDATE video_notes SET note = ? WHERE id = ?').run(note, id)
   })
 

@@ -11,7 +11,10 @@ export function projectorHeader(fileName: string, patientId: string | null, pati
   }
 }
 
-/** The header of a library recording, or null when there is none. Anything but an explicit `false` hides names. */
+/**
+ * The header of a library recording, or null when there is none. Anything but an explicit `false` hides
+ * names, and so does the stored Hide patient names setting whatever the renderer sent (D4).
+ */
 export function headerForRecording(db: Db, recordingId: number, hideNames: unknown): ProjectorHeader | null {
   const recording = db.prepare('SELECT file_name, assessment_id FROM recordings WHERE id = ?').get(recordingId) as
     | { file_name: string; assessment_id: number | null }
@@ -19,5 +22,6 @@ export function headerForRecording(db: Db, recordingId: number, hideNames: unkno
   if (!recording) return null
   const patients = db.prepare('SELECT id, name FROM patients').all() as NamedPatient[]
   const visit = db.prepare('SELECT patient_id FROM assessments WHERE id = ?').get(recording.assessment_id) as { patient_id: string } | undefined
-  return projectorHeader(recording.file_name, visit?.patient_id ?? null, patients, hideNames !== false)
+  const stored = db.prepare("SELECT value FROM settings WHERE key = 'hide_patient_names'").get() as { value: string } | undefined
+  return projectorHeader(recording.file_name, visit?.patient_id ?? null, patients, hideNames !== false || stored?.value === '1')
 }

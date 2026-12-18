@@ -32,6 +32,7 @@ describe('headerForRecording', () => {
       CREATE TABLE patients (id TEXT PRIMARY KEY, name TEXT);
       CREATE TABLE assessments (id INTEGER PRIMARY KEY, patient_id TEXT);
       CREATE TABLE recordings (id INTEGER PRIMARY KEY, assessment_id INTEGER, file_name TEXT);
+      CREATE TABLE settings (key TEXT PRIMARY KEY, value TEXT);
       INSERT INTO patients VALUES ('1042', 'Jane Doe'), ('77', 'Alan Smith');
       INSERT INTO assessments VALUES (5, '77'), (6, '1042');
       INSERT INTO recordings VALUES (1, 6, 'echo.mp4'), (2, NULL, 'Jane Doe.mp4');
@@ -52,5 +53,11 @@ describe('headerForRecording', () => {
       expect(headerForRecording(db, 1, hide)?.patientLabel).toBe('Patient #1042')
       expect(headerForRecording(db, 2, hide)?.fileName).toBe('Patient #1042.mp4')
     }
+  })
+
+  it('hides names while the stored setting is on, whatever the renderer sent (D4)', async () => {
+    const db = await library()
+    db.prepare("INSERT INTO settings (key, value) VALUES ('hide_patient_names', '1')").run()
+    expect(headerForRecording(db, 1, false)?.patientLabel).toBe('Patient #1042')
   })
 })

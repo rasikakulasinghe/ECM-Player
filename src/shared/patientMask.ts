@@ -123,12 +123,19 @@ export function maskText(text: string, patients: readonly NamedPatient[]): strin
     .join('')
 }
 
+/**
+ * Shorter ids ("01", "26") are not looked for in free text (F42): they would wipe days of dates and
+ * frame numbers. Conventional `id_code_NAME` names still lose their id with the name.
+ */
+const MIN_FREE_TEXT_ID_LENGTH = 3
+
 /** The label exports use in place of any patient detail (never an id). */
 const EXPORT_PATIENT_LABEL = 'Patient'
 
 /**
  * The masker for exports with "Hide patient names" on: returns `text` with
- * every library patient's name, every library patient ID (as a whole token)
+ * every library patient's name, every library patient ID of 3+ characters (as a whole token, never
+ * inside a date, time or version)
  * and the `id_code_NAME` part of conventional `id_code_NAME_date` and dateless
  * `id_code_NAME` names replaced by "Patient". Stricter than the in-app rule:
  * every word of a name with 2+ letters is hidden on its own too ("YU follow-up"
@@ -139,11 +146,12 @@ export function exportMasker(patients: readonly NamedPatient[]): (text: string) 
   const compiled = compile(patients, () => EXPORT_PATIENT_LABEL)
   const shortWords = [...new Set(patients.flatMap((p) => wordsOf(p.name)).filter((w) => w.length >= 2))]
   if (shortWords.length) compiled.push({ label: EXPORT_PATIENT_LABEL, patterns: shortWords.map((w) => bounded(escapeRe(w))) })
-  const ids = [...new Set(patients.map((p) => p.id.trim()).filter(Boolean))]
+  const ids = [...new Set(patients.map((p) => p.id.trim()).filter((id) => id.length >= MIN_FREE_TEXT_ID_LENGTH))]
     // Longest first, so "05996" wins over a shorter id inside the same token run.
     .sort((a, b) => b.length - a.length)
+  // F42: never part of a date, time or version ("2026-05-01", "12:30", "1.2.3").
   const idPattern = ids.length
-    ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${ids.map(escapeRe).join('|')})(?![\\p{L}\\p{N}])`, 'giu')
+    ? new RegExp(`(?<![\\p{L}\\p{N}])(?<!\\d[-.:/])(?:${ids.map(escapeRe).join('|')})(?![-.:/]\\d)(?![\\p{L}\\p{N}])`, 'giu')
     : null
   return (text: string): string => {
     if (!text) return text

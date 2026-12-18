@@ -1,7 +1,7 @@
 /** Windows folder-name rules for the Export "Folder name" box (guide §14). */
 const RESERVED = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
 
-/** Why a folder name can't be used, or null when it's fine. */
+/** Why a folder name can't be used, or null when it's fine. Judged as trimmed: the export uses it trimmed. */
 export function folderNameProblem(name: string): string | null {
   const trimmed = name.trim()
   if (!trimmed) return 'Type a folder name'
@@ -15,13 +15,17 @@ export function folderNameProblem(name: string): string | null {
 export function suggestedFolderName(playlistNames: readonly string[], date: Date = new Date()): string {
   const base = playlistNames
     .join(' + ')
+    // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f]/g, '')
     .replace(/[\\/:*?"<>|]/g, '')
     .replace(/\s+/g, ' ')
     .trim()
+  // By code point, so a character outside the BMP (an emoji) is never cut in half (F48).
+  const short = [...base]
     .slice(0, 80)
+    .join('')
     .replace(/[. ]+$/, '')
-  return `${base || 'ECM export'} ${localDate(date)}`
+  return `${short || 'ECM export'} ${localDate(date)}`
 }
 
 /** `name`, or `name (2)`, `name (3)`… -- the first that `exists` says is free (so an export never overwrites another). */

@@ -12,10 +12,12 @@ export function pruneExcluded(items: readonly PlaylistItemNode[], excluded: Read
 export interface PlaylistCopyPlan {
   present: Recording[]
   missing: Recording[]
+  /** Recording items whose recording is no longer in the library (F43): nothing to copy or name, but counted. */
+  unavailable: number
 }
 
-function recordingsOf(items: readonly PlaylistItemNode[]): Recording[] {
-  return items.flatMap((item) => (item.kind === 'recording' && item.recording ? [item.recording] : recordingsOf(item.children)))
+function recordingsOf(items: readonly PlaylistItemNode[]): (Recording | null)[] {
+  return items.flatMap((item) => (item.kind === 'recording' ? [item.recording] : recordingsOf(item.children)))
 }
 
 /**
@@ -26,8 +28,12 @@ function recordingsOf(items: readonly PlaylistItemNode[]): Recording[] {
 export function exportCopyPlan(playlists: readonly (readonly PlaylistItemNode[])[], exists: (recording: Recording) => boolean): PlaylistCopyPlan[] {
   return playlists.map((items) => {
     const seen = new Set<number>()
-    const plan: PlaylistCopyPlan = { present: [], missing: [] }
+    const plan: PlaylistCopyPlan = { present: [], missing: [], unavailable: 0 }
     for (const recording of recordingsOf(items)) {
+      if (!recording) {
+        plan.unavailable++
+        continue
+      }
       if (seen.has(recording.id)) continue
       seen.add(recording.id)
       ;(exists(recording) ? plan.present : plan.missing).push(recording)

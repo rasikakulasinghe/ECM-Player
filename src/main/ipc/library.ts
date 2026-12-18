@@ -16,7 +16,7 @@ import { pictureFolderCandidates } from '../pictureFolders'
 import { writeInFirstFolder } from '../pictureWrite'
 import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
-import { assertFrame, assertPngData } from '../captureInput'
+import { assertFrame, assertId, assertPngData, assertStudyType } from '../captureInput'
 import { parseSaveAnnotatedOptions, planAnnotatedSave } from '../annotationConflict'
 import {
   createAnnotation,
@@ -222,6 +222,8 @@ export function registerLibraryHandlers(): void {
   ipcMain.handle(
     'library:setStudyType',
     (_event, recordingId: number, studyType: StudyType): void => {
+      assertId(recordingId)
+      assertStudyType(studyType)
       getDb().prepare('UPDATE recordings SET study_type = ? WHERE id = ?').run(studyType, recordingId)
     }
   )
@@ -419,6 +421,9 @@ export function registerLibraryHandlers(): void {
       }
       assertFrame(frame)
       assertPngData(pngData)
+      if (baseData !== null) assertPngData(baseData)
+      // F46: drawings are saved on pictures and video frames only, never on an unplayable 'other' file.
+      if (recording.kind !== 'video' && recording.kind !== 'image') throw new Error('Drawings can only be saved on a video or a picture.')
       const options = parseSaveAnnotatedOptions(rawOptions)
       const existing = getAnnotation(recording.id)
 
@@ -465,8 +470,11 @@ export function registerLibraryHandlers(): void {
             logBookkeeping('recording annotation shapes', err)
             return result(target, ['shapes-not-recorded'])
           }
+          // F44: the annotation row went away while saving (its picture was deleted meanwhile): the
+          // picture is written, but its drawings are no longer kept -- say so rather than report success.
+          if (!updated) return result(target, ['shapes-not-recorded'])
           // The new version token, so the saving side's next in-place save isn't refused as stale.
-          return { path: target, ...(updated ? { annotationUpdatedAt: updated.updatedAt } : {}) }
+          return { path: target, annotationUpdatedAt: updated.updatedAt }
         } finally {
           releaseOutputPath(target)
         }

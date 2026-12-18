@@ -9,7 +9,8 @@ import { isConverterOutput } from '../converterOutput'
 import { findDicomDir, readDicomDir, seriesFiles } from '../dicom'
 import { CONVERTER_IMAGE_EXTENSIONS, CONVERTER_VIDEO_EXTENSIONS, attachVisits, scanSources } from '../converterSources'
 import { getDb } from '../db'
-import { copyPercent, createCopyRegistry, finishOrRemove, startDiscCopy, untilAborted } from '../discCopy'
+import { copyPercent, createCopyRegistry, finishOrRemove, startDiscCopy, untilAborted, type DiscCopy } from '../discCopy'
+import { randomUUID } from 'node:crypto'
 import { isCopyPath, mayRemoveCopy } from '../discCopies'
 import type {
   ConverterEncoderSupport,
@@ -171,6 +172,8 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
     if (!fromMain(event)) return null
     // A stopped copy stuck on a bad disc holds one of the few file threads: more of them would stall all file work.
     if (copies.hasUnsettled()) throw new Error('An earlier copy is still waiting for the disc. Try again in a moment, or restart ECM Player')
+    // F40: one copy at a time, so two can't share a folder or remove each other's.
+    if (copies.isRunning()) throw new Error('A disc is already being copied. Wait for it to finish, or stop it first.')
     return copies.run(async (signal, track) => {
       // Only a DICOM root (a DICOMDIR at the root or one folder down -- as `readDicomDir` accepts), never an arbitrary folder.
       if (!(await untilAborted(findDicomDir(rootPath), signal))) throw new Error('This folder has no DICOMDIR.')
@@ -178,19 +181,28 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
       const keep = Array.isArray(keepRoots) ? keepRoots.filter((r): r is string => typeof r === 'string') : []
       await untilAborted(removeIdleDiscCopies(discCopies, keep), signal)
 
-      const dest = join(discCopies, `${Date.now()}`)
+      // A unique name: two copies started in the same millisecond must not share a folder.
+      const dest = join(discCopies, `${Date.now()}-${randomUUID().slice(0, 8)}`)
       copiesInProgress.add(dest)
-      let shown = -1
-      const copy = startDiscCopy(rootPath, dest, {
-        signal,
-        onProgress: (copied, total) => {
-          const percent = copyPercent(copied, total)
-          if (percent === shown) return
-          shown = percent
-          sendProgress(percent)
-        }
-      })
-      track(copy)
+      let copy: DiscCopy
+      try {
+        let shown = -1
+        copy = startDiscCopy(rootPath, dest, {
+          signal,
+          onProgress: (copied, total) => {
+            const percent = copyPercent(copied, total)
+            if (percent === shown) return
+            shown = percent
+            sendProgress(percent)
+          }
+        })
+        track(copy)
+      } catch (err) {
+        // Never started: nothing to wait for, and the folder must not stay marked as in progress.
+        copiesInProgress.delete(dest)
+        await rm(dest, { recursive: true, force: true }).catch(() => undefined)
+        throw err
+      }
       await finishOrRemove(copy, signal, () => rm(dest, { recursive: true, force: true }), () => copiesInProgress.delete(dest))
       return dest
     })

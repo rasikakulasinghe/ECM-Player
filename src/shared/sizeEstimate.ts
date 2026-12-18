@@ -10,7 +10,8 @@ export type { SourceDetails }
  * no sensible estimate. Always an estimate -- shown as "about".
  */
 export function estimateOutputBytes(src: SourceDetails, format: ConverterFormat, quality: number, scalePercent: number): number | null {
-  if (!src.width || !src.height) return null
+  // F48: a scale or quality that isn't a number (an emptied field) gives no estimate, not "about NaN".
+  if (!src.width || !src.height || !Number.isFinite(scalePercent) || !Number.isFinite(quality)) return null
   const scale = Math.max(0.05, scalePercent / 100)
   const pixels = src.width * src.height * scale * scale
   const fmt = format === 'same' ? (src.kind === 'image' ? 'png-still' : 'h264') : format

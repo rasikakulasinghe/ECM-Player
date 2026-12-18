@@ -197,24 +197,24 @@
   - `ipc/export.ts:47/61/78` (export and import progress). A throw here aborts or undoes an export that was otherwise fine.
 
   Add a guarded `sendToMain` like `converter.ts`'s `sendProgress`. *(blind-hunter + edge-case)*
-- [ ] **F38 · Medium · Verified · Fix. The projector window receives the full `AppSettings`.** `src/preload/projector.ts` exposes `settings.get`, which includes `rootFolder`, recent folders, `importedPackages` paths and `compareSearchFolders`; these paths can carry patient names. AGENTS.md says to expose only what is needed. Add a narrow `projector:settings` returning, for example, `{ hidePatientNames, playbackSpeed }`, and update `ProjectorApi`. *(blind-hunter)*
-- [ ] **F39 · Low · Verified · Decide (D4). Main trusts the renderer's hide-names flag** for the projector header and for export. *(blind-hunter)*
-- [ ] **F40 · Medium · Reported · Fix. Disc-copy IPC is fragile.** `ipc/converter.ts` `copyDiscToTemp` ~170-197:
+- [x] **F38 · Medium · Verified · Fix. The projector window receives the full `AppSettings`.** `src/preload/projector.ts` exposes `settings.get`, which includes `rootFolder`, recent folders, `importedPackages` paths and `compareSearchFolders`; these paths can carry patient names. AGENTS.md says to expose only what is needed. Add a narrow `projector:settings` returning, for example, `{ hidePatientNames, playbackSpeed }`, and update `ProjectorApi`. *(blind-hunter)* **Resolution:** New projector:settings returns only { hidePatientNames }; settings.get removed from the projector preload and ProjectorApi.
+- [x] **F39 · Low · Verified · Decide (D4). Main trusts the renderer's hide-names flag** for the projector header and for export. *(blind-hunter)* **Resolution:** Per D4: headerForRecording and runExport OR the renderer's flag with the stored hide_patient_names (test); the export dialog's box is locked on while the setting is on; guide §14 says so.
+- [x] **F40 · Medium · Reported · Fix. Disc-copy IPC is fragile.** `ipc/converter.ts` `copyDiscToTemp` ~170-197: **Resolution:** copyDiscToTemp refuses a second copy while one runs, names copies with a random suffix, and releases/removes the folder if startDiscCopy throws.
   - `dest` is added to `copiesInProgress` before `startDiscCopy`/`track`. A synchronous throw leaks it, and `mayRemoveCopy` never removes the folder.
   - Two overlapping invokes can start concurrent copies, and their `Date.now()` destinations can collide, so one copy's failure `rm` deletes the other.
 
   Use try/finally and refuse a second copy while one runs. *(blind-hunter + edge-case)*
-- [ ] **F41 · Medium · Verified · Fix. `hideSourceLabel` replaces substrings, not whole words.** `src/shared/converterNames.ts:20-23`:
+- [x] **F41 · Medium · Verified · Fix. `hideSourceLabel` replaces substrings, not whole words.** `src/shared/converterNames.ts:20-23`: **Resolution:** hideSourceLabel replaces whole words only and ignores labels with no letters or digits (tests).
   - A short label ("LI") rewrites letters inside other words.
   - A label made only of forbidden characters slugs to `file`, so every "file" is replaced.
   - An empty label with a masked label set makes `split('')` garble the whole text.
 
   Use `patientMask`'s `bounded()` matching and skip degenerate slugs. *(blind-hunter + edge-case)*
-- [ ] **F42 · Medium · Verified · Fix. The export masker wipes unrelated numbers when patient ids are short.** `src/shared/patientMask.ts` `exportMasker` (~142) matches every library patient id as a bounded token. Ids like "01" or "26" replace parts of ISO dates ("2026-05-01") or "frame 26" in notes, `summary.txt` and file names. Set a minimum id length, or match ids only in name-like positions. *(blind-hunter)*
-- [ ] **F43 · Medium · Reported · Fix. `exportCopyPlan` silently drops dangling items.** `src/shared/exportContents.ts`: a `kind:'recording'` item with `recording === null` is neither in `present` nor in `missing`. List it as missing. *(blind-hunter)*
-- [ ] **F44 · Medium · Reported · Fix. An annotation overwrite reports success when the row is gone.** `ipc/library.ts` ~460-469: if `updateAnnotationShapes` returns null (the row was deleted, for example by `deleteCapture`), the handler still reports a clean success. Return a warning. *(edge-case)*
-- [ ] **F45 · Medium · Unverified · Fix. `library:searchFolders` runs one query per hit.** It runs `SELECT 1 … file_path = ? COLLATE NOCASE` for each hit on every keystroke, which may scan the table each time. Settle it by checking for a NOCASE index. Otherwise load the paths once into a lowercased `Set`, as `withVisits` does. *(blind-hunter)*
-- [ ] **F46 · Low · Reported · Fix. IPC input validation.**
+- [x] **F42 · Medium · Verified · Fix. The export masker wipes unrelated numbers when patient ids are short.** `src/shared/patientMask.ts` `exportMasker` (~142) matches every library patient id as a bounded token. Ids like "01" or "26" replace parts of ISO dates ("2026-05-01") or "frame 26" in notes, `summary.txt` and file names. Set a minimum id length, or match ids only in name-like positions. *(blind-hunter)* **Resolution:** exportMasker skips ids under 3 characters in free text and never matches inside a date, time or version (tests).
+- [x] **F43 · Medium · Reported · Fix. `exportCopyPlan` silently drops dangling items.** `src/shared/exportContents.ts`: a `kind:'recording'` item with `recording === null` is neither in `present` nor in `missing`. List it as missing. *(blind-hunter)* **Resolution:** exportCopyPlan counts recording items with no recording (unavailable); summary.txt lists them (test).
+- [x] **F44 · Medium · Reported · Fix. An annotation overwrite reports success when the row is gone.** `ipc/library.ts` ~460-469: if `updateAnnotationShapes` returns null (the row was deleted, for example by `deleteCapture`), the handler still reports a clean success. Return a warning. *(edge-case)* **Resolution:** An in-place overwrite whose annotation row is gone returns the shapes-not-recorded warning.
+- [~] **F45 · Medium · Unverified · Fix. `library:searchFolders` runs one query per hit.** It runs `SELECT 1 … file_path = ? COLLATE NOCASE` for each hit on every keystroke, which may scan the table each time. Settle it by checking for a NOCASE index. Otherwise load the paths once into a lowercased `Set`, as `withVisits` does. *(blind-hunter)* **Resolution:** False: idx_recordings_path_nocase serves file_path = ? COLLATE NOCASE (EXPLAIN QUERY PLAN pinned in dbSchema.test.ts), so each hit is one index seek.
+- [x] **F46 · Low · Reported · Fix. IPC input validation.** **Resolution:** assertStudyType/assertId/assertNoteText/assertMarkInput (captureInput.ts, tested) guard setStudyType, marks:add, videoNotes:add/update; baseData must be a PNG; annotations refused on kind 'other'; settings null partial done earlier.
   - `library:setStudyType` accepts any value; check against `'ECHO'|'CATH'|'IMG'|null`.
   - `marks:add` doesn't check `kind`, `refId` or `note`.
   - `videoNotes:add`/`update` don't check `note` or `recordingId` types.
@@ -223,8 +223,8 @@
   - An annotation can be saved on a `kind:'other'` recording (`ipc/library.ts` ~429, `annotationConflict.ts:101`).
 
   *(blind-hunter + edge-case)*
-- [ ] **F47 · Low · Reported · Fix. Listener isolation.** In `preload/syncLatch.ts` and the preload `thumbnailsRepaired` loop, one throwing subscriber stops the rest. Wrap each callback in try/catch. *(edge-case)*
-- [ ] **F48 · Low · Reported · Fix. Small shared and type issues.**
+- [x] **F47 · Low · Reported · Fix. Listener isolation.** In `preload/syncLatch.ts` and the preload `thumbnailsRepaired` loop, one throwing subscriber stops the rest. Wrap each callback in try/catch. *(edge-case)* **Resolution:** createLatch and the thumbnailsRepaired loop call each subscriber in try/catch (test).
+- [x] **F48 · Low · Reported · Fix. Small shared and type issues.** **Resolution:** estimateOutputBytes returns null for non-finite scale/quality; suggestedFolderName cuts by code point, eslint-disable added (tests); Recording.source and ImportProgress docs fixed.
   - `sizeEstimate.ts` returns NaN for a non-finite scale or quality, so the UI shows "about NaN".
   - `exportName.ts`: `slice(0,80)` can split a surrogate pair; leading and trailing spaces are validated only after trimming; the control-character regex lacks the eslint-disable.
   - `types.ts`: `Recording.source` has two stacked JSDoc blocks, the first stale; the `ImportProgress` doc is incomplete.

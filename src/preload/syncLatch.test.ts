@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createLatch } from './syncLatch'
 
 describe('createLatch', () => {
@@ -17,5 +17,18 @@ describe('createLatch', () => {
     const seen: number[] = []
     createLatch<number>().subscribe((v) => seen.push(v))
     expect(seen).toEqual([])
+  })
+
+  it('one throwing subscriber does not stop the others (F47)', () => {
+    const latch = createLatch<number>()
+    const seen: number[] = []
+    const quiet = vi.spyOn(console, 'error').mockImplementation(() => {})
+    latch.subscribe(() => {
+      throw new Error('boom')
+    })
+    latch.subscribe((v) => seen.push(v))
+    latch.push(1)
+    expect(seen).toEqual([1])
+    quiet.mockRestore()
   })
 })

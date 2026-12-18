@@ -11,6 +11,15 @@ describe('hideSourceLabel', () => {
     expect(hideSourceLabel(`Command failed: ffmpeg out/${fileSlug(label)}.mp4.part`, label, masked)).not.toContain('DOE')
   })
 
+  it('replaces whole words only (F41)', () => {
+    expect(hideSourceLabel('LI_2.mp4 from SLICE LINE', 'LI', 'P1')).toBe('P1_2.mp4 from SLICE LINE')
+  })
+
+  it('leaves text alone for a label that names nothing (F41)', () => {
+    expect(hideSourceLabel('file.mp4: could not read file', '???', 'P1')).toBe('file.mp4: could not read file')
+    expect(hideSourceLabel('some text', '', 'P1')).toBe('some text')
+  })
+
   it('leaves text alone for a source with nothing to hide', () => {
     expect(hideSourceLabel('D:/out/clip.mp4', 'clip.avi', undefined)).toBe('D:/out/clip.mp4')
   })

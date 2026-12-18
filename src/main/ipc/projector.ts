@@ -5,8 +5,8 @@ import { isOwnPage } from '../navGuard'
 import { is } from '../is-dev'
 import { createProjectorRelay } from '../projectorRelay'
 import { headerForRecording } from '../projectorHeader'
-import { getDb } from '../db'
-import type { ProjectorHeader, ProjectorSyncPayload } from '@shared/types'
+import { getDb, getSetting } from '../db'
+import type { ProjectorHeader, ProjectorSettings, ProjectorSyncPayload } from '@shared/types'
 import { safeSend } from '../safeSend'
 
 /**
@@ -138,6 +138,9 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
   ipcMain.handle('projector:headerFor', (_event, recordingId: number, hideNames: unknown): ProjectorHeader | null =>
     headerForRecording(getDb(), recordingId, hideNames)
   )
+
+  // F38: the projector reads only the one setting it needs, not AppSettings with its folder paths.
+  ipcMain.handle('projector:settings', (): ProjectorSettings => ({ hidePatientNames: getSetting('hide_patient_names') === '1' }))
 
   ipcMain.on('projector:setBlank', (event, blank: boolean) => {
     if (!fromMain(event)) return

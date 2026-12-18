@@ -29,8 +29,10 @@ export interface Recording {
   duration: number | null
   codec: string | null
   thumbPath: string | null
-  /** NULL for an imported/scanned recording; `'capture'` for a frame saved by the stage's capture/annotate/compare tools. */
-  /** 'capture': saved from the stage; 'converted': made by the Converter (green CONVERTED badge). */
+  /**
+   * Null for a scanned or imported recording; 'capture' for a frame saved by the stage's capture,
+   * annotate or compare tools; 'converted' for a copy made by the Converter (green CONVERTED badge).
+   */
   source: 'capture' | 'converted' | null
 }
 
@@ -403,7 +405,11 @@ export interface ImportVerifyResult {
   badFileCount: number
 }
 
-/** Pushed from the main process during `import:verify` via `import:progress`. */
+/**
+ * Pushed from the main process via `import:progress` while a package is checked (`import:verify`,
+ * phase 'verifying') and while it is imported (`import:run`, 'importing'), then once with 'done'.
+ * `current` of `total` files; `label` names the file at hand.
+ */
 export interface ImportProgress {
   phase: 'verifying' | 'importing' | 'done'
   current: number
@@ -580,10 +586,13 @@ export interface ProjectorHeader {
  * window, so add only what it needs.
  */
 export interface ProjectorApi {
-  settings: Pick<PreloadApi['settings'], 'get'>
   library: Pick<PreloadApi['library'], 'getRecording'>
   playback: Pick<PreloadApi['playback'], 'preview' | 'cancelPreview'>
-  projector: Pick<PreloadApi['projector'], 'onSync' | 'headerFor'>
+  projector: Pick<PreloadApi['projector'], 'onSync' | 'headerFor' | 'settings'>
+}
+
+export interface ProjectorSettings {
+  hidePatientNames: boolean
 }
 
 // The API surface exposed on `window.api` by the preload script.
@@ -771,6 +780,8 @@ export interface PreloadApi {
     pushSync: (payload: ProjectorSyncPayload) => void
     /** The header text for a recording; null when it is not in the library. */
     headerFor: (recordingId: number, hideNames: boolean) => Promise<ProjectorHeader | null>
+    /** The only settings the projector window reads (F38): no folder paths, which can carry patient names. */
+    settings: () => Promise<ProjectorSettings>
     /** Returns an unsubscribe function. */
     onSync: (cb: (payload: ProjectorSyncPayload) => void) => () => void
     /** Fires when the projector window closes, however that happened (Close, or the user closing it directly). Returns an unsubscribe function. */

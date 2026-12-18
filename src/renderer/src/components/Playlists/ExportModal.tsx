@@ -25,7 +25,9 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const rawPatients = useAppStore((s) => s.rawPatients)
   const [options, setOptions] = useState<ExportPlaylistOption[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set(initialPlaylistId !== null ? [initialPlaylistId] : []))
-  const [hidePatientNames, setHidePatientNames] = useState(defaultHidePatientNames)
+  const [hidePatientNamesChoice, setHidePatientNames] = useState(defaultHidePatientNames)
+  // D4: while Hide patient names is on in Settings, the export always hides them (main enforces it too).
+  const hidePatientNames = hidePatientNamesChoice || defaultHidePatientNames
   const [destination, setDestination] = useState<string | null>(
     rememberLastExportFolder ? recentExportFolders[0] ?? null : null
   )
@@ -368,10 +370,13 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                 </div>
 
                 <label style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)' }}>
-                  <input type="checkbox" checked={hidePatientNames} disabled={exporting} onChange={(e) => setHidePatientNames(e.target.checked)} />
+                  <input type="checkbox" checked={hidePatientNames} disabled={exporting || defaultHidePatientNames} onChange={(e) => setHidePatientNames(e.target.checked)} />
                   <div>
                     <div style={{ fontSize: 13.5, fontWeight: 600 }}>Hide patient names</div>
-                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Names become Patient 01, 02&hellip; and folders P01, P02&hellip;</div>
+                    <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                      Names become Patient 01, 02&hellip; and folders P01, P02&hellip;
+                      {defaultHidePatientNames ? ' Always on while Hide patient names is on in Settings.' : ''}
+                    </div>
                   </div>
                 </label>
                 {hidePatientNames && (includeNotes || includeBookmarks) ? (

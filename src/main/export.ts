@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, promises as fsp, statfsSync, statSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { getDb } from './db'
+import { getDb, getSetting } from './db'
 import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
@@ -109,7 +109,9 @@ export async function runExport(
   request: ExportRequest,
   onProgress?: (progress: ExportProgress) => void
 ): Promise<ExportResult> {
-  const { playlistIds, hidePatientNames, destinationFolder } = request
+  const { playlistIds, destinationFolder } = request
+  // D4: the stored Hide patient names setting wins over whatever the renderer sent.
+  const hidePatientNames = request.hidePatientNames === true || getSetting('hide_patient_names') === '1'
   if (playlistIds.length === 0) throw new Error('Choose at least one playlist to export.')
   const confirmed = !!request.confirmedSafe
   // Counting patients walks the playlists, so only when the answer can matter.
@@ -417,6 +419,12 @@ export async function runExport(
     if (missingFiles.length > 0) {
       lines.push(`Left out (missing on this computer): ${missingFiles.length}`)
       for (const name of missingFiles) lines.push(`  - ${name}`)
+      lines.push('')
+    }
+    // F43: items whose recording was removed from the library are counted, not dropped silently.
+    const unavailable = plans.reduce((sum, plan) => sum + plan.unavailable, 0)
+    if (unavailable > 0) {
+      lines.push(`Left out (no longer in the library): ${unavailable}`)
       lines.push('')
     }
     writeFileSync(join(root, 'summary.txt'), lines.join('\r\n'))

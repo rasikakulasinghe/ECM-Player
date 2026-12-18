@@ -1,5 +1,6 @@
 import { ipcMain } from 'electron'
 import { getDb } from '../db'
+import { assertMarkInput } from '../captureInput'
 import type { Mark } from '@shared/types'
 
 interface MarkRow {
@@ -23,6 +24,7 @@ export function registerMarkHandlers(): void {
   ipcMain.handle(
     'marks:add',
     (_event, kind: 'patient' | 'file', refId: string, note: string): Mark => {
+      assertMarkInput(kind, refId, note)
       const createdAt = new Date().toISOString()
       const info = getDb()
         .prepare('INSERT INTO marks (kind, ref_id, note, created_at) VALUES (?, ?, ?, ?)')

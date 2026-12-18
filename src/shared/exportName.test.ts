@@ -16,6 +16,12 @@ describe('folderNameProblem', () => {
 })
 
 describe('suggestedFolderName', () => {
+  it('never cuts a character outside the BMP in half (F48)', () => {
+    const name = suggestedFolderName(['a'.repeat(79) + '\u{1F600}x'], new Date(2026, 0, 2))
+    expect(name.startsWith('a'.repeat(79) + '\u{1F600}')).toBe(true)
+    expect(name).not.toMatch(/[\uD800-\uDBFF](?![\uDC00-\uDFFF])/)
+  })
+
   it('joins playlist names with the date and strips illegal characters', () => {
     expect(suggestedFolderName(['LAD: before', 'After?'], new Date(2026, 10, 29, 10))).toBe('LAD before + After 2026-11-29')
     expect(suggestedFolderName([], new Date(2026, 10, 29, 10))).toBe('ECM export 2026-11-29')

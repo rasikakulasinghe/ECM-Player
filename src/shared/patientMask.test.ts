@@ -99,6 +99,17 @@ describe('exportMasker', () => {
     expect(mask('')).toBe('')
   })
 
+  it('leaves dates and frame numbers alone when ids are short (F42)', () => {
+    const short = exportMasker([
+      { id: '01', name: 'ALPHA' },
+      { id: '26', name: 'BETA' },
+      { id: '2026', name: 'GAMMA' }
+    ])
+    expect(short('2026-05-01 frame 26')).toBe('2026-05-01 frame 26')
+    expect(short('patient 2026 seen')).toBe('patient Patient seen')
+    expect(short('01_3_ALPHA_20260501.mp4')).toBe('Patient_20260501.mp4')
+  })
+
   it('never leaves an id, even of a conventional name of an unknown patient', () => {
     expect(mask('09999_26_SOMEONE_20260101')).toBe('Patient_20260101')
     expect(mask('case 1042b')).toBe('case 1042b')

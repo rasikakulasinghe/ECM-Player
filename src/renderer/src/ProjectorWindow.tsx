@@ -93,7 +93,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
       const [rec, settings] = await Promise.all([
         api.library.getRecording(recordingId),
         // Separate renderer: read Hide patient names directly (the audience must not see names either).
-        api.settings.get()
+        api.projector.settings()
       ])
       // Pictures are shown as they are -- never sent through the video transcode.
       const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(recordingId, token, hevcSupported())).path
