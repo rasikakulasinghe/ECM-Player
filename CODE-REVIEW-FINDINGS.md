@@ -398,7 +398,7 @@
   - `activeIndex` can point past the end after the list shrinks.
 
   *(blind-hunter + edge-case)*
-- [ ] **F90 · Low · Reported · Fix. Dialog plumbing and accessibility.**
+- [x] **F90 · Low · Reported · Fix. Dialog plumbing and accessibility.** **Resolution:** ExportModal, NewFromFolderDialog and SettingsModal use useModalDialog (useBackdropClose removed); bookmark reminder inputs have aria-labels; both Rescan buttons have aria-labels; the VideoNotes comment names 'Move here'.
   - `ExportModal`, `NewFromFolderDialog` and `SettingsModal` hand-roll focus trap, Escape and backdrop handling instead of `useModalDialog`.
   - Bookmark reminder inputs have no `aria-label`.
   - The Rescan button has only a `title`.
