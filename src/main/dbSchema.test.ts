@@ -139,3 +139,15 @@ describe('NOT NULL rebuild (F15)', () => {
     ])
   })
 })
+
+describe('annotations view_json (D9)', () => {
+  it('is added to an annotations table that lacks it, keeping its rows', () => {
+    const raw = phase1()
+    raw.run(`CREATE TABLE annotations (id INTEGER PRIMARY KEY AUTOINCREMENT, recording_id INTEGER NOT NULL UNIQUE REFERENCES recordings(id) ON DELETE CASCADE, base_path TEXT NOT NULL, shapes_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL, updated_at TEXT NOT NULL);
+      INSERT INTO annotations (recording_id, base_path, shapes_json, created_at, updated_at) VALUES (2, 'C:/b.png', '[]', 't', 't');`)
+    createTables(raw)
+    migrate(raw, wrap(raw, () => {}))
+    expect(rows(raw, 'PRAGMA table_info(annotations)').map((c) => c.name)).toContain('view_json')
+    expect(rows(raw, 'SELECT recording_id, view_json FROM annotations')).toEqual([{ recording_id: 2, view_json: null }])
+  })
+})

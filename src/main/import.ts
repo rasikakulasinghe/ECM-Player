@@ -15,6 +15,7 @@ import { ChecksumMismatchError, copyViaPart, sha1Stream } from './partFiles'
 import { assessmentFolderNames, localPatientIdFor, resolveImportedPatient } from './importIds'
 import * as playlists from './playlists'
 import type {
+  AnnotationView,
   ImportConflicts,
   ImportProgress,
   ImportResolutions,
@@ -25,6 +26,7 @@ import type {
   RelinkResult
 } from '@shared/types'
 import { createAnnotation, newAnnotationBasePath } from './annotations'
+import { parseAnnotationView } from '@shared/annotationView'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, packageFile, safeFolderName, safePackagePath } from './packagePaths'
 import { pathKey } from './pathKey'
 import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport } from './importShape'
@@ -180,7 +182,7 @@ function readPackageContents(folderPath: string): PackageContents {
   }
 }
 
-function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: string; basePath: string }[] {
+function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: string; basePath: string; view: AnnotationView | null }[] {
   // A link inside the package that leads outside it is refused like any other unsafe path (E-67).
   const path = packageFile(folderPath, 'annotations.json')
   if (!path) throw new Error(UNSAFE_PACKAGE_MESSAGE)
@@ -201,10 +203,13 @@ function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: s
     throw new Error(DAMAGED_PACKAGE_MESSAGE)
   }
   if (!Array.isArray(parsed)) throw new Error(DAMAGED_PACKAGE_MESSAGE)
-  return (parsed as { mediaPath: unknown; shapesJson: unknown; basePath: unknown }[]).filter(
-    (a): a is { mediaPath: string; shapesJson: string; basePath: string } =>
-      typeof a?.mediaPath === 'string' && typeof a?.shapesJson === 'string' && typeof a?.basePath === 'string' && /^annotations\/[^\\/]+\.png$/.test(a.basePath)
-  )
+  return (parsed as { mediaPath: unknown; shapesJson: unknown; basePath: unknown; view?: unknown }[])
+    .filter(
+      (a): a is { mediaPath: string; shapesJson: string; basePath: string; view?: unknown } =>
+        typeof a?.mediaPath === 'string' && typeof a?.shapesJson === 'string' && typeof a?.basePath === 'string' && /^annotations\/[^\\/]+\.png$/.test(a.basePath)
+    )
+    // D9: the brightness/contrast baked into the picture (absent in older packages).
+    .map((a) => ({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, basePath: a.basePath, view: parseAnnotationView(a.view ?? null) }))
 }
 
 export async function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void): Promise<ImportVerifyResult> {
@@ -427,7 +432,7 @@ export async function runImport(
 
   // Annotations (v3): copy each re-editable picture's exported base now; its row is written in phase 3.
   const importedMediaPaths = new Set(probedFiles.map((f) => f.relativePath))
-  const annotationCopies: { mediaPath: string; shapesJson: string; base: string }[] = []
+  const annotationCopies: { mediaPath: string; shapesJson: string; base: string; view: AnnotationView | null }[] = []
   for (const a of annotations) {
     const source = packageFile(folderPath, a.basePath)
     // Only bases the package itself lists (and checksums), and only well-formed shape lists.
@@ -437,7 +442,7 @@ export async function runImport(
     try {
       const base = newAnnotationBasePath()
       await copyViaPart(source, base, manifest.checksums[a.basePath])
-      annotationCopies.push({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, base })
+      annotationCopies.push({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, base, view: a.view })
     } catch {
       // The picture itself imports fine; it just won't be re-editable.
     }
@@ -558,7 +563,7 @@ export async function runImport(
       if (hasAnnotation(getDb(), recordingId)) continue
       try {
         // A rollback would restore a replaced annotation row, so its old base must survive until then.
-        createAnnotation(recordingId, a.shapesJson, a.base, { keepReplacedBase: true })
+        createAnnotation(recordingId, a.shapesJson, a.base, { keepReplacedBase: true, view: a.view })
         annotationCount++
       } catch {
         // The picture itself imported fine; it just won't be re-editable.

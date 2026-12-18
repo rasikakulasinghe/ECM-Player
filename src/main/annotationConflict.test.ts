@@ -46,12 +46,14 @@ describe('annotationSaveConflict with asNewCopy', () => {
 
 describe('parseSaveAnnotatedOptions', () => {
   it('reads well-formed options', () => {
-    expect(parseSaveAnnotatedOptions({ expectedUpdatedAt: T1, asNewCopy: true })).toEqual({ expectedUpdatedAt: T1, asNewCopy: true })
-    expect(parseSaveAnnotatedOptions({ expectedUpdatedAt: T1 })).toEqual({ expectedUpdatedAt: T1, asNewCopy: false })
+    expect(parseSaveAnnotatedOptions({ expectedUpdatedAt: T1, asNewCopy: true })).toEqual({ expectedUpdatedAt: T1, asNewCopy: true, view: null })
+    expect(parseSaveAnnotatedOptions({ expectedUpdatedAt: T1 })).toEqual({ expectedUpdatedAt: T1, asNewCopy: false, view: null })
+    // D9: the sun baked into the save.
+    expect(parseSaveAnnotatedOptions({ expectedUpdatedAt: null, view: { brightness: 120, contrast: 80 } }).view).toEqual({ brightness: 120, contrast: 80 })
   })
 
   it('falls back to no token and no copy for missing or garbage options', () => {
-    const none = { expectedUpdatedAt: null, asNewCopy: false }
+    const none = { expectedUpdatedAt: null, asNewCopy: false, view: null }
     expect(parseSaveAnnotatedOptions(undefined)).toEqual(none)
     expect(parseSaveAnnotatedOptions(null)).toEqual(none)
     expect(parseSaveAnnotatedOptions('x')).toEqual(none)

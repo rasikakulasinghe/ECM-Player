@@ -6,7 +6,8 @@ import { getDb } from './db'
 import { refreshThumbnailWith } from './annotationThumb'
 import { thumbCachePath } from './ffmpeg'
 import { probeAndThumbnail } from './recordings'
-import type { Annotation } from '@shared/types'
+import type { Annotation, AnnotationView } from '@shared/types'
+import { parseAnnotationView } from '@shared/annotationView'
 import { findOrphanedBaseNames } from './annotationBases'
 
 interface AnnotationRow {
@@ -16,6 +17,7 @@ interface AnnotationRow {
   shapes_json: string
   created_at: string
   updated_at: string
+  view_json?: string | null
 }
 
 function toAnnotation(row: AnnotationRow): Annotation {
@@ -24,7 +26,8 @@ function toAnnotation(row: AnnotationRow): Annotation {
     basePath: row.base_path,
     shapesJson: row.shapes_json,
     createdAt: row.created_at,
-    updatedAt: row.updated_at
+    updatedAt: row.updated_at,
+    view: parseAnnotationView(row.view_json ?? null)
   }
 }
 
@@ -46,7 +49,7 @@ export function createAnnotation(
   shapesJson: string,
   basePath: string,
   /** Inside a transaction that may still roll back, keep the replaced base on disk (the startup sweep removes it once unreferenced). */
-  options: { keepReplacedBase?: boolean } = {}
+  options: { keepReplacedBase?: boolean; view?: AnnotationView | null } = {}
 ): Annotation {
   const now = new Date().toISOString()
   const previousBase = getAnnotation(recordingId)?.basePath ?? null
@@ -54,10 +57,10 @@ export function createAnnotation(
   // (ON CONFLICT(file_path)), which may already carry a stale annotation.
   getDb()
     .prepare(
-      `INSERT INTO annotations (recording_id, base_path, shapes_json, created_at, updated_at) VALUES (?, ?, ?, ?, ?)
-       ON CONFLICT(recording_id) DO UPDATE SET base_path = excluded.base_path, shapes_json = excluded.shapes_json, updated_at = excluded.updated_at`
+      `INSERT INTO annotations (recording_id, base_path, shapes_json, created_at, updated_at, view_json) VALUES (?, ?, ?, ?, ?, ?)
+       ON CONFLICT(recording_id) DO UPDATE SET base_path = excluded.base_path, shapes_json = excluded.shapes_json, updated_at = excluded.updated_at, view_json = excluded.view_json`
     )
-    .run(recordingId, basePath, shapesJson, now, now)
+    .run(recordingId, basePath, shapesJson, now, now, viewJson(options.view))
   if (previousBase && previousBase !== basePath && !options.keepReplacedBase) {
     try {
       // The replaced row's base is no longer referenced by anything.
@@ -69,14 +72,25 @@ export function createAnnotation(
   return getAnnotation(recordingId)!
 }
 
+function viewJson(view: AnnotationView | null | undefined): string | null {
+  const parsed = parseAnnotationView(view ?? null)
+  return parsed ? JSON.stringify(parsed) : null
+}
+
 /**
- * Updates an existing annotation's shapes only -- `base_path` is immutable.
- * Returns null (and changes nothing) if the recording has no annotation.
+ * Updates an existing annotation's shapes (and, when given, the brightness/contrast baked in with them,
+ * D9) -- `base_path` is immutable. Returns null (and changes nothing) if the recording has no annotation.
  */
-export function updateAnnotationShapes(recordingId: number, shapesJson: string): Annotation | null {
-  getDb()
-    .prepare('UPDATE annotations SET shapes_json = ?, updated_at = ? WHERE recording_id = ?')
-    .run(shapesJson, new Date().toISOString(), recordingId)
+export function updateAnnotationShapes(recordingId: number, shapesJson: string, view?: AnnotationView | null): Annotation | null {
+  if (view === undefined) {
+    getDb()
+      .prepare('UPDATE annotations SET shapes_json = ?, updated_at = ? WHERE recording_id = ?')
+      .run(shapesJson, new Date().toISOString(), recordingId)
+  } else {
+    getDb()
+      .prepare('UPDATE annotations SET shapes_json = ?, updated_at = ?, view_json = ? WHERE recording_id = ?')
+      .run(shapesJson, new Date().toISOString(), viewJson(view), recordingId)
+  }
   return getAnnotation(recordingId)
 }
 

@@ -164,3 +164,28 @@ export function applyRedo(shapes: readonly Shape[], action: HistoryAction): Shap
   const removedIds = new Set(action.removed.map((r) => r.id))
   return shapes.filter((s) => !removedIds.has(s.id))
 }
+
+/**
+ * Shift held while dragging a circle or rectangle (guide §6 "a perfect circle or square"): the end point
+ * that makes a square box from `start`, keeping the drag direction on each axis (T28).
+ */
+export function squareConstrain(start: Point, point: Point): Point {
+  const dx = point.x - start.x
+  const dy = point.y - start.y
+  const side = Math.max(Math.abs(dx), Math.abs(dy))
+  return { x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side) }
+}
+
+/**
+ * One eraser touch at `p`: the shapes it hits (not already erased in this stroke) and what is left.
+ * `remaining` is `shapes` itself when nothing was hit (F56).
+ */
+export function eraseHits(shapes: readonly Shape[], alreadyErased: ReadonlySet<string>, p: Point, radius: number): { hit: Shape[]; remaining: readonly Shape[] } {
+  const hit: Shape[] = []
+  const remaining: Shape[] = []
+  for (const s of shapes) {
+    if (!alreadyErased.has(s.id) && hitTestShape(s, p, radius)) hit.push(s)
+    else remaining.push(s)
+  }
+  return hit.length ? { hit, remaining } : { hit, remaining: shapes }
+}

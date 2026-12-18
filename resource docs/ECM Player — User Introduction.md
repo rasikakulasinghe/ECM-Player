@@ -224,7 +224,7 @@ While zoomed, the **− / +** box at the top shows how much (for example 200%). 
 
 *Picture 10 — The brightness and contrast sliders.*
 
-**Full screen.** Press <kbd>F</kbd>, double-click the video, or click the corners button. The side panels hide and the video fills the window. Press <kbd>F</kbd> or <kbd>Esc</kbd> to come back.
+**Full screen.** Press <kbd>F</kbd>, double-click the video, or click the corners button. The side panels hide and the video fills the window. While comparing, full screen shows both sides with the compare toolbar and the play bar. Press <kbd>F</kbd> or <kbd>Esc</kbd> to come back.
 
 <img src="../docs/screenshots/10-full-screen.png" alt="Full screen" width="100%">
 
@@ -291,7 +291,7 @@ Press <kbd>D</kbd> (or click the pen button on the video) and draw straight onto
 
 - The laser pointer is always red, so it is easy to see.
 - Drawings belong to the recording on screen. When you open another recording they are cleared, so save a picture first (green camera) if you want to keep them.
-- A saved drawing stays re-editable: when you open that picture again, the drawings can be changed.
+- A saved drawing stays re-editable: when you open that picture again, the drawings can be changed, and the picture opens with the brightness and contrast it was saved with.
 - After you close the toolbar, a small box shows how many drawings are on screen, with buttons to save or clear them.
 
 ## 7. Comparing two recordings side by side

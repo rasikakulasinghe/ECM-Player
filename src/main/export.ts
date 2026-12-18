@@ -3,7 +3,8 @@ import { existsSync, mkdirSync, promises as fsp, statfsSync, statSync, writeFile
 import { join } from 'node:path'
 import { getDb, getSetting } from './db'
 import { getPlaylistTree } from './playlists'
-import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+import type { AnnotationView, ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
+import { parseAnnotationView } from '@shared/annotationView'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, maskShapesJson, neededBytes, pruneExcluded } from '@shared/exportContents'
 import { exportNeedsSafety } from '@shared/exportSafety'
@@ -318,13 +319,13 @@ export async function runExport(
     // Guide §14 "Your data: annotations (pictures saved with your drawings)": each annotated
     // picture's shapes plus its pristine base, so it stays re-editable on the other computer.
     const includeAnnotations = request.includeAnnotations !== false
-    const annotationsOut: { mediaPath: string; shapesJson: string; basePath: string }[] = []
+    const annotationsOut: { mediaPath: string; shapesJson: string; basePath: string; view?: AnnotationView }[] = []
     let annotationsSkipped = 0
     if (includeAnnotations && recordingIds.length > 0) {
       const placeholders = recordingIds.map(() => '?').join(',')
       const rows = getDb()
-        .prepare(`SELECT recording_id, base_path, shapes_json FROM annotations WHERE recording_id IN (${placeholders})`)
-        .all(...recordingIds) as { recording_id: number; base_path: string; shapes_json: string }[]
+        .prepare(`SELECT recording_id, base_path, shapes_json, view_json FROM annotations WHERE recording_id IN (${placeholders})`)
+        .all(...recordingIds) as { recording_id: number; base_path: string; shapes_json: string; view_json: string | null }[]
       for (const row of rows) {
         if (!existsSync(row.base_path)) {
           annotationsSkipped++
@@ -336,7 +337,10 @@ export async function runExport(
         fileCount++
         totalBytes += fileSize(join(root, baseRel))
         checksums[baseRel] = await sha1File(join(root, baseRel))
-        for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? []) annotationsOut.push({ mediaPath, shapesJson: hidePatientNames ? maskShapesJson(row.shapes_json, namer.text) : row.shapes_json, basePath: baseRel })
+        // D9: the brightness/contrast baked into the picture travels with its drawings.
+        const view = parseAnnotationView(row.view_json)
+        for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? [])
+          annotationsOut.push({ mediaPath, shapesJson: hidePatientNames ? maskShapesJson(row.shapes_json, namer.text) : row.shapes_json, basePath: baseRel, ...(view ? { view } : {}) })
       }
     }
     writeFileSync(join(root, 'annotations.json'), JSON.stringify(annotationsOut, null, 2))

@@ -148,9 +148,9 @@ export function seekedByHand(paused: boolean, time: number, duration: number): b
   return paused || time >= duration - 0.05
 }
 
-/** Play all's picture timer; held while comparing. */
-export function dwellApplies(s: { isPicture: boolean; inQueue: boolean; compareOpen: boolean }): boolean {
-  return s.isPicture && s.inQueue && !s.compareOpen
+/** Play all's picture timer; held while comparing, and while drawing (F70: it would end in the leave prompt). */
+export function dwellApplies(s: { isPicture: boolean; inQueue: boolean; compareOpen: boolean; drawMode?: boolean }): boolean {
+  return s.isPicture && s.inQueue && !s.compareOpen && !s.drawMode
 }
 
 /** The chain after a change of view: Repeat, Draw or Compare end it for good. */

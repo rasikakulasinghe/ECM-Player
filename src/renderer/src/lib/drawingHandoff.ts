@@ -1,5 +1,5 @@
 import type { Point, Shape } from '@shared/types'
-import type { HistoryAction } from './drawingEngine'
+import { applyRedo, type HistoryAction } from './drawingEngine'
 
 // Guide §7 "Swap … Each side keeps its own drawings": Swap hands each side's
 // unsaved drawing layer to the side that receives its recording. In memory only.
@@ -33,24 +33,33 @@ function pushed(snap: DrawingSnapshot, shapes: Shape[], action: HistoryAction): 
 }
 
 /**
- * `snap` with `draft` committed, by the same rules as each side's `commitText`:
- * a new label with text is added, an edit that changes the text replaces the
- * label, an edit that empties it erases it, anything else changes nothing.
- * A pushed step clears redo.
+ * The label rules both sides' editors share (T29): a new label with text is added, an edit that
+ * changes the text replaces the label (in its place), an edit that empties it erases it, anything
+ * else changes nothing (null).
  */
-export function commitLabelDraft(snap: DrawingSnapshot, draft: LabelDraft | null): DrawingSnapshot {
-  if (!draft) return snap
+export function textCommitAction(draft: LabelDraft | null): HistoryAction | null {
+  if (!draft) return null
   const value = draft.value.trim()
   if (draft.editing) {
     const before = draft.editing
-    if (value === before.text) return snap
-    if (!value) return pushed(snap, snap.shapes.filter((s) => s.id !== before.id), { type: 'erase', removed: [before] })
-    const after: Shape = { ...before, text: value }
-    return pushed(snap, snap.shapes.map((s) => (s.id === before.id ? after : s)), { type: 'replace', before, after })
+    if (value === before.text) return null
+    if (!value) return { type: 'erase', removed: [before] }
+    return { type: 'replace', before, after: { ...before, text: value } }
   }
-  if (!value) return snap
-  const shape: Shape = { id: draft.id, kind: 'text', at: draft.mediaPoint, text: value, color: draft.color, width: draft.fontSizeNative, fontSize: draft.fontSizeNative, bg: draft.bg }
-  return pushed(snap, [...snap.shapes, shape], { type: 'add', shape })
+  if (!value) return null
+  return { type: 'add', shape: { id: draft.id, kind: 'text', at: draft.mediaPoint, text: value, color: draft.color, width: draft.fontSizeNative, fontSize: draft.fontSizeNative, bg: draft.bg } }
+}
+
+/** `shapes` as they will be once `draft` is committed: an edited label keeps its place in the z-order (F57). */
+export function shapesWithDraft(shapes: readonly Shape[], draft: LabelDraft | null): Shape[] {
+  const action = textCommitAction(draft)
+  return action ? applyRedo(shapes, action) : [...shapes]
+}
+
+/** `snap` with `draft` committed by `textCommitAction`; a pushed step clears redo. */
+export function commitLabelDraft(snap: DrawingSnapshot, draft: LabelDraft | null): DrawingSnapshot {
+  const action = textCommitAction(draft)
+  return action ? pushed(snap, applyRedo(snap.shapes, action), action) : snap
 }
 
 /** What a side passes to `captureSnapshot`: its live layer plus any gesture in progress. */

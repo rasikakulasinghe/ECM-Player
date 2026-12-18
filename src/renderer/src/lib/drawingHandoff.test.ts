@@ -3,6 +3,8 @@ import type { Shape } from '@shared/types'
 import { applyUndo, type HistoryAction } from './drawingEngine'
 import {
   captureSnapshot,
+  shapesWithDraft,
+  textCommitAction,
   commitLabelDraft,
   registerDrawingSide,
   restoreFromHandoff,
@@ -161,5 +163,26 @@ describe('handoff registry', () => {
     setHandoff([{ recordingId: 3, snapshot: fresh }])
     setHandoff([])
     expect(takeHandoff(3)).toBeNull()
+  })
+})
+
+describe('textCommitAction / shapesWithDraft (T23, T29)', () => {
+  const draft = (over: Partial<LabelDraft>): LabelDraft => ({ id: 'n', mediaPoint: { x: 1, y: 2 }, value: '', fontSizeNative: 10, color: 'red', bg: null, editing: null, ...over })
+  it('adds a new label with text, ignores an empty one', () => {
+    expect(textCommitAction(draft({ value: '  LAD  ' }))).toMatchObject({ type: 'add', shape: { id: 'n', text: 'LAD', fontSize: 10 } })
+    expect(textCommitAction(draft({ value: '   ' }))).toBeNull()
+    expect(textCommitAction(null)).toBeNull()
+  })
+  it('replaces an edited label, erases an emptied one, ignores an unchanged one', () => {
+    const before = label('t', 'old')
+    expect(textCommitAction(draft({ id: 't', value: 'new', editing: before }))).toEqual({ type: 'replace', before, after: { ...before, text: 'new' } })
+    expect(textCommitAction(draft({ id: 't', value: ' ', editing: before }))).toEqual({ type: 'erase', removed: [before] })
+    expect(textCommitAction(draft({ id: 't', value: 'old', editing: before }))).toBeNull()
+  })
+  it('keeps an edited label in its place in the z-order', () => {
+    const shapes = [line('a'), label('t', 'old'), line('b')]
+    const out = shapesWithDraft(shapes, draft({ id: 't', value: 'new', editing: label('t', 'old') }))
+    expect(out.map((s) => s.id)).toEqual(['a', 't', 'b'])
+    expect((out[1] as TextShape).text).toBe('new')
   })
 })

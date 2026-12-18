@@ -1,4 +1,5 @@
 import type { SaveAnnotatedOptions } from '@shared/types'
+import { parseAnnotationView } from '@shared/annotationView'
 
 /**
  * Pure decision for an in-place re-save of an annotated picture (`library:saveAnnotatedFrame`).
@@ -29,11 +30,12 @@ export function annotationSaveConflict(
 
 /** `library:saveAnnotatedFrame`'s options argument, defensively (it crosses the IPC boundary). */
 export function parseSaveAnnotatedOptions(raw: unknown): Required<SaveAnnotatedOptions> {
-  if (!raw || typeof raw !== 'object') return { expectedUpdatedAt: null, asNewCopy: false }
+  if (!raw || typeof raw !== 'object') return { expectedUpdatedAt: null, asNewCopy: false, view: null }
   const o = raw as Record<string, unknown>
   return {
     expectedUpdatedAt: typeof o.expectedUpdatedAt === 'string' ? o.expectedUpdatedAt : null,
-    asNewCopy: o.asNewCopy === true
+    asNewCopy: o.asNewCopy === true,
+    view: parseAnnotationView(o.view)
   }
 }
 

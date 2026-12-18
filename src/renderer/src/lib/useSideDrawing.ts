@@ -8,15 +8,18 @@ import {
   buildDraggableShape,
   clientToMediaPoint,
   computeFitScale,
+  eraseHits,
   hitTestShape,
   newShapeId,
   isEmptyShape,
+  squareConstrain,
   type HistoryAction,
   type InProgressDraw
 } from './drawingEngine'
 import { LASER_FADE_MS } from './drawingShapes'
 import { expireLaser } from './compareRules'
-import { captureSnapshot, restoreFromHandoff, takeHandoff, type DrawingSnapshot } from './drawingHandoff'
+import { captureSnapshot, restoreFromHandoff, shapesWithDraft, takeHandoff, textCommitAction, type DrawingSnapshot } from './drawingHandoff'
+import { mergeSavedShapes } from './annotationDiff'
 
 /** The toolbar choices the main stage owns and shares with the compare pane. */
 export interface SideDrawingSettings {
@@ -58,7 +61,7 @@ interface SideTextDrag {
 
 /**
  * One side's own drawing layer (guide §7 "Each side keeps its own drawings"),
- * for a surface with no zoom/pan: shapes, undo/redo, the stroke in progress,
+ * on a surface with its own magnifier (see `getView`): shapes, undo/redo, the stroke in progress,
  * laser strokes and a label draft (new, or editing an existing label; a
  * label can also be dragged). Cleared whenever `resetKey` changes (a
  * different recording) -- unless Swap handed that recording's layer over, which
@@ -67,7 +70,14 @@ interface SideTextDrag {
  * the surface centre), which pointer positions and the label editor map through.
  */
 export function useSideDrawing(resetKey: number | null, getView: () => { zoom: number; pan: Point }) {
-  const [shapes, setShapes] = useState<Shape[]>([])
+  const [shapes, setShapesState] = useState<Shape[]>([])
+  // The newest shapes, ahead of the next render: two pointer moves in one frame (eraser, label drag)
+  // must each see the other's change, or erased shapes come back (F56).
+  const shapesRef = useRef<Shape[]>(shapes)
+  function setShapes(next: Shape[] | ((prev: Shape[]) => Shape[])): void {
+    shapesRef.current = typeof next === 'function' ? next(shapesRef.current) : next
+    setShapesState(shapesRef.current)
+  }
   const [laser, setLaser] = useState<Shape[]>([])
   const [undoStack, setUndoStack] = useState<HistoryAction[]>([])
   const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
@@ -132,17 +142,10 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   function eraseAt(p: Point, radius: number): void {
     const d = drawingRef.current
     if (!d) return
-    // Reads this render's shapes (the hook re-renders on every move), like the main stage.
-    const erasedIds = new Set(d.erased.map((s) => s.id))
-    const remaining: Shape[] = []
-    let changed = false
-    for (const s of shapes) {
-      if (!erasedIds.has(s.id) && hitTestShape(s, p, radius)) {
-        d.erased.push(s)
-        changed = true
-      } else remaining.push(s)
-    }
-    if (changed) setShapes(remaining)
+    const { hit, remaining } = eraseHits(shapesRef.current, new Set(d.erased.map((s) => s.id)), p, radius)
+    if (!hit.length) return
+    d.erased.push(...hit)
+    setShapes([...remaining])
   }
 
   function begin(e: ReactMouseEvent, rect: DOMRect, media: Media, settings: SideDrawingSettings): void {
@@ -211,13 +214,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
       eraseAt(point, d.eraserRadiusNative)
       return
     }
-    let p = point
-    if (e.shiftKey && (d.tool === 'circle' || d.tool === 'rect')) {
-      const dx = point.x - d.start.x
-      const dy = point.y - d.start.y
-      const side = Math.max(Math.abs(dx), Math.abs(dy))
-      p = { x: d.start.x + (dx < 0 ? -side : side), y: d.start.y + (dy < 0 ? -side : side) }
-    }
+    const p = e.shiftKey && (d.tool === 'circle' || d.tool === 'rect') ? squareConstrain(d.start, point) : point
     d.points.push(p)
     setInProgress(buildDraggableShape(d, p, colorRef.current))
   }
@@ -254,7 +251,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
         return
       }
       const before = drag.shape
-      const moved = shapes.find((s) => s.id === before.id)
+      const moved = shapesRef.current.find((s) => s.id === before.id)
       // A drag that ends where it started changes nothing (no undo step).
       if (moved && moved.kind === 'text' && (moved.at.x !== before.at.x || moved.at.y !== before.at.y)) push({ type: 'replace', before, after: moved })
       return
@@ -277,6 +274,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     push({ type: 'add', shape: finalShape })
   }
 
+
   /** Pointer left the surface: a label press that hasn't moved is not a click (no editor opens). */
   function leave(): void {
     if (textDragRef.current && !textDragRef.current.moved) {
@@ -291,25 +289,11 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     // A cancelled draft may still blur on its way out -- never commit it.
     if (!draft || cancelledTextIdRef.current === draft.id) return
     setTextDraft(null)
-    const value = draft.value.trim()
-    if (draft.editing) {
-      const before = draft.editing
-      if (value === before.text) return
-      if (!value) {
-        // Emptied label: delete it (undoable).
-        setShapes((s) => s.filter((x) => x.id !== before.id))
-        push({ type: 'erase', removed: [before] })
-        return
-      }
-      const after: Shape = { ...before, text: value }
-      setShapes((s) => s.map((x) => (x.id === before.id ? after : x)))
-      push({ type: 'replace', before, after })
-      return
-    }
-    if (!value) return
-    const shape: Shape = { id: draft.id, kind: 'text', at: draft.mediaPoint, text: value, color: draft.color, width: draft.fontSizeNative, fontSize: draft.fontSizeNative, bg: draft.bg }
-    setShapes((s) => [...s, shape])
-    push({ type: 'add', shape })
+    // The same rules as a Swap snapshot's commit (T23).
+    const action = textCommitAction(draft)
+    if (!action) return
+    setShapes((s) => applyRedo(s, action))
+    push(action)
   }
 
   function undo(): void {
@@ -329,8 +313,9 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   }
 
   function clear(): boolean {
-    if (!shapes.length) return false
-    push({ type: 'erase', removed: shapes })
+    const current = shapesRef.current
+    if (!current.length) return false
+    push({ type: 'erase', removed: current })
     setShapes([])
     return true
   }
@@ -358,10 +343,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   function seed(saved: Shape[]): void {
     if (seededKeyRef.current === resetKey) return
     seededKeyRef.current = resetKey
-    setShapes((prev) => {
-      const prevIds = new Set(prev.map((s) => s.id))
-      return [...saved.filter((s) => !prevIds.has(s.id)), ...prev]
-    })
+    setShapes((prev) => mergeSavedShapes(saved, prev))
   }
 
   /** Replaces this layer with a saved annotation's shapes (the picture was saved elsewhere): history cleared, marked seeded. */
@@ -372,15 +354,9 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     setRedoStack([])
   }
 
-  /** `base` as it will be once the label being typed is committed (an emptied edited label is gone). */
+  /** `base` as it will be once the label being typed is committed (an emptied edited label is gone; an edited one keeps its place). */
   function withDraft(base: Shape[]): Shape[] {
-    if (!textDraft) return base
-    const value = textDraft.value.trim()
-    if (!value) return textDraft.editing ? base.filter((s) => s.id !== textDraft.id) : base
-    const draftShape: Shape = textDraft.editing
-      ? { ...textDraft.editing, text: value }
-      : { id: textDraft.id, kind: 'text', at: textDraft.mediaPoint, text: value, color: textDraft.color, width: textDraft.fontSizeNative, fontSize: textDraft.fontSizeNative, bg: textDraft.bg }
-    return [...base.filter((s) => s.id !== textDraft.id), draftShape]
+    return shapesWithDraft(base, textDraft)
   }
 
   /** This layer for Swap to hand over: a label draft is committed, a stroke or label drag in progress and laser are left out. */
@@ -427,4 +403,3 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   }
 }
 
-type SideDrawing = ReturnType<typeof useSideDrawing>

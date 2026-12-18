@@ -265,12 +265,12 @@
   - `closeCompareNow` doesn't reset `compareStartTime`, `compareRightTime` or `compareDiscardPrompt`, so the next compare starts at a leftover time.
 
   *(edge-case + blind-hunter)*
-- [ ] **F56 · Medium · Reported · Fix. Drawing handlers read stale shape state (both sides).**
+- [x] **F56 · Medium · Reported · Fix. Drawing handlers read stale shape state (both sides).** **Resolution:** Both sides keep a shapes ref updated with each change (setShapes wrapper); the eraser (eraseHits, tested), label-drag release and history pushes read the newest shapes / functional updates.
   - `Stage.tsx` eraser (~1512-1527) and `useSideDrawing.ts` `eraseAt`: two mousemoves before a re-render read stale `shapes`, so erased shapes come back and undo re-adds duplicate ids. Use `setShapes(prev => …)`.
   - Drag mouseup (`Stage.tsx` ~1441-1453, `useSideDrawing.ts`): the undo entry is missing or records a stale position.
 
   *(edge-case G4 + G5)*
-- [ ] **F57 · Medium · Reported · Fix. `useSideDrawing` diverges from the tested helpers.**
+- [x] **F57 · Medium · Reported · Fix. `useSideDrawing` diverges from the tested helpers.** **Resolution:** useSideDrawing seeds with mergeSavedShapes, commits labels with textCommitAction and previews them with shapesWithDraft (keeps z-order, tested), squares with squareConstrain; dead SideDrawing type and stale header removed. useBackdropClose goes with F90.
   - `seed` re-implements `mergeSavedShapes` without its de-duplication, so duplicate saved ids give duplicate shapes and React keys.
   - `commitText` and `withDraft` re-implement `commitLabelDraft`, and `withDraft` moves an edited label to the top of the z-order.
   - `useBackdropClose` duplicates `useModalDialog` without the busy guard.
@@ -302,19 +302,19 @@
 
 - [x] **F62 · High · Reported · Fix. Undo after a capture discards unsaved drawings without asking.** The Undo callback in `onCaptureSaved` (~924-942) calls `useAppStore.setState({selectedRecording:null,…})` directly, which bypasses the navigation guard and `LeaveDrawingsDialog`. Route it through the guard, or refuse Undo while there are unsaved drawings. *(edge-case + blind-hunter)* **Resolution:** Undo of a capture that is on screen now goes through the navigation guard (Save/Discard/Cancel); Cancel keeps the capture.
 - [x] **F63 · High · Unverified · Fix. Drawings may be stored at wrong media coordinates when the media is smaller than the stage.** `<video>`/`<img>` use `maxWidth/maxHeight:100%` and are never enlarged (~2568, 2577, comment ~2337). Pointer mapping uses `computeFitScale` (~1353, 1399, 1428, 1454), which does enlarge, and the `DrawingLayer` SVG fills the stage. If real, strokes look correct on screen but are composited elsewhere on Ctrl+S. To settle it, draw on a 320×240 picture in a large window, save, and inspect the PNG. *(verification-gap)* **Resolution:** Confirmed from the code: stage/projector media are never enlarged but pointer mapping and the SVG layer were. Stage maps with computeFitScale(..., false) and DrawingLayer is sized to the shown media box (Stage and projector main mirror); mapping pinned by a drawingEngine test. Not run in npm run dev here.
-- [ ] **F64 · Medium · Reported · Fix. The global keydown handler has stale dependencies.** The effect at ~1912-2072 omits `rightView`, `annotation`, `stageShapes`, `savedShapeIds` and `thumbVersion`. C, Shift+C and Ctrl+S on the right side bake in an old brightness/contrast, and Ctrl+S can save a new file instead of overwriting in place. Use a ref refreshed every render (the `advanceRef` pattern). *(blind-hunter + verification-gap)*
-- [ ] **F65 · Medium · Reported · Fix. A right-side in-place save result lands on the wrong recording.** ~1084-1090: if the right side changes before the result arrives, the old picture's shapes and token are applied to the new one. Check `compareRecording?.id === target.id` first. *(edge-case)*
-- [ ] **F66 · Medium · Reported · Fix. Keys ignore the active compare side** (guide §7: "the side with the blue border is the one your keys act on"). Space, ←/→, Shift+←/→ and S always act on the left side, and B adds the note to the left recording. *(blind-hunter)*
-- [ ] **F67 · Medium · Reported · Fix. C saves the wrong content.**
+- [x] **F64 · Medium · Reported · Fix. The global keydown handler has stale dependencies.** The effect at ~1912-2072 omits `rightView`, `annotation`, `stageShapes`, `savedShapeIds` and `thumbVersion`. C, Shift+C and Ctrl+S on the right side bake in an old brightness/contrast, and Ctrl+S can save a new file instead of overwriting in place. Use a ref refreshed every render (the `advanceRef` pattern). *(blind-hunter + verification-gap)* **Resolution:** The global keydown listener is attached once and calls a handler ref refreshed every render (advanceRef pattern).
+- [x] **F65 · Medium · Reported · Fix. A right-side in-place save result lands on the wrong recording.** ~1084-1090: if the right side changes before the result arrives, the old picture's shapes and token are applied to the new one. Check `compareRecording?.id === target.id` first. *(edge-case)* **Resolution:** saveRightAnnotated applies a result (reloadAnnotation, markSaved, adopt after Save as new) only while compareRecording is still the saved one.
+- [x] **F66 · Medium · Reported · Fix. Keys ignore the active compare side** (guide §7: "the side with the blue border is the one your keys act on"). Space, ←/→, Shift+←/→ and S always act on the left side, and B adds the note to the left recording. *(blind-hunter)* **Resolution:** keySide (tested): Space, arrows, Shift+arrows and S act on the right side when it is active and not linked (linked: the left drives both); B adds the note to the active side's recording at its frame. ComparePanel exposes togglePlay/stepFrames/seekBy/stop/currentFrame.
+- [x] **F67 · Medium · Reported · Fix. C saves the wrong content.** **Resolution:** (a) C with the right side active and not ready refuses with a toast. (b) In draw mode an annotated picture's saved drawings are drawn back over its base, so C saves the picture as saved in either mode (both sides).
   - (a) With the right side active but not ready, it saves the *left* frame ("trying main stage instead", ~818). It should refuse.
   - (b) In draw mode on an annotated picture, `imageSrc` is `annotation.basePath`, so C saves the clean base without the drawings shown on screen (~425). Capture what is shown, consistently.
 
   *(blind-hunter)*
-- [ ] **F68 · Medium · Reported · Fix. Frame stepping starts from a lagging frame number.** `stepFrame` (~577-590) uses the store's `currentFrame`, which updates only on `timeupdate`/`seeked`, so key repeat collapses several steps into one (guide §3 "exactly one frame"). Use `el.currentTime * fps`. *(edge-case + blind-hunter)*
-- [ ] **F69 · Medium · Reported · Fix. Alt+click in zoom mode doesn't match right-click** (guide §4 step 4). The Alt check (~1531) runs before the zoom-mode branch. When zoomed, Alt+click jumps straight to 100%; at 100% it zooms *in*. Use `rightClickView`. *(blind-hunter)*
-- [ ] **F70 · Medium · Reported · Fix. Play all picture timer.** The dwell effect (~2266-2290) keeps counting in draw mode, then raises the leave prompt, and Cancel stops Play all; pause it while `drawMode` is on. A NaN or undefined `playAllPictureDurationSeconds` never advances and the banner shows NaN; validate it. *(blind-hunter + edge-case)*
-- [ ] **F71 · Medium · Reported · Fix. Draw mode on a `kind:'other'` file shows "Still loading media" forever** (~1352-1357). Disable drawing with a clear message. *(edge-case)*
-- [ ] **F72 · Medium · Reported · Fix. Duplicated logic in Stage drifts from the tested helpers.**
+- [x] **F68 · Medium · Reported · Fix. Frame stepping starts from a lagging frame number.** `stepFrame` (~577-590) uses the store's `currentFrame`, which updates only on `timeupdate`/`seeked`, so key repeat collapses several steps into one (guide §3 "exactly one frame"). Use `el.currentTime * fps`. *(edge-case + blind-hunter)* **Resolution:** stepFrame starts from Math.round(video.currentTime * fps); Shift+arrow seeks from the video's own time.
+- [x] **F69 · Medium · Reported · Fix. Alt+click in zoom mode doesn't match right-click** (guide §4 step 4). The Alt check (~1531) runs before the zoom-mode branch. When zoomed, Alt+click jumps straight to 100%; at 100% it zooms *in*. Use `rightClickView`. *(blind-hunter)* **Resolution:** Alt+click (primary) in zoom mode uses rightClickView like right-click; outside zoom mode it resets like right-click. Not tried in npm run dev.
+- [x] **F70 · Medium · Reported · Fix. Play all picture timer.** The dwell effect (~2266-2290) keeps counting in draw mode, then raises the leave prompt, and Cancel stops Play all; pause it while `drawMode` is on. A NaN or undefined `playAllPictureDurationSeconds` never advances and the banner shows NaN; validate it. *(blind-hunter + edge-case)* **Resolution:** dwellApplies holds the picture timer in draw mode; playAllPictureSeconds falls back to 5 s for a missing/NaN/non-positive setting (tested).
+- [x] **F71 · Medium · Reported · Fix. Draw mode on a `kind:'other'` file shows "Still loading media" forever** (~1352-1357). Disable drawing with a clear message. *(edge-case)* **Resolution:** Draw mode (D, pen button) and a draw press refuse on a kind 'other' file with a clear toast.
+- [x] **F72 · Medium · Reported · Fix. Duplicated logic in Stage drifts from the tested helpers.** **Resolution:** Ctrl+wheel uses zoomAt and the shared clampZoom; squareConstrain and textCommitAction shared by both sides; captureFrame/tryCaptureComparePane/saveAnnotatedFrame/saveRightAnnotated build on lib/frameCapture (composeFrame, framePng, loadImage).
   - Ctrl+wheel (~2112-2128) re-implements `zoomAt`, and a local `clampZoom` (~614) duplicates the one in `lib/sideView`.
   - Shift-to-square (~1407-1413, also `useSideDrawing.ts:215-219`).
   - The label commit rules (~1674-1712, also in `useSideDrawing`).
@@ -322,9 +322,9 @@
 
   Extract to `lib/` and reuse. *(verification-gap + blind-hunter)*
 - [x] **F73 · Medium · Verified · Decide (D7). S rewinds but doesn't stop.** *(blind-hunter)* **Resolution:** Per D7: S pauses and seeks to 0; Settings shortcut table and guide §3/§20 say Stop pauses and goes back to the start. Not tried in npm run dev.
-- [ ] **F74 · Medium · Reported · Decide (D8). Full screen while comparing.** *(blind-hunter)*
-- [ ] **F75 · Medium · Reported · Decide (D9). Brightness/contrast is baked into annotated saves.** *(blind-hunter)*
-- [ ] **F76 · Low · Reported · Fix. Accessibility.** The label `<textarea>` has no `aria-label`, and its position is fixed when it opens, so it drifts on zoom or resize. The mini-map (`role="img"`) can only be used with a pointer. *(blind-hunter)*
+- [x] **F74 · Medium · Reported · Decide (D8). Full screen while comparing.** *(blind-hunter)* **Resolution:** Per D8: F, double-click and the button put the whole compare area (both sides, compare toolbar, play bar) in full screen while comparing; opening or closing compare leaves full screen. Guide §4 says so. Not tried in npm run dev.
+- [x] **F75 · Medium · Reported · Decide (D9). Brightness/contrast is baked into annotated saves.** *(blind-hunter)* **Resolution:** Per D9: annotations.view_json (migration, tested) stores the baked-in brightness/contrast; saveAnnotatedFrame options carry it (parseAnnotationView, tested), export/import keep it, and both sides restore it when an annotated picture is opened. Guide §6 says so.
+- [x] **F76 · Low · Reported · Fix. Accessibility.** The label `<textarea>` has no `aria-label`, and its position is fixed when it opens, so it drifts on zoom or resize. The mini-map (`role="img"`) can only be used with a pointer. *(blind-hunter)* **Resolution:** Label textarea has aria-label and is placed from its media point every render (follows zoom/pan/resize); the right side commits its label on a resize as on a zoom; the mini-map is focusable and pans with the arrow keys.
 
 ## Group 6 — Renderer components: Playlists, Converter, Import, SidePanel, Settings, Search
 
@@ -424,7 +424,7 @@
   - `App.tsx:170-173`: P fires with Ctrl/Meta/Alt held and on auto-repeat, so it can add to the playlist several times.
 
   *(blind-hunter + edge-case)*
-- [ ] **F95 · Medium · Reported · Fix. The right compare pane has no load-error state.** In `ComparePanel.tsx`:
+- [x] **F95 · Medium · Reported · Fix. The right compare pane has no load-error state.** In `ComparePanel.tsx`: **Resolution:** ComparePanel: img/video onError shows 'Couldn't show this recording' with Choose another (capture then refuses); play() rejection caught; step and seek clamp to the duration; the Play button shows Play/Pause from the video's state; −1/+1 and Play have aria-labels.
   - The `<img>`/`<video>` have no `onError` (~553-581), so the pane stays black and drawing is disabled silently (the projector has an E-91 fallback).
   - `void el.play()` has no catch (~272).
   - `step()` doesn't clamp to the duration.
@@ -491,15 +491,15 @@ Group 4 (state/lib)
 - [x] **T20** `store.ts` Play all realignment keeps the same occurrence (see F51). **Resolution:** queueIndexAfterSelect tests in playQueueIndex.test.ts.
 - [x] **T21** `store.ts` ~512/517/568: the `patients` masking rule, inline three times. Extract `displayedPatients(raw, hide)`. **Resolution:** displayedPatients in lib/storeRules.ts, used at all three sites (tested).
 - [x] **T22** `store.ts` ~1163-1195: the resume-prompt gates (`rememberPosition`, <3 s, no seek for pictures). **Resolution:** resumeOffer / resumeSeekFor in lib/storeRules.ts (tested).
-- [ ] **T23** `useSideDrawing` `commitText`/`withDraft` pinned to `commitLabelDraft`; z-order preserved.
+- [x] **T23** `useSideDrawing` `commitText`/`withDraft` pinned to `commitLabelDraft`; z-order preserved. **Resolution:** textCommitAction/shapesWithDraft tests in drawingHandoff.test.ts (z-order kept).
 - [ ] **T24** No tests for `useSideDrawing.ts`, `trapTabKey.ts`, `folderPath.ts`, `drawingShapes.tsx` or `store.ts`. The `staleLoads.mayClearPlaybackLoading` test checks an identity function.
 
 Group 5 (Stage)
-- [ ] **T25** Ctrl+wheel zoom should use `zoomAt`/`clampZoom` from `lib/sideView`.
-- [ ] **T26** Navigation-guard decision (Stage ~390-408): the first switch is kept, a close replaces it, then the right-side prompt.
-- [ ] **T27** Stage Esc layer order (~2202-2256). Extract `stageEscLayer(state)`.
-- [ ] **T28** Shift-to-square constraint: extract `squareConstrain` into `drawingEngine.ts` and use it on both sides.
-- [ ] **T29** Label commit rules: extract `textCommitAction` and use it on both sides.
+- [x] **T25** Ctrl+wheel zoom should use `zoomAt`/`clampZoom` from `lib/sideView`. **Resolution:** Ctrl+wheel goes through zoomAt (sideView, already tested).
+- [x] **T26** Navigation-guard decision (Stage ~390-408): the first switch is kept, a close replaces it, then the right-side prompt. **Resolution:** leavePromptAfter in lib/stageRules.ts (tested), used by the navigation guard.
+- [x] **T27** Stage Esc layer order (~2202-2256). Extract `stageEscLayer(state)`. **Resolution:** stageEscLayer in lib/stageRules.ts (tested), used by the Esc capture handler.
+- [x] **T28** Shift-to-square constraint: extract `squareConstrain` into `drawingEngine.ts` and use it on both sides. **Resolution:** squareConstrain in drawingEngine.ts (tested), used on both sides.
+- [x] **T29** Label commit rules: extract `textCommitAction` and use it on both sides. **Resolution:** textCommitAction in drawingHandoff.ts (tested), used by both sides and commitLabelDraft.
 
 Group 6 (components)
 - [ ] **T30** Converter "unfinished" status set, repeated four times. Extract `isUnfinishedJob`/`unfinishedSources`.

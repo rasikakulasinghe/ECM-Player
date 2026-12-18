@@ -5,12 +5,12 @@ import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
-import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, viewFilterCss, type SideView } from '../lib/sideView'
+import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, clampZoom, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { applyPlaybackSpeed, frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
-import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, isEmptyShape, newShapeId, applyRedo, applyUndo, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
+import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, eraseHits, hitTestShape, isEmptyShape, newShapeId, applyRedo, applyUndo, squareConstrain, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
 import { advanceStillWanted, arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, seekedByHand, switchBlocked, type PendingAdvance, type PlayCarry } from '../lib/fileStep'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
@@ -38,7 +38,9 @@ import { cleanIpcError, isStaleAnnotationError } from '../lib/ipcError'
 import { reportFailure } from '../lib/reportFailure'
 import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
 import { compareStatusText, linkApplies } from '../lib/compareRules'
-import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, type DrawingSnapshot } from '../lib/drawingHandoff'
+import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, textCommitAction, type DrawingSnapshot } from '../lib/drawingHandoff'
+import { keySide, leavePromptAfter, playAllPictureSeconds, stageEscLayer } from '../lib/stageRules'
+import { canvasToPng, composeFrame, framePng, loadImage } from '../lib/frameCapture'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
@@ -175,7 +177,11 @@ export default function Stage(): JSX.Element {
   const [bcPos, setBcPos] = useState<{ top?: number; bottom?: number; right: number } | null>(null)
   const bcPopoverRef = useRef<HTMLDivElement>(null)
 
-  const [isFullscreen, setIsFullscreen] = useState(false)
+  // What is in full screen: the stage alone, or (while comparing) the whole compare area -- both
+  // sides, the compare toolbar and the play bar (D8).
+  const [fullscreenOf, setFullscreenOf] = useState<'stage' | 'compare' | null>(null)
+  const isFullscreen = fullscreenOf !== null
+  const playerAreaRef = useRef<HTMLDivElement>(null)
 
   // Draw/Annotate state -- in memory only, cleared when the selected
   // recording changes (same session lifecycle as zoom/pan/brightness/contrast).
@@ -202,7 +208,14 @@ export default function Stage(): JSX.Element {
   const strokeWidthPx = WIDTH_PRESETS.find((w) => w.key === widthPreset)?.px ?? 4
   const textSizePx = TEXT_SIZE_PRESETS.find((t) => t.key === textSizePreset)?.px ?? 20
 
-  const [shapes, setShapes] = useState<Shape[]>([])
+  const [shapes, setShapesState] = useState<Shape[]>([])
+  // The newest shapes, ahead of the next render: two pointer moves in one frame (eraser, label drag)
+  // must each see the other's change, or erased shapes come back (F56).
+  const shapesRef = useRef<Shape[]>(shapes)
+  function setShapes(next: Shape[] | ((prev: Shape[]) => Shape[])): void {
+    shapesRef.current = typeof next === 'function' ? next(shapesRef.current) : next
+    setShapesState(shapesRef.current)
+  }
   const [laserStrokes, setLaserStrokes] = useState<Shape[]>([])
   const [undoStack, setUndoStack] = useState<HistoryAction[]>([])
   const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
@@ -330,6 +343,12 @@ export default function Stage(): JSX.Element {
     leftTokenRef.current = tokenAfterRead(leftTokenRef.current, annotation)
     if (!annotation || seededForRecordingRef.current === annotation.recordingId) return
     seededForRecordingRef.current = annotation.recordingId
+    // D9: re-editing starts from the brightness/contrast baked into the saved picture, so a save
+    // doesn't silently bring it back to 100%.
+    if (annotation.view) {
+      setBrightness(annotation.view.brightness)
+      setContrast(annotation.view.contrast)
+    }
     try {
       const parsed: unknown = JSON.parse(annotation.shapesJson)
       if (Array.isArray(parsed)) {
@@ -402,7 +421,7 @@ export default function Stage(): JSX.Element {
       // Keep the first pending switch: a later automatic one (Play all
       // advancing behind the prompt) must not replace the user's own choice.
       // Closing the app takes priority over any pending switch.
-      setLeavePrompt((pending) => (reason === 'close' ? { proceed, reason } : pending ?? { proceed, reason }))
+      setLeavePrompt((pending) => leavePromptAfter(pending, { proceed, reason }))
       videoRef.current?.pause()
       return true
     })
@@ -579,7 +598,9 @@ export default function Stage(): JSX.Element {
     const el = videoRef.current
     if (!el) return
     el.pause()
-    const next = Math.max(0, currentFrame + delta)
+    // From the video's own position (F68): the store's frame lags behind until timeupdate/seeked,
+    // so a held key would collapse several steps into one.
+    const next = Math.max(0, Math.round(el.currentTime * fps) + delta)
     seekTo(next / fps)
   }
 
@@ -610,10 +631,6 @@ export default function Stage(): JSX.Element {
     const t = setInterval(() => saveResumePoint(id, currentTimeRef.current), 5000)
     return () => clearInterval(t)
   }, [selectedRecording, saveResumePoint])
-
-  function clampZoom(z: number): number {
-    return Math.max(ZOOM_MIN, Math.min(ZOOM_MAX, z))
-  }
 
   function zoomBy(delta: number): void {
     setZoom((z) => {
@@ -691,7 +708,8 @@ export default function Stage(): JSX.Element {
       }
       return
     }
-    const el = stageContainerRef.current
+    // D8: while comparing, the whole compare area goes full screen.
+    const el = compareOpen ? playerAreaRef.current : stageContainerRef.current
     if (!el) return
     try {
       await el.requestFullscreen()
@@ -705,41 +723,19 @@ export default function Stage(): JSX.Element {
     setContrast(CONTRAST_DEFAULT)
   }
 
-  // Compare mode, active pane === 1: capture from the compare pane's own
-  // current frame via the existing saveCapture IPC call, targeted at the
-  // compare recording rather than the main one. Returns false (without
-  // saving) when there's no ready compare video/image to capture, so the
-  // caller can fall back to the main-stage capture.
+  /**
+   * C with the right side active: saves that side's frame, as that side shows it (sun included; an
+   * annotated picture as saved). False, without saving, when that side has nothing ready yet.
+   */
   function tryCaptureComparePane(): boolean {
-    if (!compareRecording) return false
+    const target = compareRecording
     const capture = comparePanelRef.current?.getCaptureSource()
-    if (!capture || !capture.width || !capture.height) return false
-
-    const canvas = document.createElement('canvas')
-    canvas.width = capture.width
-    canvas.height = capture.height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) return false
-
-    try {
-      ctx.filter = viewFilterCss(rightView)
-      ctx.drawImage(capture.el, 0, 0, capture.width, capture.height)
-    } catch {
-      return false
-    }
-
-    const frame = compareRecording.fps ? Math.round(capture.currentTime * compareRecording.fps) : 0
-    canvas.toBlob((blob) => {
-      if (!blob) {
-        showToast('Could not create the capture image.')
-        return
-      }
-      void blob
-        .arrayBuffer()
-        .then((buf) => window.api.library.saveCapture(compareRecording.id, frame, buf))
-        .then((res) => onCaptureSaved(res, compareRecording.id))
-        .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
-    }, 'image/png')
+    if (!target || !capture || !capture.width || !capture.height) return false
+    const frame = target.fps ? Math.round(capture.currentTime * target.fps) : 0
+    framePng({ source: capture.el, width: capture.width, height: capture.height, filter: viewFilterCss(rightView), shapes: capture.burnedShapes })
+      .then((buf) => window.api.library.saveCapture(target.id, frame, buf))
+      .then((res) => onCaptureSaved(res, target.id))
+      .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
     return true
   }
 
@@ -799,92 +795,48 @@ export default function Stage(): JSX.Element {
 
       const frame = fps ? Math.round(mainTime * fps) : 0
 
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          showToast('Could not create the capture image.')
-          return
-        }
-        void blob
-          .arrayBuffer()
-          .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
-          .then((res) => onCaptureSaved(res, -1, 'Saved combined frame'))
-          .catch((err) => showToast(`Could not save combined frame: ${cleanIpcError(err)}`))
-      }, 'image/png')
+      void canvasToPng(canvas)
+        .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
+        .then((res) => onCaptureSaved(res, -1, 'Saved combined frame'))
+        .catch((err) => showToast(`Could not save combined frame: ${cleanIpcError(err)}`))
     } catch (err) {
       showToast(`Could not capture this frame: ${(err as Error).message}`)
     }
   }
 
+  /** C (guide §5, §7): saves the active side's frame. The right side, when active, is never swapped for the left (F67). */
   function captureFrame(): void {
-    if (compareOpen && compareActivePane === 1) {
-      const captured = tryCaptureComparePane()
-      if (captured) return
-      showToast('Compare pane not ready — trying main stage instead.')
+    if (keySide({ compareOpen, activePane: compareActivePane, hasRight: !!compareRecording, linkActive: false }).recording === 'right') {
+      if (!tryCaptureComparePane()) showToast('The right side isn’t ready to capture yet.')
+      return
     }
 
     if (!selectedRecording) return
-
-    let source: HTMLVideoElement | HTMLImageElement | null
-    let width: number
-    let height: number
-    let frame: number
-
-    if (isImage) {
-      source = imgRef.current
-      if (!source) {
-        showToast('No image to capture.')
-        return
-      }
-      width = source.naturalWidth
-      height = source.naturalHeight
-      frame = 0
-    } else {
-      source = videoRef.current
-      if (!source) {
-        showToast('No video to capture.')
-        return
-      }
-      width = source.videoWidth
-      height = source.videoHeight
-      // Use the <video> element's own currentTime, not the store's currentFrame
-      // (which only updates on timeupdate/seeked and can lag the painted frame).
-      frame = fps ? Math.round(source.currentTime * fps) : 0
+    const img = isImage ? imgRef.current : null
+    const video = isImage ? null : videoRef.current
+    const source = img ?? video
+    if (!source) {
+      showToast(isImage ? 'No image to capture.' : 'No video to capture.')
+      return
     }
-
+    const width = img ? img.naturalWidth : video!.videoWidth
+    const height = img ? img.naturalHeight : video!.videoHeight
+    // Use the <video> element's own currentTime, not the store's currentFrame
+    // (which only updates on timeupdate/seeked and can lag the painted frame).
+    const frame = video && fps ? Math.round(video.currentTime * fps) : 0
     if (!width || !height) {
       showToast('Nothing to capture yet.')
       return
     }
-
-    const canvas = document.createElement('canvas')
-    canvas.width = width
-    canvas.height = height
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
-      showToast('Could not prepare the capture.')
-      return
-    }
-
-    try {
-      // Bake in the on-screen brightness/contrast adjustment so the saved PNG
-      // matches what's actually visible, not the raw source frame.
-      ctx.filter = filterCss
-      ctx.drawImage(source, 0, 0, width, height)
-
-      canvas.toBlob((blob) => {
-        if (!blob) {
-          showToast('Could not create the capture image.')
-          return
-        }
-        void blob
-          .arrayBuffer()
-          .then((buf) => window.api.library.saveCapture(selectedRecording.id, frame, buf))
-          .then((res) => onCaptureSaved(res, selectedRecording.id))
-          .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
-      }, 'image/png')
-    } catch (err) {
-      showToast(`Could not capture this frame: ${(err as Error).message}`)
-    }
+    // F67: draw mode shows an annotated picture's clean base; its saved drawings go back on, so C saves
+    // the picture as it is saved in either mode (drawings not yet saved are never part of C).
+    const burned = img && showingBase ? [...savedShapesById.values()] : undefined
+    const recordingId = selectedRecording.id
+    // The on-screen brightness/contrast is baked in, so the saved PNG matches what's visible.
+    framePng({ source, width, height, filter: filterCss, shapes: burned })
+      .then((buf) => window.api.library.saveCapture(recordingId, frame, buf))
+      .then((res) => onCaptureSaved(res, recordingId))
+      .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
   }
 
   /**
@@ -1051,91 +1003,63 @@ export default function Stage(): JSX.Element {
     const { width, height } = capture
     const isPicture = target.kind === 'image'
     const frame = !isPicture && target.fps ? Math.round(capture.currentTime * target.fps) : 0
-    const toPng = (c: HTMLCanvasElement): Promise<ArrayBuffer> =>
-      new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b.arrayBuffer()) : reject(new Error('Could not create the image.'))), 'image/png'))
+    const filter = viewFilterCss(rightView)
+    // D9: the sun baked into this save, kept with the drawings so a re-edit starts from it.
+    const view = { brightness: rightView.brightness, contrast: rightView.contrast }
+    // F65: a result that arrives after the right side changed recording must not land on the new one.
+    const stillShown = (): boolean => useAppStore.getState().compareRecording?.id === target.id
+    const shapesJson = JSON.stringify(shapesSnapshot)
     // An annotated picture: re-composite every shape onto its pristine base and overwrite it in place (like the main stage).
     const annotation = isPicture ? panel.getAnnotation() : null
     if (annotation && annotation.recordingId === target.id) {
       // The version this side's drawings started from: main refuses the overwrite if the left saved since.
       const expectedUpdatedAt = panel.getToken(target.id)
-      const shapesJson = JSON.stringify(shapesSnapshot)
       let composited: ArrayBuffer | null = null
       rightInPlaceSavingRef.current = true
-      const baseImg = new Image()
-      baseImg.onerror = () => {
-        rightInPlaceSavingRef.current = false
-        showToast('Could not load the original picture for this annotation.')
-      }
-      baseImg.onload = () => {
-        try {
-          const canvas = document.createElement('canvas')
-          canvas.width = baseImg.naturalWidth
-          canvas.height = baseImg.naturalHeight
-          const ctx = canvas.getContext('2d')
-          if (!ctx) throw new Error('Could not prepare the capture.')
-          ctx.filter = viewFilterCss(rightView)
-          ctx.drawImage(baseImg, 0, 0)
-          ctx.filter = 'none'
-          drawShapesToCanvas(ctx, shapesSnapshot)
-          void toPng(canvas)
-            .then((png) => {
-              composited = png
-              return window.api.library.saveAnnotatedFrame(target.id, 0, png, shapesJson, null, true, { expectedUpdatedAt })
-            })
-            .then(({ path, warnings = [], annotationUpdatedAt }) => {
-              rightInPlaceSavingRef.current = false
-              // If the drawings weren't recorded, keep the old saved set: the next save re-sends them all anyway.
-              if (!warnings.includes('shapes-not-recorded')) {
-                comparePanelRef.current?.reloadAnnotation(shapesJson, annotationUpdatedAt)
-                if (annotationUpdatedAt) adoptOnLeftIfClean(target.id, shapesJson, annotationUpdatedAt)
-              }
-              onLibrarySaved(`Saved right side to ${path}`, true, warnings)
-            })
-            .catch((err) => {
-              rightInPlaceSavingRef.current = false
-              const png = composited
-              if (png && isStaleAnnotationError(err)) {
-                // The left saved this picture meanwhile: offer this side's version as a separate copy.
-                setSaveConflict({
-                  saveAsNew: async () => {
-                    const saved = await window.api.library.saveAnnotatedFrame(target.id, 0, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true })
-                    onLibrarySaved(`Saved right side as a new picture: ${saved.path}`, false, saved.warnings ?? [])
-                    // This side's edits now live in the copy: show the picture as it is saved now.
-                    const latest = await window.api.annotations.get(target.id).catch(() => null)
-                    if (latest) comparePanelRef.current?.adoptSaved(target.id, latest, true)
-                  }
-                })
-                return
-              }
-              showToast(`Could not save the right side: ${cleanIpcError(err)}`)
-            })
-        } catch (err) {
+      void loadImage(toFileUrl(annotation.basePath))
+        .then((baseImg) => framePng({ source: baseImg, width: baseImg.naturalWidth, height: baseImg.naturalHeight, filter, shapes: shapesSnapshot }))
+        .then((png) => {
+          composited = png
+          return window.api.library.saveAnnotatedFrame(target.id, 0, png, shapesJson, null, true, { expectedUpdatedAt, view })
+        })
+        .then(({ path, warnings = [], annotationUpdatedAt }) => {
           rightInPlaceSavingRef.current = false
-          showToast(`Could not capture the right side: ${(err as Error).message}`)
-        }
-      }
-      baseImg.src = toFileUrl(annotation.basePath)
+          // If the drawings weren't recorded, keep the old saved set: the next save re-sends them all anyway.
+          if (!warnings.includes('shapes-not-recorded')) {
+            if (stillShown()) comparePanelRef.current?.reloadAnnotation(shapesJson, annotationUpdatedAt)
+            if (annotationUpdatedAt) adoptOnLeftIfClean(target.id, shapesJson, annotationUpdatedAt)
+          }
+          onLibrarySaved(`Saved right side to ${path}`, true, warnings)
+        })
+        .catch((err) => {
+          rightInPlaceSavingRef.current = false
+          const png = composited
+          if (png && isStaleAnnotationError(err)) {
+            // The left saved this picture meanwhile: offer this side's version as a separate copy.
+            setSaveConflict({
+              saveAsNew: async () => {
+                const saved = await window.api.library.saveAnnotatedFrame(target.id, 0, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true, view })
+                onLibrarySaved(`Saved right side as a new picture: ${saved.path}`, false, saved.warnings ?? [])
+                // This side's edits now live in the copy: show the picture as it is saved now.
+                const latest = await window.api.annotations.get(target.id).catch(() => null)
+                if (latest && stillShown()) comparePanelRef.current?.adoptSaved(target.id, latest, true)
+              }
+            })
+            return
+          }
+          showToast(`Could not save the right side: ${cleanIpcError(err)}`)
+        })
       return
     }
     try {
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      if (!ctx) throw new Error('Could not prepare the capture.')
-      ctx.drawImage(capture.el, 0, 0, width, height)
       // A video frame keeps a clean copy (so its drawings stay re-editable); a picture is its own base.
-      const basePromise = isPicture ? Promise.resolve(null) : toPng(canvas).catch(() => null)
-      // toBlob has already copied the clean pixels; the annotated picture bakes in this side's brightness/contrast.
-      ctx.clearRect(0, 0, width, height)
-      ctx.filter = viewFilterCss(rightView)
-      ctx.drawImage(capture.el, 0, 0, width, height)
-      ctx.filter = 'none'
-      drawShapesToCanvas(ctx, shapesSnapshot)
-      void Promise.all([toPng(canvas), basePromise])
-        .then(([png, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, png, JSON.stringify(shapesSnapshot), base, false, { expectedUpdatedAt: null }))
+      const basePromise = isPicture ? Promise.resolve(null) : framePng({ source: capture.el, width, height }).catch(() => null)
+      // The annotated picture bakes in this side's brightness/contrast.
+      const png = canvasToPng(composeFrame({ source: capture.el, width, height, filter, shapes: shapesSnapshot }))
+      void Promise.all([png, basePromise])
+        .then(([composite, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, composite, shapesJson, base, false, { expectedUpdatedAt: null, view }))
         .then(({ path, warnings = [] }) => {
-          comparePanelRef.current?.markSaved(shapesSnapshot.map((s) => s.id))
+          if (stillShown()) comparePanelRef.current?.markSaved(shapesSnapshot.map((s) => s.id))
           onLibrarySaved(`Saved right side to ${path}`, false, warnings)
         })
         .catch((err) => showToast(`Could not save the right side: ${cleanIpcError(err)}`))
@@ -1167,50 +1091,36 @@ export default function Stage(): JSX.Element {
     const undo = useAppStore.getState().undoToast
     if (undo?.key === `capture:${selectedRecording.id}`) useAppStore.getState().dismissUndoToast()
 
-    let source: HTMLVideoElement | HTMLImageElement | null
-    let width: number
-    let height: number
-    let frame: number
-
-    if (isImage) {
-      source = imgRef.current
-      if (!source) {
-        showToast('No image to capture.')
-        onDone?.(false)
-        return
-      }
-      width = source.naturalWidth
-      height = source.naturalHeight
-      frame = 0
-    } else {
-      source = videoRef.current
-      if (!source) {
-        showToast('No video to capture.')
-        onDone?.(false)
-        return
-      }
-      width = source.videoWidth
-      height = source.videoHeight
-      frame = fps ? Math.round(source.currentTime * fps) : 0
+    const img = isImage ? imgRef.current : null
+    const video = isImage ? null : videoRef.current
+    const source = img ?? video
+    if (!source) {
+      showToast(isImage ? 'No image to capture.' : 'No video to capture.')
+      onDone?.(false)
+      return
     }
-
+    const width = img ? img.naturalWidth : video!.videoWidth
+    const height = img ? img.naturalHeight : video!.videoHeight
+    const frame = video && fps ? Math.round(video.currentTime * fps) : 0
     if (!width || !height) {
       showToast('Nothing to capture yet.')
       onDone?.(false)
       return
     }
 
+    const shapesSnapshot = shapesRef.current
     // An annotated picture may be re-saved with nothing on it (everything erased: back to its clean base).
-    if (shapes.length === 0 && !(isImage && annotation)) {
+    if (shapesSnapshot.length === 0 && !(isImage && annotation)) {
       showToast('Nothing drawn yet.')
       onDone?.(false)
       return
     }
 
     const recordingId = selectedRecording.id
-    const shapesSnapshot = shapes
     const shapesJson = JSON.stringify(shapesSnapshot)
     const overwritesInPlace = isImage && !!annotation
+    // D9: the sun baked into this save, kept with the drawings so a re-edit starts from it.
+    const view = { brightness, contrast }
     // The version these drawings started from (kept current by each save result and adopt): main
     // refuses the overwrite if the other compare side saved this picture since.
     const expectedUpdatedAt = overwritesInPlace ? tokenFor(leftTokenRef.current, recordingId) : null
@@ -1225,132 +1135,76 @@ export default function Stage(): JSX.Element {
       if (overwritesInPlace) leftInPlaceSavingRef.current = false
       onDone?.(ok)
     }
-    const sourceEl = source
 
-    function toPngBuffer(c: HTMLCanvasElement): Promise<ArrayBuffer> {
-      return new Promise((resolve, reject) => {
-        c.toBlob((blob) => {
-          if (!blob) reject(new Error('Could not create the annotated capture image.'))
-          else resolve(blob.arrayBuffer())
-        }, 'image/png')
+    // Re-saving an annotated picture must composite onto its pristine base. Always load it fresh
+    // rather than reading the on-screen <img>: outside draw mode that shows the annotated file
+    // (shapes already burned in), and just after entering draw mode it may still be loading the base.
+    const from: Promise<CanvasImageSource> = isImage && annotation ? loadImage(toFileUrl(annotation.basePath)) : Promise.resolve(source)
+    let composited: ArrayBuffer | null = null
+    void from
+      .then((base) => {
+        // Video source (first-time annotation): also keep the pristine frame -- with NO filter, so
+        // brightness/contrast aren't baked into it and then applied a second time on every later re-edit.
+        const basePng = isImage ? Promise.resolve(null) : framePng({ source: base, width, height }).catch(() => null)
+        const compositePng = framePng({ source: base, width, height, filter: filterCss, shapes: shapesSnapshot })
+        return Promise.all([compositePng, basePng])
       })
-    }
-
-    function composite(from: CanvasImageSource): void {
-      const canvas = document.createElement('canvas')
-      canvas.width = width
-      canvas.height = height
-      const ctx = canvas.getContext('2d')
-      if (!ctx) {
-        showToast('Could not prepare the capture.')
-        finish(false)
-        return
-      }
-
-      try {
-        // Video source (first-time annotation): also capture the pristine
-        // base -- drawn with NO filter, so brightness/contrast aren't baked
-        // into it and then applied a second time on every later re-edit.
-        let basePromise: Promise<ArrayBuffer | null> = Promise.resolve(null)
-        if (!isImage) {
-          const baseCanvas = document.createElement('canvas')
-          baseCanvas.width = width
-          baseCanvas.height = height
-          const baseCtx = baseCanvas.getContext('2d')
-          if (baseCtx) {
-            baseCtx.drawImage(from, 0, 0, width, height)
-            basePromise = toPngBuffer(baseCanvas).catch(() => null)
-          }
-        }
-
-        ctx.filter = filterCss
-        ctx.drawImage(from, 0, 0, width, height)
-        ctx.filter = 'none'
-        drawShapesToCanvas(ctx, shapesSnapshot)
-
-        let composited: ArrayBuffer | null = null
-        void Promise.all([toPngBuffer(canvas), basePromise])
-          .then(([compositeBuf, baseBuf]) => {
-            composited = compositeBuf
-            return window.api.library.saveAnnotatedFrame(
-              recordingId,
-              frame,
-              compositeBuf,
-              shapesJson,
-              isImage ? null : baseBuf,
-              // True only when we had the annotation loaded and so composited onto its base.
-              overwritesInPlace,
-              { expectedUpdatedAt }
+      .then(([compositeBuf, baseBuf]) => {
+        composited = compositeBuf
+        // True only when we had the annotation loaded and so composited onto its base.
+        return window.api.library.saveAnnotatedFrame(recordingId, frame, compositeBuf, shapesJson, isImage ? null : baseBuf, overwritesInPlace, { expectedUpdatedAt, view })
+      })
+      .then(({ path, warnings = [], annotationUpdatedAt }) => {
+        // If the drawings weren't recorded, keep the in-memory shapes: reloading would re-seed stale ones.
+        if (overwritesInPlace && !warnings.includes('shapes-not-recorded')) {
+          if (annotationUpdatedAt) {
+            // The new token right away, so a quick second Ctrl+S isn't refused before the re-read lands.
+            leftTokenRef.current = tokenAfterSave(leftTokenRef.current, recordingId, annotationUpdatedAt)
+            useAppStore.setState((st) =>
+              st.annotation?.recordingId === recordingId ? { annotation: { ...st.annotation, shapesJson, view, updatedAt: annotationUpdatedAt } } : {}
             )
+            adoptOnRightIfClean(recordingId, shapesJson, annotationUpdatedAt)
+          }
+          // Refresh the saved-shape set to what's now burned into the file
+          // (the seed-once guard keeps this from re-merging shapes).
+          void useAppStore.getState().loadAnnotation(recordingId)
+        }
+        // Not in place: the shapes stay drawn over the original, but are saved now.
+        if (!overwritesInPlace) setSavedCopy({ recordingId, snapshot: snapshotSaved([...parseSavedShapes(shapesJson).values()]) })
+        // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
+        onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace, warnings)
+        finish(true)
+      })
+      .catch((err) => {
+        const png = composited
+        if (overwritesInPlace && png && isStaleAnnotationError(err)) {
+          leftInPlaceSavingRef.current = false
+          // The other compare side saved this picture meanwhile: offer this side's version as a separate copy.
+          setSaveConflict({
+            saveAsNew: async () => {
+              const saved = await window.api.library.saveAnnotatedFrame(recordingId, frame, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true, view })
+              onLibrarySaved(`Saved your drawings as a new picture: ${saved.path}`, false, saved.warnings ?? [])
+              // This side's edits now live in the copy: show the picture as it is saved now.
+              const latest = await window.api.annotations.get(recordingId).catch(() => null)
+              if (latest) adoptSavedOnLeft(recordingId, latest)
+            },
+            onDone
           })
-          .then(({ path, warnings = [], annotationUpdatedAt }) => {
-            // If the drawings weren't recorded, keep the in-memory shapes: reloading would re-seed stale ones.
-            if (overwritesInPlace && !warnings.includes('shapes-not-recorded')) {
-              if (annotationUpdatedAt) {
-                // The new token right away, so a quick second Ctrl+S isn't refused before the re-read lands.
-                leftTokenRef.current = tokenAfterSave(leftTokenRef.current, recordingId, annotationUpdatedAt)
-                useAppStore.setState((st) =>
-                  st.annotation?.recordingId === recordingId ? { annotation: { ...st.annotation, shapesJson, updatedAt: annotationUpdatedAt } } : {}
-                )
-                adoptOnRightIfClean(recordingId, shapesJson, annotationUpdatedAt)
-              }
-              // Refresh the saved-shape set to what's now burned into the file
-              // (the seed-once guard keeps this from re-merging shapes).
-              void useAppStore.getState().loadAnnotation(recordingId)
-            }
-            // Not in place: the shapes stay drawn over the original, but are saved now.
-            if (!overwritesInPlace) setSavedCopy({ recordingId, snapshot: snapshotSaved([...parseSavedShapes(shapesJson).values()]) })
-            // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
-            onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace, warnings)
-            finish(true)
-          })
-          .catch((err) => {
-            const png = composited
-            if (overwritesInPlace && png && isStaleAnnotationError(err)) {
-              leftInPlaceSavingRef.current = false
-              // The other compare side saved this picture meanwhile: offer this side's version as a separate copy.
-              setSaveConflict({
-                saveAsNew: async () => {
-                  const saved = await window.api.library.saveAnnotatedFrame(recordingId, frame, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true })
-                  onLibrarySaved(`Saved your drawings as a new picture: ${saved.path}`, false, saved.warnings ?? [])
-                  // This side's edits now live in the copy: show the picture as it is saved now.
-                  const latest = await window.api.annotations.get(recordingId).catch(() => null)
-                  if (latest) adoptSavedOnLeft(recordingId, latest)
-                },
-                onDone
-              })
-              return
-            }
-            showToast(`Could not save annotated frame: ${cleanIpcError(err)}`)
-            finish(false)
-          })
-      } catch (err) {
-        showToast(`Could not capture this frame: ${(err as Error).message}`)
+          return
+        }
+        showToast(`Could not save annotated frame: ${cleanIpcError(err)}`)
         finish(false)
-      }
-    }
-
-    // Re-saving an annotated picture must composite onto its pristine base.
-    // Always load it fresh rather than reading the on-screen <img>: outside
-    // draw mode that shows the annotated file (shapes already burned in), and
-    // just after entering draw mode it may still be loading the base.
-    if (isImage && annotation) {
-      const baseImg = new Image()
-      baseImg.onload = () => composite(baseImg)
-      baseImg.onerror = () => {
-        showToast('Could not load the original picture for this annotation.')
-        finish(false)
-      }
-      baseImg.src = toFileUrl(annotation.basePath)
-      return
-    }
-
-    composite(sourceEl)
+      })
   }
 
   // Draw/Annotate: pointer handling -------------------------------------
 
   function beginDraw(e: ReactMouseEvent): void {
+    // F71: a file the app can't show has nothing to draw on (it would wait for media forever).
+    if (isOther) {
+      showToast('Drawing isn’t available for this file — it can’t be shown here.')
+      return
+    }
     const container = stageContainerRef.current
     if (!container || !mediaSize) {
       showToast('Still loading media — try again in a moment.')
@@ -1362,8 +1216,9 @@ export default function Stage(): JSX.Element {
 
     if (tool === 'text') {
       // Press on an existing label: a click opens it for editing, a drag moves it (decided on release).
-      for (let i = shapes.length - 1; i >= 0; i--) {
-        const s = shapes[i]
+      const current = shapesRef.current
+      for (let i = current.length - 1; i >= 0; i--) {
+        const s = current[i]
         if (s.kind === 'text' && s.id !== textEditor?.editing?.id && hitTestShape(s, point, 0)) {
           textDragRef.current = { shape: s, startClientX: e.clientX, startClientY: e.clientY, startPoint: point, moved: false }
           return
@@ -1410,14 +1265,8 @@ export default function Stage(): JSX.Element {
       eraseAt(point, d.eraserRadiusNative)
       return
     }
-    let p = point
-    if (e.shiftKey && (d.tool === 'circle' || d.tool === 'rect')) {
-      // Shift: force a square bounding box (perfect circle / square), keeping the drag direction on each axis.
-      const dx = point.x - d.start.x
-      const dy = point.y - d.start.y
-      const side = Math.max(Math.abs(dx), Math.abs(dy))
-      p = { x: d.start.x + (dx < 0 ? -side : side), y: d.start.y + (dy < 0 ? -side : side) }
-    }
+    // Shift: a perfect circle / square (guide §6).
+    const p = e.shiftKey && (d.tool === 'circle' || d.tool === 'rect') ? squareConstrain(d.start, point) : point
     d.points.push(p)
     setInProgress(buildDraggableShape(d, p, color))
   }
@@ -1448,7 +1297,7 @@ export default function Stage(): JSX.Element {
       return
     }
     const before = drag.shape
-    const moved = shapes.find((s) => s.id === before.id)
+    const moved = shapesRef.current.find((s) => s.id === before.id)
     // A drag that ends where it started changes nothing (no undo step, redo kept).
     if (!moved || moved.kind !== 'text' || (moved.at.x === before.at.x && moved.at.y === before.at.y)) return
     pushHistory({ type: 'replace', before, after: moved })
@@ -1479,7 +1328,7 @@ export default function Stage(): JSX.Element {
   }
 
   function pushHistory(action: HistoryAction): void {
-    setUndoStack([...undoStack, action])
+    setUndoStack((u) => [...u, action])
     setRedoStack([])
   }
 
@@ -1489,10 +1338,7 @@ export default function Stage(): JSX.Element {
     if (!d) return
 
     if (d.tool === 'eraser') {
-      if (d.erased.length) {
-        setUndoStack([...undoStack, { type: 'erase', removed: d.erased }])
-        setRedoStack([])
-      }
+      if (d.erased.length) pushHistory({ type: 'erase', removed: [...d.erased] })
       return
     }
 
@@ -1501,30 +1347,22 @@ export default function Stage(): JSX.Element {
     if (isEmptyShape(finalShape)) return
 
     if (d.tool === 'laser') {
-      setLaserStrokes([...laserStrokes, finalShape])
+      setLaserStrokes((ls) => [...ls, finalShape])
       return
     }
 
-    setShapes([...shapes, finalShape])
-    setUndoStack([...undoStack, { type: 'add', shape: finalShape }])
-    setRedoStack([])
+    setShapes((prev) => [...prev, finalShape])
+    pushHistory({ type: 'add', shape: finalShape })
   }
 
   function eraseAt(p: Point, radius: number): void {
     const d = drawingRef.current
     if (!d) return
-    const erasedIds = new Set(d.erased.map((s) => s.id))
-    const remaining: Shape[] = []
-    let changed = false
-    for (const s of shapes) {
-      if (!erasedIds.has(s.id) && hitTestShape(s, p, radius)) {
-        d.erased.push(s)
-        changed = true
-      } else {
-        remaining.push(s)
-      }
-    }
-    if (changed) setShapes(remaining)
+    // Reads the newest shapes, not this render's: moves can come faster than renders (F56).
+    const { hit, remaining } = eraseHits(shapesRef.current, new Set(d.erased.map((s) => s.id)), p, radius)
+    if (!hit.length) return
+    d.erased.push(...hit)
+    setShapes([...remaining])
   }
 
   function onStageMouseDown(e: ReactMouseEvent): void {
@@ -1535,12 +1373,14 @@ export default function Stage(): JSX.Element {
       setDrawMenu(null)
       return
     }
-    if (e.altKey && zoom > ZOOM_MIN && !drawMode) {
-      // Alt+click zooms back out (right-click does too, via onStageContextMenu),
-      // matching the mockup's "Alt- or right-click to zoom out" convention.
-      // Alt+click is skipped in draw mode so it places a stroke instead;
-      // right-click zoom-out still works there, except mid-gesture.
-      resetZoom()
+    if (e.altKey && e.button === 0 && !drawMode && (zoomMode || zoom > ZOOM_MIN)) {
+      // Alt+click zooms back out exactly as right-click does (guide §4 step 4, F69): one step out at the
+      // pointer in zoom mode, back to 100% otherwise. Skipped in draw mode so it places a stroke instead.
+      e.preventDefault()
+      if (zoomMode) {
+        const p = stagePoint(e)
+        if (p) applyMainView(rightClickView(mainView(), p, p.w, p.h))
+      } else resetZoom()
       return
     }
     if (drawMode && selectedRecording) {
@@ -1665,7 +1505,7 @@ export default function Stage(): JSX.Element {
   function undo(): void {
     if (!undoStack.length) return
     const action = undoStack[undoStack.length - 1]
-    setShapes(applyUndo(shapes, action))
+    setShapes((prev) => applyUndo(prev, action))
     setUndoStack(undoStack.slice(0, -1))
     setRedoStack([...redoStack, action])
   }
@@ -1673,7 +1513,7 @@ export default function Stage(): JSX.Element {
   function redo(): void {
     if (!redoStack.length) return
     const action = redoStack[redoStack.length - 1]
-    setShapes(applyRedo(shapes, action))
+    setShapes((prev) => applyRedo(prev, action))
     setRedoStack(redoStack.slice(0, -1))
     setUndoStack([...undoStack, action])
   }
@@ -1681,41 +1521,13 @@ export default function Stage(): JSX.Element {
   function commitText(): void {
     // A cancelled editor may still blur on its way out -- never commit it.
     if (!textEditor || cancelledTextIdRef.current === textEditor.id) return
-    const value = textEditor.value.trim()
     const editor = textEditor
     setTextEditor(null)
-
-    if (editor.editing) {
-      const before = editor.editing
-      if (value === before.text) return
-      if (!value) {
-        // Emptied label: delete it (undoable).
-        setShapes(shapes.filter((s) => s.id !== before.id))
-        pushHistory({ type: 'erase', removed: [before] })
-        return
-      }
-      const after: Shape = { ...before, text: value }
-      setShapes(shapes.map((s) => (s.id === before.id ? after : s)))
-      pushHistory({ type: 'replace', before, after })
-      return
-    }
-
-    if (!value) return
-
-    const fontSizeNative = editor.fontSizeNative
-
-    const shape: Shape = {
-      id: editor.id,
-      kind: 'text',
-      at: editor.mediaPoint,
-      text: value,
-      color: editor.color,
-      width: fontSizeNative,
-      fontSize: fontSizeNative,
-      bg: editor.bg
-    }
-    setShapes([...shapes, shape])
-    pushHistory({ type: 'add', shape })
+    // The same label rules as the right side and a Swap snapshot (T29).
+    const action = textCommitAction(editor)
+    if (!action) return
+    setShapes((prev) => applyRedo(prev, action))
+    pushHistory(action)
   }
 
   function cancelText(): void {
@@ -1751,11 +1563,12 @@ export default function Stage(): JSX.Element {
   }
 
   function clearAllShapes(): void {
-    if (!shapes.length) return
-    pushHistory({ type: 'erase', removed: shapes })
+    const current = shapesRef.current
+    if (!current.length) return
+    pushHistory({ type: 'erase', removed: current })
     setShapes([])
     showToast(
-      shapes.some((s) => savedShapeIds.has(s.id))
+      current.some((s) => savedShapeIds.has(s.id))
         ? 'Drawings cleared — press Ctrl+S to save this to the picture, Ctrl+Z brings them back'
         : 'Drawings cleared — Ctrl+Z brings them back'
     )
@@ -1765,12 +1578,14 @@ export default function Stage(): JSX.Element {
     if (!unsavedShapes.length) return
     const removedIds = new Set(unsavedShapes.map((s) => s.id))
     pushHistory({ type: 'erase', removed: unsavedShapes })
-    setShapes(shapes.filter((s) => !removedIds.has(s.id)))
+    setShapes((prev) => prev.filter((s) => !removedIds.has(s.id)))
     showToast('Drawings cleared — Ctrl+Z brings them back')
   }
 
   function toggleDrawMode(): void {
     if (drawMode) exitDrawMode()
+    // F71: nothing to draw on in a file the app can't show.
+    else if (isOther && !rightDrawActive) showToast('Drawing isn’t available for this file — it can’t be shown here.')
     else setDrawMode(true)
   }
 
@@ -1916,8 +1731,11 @@ export default function Stage(): JSX.Element {
     dragState.current = null
   }
 
-  useEffect(() => {
-    function onKeyDown(e: KeyboardEvent): void {
+  // The global keys read this render's state through a ref refreshed every render (F64): an effect with a
+  // hand-kept dependency list missed some (the right side's sun, the saved drawings) and acted on stale ones.
+  const keyDownRef = useRef<(e: KeyboardEvent) => void>(() => {})
+  keyDownRef.current = onKeyDown
+  function onKeyDown(e: KeyboardEvent): void {
       if (tab !== 'player' || isTypingTarget(e.target, e.key)) return
       // The leave prompt is modal: no stage shortcuts (Ctrl+S, Ctrl+Z, Space…) behind it.
       if (leavePromptOpenRef.current) return
@@ -1934,6 +1752,15 @@ export default function Stage(): JSX.Element {
         return
       }
       if (!selectedRecording) return
+      // Guide §7: the keys act on the active side (F66). Play, step and stop stay on the left while linked,
+      // because the left then drives both.
+      const side = keySide({
+        compareOpen,
+        activePane: compareActivePane,
+        hasRight: !!compareRecording,
+        linkActive: compareLinked && linkApplies(selectedRecording.kind, compareRecording?.kind)
+      })
+      const right = side.transport === 'right' ? comparePanelRef.current : null
 
       if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'z' || e.key === 'Z')) {
         e.preventDefault()
@@ -1959,6 +1786,10 @@ export default function Stage(): JSX.Element {
       switch (e.key) {
         case ' ':
           e.preventDefault()
+          if (right) {
+            right.togglePlay()
+            break
+          }
           if (zoomMode) {
             // Zoom mode: Space held + drag pans; a tap with no drag plays/pauses on release (keyup below).
             if (!spaceRef.current.held) setSpace(spacePress(spaceRef.current))
@@ -1973,7 +1804,10 @@ export default function Stage(): JSX.Element {
           const action = arrowKeyAction({ ctrl: e.ctrlKey || e.metaKey, shift: e.shiftKey, repeatOn: loop, keyRepeat: e.repeat })
           if (action === 'file') stepFile(dir === -1 ? 'prev' : 'next')
           else if (action === 'seek') {
-            if (e.shiftKey) seekTo(currentTime + dir)
+            if (right) {
+              if (e.shiftKey) right.seekBy(dir)
+              else right.stepFrames(dir)
+            } else if (e.shiftKey) seekTo((videoRef.current?.currentTime ?? currentTime) + dir)
             else stepFrame(dir)
           }
           break
@@ -2024,8 +1858,16 @@ export default function Stage(): JSX.Element {
         case 'b':
         case 'B':
           if (!e.ctrlKey && !e.metaKey) {
+            // The note belongs to the active side's recording, at that side's frame (F66).
+            const onRight = side.recording === 'right' && compareRecording
+            if (onRight && compareRecording.kind === 'image') {
+              showToast('Pictures have no frames, so notes are for videos only.')
+              break
+            }
+            const noteRecordingId = onRight ? compareRecording.id : selectedRecording.id
+            const noteFrame = onRight ? (comparePanelRef.current?.currentFrame() ?? 0) : videoRef.current && fps ? Math.round(videoRef.current.currentTime * fps) : currentFrame
             reportFailure(
-              addVideoNote(selectedRecording.id, currentFrame, '').then(() => showToast('Note added.')),
+              addVideoNote(noteRecordingId, noteFrame, '').then(() => showToast(onRight ? 'Note added to the right side.' : 'Note added.')),
               'Could not add the note.'
             )
           }
@@ -2034,8 +1876,11 @@ export default function Stage(): JSX.Element {
         case 'S':
           // D7: Stop pauses and goes back to the start (guide §3).
           if (!e.ctrlKey && !e.metaKey) {
-            videoRef.current?.pause()
-            seekTo(0)
+            if (right) right.stop()
+            else {
+              videoRef.current?.pause()
+              seekTo(0)
+            }
           }
           break
         case '1':
@@ -2051,36 +1896,12 @@ export default function Stage(): JSX.Element {
         default:
           break
       }
-    }
-    window.addEventListener('keydown', onKeyDown)
-    return () => window.removeEventListener('keydown', onKeyDown)
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [
-    tab,
-    selectedRecording,
-    currentTime,
-    currentFrame,
-    fps,
-    duration,
-    zoom,
-    brightness,
-    contrast,
-    isImage,
-    drawMode,
-    shapes,
-    undoStack,
-    redoStack,
-    compareOpen,
-    compareRecording,
-    compareActivePane,
-    zoomMode,
-    pan,
-    loop,
-    stepTargets,
-    playing,
-    playbackPath,
-    playbackLoading
-  ])
+  }
+  useEffect(() => {
+    const listener = (e: KeyboardEvent): void => keyDownRef.current(e)
+    window.addEventListener('keydown', listener)
+    return () => window.removeEventListener('keydown', listener)
+  }, [])
 
   // Zoom mode's Space: released without a drag = an ordinary play/pause tap.
   useEffect(() => {
@@ -2120,23 +1941,13 @@ export default function Stage(): JSX.Element {
       if (tab !== 'player' || !selectedRecording) return
       if (e.deltaY === 0) return
 
-      const sOld = zoom
-      const sNew = clampZoom(sOld + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP))
-      if (sNew === sOld) return
-
-      if (sNew === ZOOM_MIN) {
-        setZoom(sNew)
-        setPan({ x: 0, y: 0 })
-        return
-      }
-
+      // The same pointer-anchored rule as the right side and zoom mode (lib/sideView, T25).
       const rect = container.getBoundingClientRect()
       const qx = e.clientX - rect.left - rect.width / 2
       const qy = e.clientY - rect.top - rect.height / 2
-      const panX = qx - (sNew / sOld) * (qx - pan.x)
-      const panY = qy - (sNew / sOld) * (qy - pan.y)
-      setZoom(sNew)
-      setPan({ x: panX, y: panY })
+      const view = { zoom, pan, brightness, contrast }
+      const next = zoomAt(view, zoom + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP), qx, qy)
+      if (next !== view) applyMainView(next)
     }
     container.addEventListener('wheel', onWheel, { passive: false })
     return () => container.removeEventListener('wheel', onWheel)
@@ -2171,7 +1982,8 @@ export default function Stage(): JSX.Element {
   // dimensions don't leave the content visibly shifted.
   useEffect(() => {
     function onFullscreenChange(): void {
-      setIsFullscreen(document.fullscreenElement === stageContainerRef.current)
+      const el = document.fullscreenElement
+      setFullscreenOf(el && el === stageContainerRef.current ? 'stage' : el && el === playerAreaRef.current ? 'compare' : null)
       if (zoom > ZOOM_MIN) setPan({ x: 0, y: 0 })
     }
     document.addEventListener('fullscreenchange', onFullscreenChange)
@@ -2190,6 +2002,14 @@ export default function Stage(): JSX.Element {
 
   // The popover belongs to whichever tool row opened it.
   useEffect(() => setBcOpen(false), [compareOpen, isFullscreen])
+
+  // Opening or closing compare changes what full screen should hold: leave it (D8).
+  const compareOpenedRef = useRef(compareOpen)
+  useEffect(() => {
+    if (compareOpenedRef.current === compareOpen) return
+    compareOpenedRef.current = compareOpen
+    if (document.fullscreenElement) void document.exitFullscreen().catch(() => {})
+  }, [compareOpen])
 
   // Brightness/contrast popover: a mousedown outside it closes it.
   useEffect(() => {
@@ -2213,57 +2033,34 @@ export default function Stage(): JSX.Element {
   useEffect(() => {
     function onKeyDownCapture(e: KeyboardEvent): void {
       if (e.key !== 'Escape') return
-      if (useAppStore.getState().settingsOpen) return
-      // Let the leave prompt's own Escape (Cancel) handle it, keeping the label being typed.
-      if (leavePromptOpenRef.current) return
-      // A menu elsewhere (e.g. the file list's study-type menu) closes on its own Escape.
-      if (e.target instanceof Element && e.target.closest('[role="menu"]')) return
-
-      if (bcOpen) {
-        setBcOpen(false)
-        e.stopImmediatePropagation()
-        return
-      }
-      if (drawMode && comparePanelRef.current?.cancelText()) {
-        e.stopImmediatePropagation()
-        return
-      }
-      if (drawMode && textEditor) {
-        // Cancel the label being typed/edited, leaving any existing label unchanged.
-        cancelText()
-        e.stopImmediatePropagation()
-        return
-      }
-      if (drawMode && drawMenu) {
-        setDrawMenu(null)
-        e.stopImmediatePropagation()
-        return
-      }
-      if (drawMode) {
-        exitDrawMode()
-        e.stopImmediatePropagation()
-        return
-      }
-      if (document.fullscreenElement) {
-        void document.exitFullscreen().catch(() => {})
-        e.stopImmediatePropagation()
-        return
-      }
-      if (zoomMode && !rightDrawActive) {
-        leaveZoomMode()
-        e.stopImmediatePropagation()
-        return
-      }
-      if (rightDrawActive && rightView.zoom > ZOOM_MIN) {
-        setRightView((v) => ({ ...v, zoom: ZOOM_MIN, pan: { x: 0, y: 0 } }))
-        e.stopImmediatePropagation()
-        return
-      }
-      if (zoom > ZOOM_MIN) {
-        resetZoom()
-        e.stopImmediatePropagation()
-        return
-      }
+      const layer = stageEscLayer({
+        // Settings closes first; the leave prompt's own Escape (Cancel) keeps the label being typed;
+        // a menu elsewhere (e.g. the file list's study-type menu) closes on its own Escape.
+        othersFirst:
+          useAppStore.getState().settingsOpen || leavePromptOpenRef.current || (e.target instanceof Element && !!e.target.closest('[role="menu"]')),
+        brightnessOpen: bcOpen,
+        drawMode,
+        rightLabel: !!comparePanelRef.current?.hasTextDraft(),
+        label: !!textEditor,
+        drawMenu: !!drawMenu,
+        fullscreen: !!document.fullscreenElement,
+        zoomMode,
+        rightActive: rightDrawActive,
+        rightZoomed: rightView.zoom > ZOOM_MIN,
+        zoomed: zoom > ZOOM_MIN
+      })
+      if (!layer) return
+      e.stopImmediatePropagation()
+      if (layer === 'brightness') setBcOpen(false)
+      else if (layer === 'rightLabel') comparePanelRef.current?.cancelText()
+      // Cancel the label being typed/edited, leaving any existing label unchanged.
+      else if (layer === 'label') cancelText()
+      else if (layer === 'drawMenu') setDrawMenu(null)
+      else if (layer === 'drawMode') exitDrawMode()
+      else if (layer === 'fullscreen') void document.exitFullscreen().catch(() => {})
+      else if (layer === 'zoomMode') leaveZoomMode()
+      else if (layer === 'rightZoom') setRightView((v) => ({ ...v, zoom: ZOOM_MIN, pan: { x: 0, y: 0 } }))
+      else resetZoom()
     }
     window.addEventListener('keydown', onKeyDownCapture, { capture: true })
     return () => window.removeEventListener('keydown', onKeyDownCapture, { capture: true })
@@ -2277,8 +2074,9 @@ export default function Stage(): JSX.Element {
   useEffect(() => {
     setDwellLeft(null)
     // Nothing moves on by itself while comparing.
-    if (!dwellApplies({ isPicture: isImage, inQueue: !!playQueue, compareOpen })) return
-    const dwellSeconds = settings.playAllPictureDurationSeconds
+    // Held while drawing too (F70): counting on would end in the leave prompt, whose Cancel stops Play all.
+    if (!dwellApplies({ isPicture: isImage, inQueue: !!playQueue, compareOpen, drawMode })) return
+    const dwellSeconds = playAllPictureSeconds(settings.playAllPictureDurationSeconds)
     setDwellLeft(dwellSeconds)
     const start = Date.now()
     const tick = setInterval(() => {
@@ -2292,7 +2090,7 @@ export default function Stage(): JSX.Element {
     }, 200)
     return () => clearInterval(tick)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isImage, playbackPath, playQueue?.index, settings.playAllPictureDurationSeconds, compareOpen])
+  }, [isImage, playbackPath, playQueue?.index, settings.playAllPictureDurationSeconds, compareOpen, drawMode])
 
   // Turning Repeat on, drawing or comparing ends the auto-advance chain for good.
   useEffect(() => {
@@ -2342,8 +2140,9 @@ export default function Stage(): JSX.Element {
   // While comparing, the pane header names the patient: the line keeps to the frame and rate.
   const infoLine = selectedRecording ? mask(stageInfoLine({ patientId: compareOpen ? null : patient?.id, isImage, frame: currentFrame, frameCount, fps })) : ''
   const overlayLeft = drawMode || unsavedChangeCount > 0 ? 64 : compareOpen ? 10 : 12
-  // The compare toolbar takes over from the hover tools -- except in full screen, where it can't be seen.
-  const showStageTools = !compareOpen || isFullscreen
+  // The compare toolbar takes over from the hover tools -- except when the stage alone is in full screen,
+  // where it can't be seen (the whole compare area in full screen keeps its toolbar, D8).
+  const showStageTools = !compareOpen || fullscreenOf === 'stage'
   const magnifierOn = rightDrawActive ? rightView.zoom > ZOOM_MIN : zoomMode || zoom > ZOOM_MIN
   // The media's on-screen size at 1x (contained, never upscaled -- like the <video>/<img> styles below).
   const fitScale = mediaDisplayScale({ width: stageSize.w, height: stageSize.h }, mediaSize?.w, mediaSize?.h, false)
@@ -2358,6 +2157,32 @@ export default function Stage(): JSX.Element {
           rect: minimapViewport(mainView(), stageSize.w, stageSize.h, fitW, fitH)
         }
       : null
+
+  // F76: the label editor follows its label through a zoom, pan or resize (placed from its media point).
+  const editorScale = mediaSize && stageSize.w > 0 && stageSize.h > 0 ? computeFitScale({ width: stageSize.w, height: stageSize.h }, mediaSize.w, mediaSize.h, false) : null
+  const editorPlace =
+    textEditor && mediaSize && editorScale
+      ? {
+          x: stageSize.w / 2 + pan.x + (textEditor.mediaPoint.x - mediaSize.w / 2) * editorScale * zoom,
+          y: stageSize.h / 2 + pan.y + (textEditor.mediaPoint.y - mediaSize.h / 2) * editorScale * zoom,
+          fontPx: textEditor.fontSizeNative * editorScale * zoom
+        }
+      : textEditor
+        ? { x: textEditor.screenX, y: textEditor.screenY, fontPx: textEditor.fontPx }
+        : null
+
+  /** Mini-map arrow keys (F76): move the view a step across the picture. */
+  function panMapByKey(key: string): boolean {
+    if (!minimap) return false
+    const step = 0.05
+    const dx = key === 'ArrowLeft' ? -step : key === 'ArrowRight' ? step : 0
+    const dy = key === 'ArrowUp' ? -step : key === 'ArrowDown' ? step : 0
+    if (!dx && !dy) return false
+    const cx = minimap.rect.x + minimap.rect.w / 2 + dx
+    const cy = minimap.rect.y + minimap.rect.h / 2 + dy
+    setPan(panForMapPoint(mainView(), { x: cx, y: cy }, fitW, fitH))
+    return true
+  }
 
   /** Mini-map click/drag: centre the stage on that point of the picture. */
   function panToMapEvent(e: { clientX: number; clientY: number; currentTarget: Element }): void {
@@ -2490,6 +2315,11 @@ export default function Stage(): JSX.Element {
         />
       ) : null}
 
+      {/* Always here, so the video is never remounted: the compare area's full screen (D8). */}
+      <div
+        ref={playerAreaRef}
+        style={{ flex: 1, display: 'flex', flexDirection: 'column', minHeight: 0, minWidth: 0, background: fullscreenOf === 'compare' ? 'var(--bg-app)' : undefined }}
+      >
       {compareOpen ? (
         <CompareToolbar
           linked={compareLinked}
@@ -2500,7 +2330,7 @@ export default function Stage(): JSX.Element {
           hasLeft={!!selectedRecording}
           zoomOn={magnifierOn}
           onZoom={magnifierAction}
-          brightness={isFullscreen ? null : brightnessControl(true)}
+          brightness={fullscreenOf === 'stage' ? null : brightnessControl(true)}
           drawOn={drawMode}
           onDraw={toggleDrawMode}
           canCapture={rightDrawActive || !!playbackPath}
@@ -2630,11 +2460,12 @@ export default function Stage(): JSX.Element {
             <div style={{ color: 'var(--text-muted)', fontSize: 15 }}>Select a recording from the left to begin.</div>
           )}
 
-          {textEditor ? (
-            <div style={{ position: 'absolute', left: textEditor.screenX, top: textEditor.screenY, transform: 'translate(-2px, -100%)', zIndex: 20 }}>
+          {textEditor && editorPlace ? (
+            <div style={{ position: 'absolute', left: editorPlace.x, top: editorPlace.y, transform: 'translate(-2px, -100%)', zIndex: 20 }}>
               <textarea
                 autoFocus
                 rows={1}
+                aria-label="Label text"
                 value={textEditor.value}
                 onChange={(e) => setTextEditor({ ...textEditor, value: e.target.value })}
                 onBlur={commitText}
@@ -2651,7 +2482,7 @@ export default function Stage(): JSX.Element {
                 }}
                 style={{
                   fontFamily: 'Consolas, monospace',
-                  fontSize: textEditor.fontPx,
+                  fontSize: editorPlace.fontPx,
                   color: textEditor.color,
                   background: textEditor.bg ?? 'transparent',
                   border: '1px dashed var(--border)',
@@ -2917,9 +2748,16 @@ export default function Stage(): JSX.Element {
             <div
               data-stage-overlay=""
               className="zoom-map"
-              role="img"
-              aria-label={`Visible part of the picture at ${Math.round(zoom * 100)}%; click or drag here to move`}
-              title="Click or drag to move"
+              role="group"
+              tabIndex={0}
+              aria-label={`Visible part of the picture at ${Math.round(zoom * 100)}%; click, drag or use the arrow keys here to move`}
+              title="Click, drag or use the arrow keys to move"
+              onKeyDown={(e) => {
+                if (panMapByKey(e.key)) {
+                  e.preventDefault()
+                  e.stopPropagation()
+                }
+              }}
               style={{ left: overlayLeft, bottom: compareOpen ? 34 : undefined, width: minimap.w, height: minimap.h }}
               onMouseDown={stopToStage}
               onDoubleClick={stopToStage}
@@ -3056,6 +2894,7 @@ export default function Stage(): JSX.Element {
         onPrevFile={stepTargets.prev ? () => stepFile('prev') : null}
         onNextFile={stepTargets.next ? () => stepFile('next') : null}
       />
+      </div>
     </div>
   )
 }

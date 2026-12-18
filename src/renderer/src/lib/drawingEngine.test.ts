@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { applyRedo, applyUndo, buildDraggableShape, clientToMediaPoint, computeFitScale, hitTestShape, isEmptyShape } from './drawingEngine'
+import { applyRedo, applyUndo, buildDraggableShape, clientToMediaPoint, computeFitScale, eraseHits, hitTestShape, isEmptyShape, squareConstrain } from './drawingEngine'
 
 const line: Shape = { id: 'a', kind: 'line', from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, color: '#fff', width: 2 }
 const box: Shape = { id: 'b', kind: 'rect', from: { x: 20, y: 20 }, to: { x: 30, y: 30 }, color: '#fff', width: 2 }
@@ -95,5 +95,29 @@ describe('text hit test', () => {
   it('matches the drawn box: it reaches below the baseline, not far above the letters', () => {
     expect(hitTestShape(label, { x: 98, y: 106 }, 0)).toBe(true)
     expect(hitTestShape(label, { x: 100, y: 77 }, 0)).toBe(false)
+  })
+})
+
+describe('squareConstrain (T28)', () => {
+  it('makes a square box in the drag direction on each axis', () => {
+    expect(squareConstrain({ x: 10, y: 10 }, { x: 30, y: 15 })).toEqual({ x: 30, y: 30 })
+    expect(squareConstrain({ x: 10, y: 10 }, { x: 5, y: -20 })).toEqual({ x: -20, y: -20 })
+    expect(squareConstrain({ x: 0, y: 0 }, { x: -4, y: 2 })).toEqual({ x: -4, y: 4 })
+  })
+})
+
+describe('eraseHits (F56)', () => {
+  const a: Shape = { id: 'a', kind: 'line', from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, color: '#fff', width: 1 }
+  const b: Shape = { id: 'b', kind: 'line', from: { x: 0, y: 50 }, to: { x: 10, y: 50 }, color: '#fff', width: 1 }
+  it('removes what the touch hits, once per stroke', () => {
+    const first = eraseHits([a, b], new Set(), { x: 5, y: 1 }, 2)
+    expect(first.hit.map((s) => s.id)).toEqual(['a'])
+    expect(first.remaining.map((s) => s.id)).toEqual(['b'])
+    // The same shape already erased in this stroke is not counted twice (it would duplicate on undo).
+    expect(eraseHits([a, b], new Set(['a']), { x: 5, y: 1 }, 2).hit).toEqual([])
+  })
+  it('keeps the same list when nothing is hit', () => {
+    const shapes = [a, b]
+    expect(eraseHits(shapes, new Set(), { x: 5, y: 25 }, 2).remaining).toBe(shapes)
   })
 })

@@ -208,6 +208,9 @@ describe('dwellApplies', () => {
     expect(dwellApplies({ isPicture: true, inQueue: true, compareOpen: true })).toBe(false)
     expect(dwellApplies({ isPicture: true, inQueue: false, compareOpen: false })).toBe(false)
   })
+  it('is held while drawing (F70)', () => {
+    expect(dwellApplies({ isPicture: true, inQueue: true, compareOpen: false, drawMode: true })).toBe(false)
+  })
 })
 
 describe('advanceStillWanted (CR-33)', () => {

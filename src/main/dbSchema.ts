@@ -40,7 +40,8 @@ const ANNOTATIONS_COLUMNS = `(
     base_path     TEXT NOT NULL,
     shapes_json   TEXT NOT NULL DEFAULT '[]',
     created_at    TEXT NOT NULL,
-    updated_at    TEXT NOT NULL
+    updated_at    TEXT NOT NULL,
+    view_json     TEXT
   )`
 
 const PLAYLIST_ITEMS_COLUMNS = `(
@@ -139,6 +140,15 @@ export function migrate(rawDb: SqlJsDatabase, db: Db): void {
 }
 
 function migrateSchema(rawDb: SqlJsDatabase): void {
+  // Additive migration (D9): nullable `view_json` on annotations, the brightness/contrast baked into
+  // an annotated picture, so a re-edit starts from it. Before any rebuild of the table below.
+  if (tableExists(rawDb, 'annotations')) {
+    const annotationColumns = rowsFromExec(rawDb.exec('PRAGMA table_info(annotations)')) as { name: string }[]
+    if (!annotationColumns.some((c) => c.name === 'view_json')) {
+      rawDb.run('ALTER TABLE annotations ADD COLUMN view_json TEXT;')
+    }
+  }
+
   // Additive migration: nullable `added_at` on playlist_items, backing the
   // "NEW" badge for items inserted by a rescan of an already-linked folder.
   // A plain ADD COLUMN (nullable, no default) is enough -- no rebuild -- but

@@ -76,6 +76,14 @@ export interface Annotation {
   shapesJson: string
   createdAt: string
   updatedAt: string
+  /** The brightness/contrast baked into the annotated picture, restored on re-edit (D9); null when not recorded. */
+  view?: AnnotationView | null
+}
+
+/** Brightness and contrast, in percent (100 = unchanged). */
+export interface AnnotationView {
+  brightness: number
+  contrast: number
 }
 
 /** Which HEVC profiles this machine's renderer can decode. */
@@ -517,6 +525,8 @@ export interface SaveAnnotatedOptions {
   expectedUpdatedAt: string | null
   /** Save as a separate `_annotated` copy on the annotation's pristine base instead of overwriting in place. */
   asNewCopy?: boolean
+  /** The brightness/contrast baked into this save, kept with its drawings (D9). */
+  view?: AnnotationView | null
 }
 
 /** Error-message prefix of an in-place save refused because the annotation was saved elsewhere meanwhile. */

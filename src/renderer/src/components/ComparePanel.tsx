@@ -23,6 +23,11 @@ export interface ComparePanelCaptureSource {
   height: number
   /** 0 for an image-kind recording, which has no time axis. */
   currentTime: number
+  /**
+   * Saved drawings to draw over `el` to get the picture as saved: set while draw mode shows an annotated
+   * picture's clean base, so C saves the same picture in and out of draw mode (F67).
+   */
+  burnedShapes?: Shape[]
 }
 
 export interface ComparePanelHandle {
@@ -58,6 +63,18 @@ export interface ComparePanelHandle {
   markSaved(ids: string[]): void
   /** Esc: cancels a label being typed on this side; true when there was one. */
   cancelText(): boolean
+  /** A label is being typed or edited on this side (not cancelled). */
+  hasTextDraft(): boolean
+  /** Keys acting on this side while it is active (F66); each does nothing for a picture. */
+  togglePlay(): void
+  /** Steps `frames` frames (paused), within the video. */
+  stepFrames(frames: number): void
+  /** Jumps `seconds` (paused or playing), within the video. */
+  seekBy(seconds: number): void
+  /** S: pause and back to the start. */
+  stop(): void
+  /** This side's frame now, read from the video itself. */
+  currentFrame(): number
 }
 
 /** What the main stage needs to know about this side (toolbar state, projector mirror). */
@@ -97,6 +114,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
 
   const [playbackPath, setPlaybackPath] = useState<string | null>(null)
   const [loadError, setLoadError] = useState(false)
+  // F95: the right video's own play state, for its Play / Pause button.
+  const [playing, setPlaying] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
   const imgRef = useRef<HTMLImageElement>(null)
   const [currentTime, setCurrentTime] = useState(0)
@@ -141,15 +160,24 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   useEffect(() => {
     setAnnotation(null)
     tokenRef.current = null
+    viewSeededRef.current = null
     loadAnnotation(compareRecording)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compareRecording?.id, compareRecording?.kind, loadAnnotation])
   // Ids/content of the shapes burned into the annotated file on disk.
   const savedById = useMemo(() => parseSavedShapes(annotation?.shapesJson), [annotation])
+  // The recording whose saved brightness/contrast this side has taken (once per recording, D9).
+  const viewSeededRef = useRef<number | null>(null)
   useEffect(() => {
     if (annotation && annotation.recordingId === compareRecording?.id) {
       tokenRef.current = tokenAfterRead(tokenRef.current, annotation)
       drawing.seed([...savedById.values()])
+      // D9: re-editing starts from the brightness/contrast baked into the saved picture.
+      const saved = annotation.view
+      if (saved && viewSeededRef.current !== annotation.recordingId) {
+        viewSeededRef.current = annotation.recordingId
+        onViewChangeRef.current((v) => ({ ...v, brightness: saved.brightness, contrast: saved.contrast }))
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotation])
@@ -216,11 +244,20 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   useEffect(() => {
     const el = surfaceRef.current
     if (!el) return
-    const observer = new ResizeObserver(() => onMirrorChange())
+    const observer = new ResizeObserver(() => {
+      onMirrorChange()
+      // F76: the label editor is placed for the size it opened at -- a resize commits it, as a zoom does.
+      commitDraftRef.current()
+    })
     observer.observe(el)
     return () => observer.disconnect()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [hasMirrorSurface])
+
+  const commitDraftRef = useRef(() => {})
+  commitDraftRef.current = () => {
+    if (drawing.textDraft) drawing.commitText()
+  }
 
   const mainKind = useAppStore((st) => st.selectedRecording?.kind)
   // Both sides must be videos for linking to do anything (E-87).
@@ -233,6 +270,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     setMirrorOwnerId(compareRecording?.id ?? null)
     setPlaybackPath(null)
     setLoadError(false)
+    setPlaying(false)
     setCurrentTime(0)
     setDuration(0)
     setMediaSize(null)
@@ -259,17 +297,23 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     }
   }, [compareRecording])
 
+  /** A time inside the video (F95: never past its end). */
+  function clampTime(el: HTMLVideoElement, t: number): number {
+    const end = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : t
+    return Math.max(0, Math.min(end, t))
+  }
+
   function step(delta: number): void {
     const el = videoRef.current
     if (!el || !compareRecording?.fps) return
     el.pause()
-    el.currentTime = Math.max(0, el.currentTime + delta / compareRecording.fps)
+    el.currentTime = clampTime(el, el.currentTime + delta / compareRecording.fps)
   }
 
   function togglePlay(): void {
     const el = videoRef.current
     if (!el) return
-    if (el.paused) void el.play()
+    if (el.paused) el.play().catch(() => setPlaying(false))
     else el.pause()
   }
 
@@ -297,7 +341,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     ref,
     () => ({
       getCaptureSource() {
-        if (!compareRecording || !playbackPath) return null
+        if (!compareRecording || !playbackPath || loadError) return null
         if (compareRecording.kind === 'image') {
           const el = imgRef.current
           if (!el || !el.naturalWidth || !el.naturalHeight) return null
@@ -305,7 +349,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             el,
             width: el.naturalWidth,
             height: el.naturalHeight,
-            currentTime: 0
+            currentTime: 0,
+            burnedShapes: baseImagePath ? [...savedById.values()] : undefined
           }
         }
         const el = videoRef.current
@@ -365,9 +410,27 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       redo: drawing.redo,
       clear: drawing.clear,
       markSaved: drawing.markSaved,
-      cancelText: drawing.cancelText
+      cancelText: drawing.cancelText,
+      hasTextDraft: () => !!drawing.textDraft,
+      togglePlay,
+      stepFrames: step,
+      seekBy(seconds) {
+        const el = videoRef.current
+        if (el) el.currentTime = clampTime(el, el.currentTime + seconds)
+      },
+      stop() {
+        const el = videoRef.current
+        if (!el) return
+        el.pause()
+        el.currentTime = 0
+      },
+      currentFrame() {
+        const el = videoRef.current
+        return el && compareRecording?.fps ? Math.round(el.currentTime * compareRecording.fps) : 0
+      }
     }),
-    [compareRecording, playbackPath, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, pendingLabel, mediaSize]
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [compareRecording, playbackPath, loadError, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, pendingLabel, mediaSize, baseImagePath, savedById]
   )
 
   // The label editor is placed for the view it opened in: a zoom or pan commits it (like clicking elsewhere).
@@ -528,6 +591,16 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           </button>
         ) : !playbackPath ? (
           <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{loadError ? "Couldn't prepare this recording." : 'Preparing…'}</div>
+        ) : loadError ? (
+          // F95: the file couldn't be shown (moved, unreadable): say so instead of a black pane.
+          <div role="alert" style={{ color: 'var(--text-muted)', fontSize: 13, textAlign: 'center', padding: 12 }}>
+            Couldn't show this recording.
+            <div style={{ marginTop: 8 }}>
+              <button type="button" className="btn" onClick={() => openCompareChooser('right')}>
+                Choose another…
+              </button>
+            </div>
+          </div>
         ) : (
           // The media fills this box "contain"-style, so the drawing overlay (same fit) lines up exactly.
           <div
@@ -556,6 +629,10 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
                 alt={maskForDisplay(compareRecording.fileName)}
                 draggable={false}
                 onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                onError={() => {
+                  setMediaSize(null)
+                  setLoadError(true)
+                }}
                 style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}
               />
             ) : (
@@ -575,8 +652,18 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
                 }}
                 onTimeUpdate={(e) => setCurrentTime(e.currentTarget.currentTime)}
                 onSeeked={(e) => setCurrentTime(e.currentTarget.currentTime)}
-                onPlay={onMirrorChange}
-                onPause={onMirrorChange}
+                onPlay={() => {
+                  setPlaying(true)
+                  onMirrorChange()
+                }}
+                onPause={() => {
+                  setPlaying(false)
+                  onMirrorChange()
+                }}
+                onError={() => {
+                  setMediaSize(null)
+                  setLoadError(true)
+                }}
               />
             )}
             {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
@@ -619,13 +706,13 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       </div>
       {isVideo && !linkActive ? (
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '2px 0' }}>
-          <button className="btn btn-primary" style={{ height: 34, padding: '0 14px' }} onClick={togglePlay}>
-            Play
+          <button type="button" className="btn btn-primary" style={{ height: 34, padding: '0 14px' }} onClick={togglePlay} aria-label={playing ? 'Pause right side' : 'Play right side'}>
+            {playing ? 'Pause' : 'Play'}
           </button>
-          <button className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(-1)} title="Previous frame">
+          <button type="button" className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(-1)} title="Previous frame" aria-label="Previous frame (right side)">
             −1
           </button>
-          <button className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(1)} title="Next frame">
+          <button type="button" className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(1)} title="Next frame" aria-label="Next frame (right side)">
             +1
           </button>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{formatTime(currentTime)}</div>
