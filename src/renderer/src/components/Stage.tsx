@@ -2604,7 +2604,7 @@ export default function Stage(): JSX.Element {
                 />
               ) : playbackError ? (
                 <div role="alert" style={{ color: 'var(--text-muted)', maxWidth: 480, textAlign: 'center', overflowWrap: 'anywhere' }}>
-                  <div>Couldn't prepare this recording: {playbackError}</div>
+                  <div>Couldn't prepare this recording: {mask(playbackError)}</div>
                   <button type="button" style={{ marginTop: 10 }} onClick={() => void useAppStore.getState().loadPlayback(selectedRecording.id)}>
                     Try again
                   </button>

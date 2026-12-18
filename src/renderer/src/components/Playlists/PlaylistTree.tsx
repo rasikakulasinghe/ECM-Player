@@ -229,7 +229,7 @@ function TreeNode({
             style={{ flex: 1, minWidth: 0 }}
             title={readOnly ? undefined : 'Double-click to rename'}
           >
-            <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{node.kind === 'linked_folder' ? mask(node.name ?? '') : node.name}</div>
+            <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{mask(node.name ?? '')}</div>
             <div style={{ fontSize: 11, color: 'var(--text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{meta}</div>
           </div>
         )}

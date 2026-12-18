@@ -13,8 +13,5 @@ export function usePatientMask(incoming?: readonly NamedPatient[]): (text: strin
   return useCallback((text: string) => (hide ? maskText(text, patients) : text), [hide, patients])
 }
 
-/** Non-hook variant for event handlers/callbacks outside render. */
-export function maskForDisplay(text: string): string {
-  const { settings, rawPatients } = useAppStore.getState()
-  return settings.hidePatientNames ? maskText(text, rawPatients) : text
-}
+/** Non-hook variant for event handlers/callbacks outside render (defined beside the store's toasts). */
+export { maskForDisplay } from '../state/store'

@@ -443,7 +443,7 @@ export default function CompareChooser(): JSX.Element | null {
                     </Muted>
                     {pcBusy ? <Muted>Adding files…</Muted> : null}
                     <div role="status" style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>
-                      {pcError ?? ''}
+                      {mask(pcError ?? '')}
                     </div>
                   </div>
                 ) : null}

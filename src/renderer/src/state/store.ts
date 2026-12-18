@@ -421,13 +421,17 @@ function swapSides(then?: () => void): void {
   }
 }
 
-function displayName(text: string): string {
+/**
+ * Hides patient names in `text` while Hide patient names is on (display only). Every toast goes through
+ * it, because main-process error text often carries a patient-named path (F49).
+ */
+export function maskForDisplay(text: string): string {
   const { settings, rawPatients } = useAppStore.getState()
   return settings.hidePatientNames ? maskText(text, rawPatients) : text
 }
 
 function keptMessages(kept: { fileName: string }[]): string[] {
-  return kept.map((k) => `Kept ${displayName(k.fileName)} — it has notes, bookmarks or drawings.`)
+  return kept.map((k) => `Kept ${maskForDisplay(k.fileName)} — it has notes, bookmarks or drawings.`)
 }
 
 /** Releases borrowed files without asking; only a file kept for its saved data, or a failure, is mentioned. */
@@ -761,6 +765,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   showToast: (message, durationMs = 2500) => {
     // Each toast has its own id: an older timer must not dismiss the same text shown again later (E-82).
     const id = ++toastSeq
+    message = maskForDisplay(message)
     set({ toast: message })
     setTimeout(() => {
       if (toastSeq === id && get().toast === message) set({ toast: null })
@@ -770,7 +775,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   undoToast: null,
   showUndoToast: (message, onUndo, durationMs = 6000, tone, key) => {
     const id = ++undoToastSeq
-    set({ undoToast: { id, message, onUndo, tone, key } })
+    set({ undoToast: { id, message: maskForDisplay(message), onUndo, tone, key } })
     setTimeout(() => {
       if (get().undoToast?.id === id) set({ undoToast: null })
     }, durationMs)
@@ -828,7 +833,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast('Playlist deleted.')
       return
     }
-    get().showUndoToast(`Deleted "${displayName(snapshot.name)}".`, () => {
+    get().showUndoToast(`Deleted "${maskForDisplay(snapshot.name)}".`, () => {
       void get().restorePlaylistFromSnapshot(snapshot!)
     })
   },
@@ -838,7 +843,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       playlist = await get().createPlaylist(snapshot.name)
     } catch (err) {
-      get().showToast(`Could not restore "${displayName(snapshot.name)}": ${cleanIpcError(err)}`)
+      get().showToast(`Could not restore "${maskForDisplay(snapshot.name)}": ${cleanIpcError(err)}`)
       return
     }
     // Straight IPC calls: the store actions would reload the tree and toast for every item.
@@ -854,7 +859,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       failures.push(cleanIpcError(err))
     }
-    get().showToast(displayName(restoreSummary(snapshot.name, failures)), failures.length > 0 ? 8000 : undefined)
+    get().showToast(maskForDisplay(restoreSummary(snapshot.name, failures)), failures.length > 0 ? 8000 : undefined)
   },
 
   activePlaylistId: null,

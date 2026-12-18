@@ -96,7 +96,7 @@ export default function CompareFoldersDialog({ onClose }: { onClose: () => void 
           </button>
         </div>
         <div role="status" style={{ fontSize: 12.5, color: 'var(--danger-text)' }}>
-          {error ?? ''}
+          {mask(error ?? '')}
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
           <button type="button" className="btn" disabled={busy} onClick={onClose}>

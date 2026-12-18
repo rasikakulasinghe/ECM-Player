@@ -12,8 +12,9 @@ import ts from 'typescript'
 const RENDERER = resolve(__dirname, '../renderer/src')
 
 const SHOWN_ATTRIBUTES = new Set(['title', 'aria-label', 'alt', 'placeholder'])
-const SENSITIVE_NAME = /(path|paths|filename|filenames|patientname|patientnames|foldername|foldernames|folder|folders|dir|dirs|directory)$/i
-const SENSITIVE_EXACT = new Set(['destination', 'dest', 'copyTo', 'suggestedCopyTo', 'discRoot', 'dicomRoot', 'dicomFallbackRoot', 'sourceLabel'])
+// Error text from the main process often carries a path, so `…error`/`err` values count too (F49).
+const SENSITIVE_NAME = /(path|paths|filename|filenames|patientname|patientnames|foldername|foldernames|folder|folders|dir|dirs|directory|error|errors|err)$/i
+const SENSITIVE_EXACT = new Set(['destination', 'dest', 'copyTo', 'suggestedCopyTo', 'discRoot', 'dicomRoot', 'dicomFallbackRoot', 'sourceLabel', 'skipped', 'localName', 'importedName'])
 /** File names held under a neutral property name. */
 const SENSITIVE_PROPERTY: Record<string, RegExp> = { 'components/Converter/index.tsx': /^(s|single)\.label$/ }
 /**

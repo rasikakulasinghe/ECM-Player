@@ -235,7 +235,7 @@
 
 ## Group 4 — Renderer state (`store.ts`) and `lib/`
 
-- [ ] **F49 · High · Verified (partly) · Fix. Error text with patient names reaches the screen unmasked.** Main-process errors often contain file paths, and those paths contain patient-named folders. AGENTS.md requires masking. Sites:
+- [x] **F49 · High · Verified (partly) · Fix. Error text with patient names reaches the screen unmasked.** Main-process errors often contain file paths, and those paths contain patient-named folders. AGENTS.md requires masking. Sites: **Resolution:** Every toast/undo toast is masked in the store (showToast/showUndoToast); scanError, playbackError, previewError, AddVideos error (incl. skipped list), compare pcError/folders error and group names masked at render. maskingCallSites.test now treats *error/err, skipped, localName, importedName as sensitive.
   - `lib/reportFailure.ts`.
   - `store.ts`: `rescan` → `scanError` (rendered raw in `SidePanel/Search.tsx:122`, **verified**), `selectPlaylist`, `deletePlaylistWithUndo`, `releaseQuietly`, `settleCompareBorrows`, `resolveCompareKeep`, `saveResumePoint`, `dismissResumePrompt`.
   - `Stage.tsx`: `playbackError` (~2607) and the capture and annotation failure toasts (~741, 811, 883, 1103, 1134, 1317, 2758).
@@ -504,7 +504,7 @@ Group 5 (Stage)
 Group 6 (components)
 - [ ] **T30** Converter "unfinished" status set, repeated four times. Extract `isUnfinishedJob`/`unfinishedSources`.
 - [ ] **T31** Converter preset/format coupling. Extract `nextPresetState`.
-- [ ] **T32** `Import/index.tsx:48` `patientLabel` masking. Add `localName`/`importedName` to `SENSITIVE_EXACT` in `maskingCallSites.test.ts`.
+- [x] **T32** `Import/index.tsx:48` `patientLabel` masking. Add `localName`/`importedName` to `SENSITIVE_EXACT` in `maskingCallSites.test.ts`. **Resolution:** localName/importedName added to SENSITIVE_EXACT; patientLabel renamed maskedPatientLabel so the check recognises it.
 - [ ] **T33** Export `tickedFileCount` vs `exportCopyPlan` (see F80).
 - [ ] **T34** Recent-folder push at three sites. Add `pushRecentFolder` and `folderPath.test.ts`.
 - [ ] **T35** Bookmarks/VideoNotes debounce, flush and delete-cancel (E-54/E-55). Extract `createDebouncedSaver`.

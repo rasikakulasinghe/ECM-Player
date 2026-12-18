@@ -119,7 +119,7 @@ export default function Search(): JSX.Element {
 
       {scanError ? (
         <div style={{ margin: '0 14px 10px', padding: 10, borderRadius: 8, background: 'var(--danger-bg)', color: 'var(--danger-text)', fontSize: 13 }}>
-          {scanError}
+          {maskForDisplay(scanError)}
         </div>
       ) : null}
 

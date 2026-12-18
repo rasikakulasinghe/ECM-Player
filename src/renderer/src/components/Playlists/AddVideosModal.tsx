@@ -284,7 +284,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
         ) : null}
         {error ? (
           <div role="alert" style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13, borderTop: '1px solid var(--border)' }}>
-            {error}
+            {maskForDisplay(error)}
           </div>
         ) : null}
         <div style={{ display: 'flex', alignItems: 'center', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>

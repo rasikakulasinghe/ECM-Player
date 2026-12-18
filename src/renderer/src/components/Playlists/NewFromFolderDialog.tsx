@@ -217,7 +217,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
           ) : loading ? (
             'Scanning folder…'
           ) : previewError ? (
-            `Could not scan this folder: ${previewError}`
+            `Could not scan this folder: ${mask(previewError)}`
           ) : preview ? (
             <>
               Found {preview.videoCount} video{preview.videoCount === 1 ? '' : 's'}, {preview.pictureCount} picture

@@ -45,7 +45,7 @@ export default function ImportModal(): JSX.Element | null {
   const mask = usePatientMask(verifyResult?.patients)
   const hideNames = useAppStore((s) => s.settings.hidePatientNames)
   // Package names aren't in the local library, so with names hidden both sides show the id label.
-  const patientLabel = (id: string, name: string): string => (hideNames ? maskedPatientName(id) : name)
+  const maskedPatientLabel = (id: string, name: string): string => (hideNames ? maskedPatientName(id) : name)
   const [runResult, setRunResult] = useState<ImportRunResult | null>(null)
   // Guide §15 "Copy files to": keep the suggested folder or pick another (null = suggested).
   const [copyTo, setCopyTo] = useState<string | null>(null)
@@ -289,7 +289,7 @@ export default function ImportModal(): JSX.Element | null {
               {conflicts?.patientConflicts.map((c) => (
                 <div key={c.importedId} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 13.5 }}>
-                    Patient ID <b>{mask(c.importedId)}</b> is already used locally as <b>{patientLabel(c.importedId, c.localName)}</b>, but this package has it as <b>{patientLabel(c.importedId, c.importedName)}</b>.
+                    Patient ID <b>{mask(c.importedId)}</b> is already used locally as <b>{maskedPatientLabel(c.importedId, c.localName)}</b>, but this package has it as <b>{maskedPatientLabel(c.importedId, c.importedName)}</b>.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button
@@ -304,7 +304,7 @@ export default function ImportModal(): JSX.Element | null {
                       style={patientChoices[c.importedId] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
                       onClick={() => setPatientChoices((prev) => ({ ...prev, [c.importedId]: 'merge' }))}
                     >
-                      Merge into {patientLabel(c.importedId, c.localName)}
+                      Merge into {maskedPatientLabel(c.importedId, c.localName)}
                     </button>
                   </div>
                 </div>
