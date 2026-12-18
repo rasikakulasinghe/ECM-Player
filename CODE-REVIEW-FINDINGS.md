@@ -97,13 +97,13 @@
   - Duplicate patient ids in `patients.json` overwrite each other in a Map, and two patients end up sharing a visit.
 
   *(blind-hunter + edge-case)*
-- [ ] **F7 · Medium · Reported · Fix. `copyViaPart` / `writeFileViaTemp` are not robust.** `src/main/partFiles.ts`:
+- [x] **F7 · Medium · Reported · Fix. `copyViaPart` / `writeFileViaTemp` are not robust.** `src/main/partFiles.ts`: **Resolution:** copyViaPart/writeFileViaTemp fsync before rename and rename via renameWithRetry; copyViaPart hashes the .part against expectedSha1 (ChecksumMismatchError; runImport skips that file, as guide §15 says the rest still import). Test added.
   - (a) A bare `fsp.rename` with no EPERM/EBUSY/EACCES retry, unlike `renameWithRetry` and `renamePartFolderToFinal`. A brief antivirus lock fails a whole import.
   - (b) No fsync before the rename.
   - (c) `copyViaPart` never hashes the copied `.part` against `expectedSha1`, so a damaged or changing source is imported as good.
 
   *(blind-hunter + edge-case)*
-- [ ] **F8 · Medium · Reported · Fix. `renameRetry.ts` blocks the Electron main process.** It sleeps with `Atomics.wait`, up to about 500 ms, which freezes all IPC. It is called from async code (`cacheWrite.ts`). Make it async, or reuse one async retry helper. *(blind-hunter)*
+- [x] **F8 · Medium · Reported · Fix. `renameRetry.ts` blocks the Electron main process.** It sleeps with `Atomics.wait`, up to about 500 ms, which freezes all IPC. It is called from async code (`cacheWrite.ts`). Make it async, or reuse one async retry helper. *(blind-hunter)* **Resolution:** renameWithRetry is async (setTimeout back-off); cacheWrite, converter and converterFinish await it.
 - [ ] **F9 · Medium · Reported · Fix. Settings writes are not atomic, and one setting is not validated.** `src/main/settingsCodec.ts`:
   - `writeSettings`/`writeResume` issue one `setSetting` per key. Each one rewrites the whole DB file, and a failure partway leaves a mix of old and new values. Wrap them in `getDb().transaction` (AGENTS rule).
   - `readSettings` passes `importedPackages` through `parseJson` as a bare cast. Use the existing `parseImportedPackages`.

@@ -4,21 +4,51 @@ import { renameWithRetry } from './renameRetry'
 const err = (code: string): Error => Object.assign(new Error(code), { code })
 
 describe('renameWithRetry', () => {
-  it('retries transient locks and then succeeds', () => {
+  it('retries transient locks and then succeeds', async () => {
     let calls = 0
     const slept: number[] = []
-    renameWithRetry('a', 'b', () => { if (++calls < 3) throw err('EBUSY') }, (ms) => slept.push(ms))
+    await renameWithRetry(
+      'a',
+      'b',
+      () => {
+        if (++calls < 3) throw err('EBUSY')
+      },
+      async (ms) => {
+        slept.push(ms)
+      }
+    )
     expect(calls).toBe(3)
     expect(slept).toEqual([50, 100])
   })
-  it('rethrows after the last try', () => {
+  it('rethrows after the last try', async () => {
     let calls = 0
-    expect(() => renameWithRetry('a', 'b', () => { calls++; throw err('EPERM') }, () => {}, 3)).toThrow('EPERM')
+    await expect(
+      renameWithRetry(
+        'a',
+        'b',
+        () => {
+          calls++
+          throw err('EPERM')
+        },
+        async () => {},
+        3
+      )
+    ).rejects.toThrow('EPERM')
     expect(calls).toBe(3)
   })
-  it('does not retry other errors', () => {
+  it('does not retry other errors', async () => {
     let calls = 0
-    expect(() => renameWithRetry('a', 'b', () => { calls++; throw err('ENOENT') }, () => {})).toThrow('ENOENT')
+    await expect(
+      renameWithRetry(
+        'a',
+        'b',
+        () => {
+          calls++
+          throw err('ENOENT')
+        },
+        async () => {}
+      )
+    ).rejects.toThrow('ENOENT')
     expect(calls).toBe(1)
   })
 })

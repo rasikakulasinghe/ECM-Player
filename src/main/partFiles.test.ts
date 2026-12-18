@@ -168,6 +168,18 @@ describe('import copy via .part (E-43)', () => {
     expect(await copyViaPart(src, dest, '')).toBe('reused')
   })
 
+  it('refuses a copy that does not match the package checksum, leaving nothing behind (F7)', async () => {
+    freshRegistry()
+    const dir = mkdtempSync(join(tmpdir(), 'ecm-import-'))
+    const src = join(dir, 'src.mp4')
+    const dest = join(dir, 'clip.mp4')
+    writeFileSync(src, 'damaged bytes')
+    await expect(copyViaPart(src, dest, 'a'.repeat(40))).rejects.toThrow(/does not match/)
+    expect(existsSync(dest)).toBe(false)
+    expect(existsSync(`${dest}.part`)).toBe(false)
+    expect(registeredPartials()).toEqual([])
+  })
+
   it('a failed copy removes its .part, leaves the destination alone and rethrows', async () => {
     freshRegistry()
     const dir = mkdtempSync(join(tmpdir(), 'ecm-import-'))

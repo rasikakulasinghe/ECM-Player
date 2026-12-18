@@ -3,6 +3,7 @@ import { createReadStream, existsSync, mkdirSync, promises as fsp } from 'node:f
 import { join } from 'node:path'
 import { uniqueFolderName } from '@shared/exportName'
 import { withRegisteredPartial } from './partials'
+import { renameWithRetry } from './renameRetry'
 
 // Electron-free `.part` → rename helpers for outputs in folders the app doesn't
 // own (export packages, import copies), so they can be unit-tested.
@@ -65,6 +66,14 @@ export async function renamePartFolderToFinal(
   throw new Error('Could not find a free name for the finished export folder.')
 }
 
+/** A copy whose bytes don't match the checksum it was copied against (the source is damaged or changing). */
+export class ChecksumMismatchError extends Error {
+  constructor(sourcePath: string) {
+    super(`The copy of ${sourcePath} does not match the package checksum (the file may be damaged).`)
+    this.name = 'ChecksumMismatchError'
+  }
+}
+
 /** SHA-1 of a file, streamed (never the whole file in memory, never blocking the main thread). */
 export function sha1Stream(path: string): Promise<string> {
   return new Promise((resolve, reject) => {
@@ -94,11 +103,27 @@ export async function copyViaPart(sourcePath: string, destPath: string, expected
     part,
     async () => {
       await fsp.copyFile(sourcePath, part)
-      await fsp.rename(part, destPath)
+      await fsyncPath(part)
+      // F7: a damaged or still-changing source must not be imported as good.
+      if (expectedSha1) {
+        const copied = await sha1Stream(part)
+        if (copied !== expectedSha1) throw new ChecksumMismatchError(sourcePath)
+      }
+      await renameWithRetry(part, destPath)
     },
     () => fsp.rm(part, { force: true })
   )
   return 'copied'
+}
+
+/** Flushes a written file to disk before it is renamed into place (F7), so a power loss can't leave an empty file. */
+async function fsyncPath(path: string): Promise<void> {
+  const handle = await fsp.open(path, 'r+')
+  try {
+    await handle.sync()
+  } finally {
+    await handle.close()
+  }
 }
 
 /**
@@ -111,8 +136,15 @@ export async function writeFileViaTemp(finalPath: string, tempPath: string, byte
   await withRegisteredPartial(
     tempPath,
     async () => {
-      await fsp.writeFile(tempPath, bytes)
-      await fsp.rename(tempPath, finalPath)
+      const handle = await fsp.open(tempPath, 'w')
+      try {
+        await handle.writeFile(bytes)
+        await handle.sync()
+      } finally {
+        await handle.close()
+      }
+      // F7: a brief antivirus lock must not fail the save.
+      await renameWithRetry(tempPath, finalPath)
     },
     () => fsp.rm(tempPath, { force: true })
   )

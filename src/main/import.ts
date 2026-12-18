@@ -11,7 +11,7 @@ import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
 import { probeAndThumbnail } from './recordings'
-import { copyViaPart, sha1Stream } from './partFiles'
+import { ChecksumMismatchError, copyViaPart, sha1Stream } from './partFiles'
 import { assessmentFolderNames, localPatientIdFor, resolveImportedPatient } from './importIds'
 import * as playlists from './playlists'
 import type {
@@ -412,7 +412,13 @@ export async function runImport(
     } else {
       mkdirSync(dirname(destPath), { recursive: true })
       // E-43: reused only when it matches the package checksum; otherwise copied via a registered ".part".
-      await copyViaPart(sourcePath, destPath, manifest.checksums?.[relativePath])
+      try {
+        await copyViaPart(sourcePath, destPath, manifest.checksums?.[relativePath])
+      } catch (err) {
+        // Guide §15: a damaged file is named at the check step; the rest still import (F7).
+        if (err instanceof ChecksumMismatchError) continue
+        throw err
+      }
     }
 
     const probed = await probeImportedFile(destPath)

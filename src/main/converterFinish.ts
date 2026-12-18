@@ -4,7 +4,7 @@ export interface FinishSteps {
   /** The user paused or canceled this run (even if ffmpeg had already finished). */
   stopRequested: () => boolean
   /** Moves the finished `.part` copy to its final name. May throw. */
-  rename: () => void
+  rename: () => void | Promise<void>
   /** Records the finished copy on the job (done, 100 %, output path). */
   markDone: () => void
   /** Links the copy into the library; its own failure is handled by the caller. */
@@ -17,7 +17,7 @@ export interface FinishSteps {
  */
 export async function finishConversion(steps: FinishSteps): Promise<'stopped' | 'done'> {
   if (steps.stopRequested()) return 'stopped'
-  steps.rename()
+  await steps.rename()
   steps.markDone()
   await steps.link()
   return 'done'

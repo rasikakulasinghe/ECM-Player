@@ -341,7 +341,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // stop, so this copy is discarded by `runJob` and never linked or marked done (V-16: see converterFinish).
   await finishConversion({
     stopRequested,
-    rename: () => {
+    rename: async () => {
       // A file may have appeared under this name while ffmpeg ran (another program, another instance):
       // renaming over it would destroy it, so take the next free name instead (E-72).
       // Nor a name another running job has reserved: its Cancel would delete this copy (CR-36).
@@ -359,7 +359,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
         files.outputPath = outputPath
       }
       try {
-        renameWithRetry(partialPath, outputPath)
+        await renameWithRetry(partialPath, outputPath)
       } catch (err) {
         throw new Error(`Could not save the converted copy: ${(err as Error).message}`)
       }

@@ -149,7 +149,7 @@ export function createCachedWriter(): CachedWriter {
       try {
         await write(partPath, controller.signal)
         if (controller.signal.aborted) throw abortError()
-        renameWithRetry(partPath, outPath)
+        await renameWithRetry(partPath, outPath)
         return outPath
       } catch (err) {
         try {
