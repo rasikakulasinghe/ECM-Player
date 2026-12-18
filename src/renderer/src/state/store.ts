@@ -920,7 +920,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (!folder) return
     const result = await window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folder)
     await get().refreshActivePlaylist()
-    get().showToast(`Linked folder added ${result.added} item${result.added === 1 ? '' : 's'}.`)
+    // F61: files that couldn't be added are counted, as the restore path does (counts only, no names).
+    const skipped = result.skipped.length
+    get().showToast(
+      `Linked folder added ${result.added} item${result.added === 1 ? '' : 's'}.${skipped > 0 ? ` ${skipped} file${skipped === 1 ? '' : 's'} couldn't be added.` : ''}`
+    )
   },
   rescanLinkedFolder: async (itemId) => {
     const result = await window.api.playlists.rescanLinkedFolder(itemId)

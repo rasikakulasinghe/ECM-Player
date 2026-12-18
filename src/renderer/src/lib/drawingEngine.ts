@@ -85,13 +85,23 @@ export function hitTestShape(shape: Shape, p: Point, radius: number): boolean {
     case 'line':
     case 'arrow':
       return distToSegment(p, shape.from, shape.to) <= radius
-    case 'circle':
+    // Outlines only (F60): a point well inside a circle or rectangle doesn't touch it.
     case 'rect': {
-      const minX = Math.min(shape.from.x, shape.to.x) - radius
-      const maxX = Math.max(shape.from.x, shape.to.x) + radius
-      const minY = Math.min(shape.from.y, shape.to.y) - radius
-      const maxY = Math.max(shape.from.y, shape.to.y) + radius
-      return p.x >= minX && p.x <= maxX && p.y >= minY && p.y <= maxY
+      const a = shape.from
+      const c = shape.to
+      const b = { x: c.x, y: a.y }
+      const d = { x: a.x, y: c.y }
+      return Math.min(distToSegment(p, a, b), distToSegment(p, b, c), distToSegment(p, c, d), distToSegment(p, d, a)) <= radius
+    }
+    case 'circle': {
+      const rx = Math.abs(shape.to.x - shape.from.x) / 2
+      const ry = Math.abs(shape.to.y - shape.from.y) / 2
+      if (rx === 0 || ry === 0) return distToSegment(p, shape.from, shape.to) <= radius
+      const cx = (shape.from.x + shape.to.x) / 2
+      const cy = (shape.from.y + shape.to.y) / 2
+      // Distance to the ellipse, measured along its smaller radius: exact for a circle, close for an ellipse.
+      const r = Math.hypot((p.x - cx) / rx, (p.y - cy) / ry)
+      return Math.abs(r - 1) * Math.min(rx, ry) <= radius
     }
     case 'text': {
       const box = textBox(shape)
@@ -133,8 +143,10 @@ export function buildDraggableShape(d: InProgressDraw, currentPoint: Point, colo
     case 'circle':
       return { id: d.id, kind: 'circle', from: d.start, to: currentPoint, color, width: d.widthNative }
     case 'rect':
-    default:
       return { id: d.id, kind: 'rect', from: d.start, to: currentPoint, color, width: d.widthNative }
+    default:
+      // F60: text is placed and the eraser removes; neither is dragged out -- callers handle them first.
+      throw new Error(`The ${d.tool} tool does not draw a shape by dragging.`)
   }
 }
 

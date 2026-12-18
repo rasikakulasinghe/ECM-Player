@@ -17,6 +17,8 @@ export function isStaleAnnotationError(err: unknown): boolean {
  */
 export function errorWithoutPaths(error: string, folder: string | null): string {
   const name = folder?.split(/[\\/]/).filter(Boolean).pop()
-  const naming = /[\\/]/.test(error) || (!!name && error.toLowerCase().includes(name.toLowerCase()))
+  // A path has a backslash, a drive letter or a slash between names -- not the slashes of a date (F60).
+  const looksLikePath = /\\|[A-Za-z]:\/|(?:^|[^\d\s])\/|\/(?:[^\d\s]|$)/.test(error)
+  const naming = looksLikePath || (!!name && error.toLowerCase().includes(name.toLowerCase()))
   return naming ? 'The package could not be checked. Turn off Hide patient names to see why.' : error
 }

@@ -95,6 +95,9 @@ describe('leaveGuardApplies', () => {
 
 describe('linked playback offset', () => {
   it('targets left + offset, holding the first or last frame outside the range', () => {
+    // F60: a duration not known yet never gives NaN.
+    expect(linkedRightTime(3, 0, Number.NaN)).toBe(3)
+    expect(linkedRightTime(3, -5, 0)).toBe(0)
     expect(linkedRightTime(3, 0, 10)).toBe(3)
     expect(linkedRightTime(3, 1.5, 10)).toBe(4.5)
     expect(linkedRightTime(1, -2, 10)).toBe(0)

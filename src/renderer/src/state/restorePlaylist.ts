@@ -29,7 +29,7 @@ export async function restorePlaylistItems(
     try {
       if (item.kind === 'recording') {
         if (item.recording) await actions.addRecordingToPlaylist(playlistId, item.recording.id, parentGroupId)
-        else failures.push(`Skipped a recording item (id ${item.id}) -- its recording no longer exists.`)
+        else failures.push('a recording that is no longer in the library')
       } else if (item.kind === 'group') {
         const group = await actions.addGroup(playlistId, parentGroupId, item.name ?? 'Group')
         await restorePlaylistItems(item.children, playlistId, group.id, actions, failures)
@@ -37,12 +37,12 @@ export async function restorePlaylistItems(
         if (item.folderPath) {
           const result = await actions.addLinkedFolder(playlistId, parentGroupId, item.folderPath)
           if (result) failures.push(...result.skipped)
-        } else failures.push(`Skipped a linked folder item (id ${item.id}) -- it has no folder path.`)
+        } else failures.push('a linked folder with no folder path')
       } else {
-        failures.push(`Skipped an item of unknown kind (id ${(item as { id: number }).id}).`)
+        failures.push('an item of an unknown kind')
       }
     } catch (err) {
-      const label = (item.kind === 'recording' ? item.recording?.fileName : item.kind === 'group' ? item.name : item.folderPath) || `item ${item.id}`
+      const label = (item.kind === 'recording' ? item.recording?.fileName : item.kind === 'group' ? item.name : item.folderPath) || 'an item'
       failures.push(`${label}: ${cleanIpcError(err)}`)
     }
   }

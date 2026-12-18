@@ -3,5 +3,6 @@
  * from anywhere (CR-12).
  */
 export function opensShortcuts(e: { key: string; ctrlKey: boolean; metaKey: boolean }, typing: boolean): boolean {
-  return (e.key === '?' && !typing) || (e.key === 'h' && (e.ctrlKey || e.metaKey))
+  // Either case: Caps Lock or Shift must not stop Ctrl+H (F60).
+  return (e.key === '?' && !typing) || (e.key.toLowerCase() === 'h' && (e.ctrlKey || e.metaKey))
 }

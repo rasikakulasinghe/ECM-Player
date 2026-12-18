@@ -89,9 +89,10 @@ describe('restorePlaylistItems', () => {
     await restorePlaylistItems(items, 7, null, actions, failures)
     expect(calls).toEqual(['rec:30@null', 'rec:40@null'])
     expect(failures).toEqual([
-      'Skipped a recording item (id 1) -- its recording no longer exists.',
-      'Skipped a linked folder item (id 2) -- it has no folder path.',
-      'item 3: rec 30 failed'
+      // F61: no internal ids in what the user reads.
+      'a recording that is no longer in the library',
+      'a linked folder with no folder path',
+      'an item: rec 30 failed'
     ])
   })
 

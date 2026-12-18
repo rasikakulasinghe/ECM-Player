@@ -103,6 +103,16 @@ describe('itemsForSelection (CR-13)', () => {
     const a = api([])
     await expect(itemsForSelection(a, choice)).rejects.toThrow("1 of the ticked series didn't copy completely")
     expect(a.readDicomDir.mock.calls).toEqual([['C:\\temp\\copy'], ['D:\\']])
+    // F58: and the incomplete copy is removed.
+    expect(a.cancelDiscCopy).toHaveBeenCalledWith('C:\\temp\\copy')
+  })
+
+  it('starts no copy when already stopped (F58)', async () => {
+    const a = api([disc])
+    const stop = new AbortController()
+    stop.abort()
+    expect(await itemsForSelection(a, { ...choice, signal: stop.signal })).toBeNull()
+    expect(a.copyDiscToTemp).not.toHaveBeenCalled()
   })
 
   it('reads the disc again when the copy cannot be read', async () => {

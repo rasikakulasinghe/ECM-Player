@@ -13,4 +13,7 @@ describe('opensShortcuts (CR-12)', () => {
     expect(opensShortcuts(key('h', true), true)).toBe(true)
     expect(opensShortcuts(key('h'), false)).toBe(false)
   })
+  it('Ctrl+H works with Caps Lock or Shift (F60)', () => {
+    expect(opensShortcuts({ key: 'H', ctrlKey: true, metaKey: false }, true)).toBe(true)
+  })
 })

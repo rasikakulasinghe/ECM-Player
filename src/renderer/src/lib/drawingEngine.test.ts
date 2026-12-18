@@ -36,6 +36,8 @@ describe('drawing engine', () => {
   it('builds the dragged shape for the tool', () => {
     const d = { id: 'x', tool: 'arrow' as const, start: { x: 1, y: 1 }, points: [{ x: 1, y: 1 }], widthNative: 3, eraserRadiusNative: 5, erased: [] }
     expect(buildDraggableShape(d, { x: 4, y: 5 }, '#f00')).toEqual({ id: 'x', kind: 'arrow', from: { x: 1, y: 1 }, to: { x: 4, y: 5 }, color: '#f00', width: 3 })
+    // F60: never a rectangle in disguise.
+    expect(() => buildDraggableShape({ ...d, tool: 'eraser' }, { x: 4, y: 5 }, '#f00')).toThrow()
   })
 
   it('undo/redo round-trips add, erase and replace', () => {
@@ -61,7 +63,10 @@ describe('drawing engine', () => {
     expect(hitTestShape(pen, { x: 52, y: 50 }, 3)).toBe(true)
     expect(hitTestShape(pen, { x: 60, y: 50 }, 3)).toBe(false)
     const circle: Shape = { id: 'c', kind: 'circle', from: { x: 0, y: 0 }, to: { x: 10, y: 10 }, color: '#fff', width: 2 }
-    expect(hitTestShape(circle, { x: 5, y: 5 }, 0)).toBe(true)
+    // Outlines only (F60): the middle of a circle or box doesn't touch it.
+    expect(hitTestShape(circle, { x: 5, y: 5 }, 0)).toBe(false)
+    expect(hitTestShape(circle, { x: 10, y: 5 }, 0.5)).toBe(true)
+    expect(hitTestShape(box, { x: 25, y: 25 }, 2)).toBe(false)
     const label: Shape = { id: 't', kind: 'text', at: { x: 100, y: 100 }, text: 'MV', color: '#fff', width: 20, fontSize: 20, bg: null }
     expect(hitTestShape(label, { x: 105, y: 95 }, 0)).toBe(true)
     expect(hitTestShape(label, { x: 105, y: 120 }, 0)).toBe(false)

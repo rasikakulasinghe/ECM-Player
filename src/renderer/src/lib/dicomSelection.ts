@@ -120,6 +120,8 @@ export async function itemsForSelection(
   const fromDisc = discSeriesToCopy(o.series, o.selected)
   const from = o.copyFrom
   if (!from || fromDisc.length === 0) return toSourceItems(o.series, o.selected, o.hideNames)
+  // F58: stopped before it began -- start no copy.
+  if (o.signal?.aborted) return null
   o.onCopying?.()
 
   const copying = api.copyDiscToTemp(from, o.keepRoots)
@@ -162,6 +164,8 @@ export async function itemsForSelection(
       discard()
       return null
     }
+    // F58: an incomplete or unreadable copy is no use to anyone: remove it (the disc was read again above).
+    void api.cancelDiscCopy(finished).catch(ignore)
     throw err
   }
   return toSourceItems(o.series, o.selected, o.hideNames, finished)

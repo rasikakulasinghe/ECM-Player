@@ -8,6 +8,12 @@ describe('errorWithoutPaths', () => {
       expect(errorWithoutPaths(error, 'D:/DOE JOHN export')).not.toMatch(/doe/i)
     }
   })
+
+  it('keeps a message whose only slashes are in a date, and still catches a forward-slash path (F60)', () => {
+    expect(errorWithoutPaths('Exported on 12/05/2026 with a newer version.', 'D:/Packages/Teaching')).toBe('Exported on 12/05/2026 with a newer version.')
+    expect(errorWithoutPaths("ENOENT: open 'media/P01/video/a.mp4'", 'D:/Packages/Teaching')).not.toContain('media')
+    expect(errorWithoutPaths('Could not read /home/x', null)).not.toContain('home')
+  })
 })
 
 describe('cleanIpcError', () => {

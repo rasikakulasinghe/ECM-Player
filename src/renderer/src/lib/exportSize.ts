@@ -24,10 +24,11 @@ export interface ExportSize {
 
 /**
  * The export's size for the dialog: main's measured figure when it has one (E-37), otherwise
- * the playlist estimates scaled by the share of files still ticked (no per-file sizes are known here).
+ * the whole ticked playlists' estimates (no per-file sizes are known here, so never less than may be needed).
  */
-export function exportSize({ measuredBytes, totalBytes, tickedFileCount, totalFiles, anyExcluded }: ExportSizeInput): ExportSize {
+export function exportSize({ measuredBytes, totalBytes, anyExcluded }: ExportSizeInput): ExportSize {
   if (measuredBytes !== null) return { neededBytes: Math.ceil(measuredBytes * EXPORT_HEADROOM), footerBytes: measuredBytes, upTo: false }
-  const shareLeft = anyExcluded && totalFiles > 0 ? Math.min(1, tickedFileCount / totalFiles) : 1
-  return { neededBytes: Math.ceil(totalBytes * shareLeft * EXPORT_HEADROOM), footerBytes: totalBytes, upTo: anyExcluded }
+  // F60: unticked files may be smaller than average, so scaling by the share of files left could ask for
+  // too little room. Until main has measured, the whole playlists are checked for.
+  return { neededBytes: Math.ceil(totalBytes * EXPORT_HEADROOM), footerBytes: totalBytes, upTo: anyExcluded }
 }

@@ -2,6 +2,12 @@ import { describe, expect, it } from 'vitest'
 import { captureChip, cardBadge, cardMeta, formatCardDate, formatCardDuration, tileLabel } from './fileCard'
 
 describe('formatCardDate', () => {
+  it('treats a date that cannot exist as unreadable (F60)', () => {
+    expect(formatCardDate('2026-13-45')).toBeNull()
+    expect(formatCardDate('2026-02-30')).toBeNull()
+    expect(formatCardDate('2024-02-29')).toBe('02/29/2024')
+  })
+
   it('shows the named day for a date or a local date-time', () => {
     expect(formatCardDate('2026-09-12')).toBe('09/12/2026')
     expect(formatCardDate('2026-10-31T23:59:51.887')).toBe('10/31/2026')

@@ -18,6 +18,10 @@ export function formatCardDate(iso: string | null | undefined): string | null {
     if (Number.isNaN(d.getTime())) return null
     return `${two(d.getMonth() + 1)}/${two(d.getDate())}/${d.getFullYear()}`
   }
+  // F60: a date that can't exist (13/45) is unreadable, not shown.
+  const [year, month, day] = [Number(match[1]), Number(match[2]), Number(match[3])]
+  const check = new Date(Date.UTC(year, month - 1, day))
+  if (check.getUTCFullYear() !== year || check.getUTCMonth() !== month - 1 || check.getUTCDate() !== day) return null
   return `${match[2]}/${match[3]}/${match[1]}`
 }
 

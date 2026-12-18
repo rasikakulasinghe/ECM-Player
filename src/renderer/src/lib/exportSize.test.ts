@@ -12,9 +12,9 @@ describe('exportSize', () => {
     })
   })
 
-  it('falls back to the estimate, scaled by the share still ticked, while unmeasured', () => {
+  it('falls back to the whole estimate while unmeasured, never less (F60)', () => {
     expect(exportSize({ measuredBytes: null, totalBytes: 100 * MB, tickedFileCount: 1, totalFiles: 4, anyExcluded: true })).toEqual({
-      neededBytes: Math.ceil(25 * MB * 1.05),
+      neededBytes: Math.ceil(100 * MB * 1.05),
       footerBytes: 100 * MB,
       upTo: true
     })

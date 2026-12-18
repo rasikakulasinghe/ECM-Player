@@ -67,9 +67,14 @@ const LINK_PAUSED_TOLERANCE_SECONDS = 0.005
 /** This close to the end there is nothing left to play: the right side holds its last frame. */
 const LINK_END_SECONDS = 0.05
 
-/** The right side's time for a left time: left + offset, held on its first or last frame outside its range. */
+/**
+ * The right side's time for a left time: left + offset, held on its first or last frame outside its range.
+ * A duration not known yet (NaN, or 0 before the metadata loads) only holds it at the start (F60).
+ */
 export function linkedRightTime(leftTime: number, offset: number, rightDuration: number): number {
-  return Math.max(0, Math.min(rightDuration, leftTime + offset))
+  const end = Number.isFinite(rightDuration) && rightDuration > 0 ? rightDuration : Number.POSITIVE_INFINITY
+  const wanted = leftTime + offset
+  return Math.max(0, Math.min(end, Number.isFinite(wanted) ? wanted : 0))
 }
 
 /** The offset to keep when the sides are linked again where they stand. */

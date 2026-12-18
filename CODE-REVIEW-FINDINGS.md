@@ -277,9 +277,9 @@
   - Dead `type SideDrawing`; the header comment says "no zoom/pan".
 
   Use the shared helpers. *(blind-hunter + edge-case + verification-gap)*
-- [ ] **F58 · Medium · Reported · Fix. `dicomSelection.ts` abort and cleanup.** A signal that is already aborted still starts `copyDiscToTemp`. On a failed copy check or a `readDicomDir` throw, it doesn't `cancelDiscCopy`, so an incomplete temp copy stays on disk. *(edge-case)*
-- [ ] **F59 · Medium · Reported · Fix. `sourceScanMessage.ts` gives no feedback on some results.** A scan that finds only DICOM series, or has only DICOM errors, returns null, so no toast is shown (guide §17). Report series counts and failures. *(blind-hunter + edge-case)*
-- [ ] **F60 · Low · Reported · Fix. Small `lib/` correctness issues.**
+- [x] **F58 · Medium · Reported · Fix. `dicomSelection.ts` abort and cleanup.** A signal that is already aborted still starts `copyDiscToTemp`. On a failed copy check or a `readDicomDir` throw, it doesn't `cancelDiscCopy`, so an incomplete temp copy stays on disk. *(edge-case)* **Resolution:** itemsForSelection starts no copy when the signal is already aborted, and removes the copy (cancelDiscCopy) after a failed or unreadable check (tests).
+- [~] **F59 · Medium · Reported · Fix. `sourceScanMessage.ts` gives no feedback on some results.** A scan that finds only DICOM series, or has only DICOM errors, returns null, so no toast is shown (guide §17). Report series counts and failures. *(blind-hunter + edge-case)* **Resolution:** False: Converter/index.tsx opens the DICOM picker (setDicomScan) whenever series or DICOM errors were found, and the picker lists the errors; the toast stays quiet only then.
+- [x] **F60 · Low · Reported · Fix. Small `lib/` correctness issues.** **Resolution:** linkedRightTime safe for NaN/0 durations; Ctrl+H any case; impossible card dates unreadable; normalizeFolderPath ignores separator; trapTabKey adds video/summary/contenteditable, drops disabled, follows radio groups; eraser hits outlines only; buildDraggableShape throws for text/eraser; errorWithoutPaths ignores date slashes; exportSize checks the whole estimate until measured (tests except trapTabKey, which needs a DOM).
   - `compareRules.ts`: a right duration of NaN or 0 gives a NaN seek.
   - `shortcutsKey.ts`: Ctrl+H fails with Caps Lock or Shift (use `toLowerCase()`).
   - `fileCard.ts` shows impossible dates such as 13/45.
@@ -291,7 +291,7 @@
   - `exportSize.ts` can underestimate the space needed when unticked files are smaller than average.
 
   *(edge-case + blind-hunter)*
-- [ ] **F61 · Low · Reported · Fix. Store user-path gaps.**
+- [x] **F61 · Low · Reported · Fix. Store user-path gaps.** **Resolution:** addLinkedFolder reports skipped files; restore messages no longer show internal ids; displayName is maskForDisplay's single definition. Not changed: a restored playlist is recreated with a new id, so Play all position and NEW badges do not carry over.
   - `store.addLinkedFolder` discards `skipped`; the restore path reports it.
   - Restoring a deleted playlist gets a new id, loses the Play all position and NEW badges, and its messages show internal ids.
   - `displayName` duplicates `maskForDisplay`.

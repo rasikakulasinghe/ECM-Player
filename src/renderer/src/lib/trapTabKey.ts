@@ -1,7 +1,19 @@
 import type { KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 const FOCUSABLE =
-  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), [contenteditable="true"]'
+  'a[href], button:not([disabled]), input:not([disabled]):not([type="hidden"]), select:not([disabled]), textarea:not([disabled]), video[controls], audio[controls], summary, [tabindex]:not([tabindex="-1"]), [contenteditable="true"], [contenteditable=""]'
+
+/**
+ * Whether Tab can land on `el` (F60): not disabled (a `[tabindex]` match may be), and of a radio group only
+ * the checked button -- or the first one when none is -- as the browser does.
+ */
+function tabbable(el: HTMLElement, panel: HTMLElement): boolean {
+  if (el.tabIndex < 0 || el.getClientRects().length === 0 || el.matches(':disabled')) return false
+  if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || !el.name) return true
+  const group = Array.from(panel.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter((r) => r.name === el.name && !r.disabled)
+  const checked = group.find((r) => r.checked)
+  return checked ? checked === el : group[0] === el
+}
 
 /**
  * Keeps Tab / Shift+Tab focus inside a modal dialog panel by wrapping between
@@ -13,7 +25,7 @@ const FOCUSABLE =
 export function trapTabKey(e: ReactKeyboardEvent<HTMLElement>): void {
   if (e.key !== 'Tab') return
   const panel = e.currentTarget
-  const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => el.tabIndex >= 0 && el.getClientRects().length > 0)
+  const items = Array.from(panel.querySelectorAll<HTMLElement>(FOCUSABLE)).filter((el) => tabbable(el, panel))
   if (items.length === 0) {
     e.preventDefault()
     panel.focus()
