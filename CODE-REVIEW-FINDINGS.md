@@ -375,7 +375,7 @@
   - During a playlist switch, the button can name one playlist and link into another.
 
   *(edge-case)*
-- [ ] **F86 · Medium · Reported · Fix. Settings issues.**
+- [x] **F86 · Medium · Reported · Fix. Settings issues.** **Resolution:** Import and export recent folders go through pushRecentFolder (normalised, tested); the Export dialog opens in the Default export folder whatever Remember is set to (Remember only updates it); the Hide-names description says what it does (guide §13); Database line shows the library's patient and recording counts. Also corrected the Export dialog note that said note/bookmark text isn't masked (export.ts masks it, guide §14).
   - `pickImportFolder` de-duplicates by exact string (`SettingsModal.tsx:148`), but the export side normalises, so duplicate chips appear.
   - "Default export folder" works only when "Remember last export folder" is on.
   - The "Hide patient names by default" description understates what it does.
@@ -506,11 +506,11 @@ Group 6 (components)
 - [x] **T31** Converter preset/format coupling. Extract `nextPresetState`. **Resolution:** nextPresetState in lib/converterRules.ts (tested) drives preset, format and the no-DICOM fallback.
 - [x] **T32** `Import/index.tsx:48` `patientLabel` masking. Add `localName`/`importedName` to `SENSITIVE_EXACT` in `maskingCallSites.test.ts`. **Resolution:** localName/importedName added to SENSITIVE_EXACT; patientLabel renamed maskedPatientLabel so the check recognises it.
 - [x] **T33** Export `tickedFileCount` vs `exportCopyPlan` (see F80). **Resolution:** exportFileCount.test.ts covers shared files, duplicates, pruned groups, stale ids and unloaded trees.
-- [ ] **T34** Recent-folder push at three sites. Add `pushRecentFolder` and `folderPath.test.ts`.
+- [x] **T34** Recent-folder push at three sites. Add `pushRecentFolder` and `folderPath.test.ts`. **Resolution:** pushRecentFolder in lib/folderPath.ts (tested), used by Settings (both lists, chips) and the Export dialog.
 - [x] **T35** Bookmarks/VideoNotes debounce, flush and delete-cancel (E-54/E-55). Extract `createDebouncedSaver`. **Resolution:** createDebouncedSaver in lib/debouncedSaver.ts (tested: pause, flush once, cancel on delete, flushAll) used by Bookmarks and VideoNotes.
 - [x] **T36** AddVideosModal partial-failure untick logic. **Resolution:** idsToAdd/afterPartialAdd in lib/playlistAdd.ts (tested).
 - [x] **T37** NewFromFolderDialog `linkFailed`/`describeLink` rollback rule. **Resolution:** linkFailed/describeLink in lib/playlistAdd.ts (tested).
-- [ ] **T38** SettingsModal `nearest()` tie-breaking.
+- [x] **T38** SettingsModal `nearest()` tie-breaking. **Resolution:** nearest moved to lib/folderPath.ts with tie-breaking tests.
 
 Group 7 (shell)
 - [ ] **T39** Untested inline logic:

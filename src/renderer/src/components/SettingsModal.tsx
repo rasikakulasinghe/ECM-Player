@@ -1,11 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore, type SettingsSection } from '../state/store'
-import { trapTabKey } from '../lib/trapTabKey'
 import { onTablistKeyDown } from '../lib/tablistKeys'
 import { usePatientMask } from '../lib/usePatientMask'
-import { normalizeFolderPath } from '../lib/folderPath'
+import { nearest, pushRecentFolder } from '../lib/folderPath'
+import { useModalDialog } from '../lib/useModalDialog'
 import { reportFailure } from '../lib/reportFailure'
-import { useBackdropClose } from '../lib/useBackdropClose'
 import type { AfterVideoEndsMode, FileListPosition, TextSize } from '@shared/types'
 
 const SHORTCUTS: [string, string][] = [
@@ -69,16 +68,6 @@ const folderChipLabel = (path: string): string => path.split(/[\\/]/).pop() || p
 /** Shared selected/active style for the Playback tab's discrete button groups. */
 const SELECTED_BUTTON_STYLE = { border: '1px solid var(--accent)', color: 'var(--accent-light)' }
 
-/**
- * Picks whichever candidate is numerically closest to `value`, so a value left over from a removed
- * slider (e.g. a stored `4` or `0.75`) still shows a selection instead of none. Ties favor whichever
- * candidate comes first in `candidates` -- since callers pass ascending arrays, that's the lower one
- * (e.g. a legacy `playAllPictureDurationSeconds: 4`, exactly between `3` and `5`, highlights `3`).
- */
-function nearest(value: number, candidates: number[]): number {
-  return candidates.reduce((best, cur) => (Math.abs(cur - value) < Math.abs(best - value) ? cur : best), candidates[0])
-}
-
 const SECTIONS: { id: SettingsSection; label: string }[] = [
   { id: 'general', label: 'General' },
   { id: 'playback', label: 'Playback' },
@@ -111,17 +100,12 @@ export default function SettingsModal(): JSX.Element | null {
   const [flashId, setFlashId] = useState<string | null>(null)
   const mask = usePatientMask()
 
-  // On open: move focus into the dialog; on close: restore it to whatever had
-  // it before (usually the Setup rail button). Escape is handled by App.tsx.
-  const dialogRef = useRef<HTMLDivElement>(null)
-  useEffect(() => {
-    if (!settingsOpen) return
-    const previouslyFocused = document.activeElement as HTMLElement | null
-    dialogRef.current?.focus()
-    return () => previouslyFocused?.focus()
-  }, [settingsOpen])
-
-  const backdropProps = useBackdropClose(closeSettings)
+  // F90: the shared dialog wiring (focus in and back, Tab trap, Escape, backdrop).
+  const dialog = useModalDialog({ onClose: closeSettings, open: settingsOpen })
+  // Plain numbers: a selector returning a new object each time would re-render without end.
+  const patientCount = useAppStore((s) => s.rawPatients.length)
+  const recordingCount = useAppStore((s) => s.rawPatients.reduce((n, p) => n + p.assessments.reduce((m, a) => m + a.recordings.length, 0), 0))
+  const libraryCounts = { patients: patientCount, recordings: recordingCount }
 
   if (!settingsOpen) return null
 
@@ -137,36 +121,28 @@ export default function SettingsModal(): JSX.Element | null {
   async function pickExportFolder(): Promise<void> {
     const folder = await window.api.settings.pickFolder('Choose a default export folder')
     if (!folder) return
-    const norm = normalizeFolderPath(folder)
-    const next = [folder, ...settings.recentExportFolders.filter((f) => normalizeFolderPath(f) !== norm)].slice(0, 5)
-    await updateSettings({ recentExportFolders: next })
+    await updateSettings({ recentExportFolders: pushRecentFolder(settings.recentExportFolders, folder) })
   }
 
   async function pickImportFolder(): Promise<void> {
     const folder = await window.api.settings.pickFolder('Choose a default import folder')
     if (!folder) return
-    const next = [folder, ...settings.recentImportFolders.filter((f) => f !== folder)].slice(0, 5)
-    await updateSettings({ recentImportFolders: next })
+    // F86: the same folder spelled another way is one chip, as on the export side.
+    await updateSettings({ recentImportFolders: pushRecentFolder(settings.recentImportFolders, folder) })
   }
 
   return (
     <div
-      {...backdropProps}
+      {...dialog.backdropProps}
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
     >
       <div
         id={SETTINGS_MODAL_ID}
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="settings-modal-title"
-        tabIndex={-1}
-        onKeyDown={trapTabKey}
-        onClick={(e) => e.stopPropagation()}
+        {...dialog.panelProps}
         style={{ outline: 'none', width: 680, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}
       >
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
-          <h2 id="settings-modal-title" style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Settings</h2>
+          <h2 id={dialog.titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Settings</h2>
           <button className="icon-btn" onClick={closeSettings} aria-label="Close">
             &#10005;
           </button>
@@ -226,7 +202,10 @@ export default function SettingsModal(): JSX.Element | null {
               <div>
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Database</div>
                 <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <div style={{ flex: 1, fontSize: 13.5 }}>Database connected.</div>
+                  {/* F86: what the library holds, not a fixed claim. */}
+                  <div style={{ flex: 1, fontSize: 13.5 }}>
+                    {libraryCounts.patients} patient{libraryCounts.patients === 1 ? '' : 's'}, {libraryCounts.recordings} recording{libraryCounts.recordings === 1 ? '' : 's'} in the library.
+                  </div>
                   <button className="btn" disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
                     {scanning ? 'Scanning…' : 'Rescan folders'}
                   </button>
@@ -271,7 +250,9 @@ export default function SettingsModal(): JSX.Element | null {
                 <input type="checkbox" checked={settings.hidePatientNames} onChange={(e) => save({ hidePatientNames: e.target.checked })} />
                 <span>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>Hide patient names by default</div>
-                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Pre-checks "Hide patient names" in Export and the Converter's de-identify toggle.</div>
+                  <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
+                    Shows "Patient #" and the ID instead of names everywhere in the app and on the projector, hides folder names that contain a name, and ticks "Hide patient names" in Export and "De-identify copies" in the Converter.
+                  </div>
                 </span>
               </label>
 
@@ -437,7 +418,7 @@ export default function SettingsModal(): JSX.Element | null {
                         key={f}
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
-                        onClick={() => save({ recentExportFolders: [f, ...settings.recentExportFolders.filter((x) => x !== f)] })}
+                        onClick={() => save({ recentExportFolders: pushRecentFolder(settings.recentExportFolders, f) })}
                         title={mask(f)}
                       >
                         {folderChipLabel(mask(f))}
@@ -456,8 +437,8 @@ export default function SettingsModal(): JSX.Element | null {
                 <span>
                   <div style={{ fontSize: 13.5, fontWeight: 600 }}>Remember last export folder</div>
                   <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
-                    Pre-fills the Export dialog's destination with the folder you used last time -- which also becomes the
-                    "Default export folder" shown above.
+                    Each export's folder becomes the "Default export folder" shown above, so the next export opens there.
+                    When off, exports always open in the default folder.
                   </div>
                 </span>
               </label>
@@ -479,7 +460,7 @@ export default function SettingsModal(): JSX.Element | null {
                         key={f}
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
-                        onClick={() => save({ recentImportFolders: [f, ...settings.recentImportFolders.filter((x) => x !== f)] })}
+                        onClick={() => save({ recentImportFolders: pushRecentFolder(settings.recentImportFolders, f) })}
                         title={mask(f)}
                       >
                         {folderChipLabel(mask(f))}

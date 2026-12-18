@@ -3,7 +3,7 @@ import { cleanIpcError } from '../../lib/ipcError'
 import { useAppStore } from '../../state/store'
 import { useModalDialog } from '../../lib/useModalDialog'
 import { exportFileCount, formatBytes } from '../../lib/exportFileCount'
-import { normalizeFolderPath } from '../../lib/folderPath'
+import { pushRecentFolder } from '../../lib/folderPath'
 import { exportSize } from '../../lib/exportSize'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult, PlaylistItemNode } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
@@ -22,9 +22,8 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const [hidePatientNamesChoice, setHidePatientNames] = useState(defaultHidePatientNames)
   // D4: while Hide patient names is on in Settings, the export always hides them (main enforces it too).
   const hidePatientNames = hidePatientNamesChoice || defaultHidePatientNames
-  const [destination, setDestination] = useState<string | null>(
-    rememberLastExportFolder ? recentExportFolders[0] ?? null : null
-  )
+  // F86: the Default export folder (Settings) applies whether or not the last folder is remembered.
+  const [destination, setDestination] = useState<string | null>(recentExportFolders[0] ?? null)
   const [exporting, setExporting] = useState(false)
   // Guide §14 "Folder name": a suggestion that follows the ticked playlists until the user edits it.
   const [folderName, setFolderName] = useState('')
@@ -202,11 +201,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         includeAnnotations
       })
       setResult(outcome)
-      if (rememberLastExportFolder) {
-        const norm = normalizeFolderPath(destination)
-        const next = [destination, ...recentExportFolders.filter((f) => normalizeFolderPath(f) !== norm)].slice(0, 5)
-        void updateSettings({ recentExportFolders: next })
-      }
+      if (rememberLastExportFolder) void updateSettings({ recentExportFolders: pushRecentFolder(recentExportFolders, destination) })
     } catch (err) {
       setError(cleanIpcError(err))
     } finally {
@@ -350,7 +345,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                 </label>
                 {hidePatientNames && (includeNotes || includeBookmarks) ? (
                   <div role="note" style={{ fontSize: 12, color: 'var(--text-muted)', marginTop: -8 }}>
-                    Video notes and bookmark text are exported exactly as written. Hide patient names does not edit them, so check they contain no names.
+                    Patient names and IDs in video note and bookmark text are replaced too, but only those of patients in your library are found, so still check the text.
                   </div>
                 ) : null}
 
