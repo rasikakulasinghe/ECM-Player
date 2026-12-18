@@ -8,7 +8,7 @@ import { releaseAllBorrowed } from './borrowed'
 import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
-import { isTransferActive } from './ipc/export'
+import { isTransferActive, stopTransfers } from './ipc/export'
 import { closeProjector } from './ipc/projector'
 import { cancelAll, hasActiveWork, settleAll } from './converter'
 import { sweepCacheParts } from './ffmpeg'
@@ -147,7 +147,8 @@ function isWorkRunning(): boolean {
   try {
     return hasActiveWork() || isTransferActive() || isDiscCopyRunning()
   } catch {
-    return false
+    // F20: fail closed -- if we can't tell, ask before closing.
+    return true
   }
 }
 
@@ -295,7 +296,8 @@ app.on('before-quit', (e) => {
   } catch {
     converterBusy = false
   }
-  if (!converterBusy && !hasUnsettledDiscCopies()) {
+  const transfersBusy = isTransferActive()
+  if (!converterBusy && !transfersBusy && !hasUnsettledDiscCopies()) {
     quitCleanupDone = true
     flushDb()
     try {
@@ -317,7 +319,8 @@ app.on('before-quit', (e) => {
         // Window gone / persist failed -- the runs are still aborted.
       }
     }
-    await Promise.all([converterBusy ? settleAll(10000) : undefined, settleDiscCopies(3000)])
+    // F20: an export/import still writing is stopped and allowed to undo itself before the sweep.
+    await Promise.all([converterBusy ? settleAll(10000) : undefined, settleDiscCopies(3000), stopTransfers(10000)])
     flushDb()
     try {
       sweepPartials()

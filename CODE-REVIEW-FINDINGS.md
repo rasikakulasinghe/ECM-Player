@@ -152,7 +152,7 @@
 > Only two of the three reviewers ran on this group (the edge-case hunter failed). Re-run it.
 
 - [x] **F19 · High · Verified · Fix. Export copies annotation text unmasked when Hide patient names / De-identify is on.** `src/main/export.ts` ~301-320 copies `shapes_json` verbatim. Text shapes (`kind:'text'`) can hold names, and notes and bookmarks are masked but drawings are not. Map the text shapes through `namer.text` when hiding names. Also, `annotations/<recording_id>.png` collides if a recording has two annotation rows. *(blind-hunter + verification-gap)* **Resolution:** Text shapes masked via maskShapesJson(namer.text) when hiding names (tested). The base-path collision part is false: annotations.recording_id is UNIQUE (dbSchema ANNOTATIONS_COLUMNS).
-- [ ] **F20 · High · Unverified · Fix. Quitting can delete an export or import that is still being written.** `src/main/index.ts` `before-quit` doesn't abort or wait for an export or import in flight (`isTransferActive` is only used for the close prompt). `sweepPartials()` can then remove the `.part` folder while `copyFile` is still writing. Also, `isWorkRunning()` returns false on any exception, so the close prompt fails open. *(blind-hunter)*
+- [x] **F20 · High · Unverified · Fix. Quitting can delete an export or import that is still being written.** `src/main/index.ts` `before-quit` doesn't abort or wait for an export or import in flight (`isTransferActive` is only used for the close prompt). `sweepPartials()` can then remove the `.part` folder while `copyFile` is still writing. Also, `isWorkRunning()` returns false on any exception, so the close prompt fails open. *(blind-hunter)* **Resolution:** Confirmed: before-quit ignored transfers. Quit now stops export/import at their next progress step (each undoes its own partial) and waits up to 10 s (stopTransfers) before sweepPartials; isWorkRunning fails closed.
 - [ ] **F21 · Medium · Verified · Decide (D1). A normal quit cancels the converter batch, so it can't be resumed.** `index.ts` ~315 calls `cancelAll()`, which persists every job as `canceled`. `converter.ts` `getQueueState` (~134) then returns null. Also, `normaliseRestoredJob` doesn't reset `progressPct` for a resume-pending job. *(blind-hunter + verification-gap)*
 - [ ] **F22 · Medium · Reported · Fix. A run that is still stopping loses its protection of the disc copy (A-40).** `converter.ts` `removeJob`, `clearFinished` and `retainRecentFinishedJobs` drop jobs that are still in `runningAborts`/`canceledJobIds`. `isFolderInUse` only scans `queue`, so a disc copy can be deleted mid-read. *(blind-hunter + verification-gap)*
 - [ ] **F23 · Medium · Reported · Fix. DICOMDIR series identity.** `src/main/dicomDir.ts` `parseDicomDir`:
@@ -192,7 +192,7 @@
 
 ## Group 3 — IPC handlers, preload, shared modules
 
-- [ ] **F37 · Medium · Verified · Fix. `webContents.send` without an `isDestroyed()` guard.**
+- [x] **F37 · Medium · Verified · Fix. `webContents.send` without an `isDestroyed()` guard.** **Resolution:** New safeSend (tested) used for projector:closed, export/import progress and converter:progress.
   - `ipc/projector.ts:92` (`projector:closed`).
   - `ipc/export.ts:47/61/78` (export and import progress). A throw here aborts or undoes an export that was otherwise fine.
 

@@ -7,6 +7,7 @@ import { createProjectorRelay } from '../projectorRelay'
 import { headerForRecording } from '../projectorHeader'
 import { getDb } from '../db'
 import type { ProjectorHeader, ProjectorSyncPayload } from '@shared/types'
+import { safeSend } from '../safeSend'
 
 /**
  * The projector window (a second, chrome-light display mirror of the main
@@ -89,7 +90,7 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
         }
       }
       relay.reset()
-      getMainWindow()?.webContents.send('projector:closed')
+      safeSend(getMainWindow(), 'projector:closed')
     })
 
     const query = { projector: '1', recordingId: String(recordingId) }

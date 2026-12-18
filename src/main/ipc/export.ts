@@ -11,21 +11,56 @@ import type {
   ImportRunResult,
   ImportVerifyResult
 } from '@shared/types'
+import { safeSend } from '../safeSend'
 
 // Export / import runs in progress -- closing the app asks first while any is.
 let activeTransfers = 0
+const runningTransfers = new Set<Promise<unknown>>()
+/** Set on quit: the next progress step of every run throws, so each run undoes its own partial work (F20). */
+let stopping = false
 
 /** True while an export or import run is in progress. */
 export function isTransferActive(): boolean {
   return activeTransfers > 0
 }
 
+/**
+ * F20: on quit, stops every export/import run at its next progress step (each run then removes its
+ * own unfinished folder) and waits up to `timeoutMs` for them to finish, so the quit sweep never
+ * deletes a folder a copy is still writing into.
+ */
+export async function stopTransfers(timeoutMs: number): Promise<void> {
+  stopping = true
+  if (runningTransfers.size === 0) return
+  let timer: NodeJS.Timeout | undefined
+  await Promise.race([
+    Promise.allSettled([...runningTransfers]),
+    new Promise<void>((resolve) => {
+      timer = setTimeout(resolve, timeoutMs)
+    })
+  ])
+  if (timer) clearTimeout(timer)
+}
+
 async function tracked<T>(work: () => Promise<T>): Promise<T> {
+  if (stopping) throw new Error('ECM Player is closing.')
   activeTransfers++
+  const run = work()
+  runningTransfers.add(run)
   try {
-    return await work()
+    return await run
   } finally {
+    runningTransfers.delete(run)
     activeTransfers--
+  }
+}
+
+/** A progress callback that sends to the window (F37) and stops the run once the app is quitting (F20). */
+function progressTo<P extends { phase: string }>(getWindow: () => BrowserWindow | null, channel: string): (progress: P) => void {
+  return (progress) => {
+    // 'done' is sent after the work is committed: never turn a finished run into a failure.
+    if (stopping && progress.phase !== 'done') throw new Error('Stopped because ECM Player is closing.')
+    safeSend(getWindow(), channel, progress)
   }
 }
 
@@ -44,7 +79,7 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     exportPreflight(destinationFolder, playlistIds, excludedItemIds)
   )
   ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> =>
-    tracked(() => runExport(request, (progress) => getWindow()?.webContents.send('export:progress', progress)))
+    tracked(() => runExport(request, progressTo(getWindow, 'export:progress')))
   )
 
   // Import --------------------------------------------------------------
@@ -58,7 +93,7 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
   })
 
   ipcMain.handle('import:verify', async (_event, folderPath: string): Promise<ImportVerifyResult> =>
-    verifyImportPackage(folderPath, (progress) => getWindow()?.webContents.send('import:progress', progress))
+    verifyImportPackage(folderPath, (progress) => safeSend(getWindow(), 'import:progress', progress))
   )
 
   ipcMain.handle('import:resolveConflicts', async (_event, folderPath: string): Promise<ImportConflicts> =>
@@ -75,7 +110,7 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
   ipcMain.handle(
     'import:run',
     async (_event, folderPath: string, resolutions: ImportResolutions): Promise<ImportRunResult> =>
-      tracked(() => runImport(folderPath, resolutions, (progress) => getWindow()?.webContents.send('import:progress', progress)))
+      tracked(() => runImport(folderPath, resolutions, progressTo(getWindow, 'import:progress')))
   )
 
   ipcMain.handle('import:relink', async (_event, packageId: string, newFolderPath: string): Promise<void> =>

@@ -20,6 +20,7 @@ import { createSettleWaiters, isBusy } from './converterIdle'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseRestoredOptions, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
+import { safeSend } from './safeSend'
 
 // In-memory batch queue -- processed in the main process (up to the AD-11
 // concurrency limit, see processQueue) so a long transcode never blocks the UI thread (the renderer polls/subscribes
@@ -143,7 +144,7 @@ export function clearQueueState(): void {
 }
 
 function sendProgress(): void {
-  getWindowRef?.()?.webContents.send('converter:progress', queue)
+  safeSend(getWindowRef?.(), 'converter:progress', queue)
 }
 
 function emitProgress(): void {
