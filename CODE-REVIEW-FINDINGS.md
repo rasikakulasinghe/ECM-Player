@@ -408,7 +408,7 @@
 
 ## Group 7 — Renderer shell and other components (App, ProjectorWindow, Compare*, FileListPanel, DrawToolbar…)
 
-- [ ] **F91 · Medium · Verified · Decide (D3). No Content-Security-Policy.** *(blind-hunter + verification-gap)*
+- [x] **F91 · Medium · Verified · Decide (D3). No Content-Security-Policy.** *(blind-hunter + verification-gap)* **Resolution:** Partly false: the packaged build already got a strict CSP from a build-only plugin. Per D3 the CSP now sits in src/renderer/index.html (no remote origins, file:/blob:/data: for media); a serve-only plugin relaxes script-src/connect-src for hot reload. electron-vite build checked (one CSP, script-src 'self'); csp.test.ts pins it. npm run dev not exercised.
 - [ ] **F92 · Medium · Reported · Fix. Projector window robustness** (`ProjectorWindow.tsx`).
   - A rejected `settings.get()` fails the whole load, and the header is never fetched (~93-97).
   - A `kind:'other'` file goes through `playback.preview` before the `isOther` check (~99).

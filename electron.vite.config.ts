@@ -34,15 +34,14 @@ export default defineConfig({
     plugins: [
       react(),
       {
-        // A-16: a CSP for the packaged build only (the dev server's HMR needs inline scripts and eval).
-        name: 'ecm-csp',
-        apply: 'build',
+        // A-16/F91: the strict CSP lives in index.html. The dev server's hot reload needs an inline
+        // preamble, eval and its own websocket, so only `npm run dev` relaxes it -- never the build.
+        name: 'ecm-csp-dev',
+        apply: 'serve',
         transformIndexHtml: (html: string) =>
-          html.replace(
-            '<meta charset="UTF-8" />',
-            `<meta charset="UTF-8" />
-    <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: file:; media-src 'self' blob: file:; font-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'" />`
-          )
+          html
+            .replace("script-src 'self';", "script-src 'self' 'unsafe-inline' 'unsafe-eval';")
+            .replace("connect-src 'self';", "connect-src 'self' ws://localhost:* http://localhost:*;")
       }
     ]
   }
