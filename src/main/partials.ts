@@ -1,6 +1,7 @@
 import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
 import { join } from 'node:path'
 import { runOrUndo } from '@shared/exportContents'
+import { writeAll } from './writeAll'
 
 // Registry of partly written outputs in folders the app doesn't own (a
 // converter `.part` copy in a patient's visit folder, an export folder on a
@@ -70,7 +71,9 @@ function persist(): boolean {
     // fsync before the rename, so a power loss leaves the old or the new registry, never an empty one.
     const fd = openSync(tmp, 'w')
     try {
-      writeSync(fd, JSON.stringify(entries))
+      const bytes = Buffer.from(JSON.stringify(entries), 'utf8')
+      // writeSync may write less than asked (F16).
+      writeAll((offset, length) => writeSync(fd, bytes, offset, length), 0, bytes.length)
       fsyncSync(fd)
     } finally {
       closeSync(fd)

@@ -196,6 +196,18 @@ describe('loadDbFile', () => {
     expect(markerOf(loadDbFile(SQL, main).db)).toBe('newest')
   })
 
+  it('crash after .tmp was fsynced but before rotation (main + valid .tmp): .tmp promoted, main kept as .bak (F1)', () => {
+    writeFileSync(bak, dbBytes('older'))
+    writeFileSync(main, dbBytes('main'))
+    writeFileSync(tmp, dbBytes('newest'))
+    const { db, recovery } = loadDbFile(SQL, main)
+    expect(recovery).toBeNull()
+    expect(markerOf(db)).toBe('newest')
+    expect(existsSync(tmp)).toBe(false)
+    expect(markerOf(loadDbFile(SQL, main).db)).toBe('newest')
+    expect(markerOf(new SQL.Database(readFileSync(bak)))).toBe('main')
+  })
+
   it('main missing with a garbage .tmp: .tmp set aside, .bak used', () => {
     writeFileSync(bak, dbBytes('bak'))
     writeFileSync(tmp, Buffer.from('half written '.repeat(100)))

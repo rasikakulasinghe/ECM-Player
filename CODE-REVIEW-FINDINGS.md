@@ -1,0 +1,537 @@
+# ECM Player — Whole-Codebase Code Review Findings
+
+- **Date:** 2026-12-17 · **Branch:** `develop` @ `5e54518`
+- **Scope:** all 188 non-test source files under `src/` (≈29k lines; `*.test.ts` and CSS excluded), reviewed in 7 groups.
+- **Method:** BMad code-review workflow, no plan. Each group was given to three independent reviewers: blind hunter, edge-case hunter, and verification-gap. The intent-alignment reviewer was skipped because there is no plan or intent. Where intended behaviour was ambiguous, the user guide (`resource docs/ECM Player — User Introduction.md`) was the reference.
+- **Reviewer that failed:** the edge-case hunter for **Group 2** (main: media/converter/DICOM/export) hit an API rate limit and returned nothing, so Group 2 had only two reviewers. Re-run that reviewer later for full coverage.
+- **Triage:** about 250 raw findings, merged into the root-cause findings below.
+
+## How to use this document (for AI fix agents)
+
+1. **Take one finding (or one small group in the same file) per task.** Read `AGENTS.md` first. Its rules on masking, the projector API, `partFiles`, sql.js transactions, ffmpeg via `ffmpeg.ts`, and pure-module testing all apply.
+2. **Check the `Status` field:**
+   - `Verified`: the claim was checked against the code during triage.
+   - `Reported`: a reviewer found it; it was not re-checked line by line. **Confirm the behaviour in the code before changing anything.** If it turns out to be false, mark it `[~] false` with one line of evidence and move on.
+   - `Unverified`: the claim is plausible but uncertain. The note says what would settle it.
+3. **Route:**
+   - `Fix`: the correct fix is clear.
+   - `Decide`: needs the product owner's decision first. Don't guess. See the **Decisions needed** section.
+4. **Line numbers are approximate.** Several reviewers cited line numbers in the review diff, not in the file. Find the code by function or symbol name.
+5. Every fix needs `npm run typecheck` **and** `npm test` to pass. Where a finding says "extract + test", put the logic in a pure module (`src/renderer/src/lib/`, `src/shared/`, or an Electron-free file beside its caller in `src/main/`) and add a colocated `*.test.ts`.
+6. Tick the box when done: `[x]`. Mark a finding that turned out false `[~]`.
+
+**Severity:**
+- **High:** data loss or corruption, a patient-data exposure, a silently wrong result, or a broken path with no workaround.
+- **Medium:** broken but noticeable, or limited in reach.
+- **Low:** minor or cosmetic.
+
+## Summary
+
+| | Count |
+|---|---|
+| High | 6 |
+| Medium | ~70 |
+| Low | ~25 |
+| Test-coverage gaps (all Medium) | 39 |
+| Decisions needed | 11 |
+| Rejected | 5 |
+
+---
+
+## Decisions needed (resolve before fixing the related finding)
+
+- [x] **D1. Quitting during conversion: should the batch be resumable?** (F21) Guide §17 says "If the app is closed in the middle, it offers to carry on next time". Today a normal quit cancels every job, so the resume offer only appears after a crash. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Persist interrupted jobs as resumable on quit. **Recommended**: matches the guide.
+  - (b) Change the guide to say "after a crash".
+- [x] **D2. Export note and bookmark text when Hide patient names is on.** Guide §14 step 5 (around line 525) says note and bookmark text is "exported exactly as written". The code masks it (`export.ts` ~285/291, `exportContents.ts` `maskNote`, pinned by `importShape.test.ts`). Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Update the guide to say the text is masked. **Recommended**: the safer behaviour.
+  - (b) Stop masking.
+- [x] **D3. Content-Security-Policy** (F93). `src/renderer/index.html` has no CSP, so nothing in the renderer enforces the "no network transmission" policy. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Add a strict CSP meta: `default-src 'self'`, plus the media/img schemes `toFileUrl` uses, and no remote origins. **Recommended**.
+  - (b) Rely on review alone.
+- [x] **D4. Should main enforce masking itself?** (F39) The `projector:headerFor` `hideNames` flag and `ExportRequest.hidePatientNames` come from the renderer. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Main ORs them with the stored `hide_patient_names` setting, so it fails closed. **Recommended**.
+  - (b) Keep trusting the renderer.
+- [x] **D5. Relinking a linked folder rewrites other links** (F3). `relinkFolder` rewrites *every* linked folder in the playlist whose path is under the old root, including top-level siblings, not only its own descendants. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Restrict the rewrite to rows reachable through `parent_group_id`.
+  - (b) Keep it: a sibling under a moved root is broken anyway. Document this.
+- [x] **D6. Playback proxy audio** (F28). `ensurePlayable` always passes `-an`, so proxied AVI/MOV files play silent. Doppler audio can matter clinically. Options: **Resolution:** Decided (b), 2026-12-18.
+  - (a) Transcode the audio (`-c:a aac`).
+  - (b) Keep the proxy silent on purpose and document it.
+- [x] **D7. The S key: "Stop" or "rewind"?** (F74) Guide §3/§20 calls S **Stop**. The code only seeks to 0 and keeps playing. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Pause as well as rewind. **Recommended**.
+  - (b) Rename the key "Back to start" in the guide.
+- [x] **D8. Full screen while comparing** (F75). Today only the left pane goes full screen, and the right side, the compare toolbar and the play bar disappear. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Full screen the whole compare area.
+  - (b) Full screen only the active side.
+  - (c) Refuse full screen while comparing.
+- [x] **D9. Brightness/contrast baked into annotated saves** (F76). `composite` bakes in `filterCss`, but the base and the shapes don't record it. Re-editing therefore silently reverts the picture to 100%. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Persist the view filter with the annotation.
+  - (b) Don't bake the filter into a save that can be re-edited.
+- [x] **D10. DICOM transfer-syntax support** (F26). RLE Lossless, JPEG Lossless, JPEG-LS, JPEG 2000, Big Endian and Deflated are all rejected as "Unsupported". This is feature scope: decide which to support. RLE and JPEG Lossless are common in cardiology. **Resolution:** Decided: add RLE Lossless and JPEG Lossless (process 14, SV1) decoding in pure TS; other syntaxes stay rejected with a message naming the syntax.
+- [x] **D11. Thumbnail cache eviction policy** (F12). `*.thumb.jpg` is never evicted, and orphaned thumbnails pile up. Options: **Resolution:** Decided (a), 2026-12-18.
+  - (a) Evict thumbnails that no `recordings.thumb_path` references.
+  - (b) Apply the age rule to thumbnails too.
+
+---
+
+## Group 1 — Main process: storage, import, library (`src/main/` db*, import*, scan, recordings, playlists, partFiles…)
+
+- [x] **F1 · High · Verified · Fix. Database loader throws away a newer, complete `.tmp`.** `src/main/dbFile.ts` `loadDbFile` (~137-160) promotes `.tmp` only when the main file is missing. A crash after `.tmp` is fsynced but before main is rotated to `.bak` leaves the newest write in `.tmp`, and the loader then `rmSync`s it, so the last write is lost silently. Writes are sequential and a failed write removes `.tmp`, so a `.tmp` that passes `openChecked` is always the newest. Fix: when main exists, still validate `.tmp` with `openChecked`. If it is valid, rotate main to `.bak` and promote `.tmp`, using the same recovery notice. Add a case to `dbFile.test.ts`. *(blind-hunter)* **Resolution:** loadDbFile now promotes a valid .tmp even when main exists (main rotated to .bak); test added.
+- [ ] **F2 · Medium · Verified · Fix. A capture lands inside a linked folder when its video is in a nested linked subfolder.** `src/main/playlists.ts` `insertRecordingAfter` (~184-187) climbs only one parent. Loop while `parent.kind === 'linked_folder'` up to the outermost linked folder. *(verification-gap + edge-case)*
+- [ ] **F3 · Medium · Verified · Decide (D5). `relinkFolder` rewrites linked folders that aren't its descendants.** `playlists.ts` ~467: the query uses `playlist_id = ? AND kind='linked_folder' AND id <> ?`. *(blind-hunter + edge-case)*
+- [ ] **F4 · Medium · Reported · Fix. Adding files can leave empty visits and patients, and borrow can't clean them up.** `src/main/diskImport.ts` `importFilesIntoLibrary`:
+  - `visitFor()` inserts the patient and visit *before* `insertRecordingForAssessment` probes the file. A probe failure leaves an empty visit and patient, not recorded in `added`.
+  - Later files reuse that visit with `createdVisit:false` (`importVisits.ts`), so compare's "Don't add" can't remove it (guide §7).
+  - An existing linked-folder row (`assessment_id NULL`) attached through `visitFor` is not recorded either.
+  - The `visitForFolder` inserts and the assessment UPDATE run outside `getDb().transaction` (AGENTS rule).
+  - The catch reports DB errors as "could not read this file".
+
+  Fix: probe first, then create the visit and insert inside one transaction. Record created visits before any step that can fail. *(blind-hunter + edge-case ×2 + verification-gap)*
+- [ ] **F5 · Medium · Reported · Fix. `readAnnotations` silently drops a damaged `annotations.json`.** `src/main/import.ts`: any parse error returns `[]`, so drawings are lost without warning. This contradicts the module's own rule "Unparseable or malformed JSON refuses the package". Treat only ENOENT as "no annotations". *(blind-hunter)*
+- [ ] **F6 · Medium · Reported · Fix. Package shape validation gaps.** `src/main/importShape.ts` `findInvalidPackageShape`:
+  - `manifest.hidePatientNames` type is not checked. A string `"false"` is truthy and sends files to Unlinked.
+  - `notes[].frame` may be negative or fractional, but goes into an INTEGER column.
+  - Playlist item `kind` is not checked; unknown kinds are dropped silently.
+  - `invalidItems`/`mergeExportedItems` recurse with no depth limit, so a deep package throws `RangeError` instead of `DAMAGED_PACKAGE_MESSAGE`.
+  - Duplicate patient ids in `patients.json` overwrite each other in a Map, and two patients end up sharing a visit.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F7 · Medium · Reported · Fix. `copyViaPart` / `writeFileViaTemp` are not robust.** `src/main/partFiles.ts`:
+  - (a) A bare `fsp.rename` with no EPERM/EBUSY/EACCES retry, unlike `renameWithRetry` and `renamePartFolderToFinal`. A brief antivirus lock fails a whole import.
+  - (b) No fsync before the rename.
+  - (c) `copyViaPart` never hashes the copied `.part` against `expectedSha1`, so a damaged or changing source is imported as good.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F8 · Medium · Reported · Fix. `renameRetry.ts` blocks the Electron main process.** It sleeps with `Atomics.wait`, up to about 500 ms, which freezes all IPC. It is called from async code (`cacheWrite.ts`). Make it async, or reuse one async retry helper. *(blind-hunter)*
+- [ ] **F9 · Medium · Reported · Fix. Settings writes are not atomic, and one setting is not validated.** `src/main/settingsCodec.ts`:
+  - `writeSettings`/`writeResume` issue one `setSetting` per key. Each one rewrites the whole DB file, and a failure partway leaves a mix of old and new values. Wrap them in `getDb().transaction` (AGENTS rule).
+  - `readSettings` passes `importedPackages` through `parseJson` as a bare cast. Use the existing `parseImportedPackages`.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F10 · Medium · Reported · Fix. Duplicate rows from path letter-case and separator differences on Windows.**
+  - `recordingRowByPath` (`recordingRows.ts`) uses `COLLATE NOCASE` but doesn't normalise separators, so `D:/x/a.mp4` and `D:\x\a.mp4` don't match.
+  - The upserts in `recordings.ts` rely on the case-sensitive `ON CONFLICT(file_path)`, so they can insert a duplicate and return the older row (also `insertCaptureRecording`).
+  - `importVisits.ts` looks up a visit with `folder_path = ?` case-sensitively, which creates a duplicate visit.
+  - `findRelinkCandidates` (`full === deadPath`) and `pictureWrite.ts` `reserved` compare paths exactly.
+
+  Use `pathKey` consistently. *(blind-hunter + edge-case)*
+- [ ] **F11 · Medium · Reported · Fix. `thumbRepair.ts` over-counts and redoes work at every startup.** `repaired++` runs even when `repairedPathToStore` returns null. When the source has changed, the new thumbnail is built and then thrown away, so ffmpeg reruns for that file at every start. Count only stored rows. For a changed source, store the path or mark the row for a re-probe. *(blind-hunter + edge-case)*
+- [ ] **F12 · Medium · Reported · Decide (D11). Cache eviction gaps.** `cacheWrite.ts` `selectCacheEvictions` never evicts `*.thumb.jpg`, but counts them toward the total, so they push out proxies that are in use. A cache or base file with an mtime in the future is never evicted or swept (`cacheWrite.ts` ~age compare, `annotationBases.ts:25`): clamp mtime to now. *(blind-hunter + edge-case)*
+- [ ] **F13 · Medium · Reported · Fix. Linked-folder scale and robustness.** `playlists.ts`:
+  - `syncFolderChildren` recurses with no depth or file cap, no abort and no hidden-folder skip, unlike `previewFolder`/`walkFiles` (12 levels, 50k files, A-39).
+  - `previewFolder` discards `truncated`, so the preview undercounts silently. Show it to the user.
+  - `getPlaylistTree` calls `existsSync` for each linked folder on the main thread, which stalls on offline network paths.
+  - `buildTree` re-filters the whole item list for every node (O(n²)). Group by parent once.
+  - `addLinkedFolder` accepts a path that doesn't exist.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F14 · Medium · Unverified · Fix. Import creates an empty "Unlinked files" patient and visit even when every file matched.** `src/main/import.ts` (around the unlinked-patient creation). Settle it by checking whether that patient and visit are created unconditionally. If so, create them only when some file has no match. *(edge-case)*
+- [ ] **F15 · Medium · Unverified · Fix. The `recordings` NOT NULL rebuild migration copies with `SELECT *` by position.** `src/main/dbSchema.ts`: if the old table's column order differs, the columns misalign or the migration fails. Copy with an explicit column list from `PRAGMA table_info`, as the source-CHECK rebuild below it does. *(edge-case)*
+- [x] **F16 · Low · Reported · Fix. Short-write handling.** **Resolution:** dbFile write loop throws on n<=0; partials registry uses writeAll.
+  - `dbFile.ts` write loop: `writeSync` returning 0 loops forever. Throw on `n <= 0`.
+  - `partials.ts` writes the registry with `writeSync(fd, string)` without checking the byte count; use `writeAll`.
+
+  *(edge-case)*
+- [ ] **F17 · Low · Reported · Fix. Related import and folder issues.**
+  - `relinkImportedPackage` accepts any folder that exists. Validate that `export.json`'s `exportId === packageId`.
+  - `import.ts` calls `existsSync` per package at startup, which blocks on offline shares.
+  - `patientFolders.ts` doesn't skip `$`-prefixed system folders as `folderSearch.ts` does.
+  - Junction or symlinked patient folders are silently not scanned.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F18 · Low · Reported · Fix. Maintenance.**
+  - `failureMemo.ts` entries are never swept, because keys include size and mtime. Sweep or cap them.
+  - The `recordings.ts` JSDoc for `probeAndThumbnail` sits on `const failedMedia`, names the nonexistent `importRecordingFile`, and calls `insertCaptureRecording`'s helper "scan.ts upsertRecording".
+  - `importShape.ts` `folderSlug` duplicates `export.ts`'s cleaning rule; see F36.
+
+  *(blind-hunter)*
+
+## Group 2 — Main process: media, converter, DICOM, export, app shell
+
+> Only two of the three reviewers ran on this group (the edge-case hunter failed). Re-run it.
+
+- [ ] **F19 · High · Verified · Fix. Export copies annotation text unmasked when Hide patient names / De-identify is on.** `src/main/export.ts` ~301-320 copies `shapes_json` verbatim. Text shapes (`kind:'text'`) can hold names, and notes and bookmarks are masked but drawings are not. Map the text shapes through `namer.text` when hiding names. Also, `annotations/<recording_id>.png` collides if a recording has two annotation rows. *(blind-hunter + verification-gap)*
+- [ ] **F20 · High · Unverified · Fix. Quitting can delete an export or import that is still being written.** `src/main/index.ts` `before-quit` doesn't abort or wait for an export or import in flight (`isTransferActive` is only used for the close prompt). `sweepPartials()` can then remove the `.part` folder while `copyFile` is still writing. Also, `isWorkRunning()` returns false on any exception, so the close prompt fails open. *(blind-hunter)*
+- [ ] **F21 · Medium · Verified · Decide (D1). A normal quit cancels the converter batch, so it can't be resumed.** `index.ts` ~315 calls `cancelAll()`, which persists every job as `canceled`. `converter.ts` `getQueueState` (~134) then returns null. Also, `normaliseRestoredJob` doesn't reset `progressPct` for a resume-pending job. *(blind-hunter + verification-gap)*
+- [ ] **F22 · Medium · Reported · Fix. A run that is still stopping loses its protection of the disc copy (A-40).** `converter.ts` `removeJob`, `clearFinished` and `retainRecentFinishedJobs` drop jobs that are still in `runningAborts`/`canceledJobIds`. `isFolderInUse` only scans `queue`, so a disc copy can be deleted mid-read. *(blind-hunter + verification-gap)*
+- [ ] **F23 · Medium · Reported · Fix. DICOMDIR series identity.** `src/main/dicomDir.ts` `parseDicomDir`:
+  - A series without a Series UID gets `randomUUID()`, so reading the disc again breaks saved and restored jobs ("no longer available"). Use a deterministic key.
+  - `currentStudyDate` is not reset on a new PATIENT record.
+  - Series are keyed by UID only (`dicom.ts:49`), so two patients sharing a UID (the faulty-anonymiser case `groupSeries` handles) overwrite each other.
+
+  *(blind-hunter + verification-gap)*
+- [ ] **F24 · Medium · Reported · Fix. DICOM frame rate.** `dicom.ts` `frameRateFor` reads only Frame Time (0018,1063), from the first instance. It ignores Cine Rate (0018,0040), Recommended Display Frame Rate (0008,2144) and Frame Time Vector, and falls back silently to 15 fps, so converted loops play at the wrong speed. *(blind-hunter)*
+- [ ] **F25 · Medium · Reported · Fix. The JPEG DICOM path doesn't check consistency.** `dicom.ts` `decodeSeries`: the JPEG path doesn't check that frame size and MONOCHROME1 match across instances, which the uncompressed path does. *(blind-hunter)*
+- [ ] **F26 · Medium · Reported · Decide (D10). Unsupported DICOM transfer syntaxes.** *(blind-hunter)*
+- [ ] **F27 · Medium · Reported · Fix. No progress or stall watchdog during DICOM encoding.** `ffmpeg.ts` `encodeRawVideo`/`encodeJpegSequence` skip `runWatched`. The job sits at 5%, and a hung encode holds a converter slot for 30 minutes. *(blind-hunter)*
+- [ ] **F28 · Medium · Reported · Decide (D6). The playback proxy drops audio (`-an`).** *(blind-hunter)*
+- [ ] **F29 · Medium · Reported · Fix. H.264 profiles Chromium can't decode are treated as playable.** `playableSource.ts` `needsTranscode` checks only HEVC profiles. H.264 High 10, 4:2:2 and 4:4:4, and 10-bit `pix_fmt`, should get the proxy. Add `pix_fmt` to `VideoFormat`. *(blind-hunter)*
+- [ ] **F30 · Medium · Reported · Fix. Converter destination check.** `converter.ts` `destinationForJob`:
+  - `accessSync(W_OK)` on Windows only checks the read-only attribute.
+  - `usedFallback` is guessed with the regex `/[\\/]Converted$/`, which misfires when a patient folder is itself named "Converted".
+
+  Return `{dir, usedFallback}`, and try a real write probe. *(blind-hunter + verification-gap)*
+- [ ] **F31 · Medium · Reported · Fix. No path-length limits on Windows.**
+  - `exportNaming.ts` `slug`/`mediaFileName` don't cap segment lengths.
+  - `folderNameProblem` allows 120 characters, then `uniqueFolderName` appends " (n)", and the final path is never checked in `exportPreflight`.
+  - `converterNames.ts` `fileSlug` doesn't cap long DICOM labels.
+
+  A long path fails mid-copy and the whole export is undone. *(blind-hunter + edge-case G3)*
+- [ ] **F32 · Medium · Reported · Fix. `discCopies.ts` `isUnder` doesn't normalise separators or `..`.** It can then say a copy is unused while a job reads it. Use `pathKey`/`resolve` as `isCopyPath` does. *(blind-hunter)*
+- [ ] **F33 · Medium · Reported · Fix. Previews can't be cancelled after a token is reused.** `previewRegistry.ts` `start(token)` overwrites an existing entry without aborting it (`ipc/playback.ts` ~24-31), so ffmpeg is leaked until timeout. Abort the old controller first. *(blind-hunter + edge-case G3)*
+- [ ] **F34 · Low · Reported · Fix. Disc copy doesn't check free space.** `discCopy.ts` `startDiscCopy` computes `total` but never compares it with free space, unlike the export preflight with `statfsSync`. *(blind-hunter)*
+- [ ] **F35 · Low · Reported · Fix. Stale comments and checks.**
+  - `dicom.ts` cache comment contradicts itself ("single-slot" vs map).
+  - `dicom-parser.d.ts` header comment says only `dicom.ts` uses it.
+  - The `ExecKind` doc doesn't mention `proxy` and says `dicomEncode` makes MP4 only.
+  - `dicomPixels.ffmpegcheck.ts` lacks 16-bit MONOCHROME1 and 12-bit + MONOCHROME1 cases.
+
+  *(blind-hunter)*
+- [ ] **F36 · Low · Reported · Fix. Three copies of the file-name sanitiser.** `exportNaming.ts` `slug`, `packagePaths.ts` `safeFolderName`, `shared/converterNames.ts` `fileSlug`, plus `importShape.ts` `folderSlug`. If they drift apart, imports stop matching patients. Move the rule into one `src/shared/` helper. *(blind-hunter ×2)*
+
+## Group 3 — IPC handlers, preload, shared modules
+
+- [ ] **F37 · Medium · Verified · Fix. `webContents.send` without an `isDestroyed()` guard.**
+  - `ipc/projector.ts:92` (`projector:closed`).
+  - `ipc/export.ts:47/61/78` (export and import progress). A throw here aborts or undoes an export that was otherwise fine.
+
+  Add a guarded `sendToMain` like `converter.ts`'s `sendProgress`. *(blind-hunter + edge-case)*
+- [ ] **F38 · Medium · Verified · Fix. The projector window receives the full `AppSettings`.** `src/preload/projector.ts` exposes `settings.get`, which includes `rootFolder`, recent folders, `importedPackages` paths and `compareSearchFolders`; these paths can carry patient names. AGENTS.md says to expose only what is needed. Add a narrow `projector:settings` returning, for example, `{ hidePatientNames, playbackSpeed }`, and update `ProjectorApi`. *(blind-hunter)*
+- [ ] **F39 · Low · Verified · Decide (D4). Main trusts the renderer's hide-names flag** for the projector header and for export. *(blind-hunter)*
+- [ ] **F40 · Medium · Reported · Fix. Disc-copy IPC is fragile.** `ipc/converter.ts` `copyDiscToTemp` ~170-197:
+  - `dest` is added to `copiesInProgress` before `startDiscCopy`/`track`. A synchronous throw leaks it, and `mayRemoveCopy` never removes the folder.
+  - Two overlapping invokes can start concurrent copies, and their `Date.now()` destinations can collide, so one copy's failure `rm` deletes the other.
+
+  Use try/finally and refuse a second copy while one runs. *(blind-hunter + edge-case)*
+- [ ] **F41 · Medium · Verified · Fix. `hideSourceLabel` replaces substrings, not whole words.** `src/shared/converterNames.ts:20-23`:
+  - A short label ("LI") rewrites letters inside other words.
+  - A label made only of forbidden characters slugs to `file`, so every "file" is replaced.
+  - An empty label with a masked label set makes `split('')` garble the whole text.
+
+  Use `patientMask`'s `bounded()` matching and skip degenerate slugs. *(blind-hunter + edge-case)*
+- [ ] **F42 · Medium · Verified · Fix. The export masker wipes unrelated numbers when patient ids are short.** `src/shared/patientMask.ts` `exportMasker` (~142) matches every library patient id as a bounded token. Ids like "01" or "26" replace parts of ISO dates ("2026-05-01") or "frame 26" in notes, `summary.txt` and file names. Set a minimum id length, or match ids only in name-like positions. *(blind-hunter)*
+- [ ] **F43 · Medium · Reported · Fix. `exportCopyPlan` silently drops dangling items.** `src/shared/exportContents.ts`: a `kind:'recording'` item with `recording === null` is neither in `present` nor in `missing`. List it as missing. *(blind-hunter)*
+- [ ] **F44 · Medium · Reported · Fix. An annotation overwrite reports success when the row is gone.** `ipc/library.ts` ~460-469: if `updateAnnotationShapes` returns null (the row was deleted, for example by `deleteCapture`), the handler still reports a clean success. Return a warning. *(edge-case)*
+- [ ] **F45 · Medium · Unverified · Fix. `library:searchFolders` runs one query per hit.** It runs `SELECT 1 … file_path = ? COLLATE NOCASE` for each hit on every keystroke, which may scan the table each time. Settle it by checking for a NOCASE index. Otherwise load the paths once into a lowercased `Set`, as `withVisits` does. *(blind-hunter)*
+- [ ] **F46 · Low · Reported · Fix. IPC input validation.**
+  - `library:setStudyType` accepts any value; check against `'ECHO'|'CATH'|'IMG'|null`.
+  - `marks:add` doesn't check `kind`, `refId` or `note`.
+  - `videoNotes:add`/`update` don't check `note` or `recordingId` types.
+  - `settings:update` accepts a null partial.
+  - `baseData` is not checked to be a PNG (`assertPngData`).
+  - An annotation can be saved on a `kind:'other'` recording (`ipc/library.ts` ~429, `annotationConflict.ts:101`).
+
+  *(blind-hunter + edge-case)*
+- [ ] **F47 · Low · Reported · Fix. Listener isolation.** In `preload/syncLatch.ts` and the preload `thumbnailsRepaired` loop, one throwing subscriber stops the rest. Wrap each callback in try/catch. *(edge-case)*
+- [ ] **F48 · Low · Reported · Fix. Small shared and type issues.**
+  - `sizeEstimate.ts` returns NaN for a non-finite scale or quality, so the UI shows "about NaN".
+  - `exportName.ts`: `slice(0,80)` can split a surrogate pair; leading and trailing spaces are validated only after trimming; the control-character regex lacks the eslint-disable.
+  - `types.ts`: `Recording.source` has two stacked JSDoc blocks, the first stale; the `ImportProgress` doc is incomplete.
+  - `PreloadApi.projector.onSync` on the main window is dead surface.
+  - The `patientMask` cache is keyed on array identity.
+
+  *(blind-hunter + edge-case)*
+
+## Group 4 — Renderer state (`store.ts`) and `lib/`
+
+- [ ] **F49 · High · Verified (partly) · Fix. Error text with patient names reaches the screen unmasked.** Main-process errors often contain file paths, and those paths contain patient-named folders. AGENTS.md requires masking. Sites:
+  - `lib/reportFailure.ts`.
+  - `store.ts`: `rescan` → `scanError` (rendered raw in `SidePanel/Search.tsx:122`, **verified**), `selectPlaylist`, `deletePlaylistWithUndo`, `releaseQuietly`, `settleCompareBorrows`, `resolveCompareKeep`, `saveResumePoint`, `dismissResumePrompt`.
+  - `Stage.tsx`: `playbackError` (~2607) and the capture and annotation failure toasts (~741, 811, 883, 1103, 1134, 1317, 2758).
+  - `AddVideosModal.tsx` `handleBrowse` `skipped` list and `handleAdd` error.
+  - `NewFromFolderDialog.tsx` `previewError`.
+  - `PlaylistTree.tsx:232` group names (linked folders are masked; groups are not, **verified**).
+
+  Route these through `maskForDisplay`/`displayName`. `maskingCallSites.test.ts` misses them all because the variables are named `err`/`scanError`; add these names to its sensitive lists. *(blind-hunter G4/G5/G6 + edge-case G6 + verification-gap G6)*
+- [ ] **F50 · Medium · Verified · Fix. Play all doesn't stop when another recording is clicked or Compare opens.** Guide §12 and its troubleshooting table say it should stop. `store.ts` `selectRecording` (603) and `chooseCompareRecording` (1051) never clear `playQueue`. Only Stop, the leave-prompt Cancel, playlist delete and queue end do. Clear the queue on a user-initiated select or compare, but not on Play all's own steps. *(verification-gap)*
+- [ ] **F51 · Medium · Reported · Fix. Play all loses its place when a recording appears twice.**
+  - In `playQueueNext`/`Prev`/`Random` (`store.ts` ~984/999/1020), `onSelected` realigns with `findIndex` (the first occurrence) instead of the same-occurrence rule of `queueIndexAfterReload` (E-83).
+  - Removal also uses `findIndex` (~1007).
+  - `playQueueRandom` takes no `onSelected`, so Stage's carry is skipped on random steps.
+  - The three steppers are copy-pasted.
+
+  Extract a pure `queueIndexAfterSelect` with tests. *(verification-gap + edge-case + blind-hunter)*
+- [ ] **F52 · Medium · Reported · Fix. `selectRecording` ordering.** `doSelect` runs `onSelected?.()` before `selectedRecording` is set, across five `set` calls. During Swap, both sides briefly show the same recording (the projector and compare can act on that), and a Play all started behind a cancelled leave prompt stays active on another recording (~4260). Make the selection one `set` and run `onSelected` after it. *(blind-hunter + edge-case)*
+- [ ] **F53 · Medium · Reported · Fix. `loadAnnotation` has no newest-request guard.** Going A→B→A, or a re-read after an in-place save, lets an older answer overwrite the newer one. Use `createLatestRequest`, as `loadPlayback` does. *(blind-hunter)*
+- [ ] **F54 · Medium · Reported · Fix. Projector state is optimistic.**
+  - `toggleProjector`/`toggleProjectorBlank` set the state without awaiting or catching the call, so a failed open shows the projector as on (unhandled rejection).
+  - In `App.tsx` ~91-95, if `onClosed` arrives before the `isOpen()` reply, `projectorOpen` stays stuck at true.
+
+  *(blind-hunter + edge-case G7)*
+- [ ] **F55 · Medium · Reported · Fix. Store races on async results.**
+  - `refreshActivePlaylist` clears NEW badges for a playlist the user has already left; check `activePlaylistId` after the await.
+  - In `settleCompareBorrows`, a failed `loadPatients` makes borrowed files look gone, so they are released without asking.
+  - `closeCompareNow` doesn't reset `compareStartTime`, `compareRightTime` or `compareDiscardPrompt`, so the next compare starts at a leftover time.
+
+  *(edge-case + blind-hunter)*
+- [ ] **F56 · Medium · Reported · Fix. Drawing handlers read stale shape state (both sides).**
+  - `Stage.tsx` eraser (~1512-1527) and `useSideDrawing.ts` `eraseAt`: two mousemoves before a re-render read stale `shapes`, so erased shapes come back and undo re-adds duplicate ids. Use `setShapes(prev => …)`.
+  - Drag mouseup (`Stage.tsx` ~1441-1453, `useSideDrawing.ts`): the undo entry is missing or records a stale position.
+
+  *(edge-case G4 + G5)*
+- [ ] **F57 · Medium · Reported · Fix. `useSideDrawing` diverges from the tested helpers.**
+  - `seed` re-implements `mergeSavedShapes` without its de-duplication, so duplicate saved ids give duplicate shapes and React keys.
+  - `commitText` and `withDraft` re-implement `commitLabelDraft`, and `withDraft` moves an edited label to the top of the z-order.
+  - `useBackdropClose` duplicates `useModalDialog` without the busy guard.
+  - Dead `type SideDrawing`; the header comment says "no zoom/pan".
+
+  Use the shared helpers. *(blind-hunter + edge-case + verification-gap)*
+- [ ] **F58 · Medium · Reported · Fix. `dicomSelection.ts` abort and cleanup.** A signal that is already aborted still starts `copyDiscToTemp`. On a failed copy check or a `readDicomDir` throw, it doesn't `cancelDiscCopy`, so an incomplete temp copy stays on disk. *(edge-case)*
+- [ ] **F59 · Medium · Reported · Fix. `sourceScanMessage.ts` gives no feedback on some results.** A scan that finds only DICOM series, or has only DICOM errors, returns null, so no toast is shown (guide §17). Report series counts and failures. *(blind-hunter + edge-case)*
+- [ ] **F60 · Low · Reported · Fix. Small `lib/` correctness issues.**
+  - `compareRules.ts`: a right duration of NaN or 0 gives a NaN seek.
+  - `shortcutsKey.ts`: Ctrl+H fails with Caps Lock or Shift (use `toLowerCase()`).
+  - `fileCard.ts` shows impossible dates such as 13/45.
+  - `folderPath.ts` `normalizeFolderPath` ignores the `/` vs `\` difference.
+  - `trapTabKey.ts`: the FOCUSABLE list misses `video[controls]`, `summary` and `contenteditable`, includes disabled elements, and radio-group order can let Tab escape.
+  - `drawingEngine.hitTestShape` treats outlined circles and rects as filled.
+  - `buildDraggableShape` silently turns `text`/`eraser` into a rect.
+  - `errorWithoutPaths` matches any slash, including dates.
+  - `exportSize.ts` can underestimate the space needed when unticked files are smaller than average.
+
+  *(edge-case + blind-hunter)*
+- [ ] **F61 · Low · Reported · Fix. Store user-path gaps.**
+  - `store.addLinkedFolder` discards `skipped`; the restore path reports it.
+  - Restoring a deleted playlist gets a new id, loses the Play all position and NEW badges, and its messages show internal ids.
+  - `displayName` duplicates `maskForDisplay`.
+
+  *(blind-hunter + verification-gap)*
+
+## Group 5 — `Stage.tsx`
+
+- [ ] **F62 · High · Reported · Fix. Undo after a capture discards unsaved drawings without asking.** The Undo callback in `onCaptureSaved` (~924-942) calls `useAppStore.setState({selectedRecording:null,…})` directly, which bypasses the navigation guard and `LeaveDrawingsDialog`. Route it through the guard, or refuse Undo while there are unsaved drawings. *(edge-case + blind-hunter)*
+- [ ] **F63 · High · Unverified · Fix. Drawings may be stored at wrong media coordinates when the media is smaller than the stage.** `<video>`/`<img>` use `maxWidth/maxHeight:100%` and are never enlarged (~2568, 2577, comment ~2337). Pointer mapping uses `computeFitScale` (~1353, 1399, 1428, 1454), which does enlarge, and the `DrawingLayer` SVG fills the stage. If real, strokes look correct on screen but are composited elsewhere on Ctrl+S. To settle it, draw on a 320×240 picture in a large window, save, and inspect the PNG. *(verification-gap)*
+- [ ] **F64 · Medium · Reported · Fix. The global keydown handler has stale dependencies.** The effect at ~1912-2072 omits `rightView`, `annotation`, `stageShapes`, `savedShapeIds` and `thumbVersion`. C, Shift+C and Ctrl+S on the right side bake in an old brightness/contrast, and Ctrl+S can save a new file instead of overwriting in place. Use a ref refreshed every render (the `advanceRef` pattern). *(blind-hunter + verification-gap)*
+- [ ] **F65 · Medium · Reported · Fix. A right-side in-place save result lands on the wrong recording.** ~1084-1090: if the right side changes before the result arrives, the old picture's shapes and token are applied to the new one. Check `compareRecording?.id === target.id` first. *(edge-case)*
+- [ ] **F66 · Medium · Reported · Fix. Keys ignore the active compare side** (guide §7: "the side with the blue border is the one your keys act on"). Space, ←/→, Shift+←/→ and S always act on the left side, and B adds the note to the left recording. *(blind-hunter)*
+- [ ] **F67 · Medium · Reported · Fix. C saves the wrong content.**
+  - (a) With the right side active but not ready, it saves the *left* frame ("trying main stage instead", ~818). It should refuse.
+  - (b) In draw mode on an annotated picture, `imageSrc` is `annotation.basePath`, so C saves the clean base without the drawings shown on screen (~425). Capture what is shown, consistently.
+
+  *(blind-hunter)*
+- [ ] **F68 · Medium · Reported · Fix. Frame stepping starts from a lagging frame number.** `stepFrame` (~577-590) uses the store's `currentFrame`, which updates only on `timeupdate`/`seeked`, so key repeat collapses several steps into one (guide §3 "exactly one frame"). Use `el.currentTime * fps`. *(edge-case + blind-hunter)*
+- [ ] **F69 · Medium · Reported · Fix. Alt+click in zoom mode doesn't match right-click** (guide §4 step 4). The Alt check (~1531) runs before the zoom-mode branch. When zoomed, Alt+click jumps straight to 100%; at 100% it zooms *in*. Use `rightClickView`. *(blind-hunter)*
+- [ ] **F70 · Medium · Reported · Fix. Play all picture timer.** The dwell effect (~2266-2290) keeps counting in draw mode, then raises the leave prompt, and Cancel stops Play all; pause it while `drawMode` is on. A NaN or undefined `playAllPictureDurationSeconds` never advances and the banner shows NaN; validate it. *(blind-hunter + edge-case)*
+- [ ] **F71 · Medium · Reported · Fix. Draw mode on a `kind:'other'` file shows "Still loading media" forever** (~1352-1357). Disable drawing with a clear message. *(edge-case)*
+- [ ] **F72 · Medium · Reported · Fix. Duplicated logic in Stage drifts from the tested helpers.**
+  - Ctrl+wheel (~2112-2128) re-implements `zoomAt`, and a local `clampZoom` (~614) duplicates the one in `lib/sideView`.
+  - Shift-to-square (~1407-1413, also `useSideDrawing.ts:215-219`).
+  - The label commit rules (~1674-1712, also in `useSideDrawing`).
+  - The capture/annotate pipeline is copied four times (`captureFrame`, `tryCaptureComparePane`, `saveAnnotatedFrame`, `saveRightAnnotated`).
+
+  Extract to `lib/` and reuse. *(verification-gap + blind-hunter)*
+- [ ] **F73 · Medium · Verified · Decide (D7). S rewinds but doesn't stop.** *(blind-hunter)*
+- [ ] **F74 · Medium · Reported · Decide (D8). Full screen while comparing.** *(blind-hunter)*
+- [ ] **F75 · Medium · Reported · Decide (D9). Brightness/contrast is baked into annotated saves.** *(blind-hunter)*
+- [ ] **F76 · Low · Reported · Fix. Accessibility.** The label `<textarea>` has no `aria-label`, and its position is fixed when it opens, so it drifts on zoom or resize. The mini-map (`role="img"`) can only be used with a pointer. *(blind-hunter)*
+
+## Group 6 — Renderer components: Playlists, Converter, Import, SidePanel, Settings, Search
+
+- [ ] **F77 · Medium · Verified · Fix. Pressing Escape in the new-playlist name field still creates "New playlist".** In `Playlists/index.tsx:146-149` and `SidePanel/Lists.tsx:163-166`, Escape unmounts the input, its `onBlur` then calls `handleCreate()`. Add a cancelled ref, like `renameCancelledRef` in the same file. *(blind-hunter + edge-case)*
+- [ ] **F78 · Medium · Reported · Fix. Pressing Escape on a group rename can still commit it.** `PlaylistTree.tsx` ~213-222: same blur-on-unmount problem. Re-entering rename also doesn't reset `renameValue`. *(blind-hunter + edge-case)*
+- [ ] **F79 · Medium · Verified · Fix. A playlist item whose file is missing disappears.** `PlaylistTree.tsx:96` returns `<></>` when `recording` is null. The item can't be removed but still counts toward the totals and Play all. Render a "Missing file" row with a remove button. *(blind-hunter + edge-case)*
+- [ ] **F80 · Medium · Verified · Fix. The export dialog's file count is wrong when playlists share a file.** `ExportModal.tsx:110-121` `tickedFileCount` counts a recording once across all playlists, but `exportCopyPlan` copies it once per playlist, so the footer count and size estimate are low. It also counts stale exclusions and unloaded trees. Compute the count from `exportCopyPlan(pruneExcluded(...))` in a tested `lib/` helper. *(verification-gap + edge-case)*
+- [ ] **F81 · Medium · Reported · Fix. Export dialog safety and preview issues.**
+  - When `export.preflight` rejects, the fallback `patientCount:0` hides the "drive kept safe" confirmation, which main then requires, so the user is stuck.
+  - The hard-coded `exportNeedsSafety(...,false)` has no explanation.
+  - The package preview always lists `notes.json`/`bookmarks.json` even when they are unticked.
+  - `formatBytes` has no GB tier.
+  - Section numbering starts at "2 ·".
+  - A stale `initialPlaylistId` stays selected invisibly and is sent to preflight and run.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F82 · Medium · Reported · Fix. Import dialog issues.**
+  - On the done step, the header ✕ calls `closeImport` and skips the result toast (Escape and the backdrop go through `finish`).
+  - When `verifyResult.ok === false`, Continue stays enabled with no explanation.
+  - `progress` isn't reset at `runImport`.
+  - A `resolveConflicts` result can land on a newly reopened session; add a latest-request token.
+  - The raw step ids are shown.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F83 · Medium · Reported · Fix. Converter UI issues.**
+  - The Lossless MKV format radio is enabled with no DICOM source, then reverted at once by the E-57 effect, so the click looks ignored.
+  - `queueActive = jobs.length > 0` counts finished jobs, which hides the one-file preview (guide §17).
+  - The job ✕ works on a running job with no confirmation.
+  - An `onProgress` event can be overwritten by an older `getJobs` snapshot.
+  - Discard can race the resume enqueue.
+  - A non-DICOM source without `filePath` is labelled "DICOM series".
+  - `DicomPickerModal` shows a misleading "Could not copy the disc" message.
+  - Status is shown as raw enum values.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F84 · Medium · Reported · Fix. Side-panel failures are silent and lose typed text.**
+  - `VideoNotes.tsx`: `saveNoteText`, `moveVideoNote`, `addVideoNote`, the Undo re-add and `videoNotes.update(...).then(done)` have no catch.
+  - `handleRemove` discards the draft before `await removeVideoNote` with no try/catch, so a failed delete loses the text.
+  - The ribbon `addMark`/`removeMark` in `Search.tsx:46-54` have no `reportFailure`, and a double click makes duplicate bookmarks.
+  - `Lists.tsx:224` `addCurrentRecordingToActivePlaylist` has no catch and no duplicate check.
+  - In `Bookmarks.tsx:241`, Undo after re-bookmarking duplicates the bookmark.
+  - `VideoNotes` jumps to a note on a linked-folder-only recording show a false "no longer in library" (no `getRecording` fallback, unlike Bookmarks A-32).
+
+  *(blind-hunter + edge-case + verification-gap)*
+- [ ] **F85 · Medium · Reported · Fix. Add-videos and new-from-folder races.**
+  - `AddVideosModal.tsx` ~124-126: rows ticked before `getTree` resolves, or after a `contentsError`, are added again as duplicates.
+  - `NewFromFolderDialog.tsx`: if `createPlaylist` succeeds but the refresh rejects, it reports "not created", so a retry makes a duplicate.
+  - During a playlist switch, the button can name one playlist and link into another.
+
+  *(edge-case)*
+- [ ] **F86 · Medium · Reported · Fix. Settings issues.**
+  - `pickImportFolder` de-duplicates by exact string (`SettingsModal.tsx:148`), but the export side normalises, so duplicate chips appear.
+  - "Default export folder" works only when "Remember last export folder" is on.
+  - The "Hide patient names by default" description understates what it does.
+  - "Database connected." is a fixed string.
+
+  *(blind-hunter + edge-case + verification-gap)*
+- [ ] **F87 · Low · Reported · Fix. Playlist tree usability.**
+  - Removing an item (even a group with its whole subtree) has no confirmation or Undo.
+  - Moving into a group is drag-only, with no way back to the top level.
+  - Drag uses numeric `text/plain`, so a foreign drop of "12" moves item 12; use a custom MIME type.
+  - Colours are hard-coded hex values.
+  - The expand label says "group" on linked folders.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F88 · Low · Reported · Fix. The shortcut table and the code disagree.** Settings says F2/Delete act on "the playlist or playlist item", but only the playlist is handled. "Delete playlist (Del)" works only when `tab === 'playlists'`. In `Playlists/index.tsx` ~367, a context-menu Rename followed by a `selectPlaylist` rejection leaves `renamingId` set. *(blind-hunter + edge-case)*
+- [ ] **F89 · Low · Reported · Fix. SearchEverything.**
+  - The notes search covers only the open recording, although the box says "notes".
+  - The recent rows can't be reached by keyboard, and there are no listbox semantics.
+  - A missing bookmark target does nothing on Enter, with no feedback.
+  - `activeIndex` can point past the end after the list shrinks.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F90 · Low · Reported · Fix. Dialog plumbing and accessibility.**
+  - `ExportModal`, `NewFromFolderDialog` and `SettingsModal` hand-roll focus trap, Escape and backdrop handling instead of `useModalDialog`.
+  - Bookmark reminder inputs have no `aria-label`.
+  - The Rescan button has only a `title`.
+  - The VideoNotes doc comment ("＋") doesn't match the button ("Move here").
+
+  *(blind-hunter)*
+
+## Group 7 — Renderer shell and other components (App, ProjectorWindow, Compare*, FileListPanel, DrawToolbar…)
+
+- [ ] **F91 · Medium · Verified · Decide (D3). No Content-Security-Policy.** *(blind-hunter + verification-gap)*
+- [ ] **F92 · Medium · Reported · Fix. Projector window robustness** (`ProjectorWindow.tsx`).
+  - A rejected `settings.get()` fails the whole load, and the header is never fetched (~93-97).
+  - A `kind:'other'` file goes through `playback.preview` before the `isOther` check (~99).
+  - On an `img` error with no `baseImagePath`, the audience sees a broken image and the shapes stick (~204-207).
+  - `CompareMirror` renders a `<video>` for a right side of `kind:'other'`.
+  - `RecordingMirror` lacks `CompareMirror`'s `hasLaser` frame loop, so the laser freezes or jumps on the main side.
+  - `main.tsx:8`: a missing or NaN `recordingId` loads recording 0 or NaN instead of a black screen.
+
+  *(blind-hunter + edge-case + verification-gap)*
+- [ ] **F93 · Medium · Reported · Fix. Escape on the first-run tour also triggers App's Escape actions.** `FirstRunTour.tsx:93-103`: App's window listener was registered first, so `stopImmediatePropagation` comes too late. The query is cleared, the side panel closes, or compare exits. Register the tour listener in the capture phase. The listener also uses a stale `finish` and fires inside text fields. *(blind-hunter + edge-case)*
+- [ ] **F94 · Medium · Reported · Fix. Window drop and the P key.**
+  - In `App.tsx` `onDrop`, a dropped folder opens Import even while another `aria-modal` dialog is open. Only the first item is used, silently. `onDragOver` accepts non-file drags.
+  - `App.tsx:170-173`: P fires with Ctrl/Meta/Alt held and on auto-repeat, so it can add to the playlist several times.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F95 · Medium · Reported · Fix. The right compare pane has no load-error state.** In `ComparePanel.tsx`:
+  - The `<img>`/`<video>` have no `onError` (~553-581), so the pane stays black and drawing is disabled silently (the projector has an E-91 fallback).
+  - `void el.play()` has no catch (~272).
+  - `step()` doesn't clamp to the duration.
+  - The Play button never reflects playing or paused, and −1/+1 lack `aria-label`s.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F96 · Medium · Reported · Fix. `CompareKeepDialog` can be resolved twice.** `addingRef` guards only Add. "Don't add", Escape or the backdrop can still `resolve(null)` while the add is running. Use one resolved guard and pass `busy` to `useModalDialog`. *(blind-hunter)*
+- [ ] **F97 · Low · Reported · Fix. CompareChooser.**
+  - The reset misses `pcRecordingIds`, so released files stay in "This PC".
+  - A drop while busy is silently ignored.
+  - A fallback row's second line renders as " · ".
+  - A `loadPatients` rejection after a borrow leaves "This PC" empty and the pick can't be confirmed.
+  - `CompareFoldersDialog` `addFolder` swallows picker and default-folder errors.
+
+  *(blind-hunter + edge-case)*
+- [ ] **F98 · Low · Reported · Fix. FileListPanel.**
+  - Always uses `borderLeft` and right-facing arrows, even when `fileListPosition === 'left'`.
+  - The collapsed strip lacks `aria-label`/`aria-expanded`.
+  - The Ctrl+click compare pick survives filter changes, so compare can open with a file the user can't see.
+
+  *(blind-hunter)*
+- [ ] **F99 · Low · Reported · Fix. Small UI items.**
+  - App's "connected" status dot ignores whether the DB actually loaded.
+  - Transport note marks can't be reached by keyboard and are keyed by index.
+  - DrawToolbar has imports in the middle of the file, and its flyouts have no Escape or arrow keys.
+  - RelinkDialog can show an empty toast (no `|| 'unknown error'`).
+  - TitleBar's `isMaximized()` has no catch, can apply a stale value, and Minimize/Close lack titles.
+  - CompareDiscardDialog can say "0 drawings".
+  - PlayAllBanner never disables Prev/Next at the ends and uses emoji glyphs.
+  - Buttons lack `type="button"`.
+
+  *(blind-hunter + edge-case)*
+
+---
+
+## Test-coverage gaps (verification-gap lens; all Medium, Fix = extract the logic into a pure module and add a colocated test)
+
+Group 1 (main storage/import)
+- [ ] **T1** `playlists.ts` `insertRecordingAfter`: capture placement (sibling shift, linked-folder anchor, append fallback). Move it to an Electron-free `playlistRows.ts` that takes a `Db`, and test it with sql.js.
+- [ ] **T2** `playlists.ts` `syncFolderChildren` and `relinkFolder`: no duplicates on rescan, `added_at` set only on rescan, the descendant path rewrite.
+- [ ] **T3** `import.ts` ~448-484: re-import reuses the same patient (E-27), and keep-separate ids don't mint `P1-3`. Extract `resolveImportedPatient(db, …)`.
+- [ ] **T4** `scan.ts` ~300-328: the case-variant `storedPath` (CR-50) is only tested by a copy of the logic. Extract the folder write step.
+- [ ] **T5** `diskImport.ts` `importFilesIntoLibrary`: attach for `assessment_id NULL`, existing rows untouched, `.dcm` skipped. Inject `Db`.
+
+Group 2 (main media/export)
+- [ ] **T6** `converter.ts` `resolveFormat`, the lossless-only-for-DICOM skip, and `deIdentify` → `stripMetadata`.
+- [ ] **T7** `converter.ts` the first output-name pick (source, other jobs, disk, `.part`).
+- [ ] **T8** `converter.ts` `enqueue` de-duplication against running, stopping and canceled jobs.
+- [ ] **T9** `converter.ts` `destinationForJob` fallback order and `usedFallback`.
+- [ ] **T10** `converter.ts` `isFolderInUse` job→paths mapping (series files + DICOMDIR, CR-13).
+- [ ] **T11** `ffmpeg.ts` `parseFrameRate`/`probe`: fps and frame-count derivation. Extract `parseProbe(stdout)`.
+- [ ] **T12** `dicomDir.ts`: multiple series and patients, an empty series, a nested DICOMDIR.
+- [ ] **T13** `export.ts` ~281-295: note and bookmark masking and per-copy fan-out.
+- [ ] **T14** `export.ts` ~196-203: case-insensitive de-duplication of playlist folder names.
+
+Group 3 (IPC/preload/shared)
+- [ ] **T15** `library:deleteCapture`: the captures-only guard and the unlink-then-delete order. A regression here could delete an original recording.
+- [ ] **T16** `library:saveAnnotatedFrame` / `saveNewAnnotatedPicture`: the warnings and the decision to drop the base. Extract `annotatedSaveOutcome`.
+- [ ] **T17** `result()` / `saveCapture` / `saveCompareFrame`: `recordingId` and `'saved-elsewhere'`; Undo depends on them.
+- [ ] **T18** `library:getPatientTree` assembly and the `otherFilesCache` mtime check.
+- [ ] **T19** Preload channel names vs `ipcMain.handle`/`on` registrations: add `src/main/ipcChannels.test.ts`, a source-scan test like `maskingCallSites.test.ts`.
+
+Group 4 (state/lib)
+- [ ] **T20** `store.ts` Play all realignment keeps the same occurrence (see F51).
+- [ ] **T21** `store.ts` ~512/517/568: the `patients` masking rule, inline three times. Extract `displayedPatients(raw, hide)`.
+- [ ] **T22** `store.ts` ~1163-1195: the resume-prompt gates (`rememberPosition`, <3 s, no seek for pictures).
+- [ ] **T23** `useSideDrawing` `commitText`/`withDraft` pinned to `commitLabelDraft`; z-order preserved.
+- [ ] **T24** No tests for `useSideDrawing.ts`, `trapTabKey.ts`, `folderPath.ts`, `drawingShapes.tsx` or `store.ts`. The `staleLoads.mayClearPlaybackLoading` test checks an identity function.
+
+Group 5 (Stage)
+- [ ] **T25** Ctrl+wheel zoom should use `zoomAt`/`clampZoom` from `lib/sideView`.
+- [ ] **T26** Navigation-guard decision (Stage ~390-408): the first switch is kept, a close replaces it, then the right-side prompt.
+- [ ] **T27** Stage Esc layer order (~2202-2256). Extract `stageEscLayer(state)`.
+- [ ] **T28** Shift-to-square constraint: extract `squareConstrain` into `drawingEngine.ts` and use it on both sides.
+- [ ] **T29** Label commit rules: extract `textCommitAction` and use it on both sides.
+
+Group 6 (components)
+- [ ] **T30** Converter "unfinished" status set, repeated four times. Extract `isUnfinishedJob`/`unfinishedSources`.
+- [ ] **T31** Converter preset/format coupling. Extract `nextPresetState`.
+- [ ] **T32** `Import/index.tsx:48` `patientLabel` masking. Add `localName`/`importedName` to `SENSITIVE_EXACT` in `maskingCallSites.test.ts`.
+- [ ] **T33** Export `tickedFileCount` vs `exportCopyPlan` (see F80).
+- [ ] **T34** Recent-folder push at three sites. Add `pushRecentFolder` and `folderPath.test.ts`.
+- [ ] **T35** Bookmarks/VideoNotes debounce, flush and delete-cancel (E-54/E-55). Extract `createDebouncedSaver`.
+- [ ] **T36** AddVideosModal partial-failure untick logic.
+- [ ] **T37** NewFromFolderDialog `linkFailed`/`describeLink` rollback rule.
+- [ ] **T38** SettingsModal `nearest()` tie-breaking.
+
+Group 7 (shell)
+- [ ] **T39** Untested inline logic:
+  - The projector shape selection on fallback (`burnedShapeIds`): extract `projectorShapes`.
+  - The right-side unsaved count that drives the Discard prompt.
+  - App's Escape layer order (`lib/escapeLayer.ts`).
+  - The A-65 startup loads (`lib/startupLoads.ts`).
+  - The Ctrl+click compare pair (`nextComparePick` in `fileStep.ts`).
+
+---
+
+## Rejected during triage (no action)
+
+- `dicom-parser.d.ts` lacks `untilTag`, "so typecheck fails": **false**. `npm run typecheck` passes on `5e54518`. Only the header comment is stale (kept in F35).
+- `AddVideosModal.tsx` shows `{g.name}` unmasked: **false**. `groups` come from the store's `patients`, which are already masked (`store.ts` ~568).
+- `settingsCodec.ts` lacks an upper bound on `playbackSpeed` (>16 throws): **low, rejected**. It is only reachable through a renderer bug, since the UI offers fixed choices.
+- `ipc/projector.ts` `getAllDisplays()` returns an empty array: **false**. It is unreachable on a running desktop.
+- `FileListPanel` `patient.name` unmasked: **false**. The reviewer itself noted the store's `patients` are masked.
+- Duplicate restatements of findings above (several "Other findings" entries) were merged into their F entries.
+
+## Follow-up
+
+- Re-run the **Group 2 edge-case hunter**, which failed on a rate limit.
+- After fixing, run a fresh review of the branch diff.

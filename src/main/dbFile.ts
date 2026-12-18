@@ -4,7 +4,7 @@ import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js'
 // Electron-free so it can be unit-tested in node.
 //
 // Layout next to the library file `<path>`:
-//   <path>.tmp              -- a persist in progress; read back only when <path> is missing (E-62)
+//   <path>.tmp              -- a persist in progress; promoted at load when it is a valid database (E-62, F1)
 //   <path>.bak              -- the previous persist (always exactly one behind)
 //   <path>.corrupt-<ts>     -- a damaged file set aside at load; never deleted
 
@@ -20,7 +20,12 @@ export const nodeDbFileIo: DbFileIo = {
     const fd = openSync(path, 'w')
     try {
       let offset = 0
-      while (offset < bytes.length) offset += writeSync(fd, bytes, offset, bytes.length - offset)
+      while (offset < bytes.length) {
+        const n = writeSync(fd, bytes, offset, bytes.length - offset)
+        // A zero-byte write would otherwise loop forever (F16).
+        if (n <= 0) throw new Error(`Short write to ${path}`)
+        offset += n
+      }
       fsyncSync(fd)
     } finally {
       closeSync(fd)
@@ -135,21 +140,25 @@ function setAside(file: string, mainPath: string): string {
 export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
   const bak = `${path}.bak`
   const tmp = `${path}.tmp`
-  // E-62: a crash between persist's two renames (main -> .bak, then .tmp -> main) leaves no main
-  // file but a complete, fsynced .tmp holding the newest write. Promote it rather than lose it.
+  // E-62 / F1: persist writes and fsyncs .tmp before touching the main file, and a failed write
+  // removes .tmp, so a .tmp that opens as a valid database is always the newest write. A crash
+  // before the rotation (main still there) or between the two renames (no main) leaves it behind:
+  // promote it rather than lose it, keeping the current main as .bak like a normal persist.
   let tmpDamaged = false
   let keptTmp: string | null = null
-  if (!existsSync(path) && existsSync(tmp)) {
+  if (existsSync(tmp)) {
+    const hadMain = existsSync(path)
     const pending = openChecked(SQL, tmp)
     if (pending.state === 'ok') {
       try {
+        if (hadMain) renameSync(path, bak)
         renameSync(tmp, path)
       } catch {
         // Loaded anyway; the next persist writes the main file.
       }
       return { db: pending.db, recovery: null }
     }
-    if (pending.state === 'bad') {
+    if (pending.state === 'bad' && !hadMain) {
       // It may hold the only copy of the latest write: keep it for recovery (CR-38).
       tmpDamaged = true
       keptTmp = setAside(tmp, path)
