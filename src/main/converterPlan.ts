@@ -79,12 +79,3 @@ export function jobReadPaths(item: Pick<ConverterSourceItem, 'key' | 'isDicom' |
   if (item.isDicom) return [...seriesFiles(item.key), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])]
   return item.filePath ? [item.filePath] : []
 }
-
-/**
- * D1: what a normal quit leaves of the queue. Nothing is canceled: a running job goes back to `queued`
- * (from the start, like a resumed pause) and queued and paused jobs stay as they are, so the next launch
- * offers to carry on (guide §17).
- */
-export function jobsAfterQuit<J extends Pick<ConverterJobState, 'status' | 'progressPct' | 'message'>>(queue: readonly J[]): J[] {
-  return queue.map((j) => (j.status === 'running' ? { ...j, status: 'queued', progressPct: 0, message: null } : j))
-}

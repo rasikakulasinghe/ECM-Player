@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { chooseDestination, encodeOptions, jobReadPaths, jobsAfterQuit, mergeEnqueued, pickOutputPath, resolveFormat, skipReason } from './converterPlan'
+import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, resolveFormat, skipReason } from './converterPlan'
 import { normaliseRestoredJob, RESUME_PENDING } from './converterStop'
 
 describe('format and options (T6)', () => {
@@ -60,19 +60,7 @@ describe('jobReadPaths (T10)', () => {
   })
 })
 
-describe('quit keeps the batch (D1, F21)', () => {
-  it('a running job goes back to queued from 0 %; others stay', () => {
-    const out = jobsAfterQuit([
-      { status: 'running', progressPct: 60, message: null },
-      { status: 'queued', progressPct: 0, message: null },
-      { status: 'paused', progressPct: 0, message: 'x' }
-    ] as const)
-    expect(out.map((j) => [j.status, j.progressPct])).toEqual([
-      ['queued', 0],
-      ['queued', 0],
-      ['paused', 0]
-    ])
-  })
+describe('a batch stopped by a quit (D1, F21)', () => {
   it('a job saved with a pending resume restores as queued at 0 %', () => {
     expect(normaliseRestoredJob({ status: 'paused', message: RESUME_PENDING, progressPct: 70, options: undefined })).toMatchObject({ status: 'queued', progressPct: 0, message: null })
   })
