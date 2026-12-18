@@ -113,7 +113,14 @@ function rebuildTable(rawDb: SqlJsDatabase, table: string, columnsSql: string): 
   const tmp = `${table}_repair_tmp`
   rawDb.run(`ALTER TABLE ${table} RENAME TO ${tmp};`)
   rawDb.run(`CREATE TABLE ${table} ${columnsSql};`)
-  rawDb.run(`INSERT INTO ${table} SELECT * FROM ${tmp};`)
+  // F15: copied by an explicit column list (the columns both tables have), never `SELECT *` by
+  // position, so an older table with another column order can't misalign.
+  const columnsOf = (name: string): string[] => (rowsFromExec(rawDb.exec(`PRAGMA table_info(${name})`)) as { name: string }[]).map((c) => c.name)
+  const wanted = new Set(columnsOf(table))
+  const cols = columnsOf(tmp)
+    .filter((c) => wanted.has(c))
+    .join(', ')
+  rawDb.run(`INSERT INTO ${table} (${cols}) SELECT ${cols} FROM ${tmp};`)
   rawDb.run(`DROP TABLE ${tmp};`)
 }
 

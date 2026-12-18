@@ -80,15 +80,7 @@ export interface ProbeAndThumbnailResult {
   thumbPath: string | null
 }
 
-/**
- * Probes (video only) and thumbnails a media file -- the one piece of logic
- * shared byte-for-byte across every "insert a recording row" call site
- * (`ensureRecordingForFile`/`insertRecordingForAssessment` below, `import.ts`'s
- * `importRecordingFile`, and `scan.ts`'s `scanLibrary`). Each call site keeps its own
- * INSERT/conflict/assessment-linking logic; this only extracts the
- * probe+thumbnail block itself. Thumbnailing failures are swallowed here
- * (as before); a probe failure is left to the caller to handle.
- */
+/** Thumbnails and probes that failed recently, so a bad file costs its timeout once (see failureMemo.ts). */
 const failedMedia = createFailureMemo()
 
 async function tryThumbnail(filePath: string, isImage: boolean, key: string): Promise<string | null> {
@@ -101,6 +93,15 @@ async function tryThumbnail(filePath: string, isImage: boolean, key: string): Pr
   }
 }
 
+/**
+ * Probes (video only) and thumbnails a media file -- the one piece of logic
+ * shared byte-for-byte across every "insert a recording row" call site
+ * (`ensureRecordingForFile`/`insertRecordingForAssessment` below, `import.ts`'s
+ * `probeImportedFile`, `diskImport.ts`, linked folders and `scan.ts`'s `scanLibrary`). Each call site keeps its own
+ * INSERT/conflict/assessment-linking logic; this only extracts the
+ * probe+thumbnail block itself. Thumbnailing failures are swallowed here
+ * (as before); a probe failure is left to the caller to handle.
+ */
 export async function probeAndThumbnail(filePath: string, kind: 'video' | 'image'): Promise<ProbeAndThumbnailResult> {
   let fps: number | null = null
   let frameCount: number | null = null
@@ -187,8 +188,8 @@ export async function insertRecordingForAssessment(
  * study type's filter in the file list. The `ON CONFLICT(file_path)` clause
  * only refreshes `assessment_id` if this exact path is ever saved to twice
  * (it won't be, since `uniqueOutputPath` guarantees a fresh path each time);
- * a later *rescan* of this same file goes through `scan.ts`'s separate
- * `upsertRecording`, not this function.
+ * a later *rescan* of this same file goes through `scan.ts`'s own
+ * `UPSERT_SCANNED_RECORDING` (recordingRows.ts), not this function.
  */
 export async function insertCaptureRecording(
   assessmentId: number | null,

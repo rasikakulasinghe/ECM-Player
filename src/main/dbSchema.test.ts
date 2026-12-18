@@ -66,6 +66,9 @@ describe('indexes (CR-49, CR-50)', () => {
     migrate(raw, wrap(raw, () => {}))
     const plan = rows(raw, "EXPLAIN QUERY PLAN SELECT * FROM recordings WHERE file_path = 'x' COLLATE NOCASE ORDER BY id LIMIT 1")
     expect(plan.map((r) => String(r.detail)).join(' ')).toContain('idx_recordings_path_nocase')
+    // F10: the either-separator lookup (pathMatchSql) still uses it.
+    const both = rows(raw, "EXPLAIN QUERY PLAN SELECT * FROM recordings WHERE file_path COLLATE NOCASE IN ('C:\\x', 'C:/x') ORDER BY id LIMIT 1")
+    expect(both.map((r) => String(r.detail)).join(' ')).toContain('idx_recordings_path_nocase')
   })
 })
 
@@ -112,5 +115,27 @@ describe('schema migration', () => {
     raw.run("INSERT INTO patients VALUES ('p', 'x')")
     migrate(raw, db)
     expect(rows(raw, 'SELECT count(*) AS n FROM patients')[0].n).toBe(1)
+  })
+})
+
+describe('NOT NULL rebuild (F15)', () => {
+  it('copies by column name, so an old table with another column order keeps every value in place', () => {
+    const raw = new SQL.Database()
+    raw.run(`
+      CREATE TABLE patients (id TEXT PRIMARY KEY, name TEXT NOT NULL);
+      CREATE TABLE assessments (id INTEGER PRIMARY KEY AUTOINCREMENT, patient_id TEXT NOT NULL, folder_path TEXT NOT NULL UNIQUE, raw_folder_name TEXT NOT NULL, date TEXT);
+      CREATE TABLE recordings (
+        file_name TEXT NOT NULL, id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, file_path TEXT NOT NULL UNIQUE,
+        assessment_id INTEGER NOT NULL REFERENCES assessments(id), fps REAL
+      );
+      INSERT INTO patients VALUES ('p1', 'Jane');
+      INSERT INTO assessments (patient_id, folder_path, raw_folder_name) VALUES ('p1', 'C:/v1', 'v1');
+      INSERT INTO recordings (file_name, kind, file_path, assessment_id, fps) VALUES ('a.mp4', 'video', 'C:/v1/a.mp4', 1, 25);
+    `)
+    createTables(raw)
+    migrate(raw, wrap(raw, () => {}))
+    expect(rows(raw, 'SELECT id, file_name, kind, file_path, assessment_id, fps FROM recordings')).toEqual([
+      { id: 1, file_name: 'a.mp4', kind: 'video', file_path: 'C:/v1/a.mp4', assessment_id: 1, fps: 25 }
+    ])
   })
 })

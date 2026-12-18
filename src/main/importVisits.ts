@@ -31,7 +31,7 @@ export interface FolderVisit {
 export function visitForFolder(db: Db, folder: string, parse: ParseFolderName = parsePatientFolder, platform: string = process.platform): FolderVisit {
   // F10: the same folder spelt with another case or separator is the same visit on Windows.
   const match = pathMatchSql('folder_path', platform)
-  const existing = db.prepare(`SELECT id FROM assessments WHERE ${match.sql} ORDER BY id LIMIT 1`).get(match.param(folder)) as { id: number } | undefined
+  const existing = db.prepare(`SELECT id FROM assessments WHERE ${match.sql} ORDER BY id LIMIT 1`).get(...match.params(folder)) as { id: number } | undefined
   if (existing) return { id: Number(existing.id), createdVisit: false, createdPatientId: null }
   const parsed = parse(basename(folder))
   const patientId = parsed?.patientId ?? UNASSIGNED_PATIENT_ID

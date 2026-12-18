@@ -6,11 +6,12 @@ export function pathKey(p: string, platform: NodeJS.Platform | string = process.
 }
 
 /**
- * The same comparison in SQL (F10): `sql` matches `column` against one `?` parameter, which must be
- * passed through `param`. On Windows it ignores case (ASCII) and `/` vs `\`.
+ * The same comparison in SQL (F10): `sql` matches `column` against the parameters `params(p)` gives. On
+ * Windows it ignores case (ASCII) and finds the path spelt with either separator, written so the
+ * `COLLATE NOCASE` index on the column can still be used.
  */
-export function pathMatchSql(column: string, platform: NodeJS.Platform | string = process.platform): { sql: string; param: (p: string) => string } {
+export function pathMatchSql(column: string, platform: NodeJS.Platform | string = process.platform): { sql: string; params: (p: string) => string[] } {
   return platform === 'win32'
-    ? { sql: `REPLACE(${column}, '/', '\\') = ? COLLATE NOCASE`, param: (p) => p.replace(/\//g, '\\') }
-    : { sql: `${column} = ?`, param: (p) => p }
+    ? { sql: `${column} COLLATE NOCASE IN (?, ?)`, params: (p) => [p.replace(/\//g, '\\'), p.replace(/\\/g, '/')] }
+    : { sql: `${column} = ?`, params: (p) => [p] }
 }

@@ -10,7 +10,7 @@ import { pathMatchSql } from './pathKey'
 export function recordingRowByPath(db: Db, filePath: string, platform: string = process.platform): unknown {
   // F10: separators too ("D:/x/a.mp4" is "D:\x\a.mp4").
   const match = pathMatchSql('file_path', platform)
-  return db.prepare(`SELECT * FROM recordings WHERE ${match.sql} ORDER BY id LIMIT 1`).get(match.param(filePath))
+  return db.prepare(`SELECT * FROM recordings WHERE ${match.sql} ORDER BY id LIMIT 1`).get(...match.params(filePath))
 }
 
 /**

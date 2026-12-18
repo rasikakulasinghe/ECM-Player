@@ -12,4 +12,13 @@ describe('createFailureMemo', () => {
     t = 1000
     expect(memo.has('a')).toBe(false)
   })
+  it('sweeps expired entries as new ones arrive, so it never grows without bound (F18)', () => {
+    let t = 0
+    const memo = createFailureMemo(1000, () => t)
+    for (let i = 0; i < 64; i++) memo.add(`old${i}`)
+    t = 5000
+    for (let i = 0; i < 10; i++) memo.add(`new${i}`)
+    expect(memo.size()).toBe(10)
+    expect(memo.has('new3')).toBe(true)
+  })
 })
