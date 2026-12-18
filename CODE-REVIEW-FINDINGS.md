@@ -360,7 +360,7 @@
   - Status is shown as raw enum values.
 
   *(blind-hunter + edge-case)*
-- [ ] **F84 · Medium · Reported · Fix. Side-panel failures are silent and lose typed text.**
+- [x] **F84 · Medium · Reported · Fix. Side-panel failures are silent and lose typed text.** **Resolution:** VideoNotes: saves, move, add and Undo report failures; a failed delete keeps (and re-saves) the typed text; a jump to a linked-folder-only recording looks it up with getRecording. Search ribbon: failures reported, one toggle at a time, Undo skips if re-bookmarked. Bookmarks Undo skips if re-bookmarked. Add current video checks for duplicates (store).
   - `VideoNotes.tsx`: `saveNoteText`, `moveVideoNote`, `addVideoNote`, the Undo re-add and `videoNotes.update(...).then(done)` have no catch.
   - `handleRemove` discards the draft before `await removeVideoNote` with no try/catch, so a failed delete loses the text.
   - The ribbon `addMark`/`removeMark` in `Search.tsx:46-54` have no `reportFailure`, and a double click makes duplicate bookmarks.
@@ -507,7 +507,7 @@ Group 6 (components)
 - [x] **T32** `Import/index.tsx:48` `patientLabel` masking. Add `localName`/`importedName` to `SENSITIVE_EXACT` in `maskingCallSites.test.ts`. **Resolution:** localName/importedName added to SENSITIVE_EXACT; patientLabel renamed maskedPatientLabel so the check recognises it.
 - [x] **T33** Export `tickedFileCount` vs `exportCopyPlan` (see F80). **Resolution:** exportFileCount.test.ts covers shared files, duplicates, pruned groups, stale ids and unloaded trees.
 - [ ] **T34** Recent-folder push at three sites. Add `pushRecentFolder` and `folderPath.test.ts`.
-- [ ] **T35** Bookmarks/VideoNotes debounce, flush and delete-cancel (E-54/E-55). Extract `createDebouncedSaver`.
+- [x] **T35** Bookmarks/VideoNotes debounce, flush and delete-cancel (E-54/E-55). Extract `createDebouncedSaver`. **Resolution:** createDebouncedSaver in lib/debouncedSaver.ts (tested: pause, flush once, cancel on delete, flushAll) used by Bookmarks and VideoNotes.
 - [ ] **T36** AddVideosModal partial-failure untick logic.
 - [ ] **T37** NewFromFolderDialog `linkFailed`/`describeLink` rollback rule.
 - [ ] **T38** SettingsModal `nearest()` tie-breaking.

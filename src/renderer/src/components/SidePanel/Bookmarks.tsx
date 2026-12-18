@@ -5,6 +5,7 @@ import { maskForDisplay } from '../../lib/usePatientMask'
 import { idsToLookUp, lookUpRecordings } from '../../lib/bookmarkLookup'
 import { reportFailure } from '../../lib/reportFailure'
 import { cleanIpcError } from '../../lib/ipcError'
+import { createDebouncedSaver } from '../../lib/debouncedSaver'
 
 export default function Bookmarks(): JSX.Element {
   const marks = useAppStore((s) => s.marks)
@@ -29,14 +30,9 @@ export default function Bookmarks(): JSX.Element {
 
   // Note text being typed, saved after a pause or on blur -- not one database write per keystroke (E-54).
   const [drafts, setDrafts] = useState<Record<number, string>>({})
-  const saveTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
-  const pendingSaves = useRef<Map<number, () => void>>(new Map())
+  const saver = useRef(createDebouncedSaver<number>(500)).current
   const mounted = useRef(true)
   function saveNote(id: number, value: string): void {
-    const timer = saveTimers.current.get(id)
-    if (timer) clearTimeout(timer)
-    saveTimers.current.delete(id)
-    pendingSaves.current.delete(id)
     reportFailure(
       updateMark(id, value).then(() => {
         if (!mounted.current) return
@@ -52,22 +48,18 @@ export default function Bookmarks(): JSX.Element {
   }
   function typeNote(id: number, value: string): void {
     setDrafts((d) => ({ ...d, [id]: value }))
-    const timer = saveTimers.current.get(id)
-    if (timer) clearTimeout(timer)
-    pendingSaves.current.set(id, () => saveNote(id, value))
-    saveTimers.current.set(id, setTimeout(() => saveNote(id, value), 500))
+    saver.schedule(id, () => saveNote(id, value))
   }
   function flushNote(id: number): void {
-    pendingSaves.current.get(id)?.()
+    saver.flush(id)
   }
   useEffect(() => {
     mounted.current = true
-    const pending = pendingSaves.current
     return () => {
       mounted.current = false
-      ;[...pending.values()].forEach((save) => save())
+      saver.flushAll()
     }
-  }, [])
+  }, [saver])
 
   // A bookmarked recording that is only in a linked folder is not in the patient tree: look it up by id (A-32).
   const [extraRecordings, setExtraRecordings] = useState<Record<string, Recording>>({})
@@ -136,10 +128,7 @@ export default function Bookmarks(): JSX.Element {
   async function handleRemove(id: number, kind: 'patient' | 'file', refId: string, note: string): Promise<void> {
     // Undo brings back what was on screen; a pending save must not run after the delete.
     const shown = drafts[id] ?? note
-    const timer = saveTimers.current.get(id)
-    if (timer) clearTimeout(timer)
-    saveTimers.current.delete(id)
-    pendingSaves.current.delete(id)
+    saver.cancel(id)
     try {
       await removeMark(id)
       // Only once it is gone: an Undo after a failed delete would add a second bookmark.
@@ -220,6 +209,7 @@ export default function Bookmarks(): JSX.Element {
                 </button>
               </div>
               <input
+                aria-label={`Reminder for ${label}`}
                 value={drafts[m.id] ?? m.note}
                 onChange={(e) => typeNote(m.id, e.target.value)}
                 onBlur={() => flushNote(m.id)}
@@ -238,7 +228,10 @@ export default function Bookmarks(): JSX.Element {
             className="btn"
             style={{ height: 30, padding: '0 10px' }}
             onClick={() => {
-              reportFailure(addMark(undo.kind, undo.refId, undo.note), 'Could not restore the bookmark.')
+              // F84: bookmarked again meanwhile -- Undo must not add a second one.
+              const again = useAppStore.getState().marks.some((m) => m.kind === undo.kind && m.refId === undo.refId)
+              if (again) useAppStore.getState().showToast('It is bookmarked again already.')
+              else reportFailure(addMark(undo.kind, undo.refId, undo.note), 'Could not restore the bookmark.')
               setUndo(null)
             }}
           >

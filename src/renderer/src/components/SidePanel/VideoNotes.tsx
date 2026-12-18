@@ -3,6 +3,9 @@ import { useAppStore } from '../../state/store'
 import type { Recording, VideoNote } from '@shared/types'
 import Masked from '../Masked'
 import { formatTime } from '../../lib/playerChrome'
+import { createDebouncedSaver } from '../../lib/debouncedSaver'
+import { reportFailure } from '../../lib/reportFailure'
+import { cleanIpcError } from '../../lib/ipcError'
 
 function frameTime(frame: number, fps: number | null): string {
   return fps ? formatTime(frame / fps) : `Frame ${frame}`
@@ -13,7 +16,7 @@ const SMALL_BTN = { height: 26, padding: '0 8px', fontSize: 12 }
 
 /**
  * Guide §8: notes mark one moment of a video. Click a note's pink time to
- * jump there; ＋ moves the note to the frame on screen; ✕ deletes it (with
+ * jump there; Move here moves the note to the frame on screen; ✕ deletes it (with
  * Undo). This video / All videos (grouped by patient), By time / Newest, and
  * a search over the note text. Pictures have no frames, so notes are for
  * videos only.
@@ -38,13 +41,8 @@ export default function VideoNotes(): JSX.Element {
   const [allNotes, setAllNotes] = useState<VideoNote[]>([])
   // Note text being typed, saved after a pause (or on blur) -- not one IPC round trip + DB write per keystroke.
   const [drafts, setDrafts] = useState<Record<number, string>>({})
-  const saveTimers = useRef<Map<number, ReturnType<typeof setTimeout>>>(new Map())
-  const pendingSaves = useRef<Map<number, () => void>>(new Map())
+  const saver = useRef(createDebouncedSaver<number>(500)).current
   function saveNoteText(n: VideoNote, value: string): void {
-    const timer = saveTimers.current.get(n.id)
-    if (timer) clearTimeout(timer)
-    saveTimers.current.delete(n.id)
-    pendingSaves.current.delete(n.id)
     const onThisVideo = useAppStore.getState().selectedRecording?.id === n.recordingId
     const done = (): void => {
       if (!mounted.current) return
@@ -55,33 +53,26 @@ export default function VideoNotes(): JSX.Element {
         return next
       })
     }
-    if (onThisVideo) void updateVideoNote(n.id, value).then(done)
+    // F84: a failed save says so; the typed text stays on screen (its draft is kept).
+    if (onThisVideo) reportFailure(updateVideoNote(n.id, value).then(done), 'Could not save the note.')
     else {
       setAllNotes((list) => list.map((x) => (x.id === n.id ? { ...x, note: value } : x)))
-      void window.api.videoNotes.update(n.id, value).then(done)
+      reportFailure(window.api.videoNotes.update(n.id, value).then(done), 'Could not save the note.')
     }
   }
   function typeNote(n: VideoNote, value: string): void {
     setDrafts((d) => ({ ...d, [n.id]: value }))
-    const timer = saveTimers.current.get(n.id)
-    if (timer) clearTimeout(timer)
-    pendingSaves.current.set(n.id, () => saveNoteText(n, value))
-    saveTimers.current.set(
-      n.id,
-      setTimeout(() => saveNoteText(n, value), 500)
-    )
+    saver.schedule(n.id, () => saveNoteText(n, value))
   }
-  // Closing the panel mid-typing still saves what was typed, once: each save clears its own timer
-  // and pending entry first, so the 500 ms timer cannot fire a second save later (E-55).
+  // Closing the panel mid-typing still saves what was typed, once (E-55, T35).
   const mounted = useRef(true)
   useEffect(() => {
     mounted.current = true
-    const pending = pendingSaves.current
     return () => {
       mounted.current = false
-      ;[...pending.values()].forEach((save) => save())
+      saver.flushAll()
     }
-  }, [])
+  }, [saver])
 
   // The "All videos" list re-reads whenever this recording's notes change (add/edit/move/delete).
   useEffect(() => {
@@ -115,11 +106,19 @@ export default function VideoNotes(): JSX.Element {
     setTab('player')
     if (selectedRecording?.id !== n.recordingId) {
       const info = recordingInfo.get(n.recordingId)
-      if (!info) {
-        useAppStore.getState().showToast('This recording is no longer in the library. You can delete the note with ✕.')
+      if (info) {
+        selectRecording(info.recording, info.patientId, () => requestSeekToFrame(n.frame, n.recordingId))
         return
       }
-      selectRecording(info.recording, info.patientId, () => requestSeekToFrame(n.frame, n.recordingId))
+      // F84: a recording only in a linked folder isn't in the patient tree -- look it up by id (as Bookmarks does, A-32).
+      const gone = (): void => useAppStore.getState().showToast('This recording is no longer in the library. You can delete the note with ✕.')
+      window.api.library
+        .getRecording(n.recordingId)
+        .then((recording) => {
+          if (recording) selectRecording(recording, null, () => requestSeekToFrame(n.frame, n.recordingId))
+          else gone()
+        })
+        .catch(gone)
       return
     }
     requestSeekToFrame(n.frame, n.recordingId)
@@ -128,24 +127,32 @@ export default function VideoNotes(): JSX.Element {
   async function handleRemove(n: VideoNote): Promise<void> {
     // What is on screen (possibly typed but not yet saved) is what Undo brings back; the pending save must not run after the delete (E-55).
     const text = drafts[n.id] ?? n.note
-    const timer = saveTimers.current.get(n.id)
-    if (timer) clearTimeout(timer)
-    saveTimers.current.delete(n.id)
-    pendingSaves.current.delete(n.id)
+    const typed = drafts[n.id] !== undefined
+    saver.cancel(n.id)
+    try {
+      await removeVideoNote(n.id)
+    } catch (err) {
+      // F84: the note is still there -- so is the typed text, saved as usual.
+      useAppStore.getState().showToast(cleanIpcError(err) || 'Could not delete the note.', 4000)
+      if (typed) saver.schedule(n.id, () => saveNoteText(n, text))
+      return
+    }
     setDrafts((d) => {
       if (!(n.id in d)) return d
       const next = { ...d }
       delete next[n.id]
       return next
     })
-    await removeVideoNote(n.id)
     if (scope === 'all') setAllNotes((list) => list.filter((x) => x.id !== n.id))
     showUndoToast('Note deleted.', () => {
-      void window.api.videoNotes.add(n.recordingId, n.frame, text).then(() => {
-        const cur = useAppStore.getState().selectedRecording
-        if (cur) void useAppStore.getState().loadVideoNotes(cur.id)
-        void window.api.videoNotes.listAll().then(setAllNotes).catch(() => undefined)
-      })
+      reportFailure(
+        window.api.videoNotes.add(n.recordingId, n.frame, text).then(() => {
+          const cur = useAppStore.getState().selectedRecording
+          if (cur) void useAppStore.getState().loadVideoNotes(cur.id)
+          void window.api.videoNotes.listAll().then(setAllNotes).catch(() => undefined)
+        }),
+        'Could not restore the note.'
+      )
     })
   }
 
@@ -169,7 +176,7 @@ export default function VideoNotes(): JSX.Element {
           {onThisVideo ? (
             <button
               type="button"
-              onClick={() => void moveVideoNote(n.id, currentFrame)}
+              onClick={() => reportFailure(moveVideoNote(n.id, currentFrame), 'Could not move the note.')}
               className="btn"
               title={`Move this note to the frame on screen (${frameTime(currentFrame, fps)})`}
               aria-label="Move note to the frame on screen"
@@ -192,9 +199,7 @@ export default function VideoNotes(): JSX.Element {
         <input
           value={drafts[n.id] ?? n.note}
           onChange={(e) => typeNote(n, e.target.value)}
-          onBlur={(e) => {
-            if (drafts[n.id] !== undefined) saveNoteText(n, e.target.value)
-          }}
+          onBlur={() => saver.flush(n.id)}
           placeholder="Add a note…"
           aria-label="Note text"
           style={{ width: '100%', boxSizing: 'border-box', height: 34, padding: '0 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 13.5, outline: 'none' }}
@@ -285,7 +290,7 @@ export default function VideoNotes(): JSX.Element {
             type="button"
             className="btn btn-primary"
             style={{ width: '100%', justifyContent: 'center' }}
-            onClick={() => void addVideoNote(selectedRecording.id, currentFrame, '')}
+            onClick={() => reportFailure(addVideoNote(selectedRecording.id, currentFrame, ''), 'Could not add the note.')}
           >
             + Add note at {frameTime(currentFrame, selectedRecording.fps)}
           </button>

@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { reportFailure } from '../../lib/reportFailure'
 import { useAppStore } from '../../state/store'
 import { badgeFor } from '../../lib/badge'
 import Masked from '../Masked'
@@ -43,14 +44,32 @@ export default function Search(): JSX.Element {
     void loadMarks()
   }, [loadMarks])
   /** Guide §9: the small ribbon bookmarks a patient or recording; clicking it again removes it (with Undo). */
+  // F84: one toggle per ribbon at a time -- a double click must not add two bookmarks.
+  const toggling = useRef(new Set<string>())
   function toggleBookmark(e: React.MouseEvent, kind: 'patient' | 'file', refId: string): void {
     e.stopPropagation()
+    const key = `${kind}:${refId}`
+    if (toggling.current.has(key)) return
+    toggling.current.add(key)
+    const done = (): void => {
+      toggling.current.delete(key)
+    }
     const existing = marks.find((m) => m.kind === kind && m.refId === refId)
     if (!existing) {
-      void addMark(kind, refId, '')
+      reportFailure(addMark(kind, refId, '').finally(done), 'Could not add the bookmark.')
       return
     }
-    void removeMark(existing.id).then(() => showUndoToast('Bookmark removed.', () => void addMark(kind, refId, existing.note)))
+    reportFailure(
+      removeMark(existing.id)
+        .then(() =>
+          showUndoToast('Bookmark removed.', () => {
+            if (useAppStore.getState().marks.some((m) => m.kind === kind && m.refId === refId)) return
+            reportFailure(addMark(kind, refId, existing.note), 'Could not restore the bookmark.')
+          })
+        )
+        .finally(done),
+      'Could not remove the bookmark.'
+    )
   }
 
   const [expandedPatients, setExpandedPatients] = useState<Set<string>>(new Set())
