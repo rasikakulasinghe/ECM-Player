@@ -1,6 +1,6 @@
 import { join, resolve, sep } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { jobsReadUnder, type JobReads, mayRemoveCopy, isCopyPath } from './discCopies'
+import { isUnder, jobsReadUnder, type JobReads, mayRemoveCopy, isCopyPath } from './discCopies'
 
 const copy = 'C:\\Temp\\ecm-player-dicom-disc\\1700'
 const inCopy = `${copy}\\DICOM\\IM0001`
@@ -80,5 +80,14 @@ describe('isCopyPath', () => {
     ]) {
       expect(isCopyPath(folder, path), String(path)).toBe(false)
     }
+  })
+})
+
+describe('isUnder (F32)', () => {
+  it.runIf(process.platform === 'win32')('sees through mixed separators, letter case and ..', () => {
+    expect(isUnder('C:\\Temp\\copy-1', 'c:/temp/COPY-1/DICOM/IM1')).toBe(true)
+    expect(isUnder('C:\\Temp\\copy-1', 'C:\\Temp\\other\\..\\copy-1\\IM1')).toBe(true)
+    expect(isUnder('C:\\Temp\\copy-1', 'C:\\Temp\\copy-1\\..\\copy-2\\IM1')).toBe(false)
+    expect(isUnder('C:\\Temp\\copy-1', 'C:\\Temp\\copy-10\\IM1')).toBe(false)
   })
 })

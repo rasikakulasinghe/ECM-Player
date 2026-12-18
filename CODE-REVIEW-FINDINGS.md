@@ -153,8 +153,8 @@
 
 - [x] **F19 · High · Verified · Fix. Export copies annotation text unmasked when Hide patient names / De-identify is on.** `src/main/export.ts` ~301-320 copies `shapes_json` verbatim. Text shapes (`kind:'text'`) can hold names, and notes and bookmarks are masked but drawings are not. Map the text shapes through `namer.text` when hiding names. Also, `annotations/<recording_id>.png` collides if a recording has two annotation rows. *(blind-hunter + verification-gap)* **Resolution:** Text shapes masked via maskShapesJson(namer.text) when hiding names (tested). The base-path collision part is false: annotations.recording_id is UNIQUE (dbSchema ANNOTATIONS_COLUMNS).
 - [x] **F20 · High · Unverified · Fix. Quitting can delete an export or import that is still being written.** `src/main/index.ts` `before-quit` doesn't abort or wait for an export or import in flight (`isTransferActive` is only used for the close prompt). `sweepPartials()` can then remove the `.part` folder while `copyFile` is still writing. Also, `isWorkRunning()` returns false on any exception, so the close prompt fails open. *(blind-hunter)* **Resolution:** Confirmed: before-quit ignored transfers. Quit now stops export/import at their next progress step (each undoes its own partial) and waits up to 10 s (stopTransfers) before sweepPartials; isWorkRunning fails closed.
-- [ ] **F21 · Medium · Verified · Decide (D1). A normal quit cancels the converter batch, so it can't be resumed.** `index.ts` ~315 calls `cancelAll()`, which persists every job as `canceled`. `converter.ts` `getQueueState` (~134) then returns null. Also, `normaliseRestoredJob` doesn't reset `progressPct` for a resume-pending job. *(blind-hunter + verification-gap)*
-- [ ] **F22 · Medium · Reported · Fix. A run that is still stopping loses its protection of the disc copy (A-40).** `converter.ts` `removeJob`, `clearFinished` and `retainRecentFinishedJobs` drop jobs that are still in `runningAborts`/`canceledJobIds`. `isFolderInUse` only scans `queue`, so a disc copy can be deleted mid-read. *(blind-hunter + verification-gap)*
+- [x] **F21 · Medium · Verified · Decide (D1). A normal quit cancels the converter batch, so it can't be resumed.** `index.ts` ~315 calls `cancelAll()`, which persists every job as `canceled`. `converter.ts` `getQueueState` (~134) then returns null. Also, `normaliseRestoredJob` doesn't reset `progressPct` for a resume-pending job. *(blind-hunter + verification-gap)* **Resolution:** Per D1: before-quit calls stopForQuit (running jobs pause with a pending resume, nothing new starts, queue saved) instead of cancelAll, so getQueueState offers the batch next launch; normaliseRestoredJob resets progressPct for a resume-pending job. Tests in converterPlan.test.ts / converterStop.test.ts.
+- [x] **F22 · Medium · Reported · Fix. A run that is still stopping loses its protection of the disc copy (A-40).** `converter.ts` `removeJob`, `clearFinished` and `retainRecentFinishedJobs` drop jobs that are still in `runningAborts`/`canceledJobIds`. `isFolderInUse` only scans `queue`, so a disc copy can be deleted mid-read. *(blind-hunter + verification-gap)* **Resolution:** Lines removed, cleared or trimmed while their run is still in flight keep their read paths in detachedRuns until runJob settles; isFolderInUse checks them (and canceled-still-stopping runs).
 - [ ] **F23 · Medium · Reported · Fix. DICOMDIR series identity.** `src/main/dicomDir.ts` `parseDicomDir`:
   - A series without a Series UID gets `randomUUID()`, so reading the disc again breaks saved and restored jobs ("no longer available"). Use a deterministic key.
   - `currentStudyDate` is not reset on a new PATIENT record.
@@ -167,7 +167,7 @@
 - [ ] **F27 · Medium · Reported · Fix. No progress or stall watchdog during DICOM encoding.** `ffmpeg.ts` `encodeRawVideo`/`encodeJpegSequence` skip `runWatched`. The job sits at 5%, and a hung encode holds a converter slot for 30 minutes. *(blind-hunter)*
 - [ ] **F28 · Medium · Reported · Decide (D6). The playback proxy drops audio (`-an`).** *(blind-hunter)*
 - [ ] **F29 · Medium · Reported · Fix. H.264 profiles Chromium can't decode are treated as playable.** `playableSource.ts` `needsTranscode` checks only HEVC profiles. H.264 High 10, 4:2:2 and 4:4:4, and 10-bit `pix_fmt`, should get the proxy. Add `pix_fmt` to `VideoFormat`. *(blind-hunter)*
-- [ ] **F30 · Medium · Reported · Fix. Converter destination check.** `converter.ts` `destinationForJob`:
+- [x] **F30 · Medium · Reported · Fix. Converter destination check.** `converter.ts` `destinationForJob`: **Resolution:** destinationForJob returns {dir, usedFallback} from chooseDestination with a real write probe (canWriteIn); no more /Converted$/ guess (tested).
   - `accessSync(W_OK)` on Windows only checks the read-only attribute.
   - `usedFallback` is guessed with the regex `/[\\/]Converted$/`, which misfires when a patient folder is itself named "Converted".
 
@@ -178,7 +178,7 @@
   - `converterNames.ts` `fileSlug` doesn't cap long DICOM labels.
 
   A long path fails mid-copy and the whole export is undone. *(blind-hunter + edge-case G3)*
-- [ ] **F32 · Medium · Reported · Fix. `discCopies.ts` `isUnder` doesn't normalise separators or `..`.** It can then say a copy is unused while a job reads it. Use `pathKey`/`resolve` as `isCopyPath` does. *(blind-hunter)*
+- [x] **F32 · Medium · Reported · Fix. `discCopies.ts` `isUnder` doesn't normalise separators or `..`.** It can then say a copy is unused while a job reads it. Use `pathKey`/`resolve` as `isCopyPath` does. *(blind-hunter)* **Resolution:** isUnder resolves both paths and compares by pathKey (test).
 - [ ] **F33 · Medium · Reported · Fix. Previews can't be cancelled after a token is reused.** `previewRegistry.ts` `start(token)` overwrites an existing entry without aborting it (`ipc/playback.ts` ~24-31), so ffmpeg is leaked until timeout. Abort the old controller first. *(blind-hunter + edge-case G3)*
 - [ ] **F34 · Low · Reported · Fix. Disc copy doesn't check free space.** `discCopy.ts` `startDiscCopy` computes `total` but never compares it with free space, unlike the export preflight with `statfsSync`. *(blind-hunter)*
 - [ ] **F35 · Low · Reported · Fix. Stale comments and checks.**
@@ -470,11 +470,11 @@ Group 1 (main storage/import)
 - [x] **T5** `diskImport.ts` `importFilesIntoLibrary`: attach for `assessment_id NULL`, existing rows untouched, `.dcm` skipped. Inject `Db`. **Resolution:** importFilesCore tested against sql.js (attach for assessment_id NULL, known rows untouched, .dcm skipped, no empty visit on probe failure).
 
 Group 2 (main media/export)
-- [ ] **T6** `converter.ts` `resolveFormat`, the lossless-only-for-DICOM skip, and `deIdentify` → `stripMetadata`.
-- [ ] **T7** `converter.ts` the first output-name pick (source, other jobs, disk, `.part`).
-- [ ] **T8** `converter.ts` `enqueue` de-duplication against running, stopping and canceled jobs.
-- [ ] **T9** `converter.ts` `destinationForJob` fallback order and `usedFallback`.
-- [ ] **T10** `converter.ts` `isFolderInUse` job→paths mapping (series files + DICOMDIR, CR-13).
+- [x] **T6** `converter.ts` `resolveFormat`, the lossless-only-for-DICOM skip, and `deIdentify` → `stripMetadata`. **Resolution:** Extracted to converterPlan.ts and tested in converterPlan.test.ts.
+- [x] **T7** `converter.ts` the first output-name pick (source, other jobs, disk, `.part`). **Resolution:** Extracted to converterPlan.ts and tested in converterPlan.test.ts.
+- [x] **T8** `converter.ts` `enqueue` de-duplication against running, stopping and canceled jobs. **Resolution:** Extracted to converterPlan.ts and tested in converterPlan.test.ts.
+- [x] **T9** `converter.ts` `destinationForJob` fallback order and `usedFallback`. **Resolution:** Extracted to converterPlan.ts and tested in converterPlan.test.ts.
+- [x] **T10** `converter.ts` `isFolderInUse` job→paths mapping (series files + DICOMDIR, CR-13). **Resolution:** Extracted to converterPlan.ts and tested in converterPlan.test.ts.
 - [ ] **T11** `ffmpeg.ts` `parseFrameRate`/`probe`: fps and frame-count derivation. Extract `parseProbe(stdout)`.
 - [ ] **T12** `dicomDir.ts`: multiple series and patients, an empty series, a nested DICOMDIR.
 - [ ] **T13** `export.ts` ~281-295: note and bookmark masking and per-copy fan-out.

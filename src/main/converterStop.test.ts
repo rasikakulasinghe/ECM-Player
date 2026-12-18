@@ -70,7 +70,7 @@ describe('normaliseRestoredJob', () => {
     expect(normaliseRestoredJob({ status: 'paused' as const, message: STOPPING })).toEqual({ status: 'paused', message: PAUSED_NOTE })
   })
   it('requeues a pause that had a pending resume', () => {
-    expect(normaliseRestoredJob({ status: 'paused' as const, message: RESUME_PENDING })).toEqual({ status: 'queued', message: null })
+    expect(normaliseRestoredJob({ status: 'paused' as const, message: RESUME_PENDING })).toEqual({ status: 'queued', progressPct: 0, message: null })
   })
   it('leaves other jobs alone', () => {
     const j = { status: 'error' as const, message: STOPPING }

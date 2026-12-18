@@ -11,10 +11,14 @@ export interface JobReads {
   paths: readonly string[]
 }
 
-/** True when `path` is inside `folder` (case-insensitive; a trailing separator on `folder` is ignored). */
+/**
+ * True when `path` is inside `folder`. Both are resolved first (`..`, mixed separators) and compared by
+ * `pathKey`, so a differently spelt path to the same place still counts (F32). A trailing separator on
+ * `folder` is ignored.
+ */
 export function isUnder(folder: string, path: string): boolean {
-  const base = folder.replace(/[\\/]+$/, '').toLowerCase()
-  const p = path.toLowerCase()
+  const base = pathKey(resolve(folder)).replace(/[\\/]+$/, '')
+  const p = pathKey(resolve(path))
   return p.length > base.length && p.startsWith(base) && (p[base.length] === '\\' || p[base.length] === '/')
 }
 

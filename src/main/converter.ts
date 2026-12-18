@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { basename as basenameOf, dirname, join } from 'node:path'
-import { accessSync, constants as fsConstants, existsSync, mkdirSync, rmSync } from 'node:fs'
+import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert } from './ffmpeg'
 import { decodeSeries, readDicomDir, registerSeries, seriesFiles } from './dicom'
@@ -21,6 +21,7 @@ import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseR
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
 import { safeSend } from './safeSend'
+import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, resolveFormat, skipReason } from './converterPlan'
 
 // In-memory batch queue -- processed in the main process (up to the AD-11
 // concurrency limit, see processQueue) so a long transcode never blocks the UI thread (the renderer polls/subscribes
@@ -80,16 +81,28 @@ export function hasActiveWork(): boolean {
  * disc to this PC" folder.
  */
 export function isFolderInUse(folder: string): boolean {
-  return jobsReadUnder(
-    folder,
-    queue.map((job) => {
-      const item = sourcesByKey.get(job.sourceKey)
-      // The series map may since point elsewhere (the disc read again) while the job still reads its own root (CR-13).
-      const dicomPaths = item?.isDicom ? [...seriesFiles(item.key), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])] : []
-      const paths = !item ? [] : item.isDicom ? dicomPaths : item.filePath ? [item.filePath] : []
-      return { status: job.status, inFlight: runningAborts.has(job.id) || pausedJobIds.has(job.id), paths }
-    })
-  )
+  return jobsReadUnder(folder, [
+    ...queue.map((job) => ({
+      status: job.status,
+      inFlight: runningAborts.has(job.id) || pausedJobIds.has(job.id) || canceledJobIds.has(job.id),
+      paths: jobReadPaths(sourcesByKey.get(job.sourceKey), seriesFiles)
+    })),
+    // F22: a line removed or cleared while its run was still stopping keeps protecting what it reads.
+    ...[...detachedRuns.values()].map((paths) => ({ status: 'running', inFlight: true, paths }))
+  ])
+}
+
+/** Runs whose queue line was removed while still in flight: job id -> the files the run reads (F22). */
+const detachedRuns = new Map<string, string[]>()
+
+/** True while a run of `job` is still in flight (running, or paused/canceled but not yet stopped). */
+function runInFlight(job: ConverterJobState): boolean {
+  return job.status === 'running' || runningAborts.has(job.id) || pausedJobIds.has(job.id) || canceledJobIds.has(job.id)
+}
+
+/** Drops `jobs` from the queue view; any still in flight stays protected in `detachedRuns` until it settles. */
+function detach(jobs: readonly ConverterJobState[]): void {
+  for (const job of jobs) if (runInFlight(job)) detachedRuns.set(job.id, jobReadPaths(sourcesByKey.get(job.sourceKey), seriesFiles))
 }
 
 /** Resolves once no run is in flight (each has settled and cleaned up its partial), or after `timeoutMs`. */
@@ -105,7 +118,9 @@ let getWindowRef: (() => BrowserWindow | null) | null = null
 
 /** Keeps `queue` (and its persisted `converter_queue_state` blob) from growing without bound -- see `retainRecentFinishedJobs`. */
 function trimFinishedJobs(): void {
-  queue = retainRecentFinishedJobs(queue)
+  const kept = retainRecentFinishedJobs(queue)
+  detach(queue.filter((j) => !kept.includes(j)))
+  queue = kept
 }
 
 /** Rebuilds `sourcesByKey`/`allSources` to match whatever's actually still in `queue` after trimming. */
@@ -165,39 +180,38 @@ async function materializeSource(item: ConverterSourceItem, intermediatePath: st
   return result.path
 }
 
-/** Guide §17 "Same as input": keep each file's type. */
-async function resolveFormat(format: ConverterFormat, item: ConverterSourceItem): Promise<Exclude<ConverterFormat, 'same'>> {
-  if (format !== 'same') return format
-  // A DICOM series becomes a playable MP4; the lossless MKV copy is only made when asked for.
-  if (item.isDicom) return 'h264'
-  return item.kind === 'image' ? 'png-still' : 'h264'
-}
-
 /**
  * Where this job's copy goes. With the default `PATIENT_FOLDER_DESTINATION`
  * (guide §17: "By default they go into the patient's own folder"), that's the
  * source's visit folder, else the folder beside the source file; a DICOM disc
  * or other unwritable place falls back to `<data folder>/Converted`.
  */
-function destinationForJob(item: ConverterSourceItem, chosen: string): string {
-  if (chosen !== PATIENT_FOLDER_DESTINATION) return chosen
+function destinationForJob(item: ConverterSourceItem, chosen: string): { dir: string; usedFallback: boolean } {
+  if (chosen !== PATIENT_FOLDER_DESTINATION) return { dir: chosen, usedFallback: false }
   const candidates: string[] = []
   if (item.assessmentId !== null) {
     const row = getDb().prepare('SELECT folder_path FROM assessments WHERE id = ?').get(item.assessmentId) as { folder_path: string } | undefined
     if (row) candidates.push(row.folder_path)
   }
   if (!item.isDicom && item.filePath) candidates.push(dirname(item.filePath))
-  for (const dir of candidates) {
-    try {
-      accessSync(dir, fsConstants.W_OK)
-      return dir
-    } catch {
-      // Read-only (e.g. a CD) or gone -- try the next place.
-    }
-  }
   const root = getSetting('root_folder')
   // A data folder on a drive that is gone must not make the conversion fail (E-58).
-  return join(root && existsSync(root) ? root : app.getPath('userData'), 'Converted')
+  return chooseDestination(candidates, canWriteIn, root && existsSync(root) ? root : app.getPath('userData'))
+}
+
+/**
+ * Whether a file can really be created in `dir` (F30): on Windows `access(W_OK)` only checks the
+ * read-only attribute, so a CD, a share without write rights or a full drive passed it.
+ */
+function canWriteIn(dir: string): boolean {
+  const probe = join(dir, `.ecm-write-test-${randomUUID()}`)
+  try {
+    writeFileSync(probe, '')
+    rmSync(probe, { force: true })
+    return true
+  } catch {
+    return false
+  }
 }
 
 /** Converter scratch space (DICOM intermediates) -- never inside a patient folder a scan could pick up. */
@@ -240,6 +254,7 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
     job.message = (err as Error)?.message ?? 'Conversion failed.'
   } finally {
     runningAborts.delete(job.id)
+    detachedRuns.delete(job.id)
     // Removed and forgotten; one still locked stays registered and goes at the next startup (E-61).
     if (files.intermediatePath) discardPartial(files.intermediatePath)
     // Never renamed into place (stopped, failed, or the rename itself failed):
@@ -260,11 +275,12 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
 /** The steps of one run. Throws on failure; `runJob` settles the outcome. */
 async function convertJob(item: ConverterSourceItem, job: ConverterJobState, requested: ConverterJobOptions, files: RunFiles): Promise<void> {
   const stopRequested = (): boolean => pausedJobIds.has(job.id) || canceledJobIds.has(job.id)
-  const opts = { ...requested, format: await resolveFormat(requested.format, item) }
+  const opts = { ...requested, format: resolveFormat(requested.format, item) }
   const plan = formatPlan(opts.format)
-  if (opts.format === 'lossless-mkv' && !item.isDicom) {
+  const skip = skipReason(opts.format, item)
+  if (skip) {
     job.status = 'skipped'
-    job.message = 'Lossless archive (MKV) only applies to DICOM sources -- skipped.'
+    job.message = skip
     return
   }
   if (stopRequested()) return
@@ -272,8 +288,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   job.progressPct = 5
   // Captured now: a later batch may change the module-level destination while this job runs.
   const chosenDestination = job.destination ?? destinationFolder
-  const destination = destinationForJob(item, chosenDestination)
-  const usedFallback = chosenDestination === PATIENT_FOLDER_DESTINATION && /[\\/]Converted$/.test(destination)
+  const { dir: destination, usedFallback } = destinationForJob(item, chosenDestination)
   try {
     mkdirSync(destination, { recursive: true })
   } catch (err) {
@@ -305,13 +320,10 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // destination is the patient's own folder, and ffmpeg runs with -y.
   const taken = new Set([...outputsInUse, ...queue.filter((j) => j !== job && j.outputPath).map((j) => j.outputPath!.toLowerCase())])
   if (item.filePath) taken.add(item.filePath.toLowerCase())
-  let n = 1
-  let outputPath = ''
-  do {
-    const stem = n === 1 ? baseName : `${baseName}_${n}`
-    outputPath = opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
-    n++
-  } while (taken.has(outputPath.toLowerCase()) || existsSync(outputPath) || existsSync(`${outputPath}.part`))
+  const picked = pickOutputPath({ destination, baseName, ext, pngSequence: opts.format === 'png-sequence', taken, exists: existsSync })
+  let outputPath = picked.outputPath
+  // The rename step below numbers on from here if the name is taken meanwhile.
+  let n = picked.nextIndex
   outputsInUse.add(outputPath.toLowerCase())
   files.outputPath = outputPath
   // ffmpeg writes `<name>.mp4.part` (or a `<stem>.part` folder), which a scan
@@ -325,10 +337,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   await convert(sourcePath, partialPath, {
     signal: abort.signal,
     format: opts.format,
-    quality: opts.quality,
-    scalePercent: opts.scalePercent,
-    stripAudio: opts.stripAudio,
-    stripMetadata: opts.deIdentify,
+    ...encodeOptions(opts),
     onProgress: (fraction) => {
       // 40 to 99: the last step is the rename. Not saved to the queue state, which writes the database.
       const pct = 40 + Math.floor(fraction * 59)
@@ -399,6 +408,8 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
  * fill again at the next start opportunity.
  */
 function processQueue(): void {
+  // D1: once the app is quitting, nothing new starts; the queue is kept for the next launch.
+  if (quitting) return
   while (inFlight < maxConcurrentJobs(availableParallelism(), isProjectorOpen())) {
     const next = queue.find((j) => j.status === 'queued')
     if (!next) return
@@ -468,12 +479,9 @@ export function enqueue(
   // A source whose job is still running is left alone (not re-queued) --
   // replacing it would start a second concurrent copy and orphan the first.
   // That includes a run that was paused or canceled but has not exited yet.
-  const inFlight = (j: ConverterJobState): boolean =>
-    j.status === 'running' || runningAborts.has(j.id) || pausedJobIds.has(j.id) || canceledJobIds.has(j.id)
-  const runningKeys = new Set(queue.filter(inFlight).map((j) => j.sourceKey))
-  const freshJobs = newJobs.filter((j) => !runningKeys.has(j.sourceKey))
-  const newKeys = new Set(freshJobs.map((j) => j.sourceKey))
-  queue = [...queue.filter((j) => !newKeys.has(j.sourceKey)), ...freshJobs]
+  const merged = mergeEnqueued(queue, newJobs, runInFlight)
+  detach(queue.filter((j) => !merged.includes(j)))
+  queue = merged
 
   trimFinishedJobs()
   pruneSourcesNotInQueue()
@@ -535,6 +543,7 @@ export function removeJob(jobId: string): void {
   const job = queue.find((j) => j.id === jobId)
   if (!job) return
   if (job.status === 'running') cancelJob(jobId)
+  detach([job])
   queue = queue.filter((j) => j.id !== jobId)
   pruneSourcesNotInQueue()
   emitProgress()
@@ -544,13 +553,38 @@ export function pauseAll(): void {
   for (const job of [...queue]) if (job.status === 'queued' || job.status === 'running') pauseJob(job.id)
 }
 
+/** Set by `stopForQuit`: no job starts any more. */
+let quitting = false
+
+/**
+ * D1 (guide §17 "If the app is closed in the middle, it offers to carry on next time"): a normal quit
+ * stops running jobs without canceling them. Each is paused with a pending resume -- it settles back to
+ * `queued` and restarts from the beginning next time -- and the queue is saved now, so even a run that
+ * doesn't stop in time is offered again.
+ */
+export function stopForQuit(): void {
+  quitting = true
+  for (const job of queue) {
+    if (job.status !== 'running') continue
+    pausedJobIds.add(job.id)
+    resumeWhenStopped.add(job.id)
+    job.status = 'paused'
+    job.message = RESUME_PENDING
+    job.progressPct = 0
+    runningAborts.get(job.id)?.abort()
+  }
+  emitProgress()
+}
+
 export function cancelAll(): void {
   for (const job of [...queue]) if (job.status === 'queued' || job.status === 'running' || job.status === 'paused') cancelJob(job.id)
 }
 
 /** Guide §17 "Clear finished": drops done / skipped / canceled lines (failed ones stay so they can be retried). */
 export function clearFinished(): void {
-  queue = queue.filter((j) => !(j.status === 'done' || j.status === 'skipped' || j.status === 'canceled'))
+  const finished = (j: ConverterJobState): boolean => j.status === 'done' || j.status === 'skipped' || j.status === 'canceled'
+  detach(queue.filter(finished))
+  queue = queue.filter((j) => !finished(j))
   pruneSourcesNotInQueue()
   emitProgress()
 }

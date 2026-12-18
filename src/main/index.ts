@@ -10,7 +10,7 @@ import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
 import { isTransferActive, stopTransfers } from './ipc/export'
 import { closeProjector } from './ipc/projector'
-import { cancelAll, hasActiveWork, settleAll } from './converter'
+import { hasActiveWork, settleAll, stopForQuit } from './converter'
 import { sweepCacheParts } from './ffmpeg'
 import { configurePartials, sweepPartials } from './partials'
 import { abortDiscCopies, hasUnsettledDiscCopies, isDiscCopyRunning, removeDiscCopies, settleDiscCopies } from './ipc/converter'
@@ -311,7 +311,8 @@ app.on('before-quit', (e) => {
   void (async () => {
     if (converterBusy) {
       try {
-        cancelAll()
+        // D1: stopped, not canceled -- the batch is offered again at the next launch.
+        stopForQuit()
       } catch {
         // Window gone / persist failed -- the runs are still aborted.
       }

@@ -28,7 +28,8 @@ export function normaliseRestoredJob<T extends Pick<ConverterJobState, 'status' 
   const job = saved.options ? { ...saved, options: normaliseRestoredOptions(saved.options) } : saved
   if (job.status === 'running') return { ...job, status: 'queued', progressPct: 0, message: null }
   if (job.status !== 'paused') return job
-  if (job.message === RESUME_PENDING) return { ...job, status: 'queued', message: null }
+  // F21: it restarts from the beginning, so its old percentage must not show.
+  if (job.message === RESUME_PENDING) return { ...job, status: 'queued', progressPct: 0, message: null }
   if (job.message === STOPPING) return { ...job, message: PAUSED_NOTE }
   return job
 }

@@ -1,0 +1,90 @@
+import { join } from 'node:path'
+import type { ConverterFormat, ConverterJobOptions, ConverterJobState, ConverterSourceItem } from '@shared/types'
+
+// Electron-free decisions of one Converter run (T6-T10), so they can be unit-tested; converter.ts wires
+// them to the file system, the database and ffmpeg.
+
+/** Guide §17 "Same as input": keep each file's type. A DICOM series becomes a playable MP4 (MKV only when asked). */
+export function resolveFormat(format: ConverterFormat, item: Pick<ConverterSourceItem, 'isDicom' | 'kind'>): Exclude<ConverterFormat, 'same'> {
+  if (format !== 'same') return format
+  if (item.isDicom) return 'h264'
+  return item.kind === 'image' ? 'png-still' : 'h264'
+}
+
+/** Why a job is skipped before it starts, or null: the lossless MKV archive is for DICOM sources only. */
+export function skipReason(format: Exclude<ConverterFormat, 'same'>, item: Pick<ConverterSourceItem, 'isDicom'>): string | null {
+  return format === 'lossless-mkv' && !item.isDicom ? 'Lossless archive (MKV) only applies to DICOM sources -- skipped.' : null
+}
+
+/** The encoder options a job's choices become: "De-identify copies" also strips the container's metadata. */
+export function encodeOptions(opts: Pick<ConverterJobOptions, 'quality' | 'scalePercent' | 'stripAudio' | 'deIdentify'>): {
+  quality: number
+  scalePercent: number
+  stripAudio: boolean
+  stripMetadata: boolean
+} {
+  return { quality: opts.quality, scalePercent: opts.scalePercent, stripAudio: opts.stripAudio, stripMetadata: opts.deIdentify }
+}
+
+/**
+ * The first output name for a run (T7): `<stem>`, `<stem>_2`, … in `destination`, skipping the source
+ * itself, names other jobs hold or produced (`taken`, lower-cased), and anything already on disk or being
+ * written (`<name>.part`) -- the default destination is the patient's own folder and ffmpeg runs with -y.
+ * `nextIndex` is the suffix to try next if the name is taken again by the time the copy is renamed.
+ */
+export function pickOutputPath(args: {
+  destination: string
+  baseName: string
+  ext: string
+  pngSequence: boolean
+  taken: ReadonlySet<string>
+  exists: (path: string) => boolean
+}): { outputPath: string; nextIndex: number } {
+  const { destination, baseName, ext, pngSequence, taken, exists } = args
+  for (let n = 1; ; n++) {
+    const stem = n === 1 ? baseName : `${baseName}_${n}`
+    const outputPath = pngSequence ? join(destination, stem) : join(destination, `${stem}${ext}`)
+    if (!taken.has(outputPath.toLowerCase()) && !exists(outputPath) && !exists(`${outputPath}.part`)) return { outputPath, nextIndex: n + 1 }
+  }
+}
+
+/**
+ * Where a job's copy goes (T9, F30). `candidates` are the visit folder and the folder beside the source, in
+ * that order; the first that `canWrite` (a real write probe) accepts wins. Otherwise the `Converted` folder
+ * under `fallbackRoot`. `usedFallback` says which, so the job can tell the user.
+ */
+export function chooseDestination(candidates: readonly string[], canWrite: (dir: string) => boolean, fallbackRoot: string): { dir: string; usedFallback: boolean } {
+  for (const dir of candidates) if (canWrite(dir)) return { dir, usedFallback: false }
+  return { dir: join(fallbackRoot, 'Converted'), usedFallback: true }
+}
+
+/**
+ * Which re-enqueued jobs may replace their source's row (T8). A source whose job is still in flight
+ * (running, or paused/canceled but not yet stopped) is left alone -- replacing it would start a second
+ * concurrent copy -- and any other row for the same source is replaced rather than duplicated.
+ */
+export function mergeEnqueued<J extends Pick<ConverterJobState, 'sourceKey'>>(queue: readonly J[], newJobs: readonly J[], inFlight: (job: J) => boolean): J[] {
+  const runningKeys = new Set(queue.filter(inFlight).map((j) => j.sourceKey))
+  const fresh = newJobs.filter((j) => !runningKeys.has(j.sourceKey))
+  const freshKeys = new Set(fresh.map((j) => j.sourceKey))
+  return [...queue.filter((j) => !freshKeys.has(j.sourceKey)), ...fresh]
+}
+
+/**
+ * The files a job reads (T10): a DICOM series' instance files plus its DICOMDIR (the series map may since
+ * point elsewhere while the job still reads its own root, CR-13), or the source file.
+ */
+export function jobReadPaths(item: Pick<ConverterSourceItem, 'key' | 'isDicom' | 'dicomRoot' | 'filePath'> | undefined, seriesFiles: (key: string) => readonly string[]): string[] {
+  if (!item) return []
+  if (item.isDicom) return [...seriesFiles(item.key), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])]
+  return item.filePath ? [item.filePath] : []
+}
+
+/**
+ * D1: what a normal quit leaves of the queue. Nothing is canceled: a running job goes back to `queued`
+ * (from the start, like a resumed pause) and queued and paused jobs stay as they are, so the next launch
+ * offers to carry on (guide §17).
+ */
+export function jobsAfterQuit<J extends Pick<ConverterJobState, 'status' | 'progressPct' | 'message'>>(queue: readonly J[]): J[] {
+  return queue.map((j) => (j.status === 'running' ? { ...j, status: 'queued', progressPct: 0, message: null } : j))
+}
