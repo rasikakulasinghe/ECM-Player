@@ -369,7 +369,7 @@
   - `VideoNotes` jumps to a note on a linked-folder-only recording show a false "no longer in library" (no `getRecording` fallback, unlike Bookmarks A-32).
 
   *(blind-hunter + edge-case + verification-gap)*
-- [ ] **F85 · Medium · Reported · Fix. Add-videos and new-from-folder races.**
+- [x] **F85 · Medium · Reported · Fix. Add-videos and new-from-folder races.** **Resolution:** AddVideosModal re-reads the playlist before adding and skips what is there (refuses if it can't read it); NewFromFolderDialog creates via IPC and refreshes separately, so a failed refresh isn't 'not created'; Add to names and links into the open playlist only (playlistDetail.id === activePlaylistId).
   - `AddVideosModal.tsx` ~124-126: rows ticked before `getTree` resolves, or after a `contentsError`, are added again as duplicates.
   - `NewFromFolderDialog.tsx`: if `createPlaylist` succeeds but the refresh rejects, it reports "not created", so a retry makes a duplicate.
   - During a playlist switch, the button can name one playlist and link into another.
@@ -508,8 +508,8 @@ Group 6 (components)
 - [x] **T33** Export `tickedFileCount` vs `exportCopyPlan` (see F80). **Resolution:** exportFileCount.test.ts covers shared files, duplicates, pruned groups, stale ids and unloaded trees.
 - [ ] **T34** Recent-folder push at three sites. Add `pushRecentFolder` and `folderPath.test.ts`.
 - [x] **T35** Bookmarks/VideoNotes debounce, flush and delete-cancel (E-54/E-55). Extract `createDebouncedSaver`. **Resolution:** createDebouncedSaver in lib/debouncedSaver.ts (tested: pause, flush once, cancel on delete, flushAll) used by Bookmarks and VideoNotes.
-- [ ] **T36** AddVideosModal partial-failure untick logic.
-- [ ] **T37** NewFromFolderDialog `linkFailed`/`describeLink` rollback rule.
+- [x] **T36** AddVideosModal partial-failure untick logic. **Resolution:** idsToAdd/afterPartialAdd in lib/playlistAdd.ts (tested).
+- [x] **T37** NewFromFolderDialog `linkFailed`/`describeLink` rollback rule. **Resolution:** linkFailed/describeLink in lib/playlistAdd.ts (tested).
 - [ ] **T38** SettingsModal `nearest()` tie-breaking.
 
 Group 7 (shell)

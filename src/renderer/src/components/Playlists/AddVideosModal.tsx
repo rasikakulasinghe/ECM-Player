@@ -5,6 +5,7 @@ import { useModalDialog } from '../../lib/useModalDialog'
 import type { Recording } from '@shared/types'
 import Masked from '../Masked'
 import { maskForDisplay } from '../../lib/usePatientMask'
+import { afterPartialAdd, idsToAdd } from '../../lib/playlistAdd'
 
 interface Props {
   playlistId: number
@@ -117,11 +118,21 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
   async function handleAdd(): Promise<void> {
     setAdding(true)
     setError(null)
+    // F85: what's in the playlist right now -- rows ticked before its contents loaded (or after
+    // they failed to) must not go in twice. Without that answer nothing is added.
+    const present = await loadPlaylistContents().catch(() => null)
+    if (!present) {
+      setAdding(false)
+      setContentsError(true)
+      setError('Could not check what is already in this playlist, so nothing was added. Try again.')
+      return
+    }
     // Insert every ticked video (one failure doesn't stop the rest), then refresh once.
     // Only rows that actually inserted get unticked, so a retry can't duplicate them.
-    const added = new Set<number>()
+    const { add, already } = idsToAdd(selected, present)
+    const added = new Set<number>(already)
     const failures: string[] = []
-    for (const id of selected) {
+    for (const id of add) {
       try {
         await window.api.playlists.addRecording(playlistId, id, parentGroupId)
         added.add(id)
@@ -136,9 +147,11 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
       onClose()
       return
     }
-    setSelected((prev) => new Set([...prev].filter((id) => !added.has(id))))
-    setInPlaylist((prev) => new Set([...prev, ...added]))
-    const head = added.size > 0 ? `Added ${added.size} of ${added.size + failures.length}. ` : ''
+    const next = afterPartialAdd(selected, inPlaylist, added)
+    setSelected(next.selected)
+    setInPlaylist(next.inPlaylist)
+    const inserted = added.size - already.length
+    const head = inserted > 0 ? `Added ${inserted} of ${inserted + failures.length}. ` : ''
     setError(`${head}Could not add ${failures.length === 1 ? 'this video' : `these ${failures.length} videos`} — ${failures.join('; ')}`)
   }
 

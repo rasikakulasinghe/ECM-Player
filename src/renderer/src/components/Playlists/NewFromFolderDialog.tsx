@@ -1,9 +1,8 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
-import { trapTabKey } from '../../lib/trapTabKey'
 import { cleanIpcError } from '../../lib/ipcError'
-import { useBackdropClose } from '../../lib/useBackdropClose'
-import { useKeepFocusWhileBusy } from '../../lib/useKeepFocusWhileBusy'
+import { useModalDialog } from '../../lib/useModalDialog'
+import { describeLink, linkFailed } from '../../lib/playlistAdd'
 import type { FolderPreviewResult } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
 
@@ -31,30 +30,17 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   const mask = usePatientMask()
   const [busyAction, setBusyAction] = useState<'create' | 'add' | null>(null)
   const busy = busyAction !== null
-  const dialogRef = useRef<HTMLDivElement>(null)
-  useKeepFocusWhileBusy(dialogRef, busy)
-
-  // Restore focus to whatever had it before this dialog opened (a keyboard
-  // or screen-reader user otherwise loses focus to a removed node on close).
-  // Captured during the first render: an `autoFocus` child takes focus during
-  // commit, before any effect could read the original element.
-  const [previouslyFocused] = useState(() => document.activeElement as HTMLElement | null)
-  useEffect(() => {
-    return () => previouslyFocused?.focus()
-  }, [])
+  // F90: the shared dialog wiring; the name field takes focus itself.
+  const dialog = useModalDialog({ onClose, busy, focusPanelOnOpen: false })
 
   const activePlaylistId = useAppStore((s) => s.activePlaylistId)
   const playlistDetail = useAppStore((s) => s.playlistDetail)
-  const createPlaylist = useAppStore((s) => s.createPlaylist)
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const refreshActivePlaylist = useAppStore((s) => s.refreshActivePlaylist)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
   const showToast = useAppStore((s) => s.showToast)
   // Only link a folder whose scan finished and found something.
   const canCommit = !loading && !previewError && !!preview && preview.mediaCount > 0
-  const backdropProps = useBackdropClose(() => {
-    if (!busy) onClose()
-  })
 
   useEffect(() => {
     let cancelled = false
@@ -89,20 +75,16 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     }
   }
 
-  /** Summary of a link result; an unreadable folder comes back as "0 added" with skips rather than an error. */
-  function describeLink(result: { added: number; skipped: string[] }): string {
-    const skipped = result.skipped.length
-    return `Linked folder added ${result.added} item${result.added === 1 ? '' : 's'}${skipped ? `, ${skipped} skipped` : ''}.`
-  }
-  const linkFailed = (result: { added: number; skipped: string[] }): boolean => result.added === 0 && result.skipped.length > 0
 
   async function handleCreateNew(): Promise<void> {
     setBusyAction('create')
     // Set while the new playlist exists but its folder isn't linked yet -- rolled back on failure.
     let rollbackId: number | null = null
     try {
-      const playlist = await createPlaylist(name.trim() || 'New playlist')
+      // F85: created is created -- a failed list refresh must not read as "not created" (a retry would duplicate it).
+      const playlist = await window.api.playlists.create(name.trim() || 'New playlist')
       rollbackId = playlist.id
+      void loadPlaylists().catch(() => undefined)
       // Link via IPC directly (not the store action, which also refreshes): a
       // refresh failure after a successful link must not delete a good playlist.
       const result = await window.api.playlists.addLinkedFolder(playlist.id, null, folderPath)
@@ -141,11 +123,14 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     }
   }
 
+  // F85: the button names the open playlist, and links into that one -- not one switched to meanwhile.
+  const currentTarget = activePlaylistId !== null && playlistDetail?.id === activePlaylistId ? playlistDetail : null
   async function handleAddToCurrent(): Promise<void> {
-    if (activePlaylistId === null) return
+    const target = currentTarget
+    if (!target) return
     setBusyAction('add')
     try {
-      const result = await window.api.playlists.addLinkedFolder(activePlaylistId, null, folderPath)
+      const result = await window.api.playlists.addLinkedFolder(target.id, null, folderPath)
       if (linkFailed(result)) throw new Error(`the folder could not be read (${result.skipped.length} item${result.skipped.length === 1 ? '' : 's'} skipped)`)
       // Linked: a refresh failure from here on must not read as a failed link (a retry would link it twice).
       await refreshActivePlaylist().catch(() => undefined)
@@ -160,27 +145,14 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
 
   return (
     <div
-      {...backdropProps}
+      {...dialog.backdropProps}
       style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
     >
       <div
-        ref={dialogRef}
-        role="dialog"
-        aria-modal="true"
-        aria-labelledby="new-from-folder-title"
-        tabIndex={-1}
-        onClick={(e) => e.stopPropagation()}
-        onKeyDown={(e) => {
-          trapTabKey(e)
-          if (e.key !== 'Escape') return
-          // Stop this from also reaching App.tsx's window-level Escape handler,
-          // which would otherwise fall through to clearing an unrelated search query.
-          e.stopPropagation()
-          if (!busy) onClose()
-        }}
+        {...dialog.panelProps}
         style={{ outline: 'none', width: 460, background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, padding: 20, display: 'flex', flexDirection: 'column', gap: 14 }}
       >
-        <h2 id="new-from-folder-title" style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>New playlist from folder</h2>
+        <h2 id={dialog.titleId} style={{ margin: 0, fontSize: 16, fontWeight: 600 }}>New playlist from folder</h2>
 
         <div>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', marginBottom: 6 }}>Folder</div>
@@ -244,9 +216,9 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
           <button className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
-          {activePlaylistId !== null && playlistDetail ? (
+          {currentTarget ? (
             <button className="btn" onClick={() => void handleAddToCurrent()} disabled={busy || !canCommit}>
-              {busyAction === 'add' ? 'Adding…' : `Add to "${mask(playlistDetail.name)}"`}
+              {busyAction === 'add' ? 'Adding…' : `Add to "${mask(currentTarget.name)}"`}
             </button>
           ) : null}
           <button className="btn btn-accent" onClick={() => void handleCreateNew()} disabled={busy || !canCommit}>
