@@ -234,7 +234,7 @@ app.whenReady().then(async () => {
       // crash or quit interrupted -- before any IPC handler can start new ones.
       configurePartials(app.getPath('userData'))
       sweepPartials()
-      sweepCacheParts()
+      sweepCacheParts((getDb().prepare('SELECT thumb_path FROM recordings WHERE thumb_path IS NOT NULL').all() as { thumb_path: string }[]).map((r) => r.thumb_path))
     } catch {
       // Housekeeping only -- never block startup on it.
     }

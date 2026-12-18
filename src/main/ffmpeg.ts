@@ -59,10 +59,11 @@ export function thumbCachePath(filePath: string): string {
 }
 
 /** Removes `*.part.*` leftovers of cache writes a crash or quit interrupted (startup housekeeping). */
-export function sweepCacheParts(): void {
+export function sweepCacheParts(referencedThumbPaths: readonly string[] = []): void {
   sweepPartsIn(cacheDir())
-  // Old and over-budget proxies go too (they are re-made on demand).
-  evictCacheIn(cacheDir())
+  // Old and over-budget proxies go too (they are re-made on demand), and thumbnails no recording uses (D11).
+  const referenced = new Set(referencedThumbPaths.map((p) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1).toLowerCase()))
+  evictCacheIn(cacheDir(), Date.now(), referenced)
 }
 
 // Cache writes in flight: a second caller for the same file shares the first

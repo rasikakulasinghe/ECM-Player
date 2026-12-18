@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { refreshThumbnailWith } from './annotationThumb'
@@ -135,6 +135,12 @@ export function sweepOrphanedAnnotationBases(minAgeMs = 24 * 60 * 60 * 1000): nu
       let mtimeMs = Date.now()
       try {
         mtimeMs = statSync(file).mtimeMs
+        // A future mtime would keep an orphan "new" for ever: restamp it, so it ages from now (F12).
+        if (mtimeMs > Date.now()) {
+          const now = new Date()
+          utimesSync(file, now, now)
+          mtimeMs = now.getTime()
+        }
       } catch {
         // Unknown age -- treat as brand new (kept).
       }

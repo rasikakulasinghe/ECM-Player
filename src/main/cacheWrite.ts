@@ -47,20 +47,31 @@ const CACHE_MAX_AGE_MS = 30 * DAY_MS
 const CACHE_MAX_BYTES = 10 * 1024 * 1024 * 1024
 
 /**
- * Which cache files to delete: transcoded proxies (anything but a thumbnail -- those are tiny and
- * the library rows point at them) not used for `maxAgeMs`, then the least recently used until the
- * rest fit in `maxBytes`. Anything touched in the last day is never chosen: it may be playing now.
- * Cache hits refresh mtime (`touchCacheFile`), so mtime is last use.
+ * Which cache files to delete: transcoded proxies not used for `maxAgeMs`, then the least recently used
+ * until the proxies fit in `maxBytes`. Thumbnails are tiny and don't count toward the budget (F12); one
+ * that no library row points at any more (`referencedThumbs`, lower-cased file names) is an orphan and
+ * goes too (D11) -- never when no thumbnail is referenced at all, so an empty or reset database can't
+ * wipe them. Anything touched in the last day is never chosen: it may be playing now. Cache hits refresh
+ * mtime (`touchCacheFile`), so mtime is last use; a future mtime counts as now.
  */
 export function selectCacheEvictions(
   files: readonly CacheFile[],
   now: number,
   maxAgeMs = CACHE_MAX_AGE_MS,
-  maxBytes = CACHE_MAX_BYTES
+  maxBytes = CACHE_MAX_BYTES,
+  referencedThumbs?: ReadonlySet<string>
 ): string[] {
-  const candidates = files.filter((f) => !f.name.includes('.part.') && !f.name.endsWith('.thumb.jpg') && now - f.mtimeMs >= DAY_MS)
-  const evict = new Set(candidates.filter((f) => now - f.mtimeMs >= maxAgeMs).map((f) => f.name))
-  let total = files.reduce((n, f) => n + f.size, 0) - candidates.filter((f) => evict.has(f.name)).reduce((n, f) => n + f.size, 0)
+  const age = (f: CacheFile): number => now - Math.min(f.mtimeMs, now)
+  const isThumb = (f: CacheFile): boolean => f.name.endsWith('.thumb.jpg')
+  const settled = files.filter((f) => !f.name.includes('.part.') && age(f) >= DAY_MS)
+  const evict = new Set<string>()
+  if (referencedThumbs && referencedThumbs.size > 0) {
+    for (const f of settled) if (isThumb(f) && !referencedThumbs.has(f.name.toLowerCase())) evict.add(f.name)
+  }
+  const proxies = files.filter((f) => !isThumb(f))
+  const candidates = settled.filter((f) => !isThumb(f))
+  for (const f of candidates) if (age(f) >= maxAgeMs) evict.add(f.name)
+  let total = proxies.reduce((n, f) => n + f.size, 0) - candidates.filter((f) => evict.has(f.name)).reduce((n, f) => n + f.size, 0)
   for (const f of [...candidates].sort((a, b) => a.mtimeMs - b.mtimeMs)) {
     if (total <= maxBytes) break
     if (evict.has(f.name)) continue
@@ -81,19 +92,21 @@ function touchCacheFile(path: string): void {
 }
 
 /** Deletes the files `selectCacheEvictions` picks from `dir`; a locked one is retried next startup. */
-export function evictCacheIn(dir: string, now = Date.now()): number {
+export function evictCacheIn(dir: string, now = Date.now(), referencedThumbs?: ReadonlySet<string>): number {
   const files: CacheFile[] = []
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     if (!entry.isFile()) continue
     try {
       const st = statSync(join(dir, entry.name))
-      files.push({ name: entry.name, size: st.size, mtimeMs: st.mtimeMs })
+      // A future mtime (clock change, copied file) would keep the file "new" for ever: restamp it now (F12).
+      if (st.mtimeMs > now) touchCacheFile(join(dir, entry.name))
+      files.push({ name: entry.name, size: st.size, mtimeMs: Math.min(st.mtimeMs, now) })
     } catch {
       // Vanished meanwhile.
     }
   }
   let removed = 0
-  for (const name of selectCacheEvictions(files, now)) {
+  for (const name of selectCacheEvictions(files, now, undefined, undefined, referencedThumbs)) {
     try {
       rmSync(join(dir, name), { force: true })
       removed++

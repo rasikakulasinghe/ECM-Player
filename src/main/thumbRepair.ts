@@ -1,7 +1,7 @@
 import { existsSync } from 'node:fs'
 import { getDb } from './db'
 import { thumbnail } from './ffmpeg'
-import { repairedPathToStore } from './scanSkip'
+import { thumbRepairAction } from './scanSkip'
 
 /**
  * Rebuilds thumbnails whose cached file is gone (an earlier build kept the cache in
@@ -14,7 +14,8 @@ export async function repairMissingThumbnails(): Promise<number> {
     .all() as { id: number; file_path: string; kind: string; thumb_path: string }[]
   let repaired = 0
   // Written in batches: every write saves the whole database file.
-  const changed: { id: number; path: string }[] = []
+  // `path: null` clears the thumbnail of a file that changed on disk, so the next scan re-probes it (F11).
+  const changed: { id: number; path: string | null }[] = []
   const save = (): void => {
     if (changed.length === 0) return
     const update = getDb().prepare('UPDATE recordings SET thumb_path = ? WHERE id = ?')
@@ -27,9 +28,11 @@ export async function repairMissingThumbnails(): Promise<number> {
     if (existsSync(row.thumb_path) || !existsSync(row.file_path)) continue
     try {
       const path = await thumbnail(row.file_path, row.kind === 'image')
-      const store = repairedPathToStore(row.thumb_path, path)
-      if (store) changed.push({ id: row.id, path: store })
-      repaired++
+      const action = thumbRepairAction(row.thumb_path, path)
+      if (action.kind === 'store') changed.push({ id: row.id, path: action.path })
+      else if (action.kind === 'reprobe') changed.push({ id: row.id, path: null })
+      // Only a thumbnail the row now shows counts as repaired.
+      if (action.kind !== 'reprobe') repaired++
       if (changed.length >= 25) save()
     } catch {
       // Unreadable source -- the placeholder stays.

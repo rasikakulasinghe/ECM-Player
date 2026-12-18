@@ -8,6 +8,17 @@ export function repairedPathToStore(stored: string, rebuilt: string): string | n
 }
 
 /**
+ * What a thumbnail repair does with the row (F11): nothing when the thumbnail was rebuilt where it was
+ * stored, store a moved cache path, or -- when the file changed on disk -- clear the thumbnail so the
+ * next scan re-probes it (instead of rebuilding and throwing it away at every start).
+ */
+export function thumbRepairAction(stored: string, rebuilt: string): { kind: 'rebuilt-in-place' } | { kind: 'store'; path: string } | { kind: 'reprobe' } {
+  if (stored === rebuilt) return { kind: 'rebuilt-in-place' }
+  const path = repairedPathToStore(stored, rebuilt)
+  return path ? { kind: 'store', path } : { kind: 'reprobe' }
+}
+
+/**
  * Whether a rescan can leave a known file alone (CR-47): its row's thumbnail is the one cached for
  * the file as it is now (the cache name covers path, size and modified time) and is still there.
  */

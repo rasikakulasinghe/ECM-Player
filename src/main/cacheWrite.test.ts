@@ -250,4 +250,16 @@ describe('selectCacheEvictions', () => {
     const out = selectCacheEvictions([f('old.mp4', 60, 20), f('mid.mp4', 60, 10), f('new.mp4', 60, 2)], now, 30 * day, 130)
     expect(out).toEqual(['old.mp4'])
   })
+  it('does not count thumbnails toward the byte cap (F12)', () => {
+    const out = selectCacheEvictions([f('a.mp4', 60, 5), f('big.thumb.jpg', 500, 5)], now, 30 * day, 100)
+    expect(out).toEqual([])
+  })
+  it('evicts thumbnails no recording references, but none when nothing is referenced (D11)', () => {
+    const files = [f('used.thumb.jpg', 1, 5), f('orphan.thumb.jpg', 1, 5), f('fresh.thumb.jpg', 1, 0.5)]
+    expect(selectCacheEvictions(files, now, 30 * day, 100, new Set(['used.thumb.jpg']))).toEqual(['orphan.thumb.jpg'])
+    expect(selectCacheEvictions(files, now, 30 * day, 100, new Set())).toEqual([])
+  })
+  it('treats a future mtime as now (F12)', () => {
+    expect(selectCacheEvictions([{ name: 'a.mp4', size: 1, mtimeMs: now + 365 * day }], now)).toEqual([])
+  })
 })
