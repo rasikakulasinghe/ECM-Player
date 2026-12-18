@@ -1,5 +1,5 @@
-import { mkdir, open, readdir, stat } from 'node:fs/promises'
-import { join } from 'node:path'
+import { mkdir, open, readdir, stat, statfs } from 'node:fs/promises'
+import { dirname, join } from 'node:path'
 import { abortError } from './cacheWrite'
 
 // Electron-free recursive copy for "Copy the disc to this PC first". `fs.cp` can't be stopped and
@@ -27,6 +27,17 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
   })
 }
 
+async function driveFreeBytes(folder: string): Promise<number | null> {
+  try {
+    const s = await statfs(folder)
+    return s.bavail * s.bsize
+  } catch {
+    return null
+  }
+}
+
+const formatMb = (bytes: number): string => `${Math.ceil(bytes / (1024 * 1024))} MB`
+
 /**
  * Copies the folder `from` to `to`, reporting bytes copied against the total. Symbolic links are
  * left out (discs have none, and following one could leave the disc).
@@ -34,9 +45,16 @@ export function untilAborted<T>(work: Promise<T>, signal: AbortSignal): Promise<
 export function startDiscCopy(
   from: string,
   to: string,
-  o: { signal: AbortSignal; onProgress?: (copiedBytes: number, totalBytes: number) => void; openFile?: typeof open }
+  o: {
+    signal: AbortSignal
+    onProgress?: (copiedBytes: number, totalBytes: number) => void
+    openFile?: typeof open
+    /** Free bytes where `to` goes; null when it can't be told. Defaults to the drive's free space. */
+    freeBytes?: (folder: string) => Promise<number | null>
+  }
 ): DiscCopy {
   const openFile = o.openFile ?? open
+  const freeBytes = o.freeBytes ?? driveFreeBytes
   const stopIfAborted = (): void => {
     if (o.signal.aborted) throw abortError()
   }
@@ -94,6 +112,11 @@ export function startDiscCopy(
 
   const work = (async (): Promise<void> => {
     await list('')
+    // F34: refuse up front, like Export does, rather than fail part-way with the drive full.
+    const free = await freeBytes(dirname(to))
+    if (free !== null && free < total) {
+      throw new Error(`Not enough free space to copy the disc: it needs ${formatMb(total)}, and ${formatMb(free)} is free.`)
+    }
     for (const folder of folders) {
       stopIfAborted()
       await mkdir(join(to, folder), { recursive: true })

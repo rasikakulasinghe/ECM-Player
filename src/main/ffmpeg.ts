@@ -77,6 +77,8 @@ export interface ProbeResult {
   codec: string | null
   /** ffprobe's profile name ("Main 10", "Rext"), when it gives one. */
   profile: string | null
+  /** ffprobe's `pix_fmt` of the video stream ("yuv420p10le"), when it gives one. */
+  pixFmt?: string | null
   width?: number | null
   height?: number | null
 }
@@ -87,6 +89,7 @@ interface FfprobeStream {
   codec_type?: string
   codec_name?: string
   profile?: string
+  pix_fmt?: string
   r_frame_rate?: string
   avg_frame_rate?: string
   nb_frames?: string
@@ -131,6 +134,7 @@ export async function probe(filePath: string): Promise<ProbeResult> {
     duration,
     codec: videoStream?.codec_name ?? null,
     profile: videoStream?.profile ?? null,
+    pixFmt: videoStream?.pix_fmt ?? null,
     width: videoStream?.width ?? null,
     height: videoStream?.height ?? null
   }
@@ -143,8 +147,8 @@ async function videoFormat(filePath: string, key: string): Promise<VideoFormat> 
   const known = videoFormats.get(key)
   if (known) return known
   try {
-    const { codec, profile } = await probe(filePath)
-    const format = { codec, profile }
+    const { codec, profile, pixFmt } = await probe(filePath)
+    const format = { codec, profile, pixFmt }
     videoFormats.set(key, format)
     return format
   } catch {

@@ -166,6 +166,8 @@ Click the round **Play** button under the video, or press <kbd>Space</kbd>. Pres
 
 **When a video ends with Repeat off.** What happens is set in Settings › Playback under **After a video ends**: **Stop**, **Loop**, **Next** (the next file in the patient's folder; the usual choice) or **Random**. A picture reached this way stays for the time set under **Pictures during auto-advance** (Skip, or 3, 5, 8 or 10 seconds). Nothing moves on while a window is open, while you are typing, or after you step or drag to the end of a video yourself.
 
+**Videos the app has to prepare first.** Some videos (most `.avi`, `.mov` and `.mkv` files, and some MP4s) can't be played as they are. The first time you open one, the app makes a playing copy of it, which can take a moment; after that it opens at once. This playing copy has no sound. Your original file keeps its sound, and the Converter keeps it too unless you tick **Strip audio**.
+
 **One frame at a time**
 
 - Press <kbd>→</kbd> for the next frame and <kbd>←</kbd> for the previous one. Hold <kbd>Shift</kbd> to jump one second.

@@ -22,6 +22,13 @@ describe('startDiscCopy', () => {
   })
   afterEach(() => rmSync(dir, { recursive: true, force: true }))
 
+  it('refuses before writing anything when the drive has too little room (F34)', async () => {
+    const run = startDiscCopy(disc, copy, { signal: new AbortController().signal, freeBytes: async () => 10 })
+    await expect(run.done).rejects.toThrow(/Not enough free space/)
+    await run.settled
+    expect(existsSync(copy)).toBe(false)
+  })
+
   it('copies every folder and file, reporting bytes up to the total', async () => {
     const seen: [number, number][] = []
     const run = startDiscCopy(disc, copy, { signal: new AbortController().signal, onProgress: (c, t) => seen.push([c, t]) })

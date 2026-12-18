@@ -69,3 +69,20 @@ describe('hevcSupportFrom', () => {
     for (const value of [undefined, null, true]) expect(hevcSupportFrom(value)).toEqual(none)
   })
 })
+
+describe('needsTranscode: H.264 Chromium cannot decode (F29)', () => {
+  const none = { main: false, main10: false }
+  it('sends High 10, 4:2:2 and 4:4:4 profiles to the proxy', () => {
+    for (const profile of ['High 10', 'High 4:2:2', 'High 4:4:4 Predictive', 'High 10 Intra']) expect(needsTranscode('h264', profile, none)).toBe(true)
+  })
+  it('sends a 10-bit or full-chroma pix_fmt to the proxy', () => {
+    expect(needsTranscode('h264', 'High', none, 'yuv420p10le')).toBe(true)
+    expect(needsTranscode('h264', 'High', none, 'yuv444p')).toBe(true)
+    expect(needsTranscode('h264', 'High', none, 'yuvj422p')).toBe(true)
+  })
+  it('plays ordinary 8-bit 4:2:0 H.264 as it is', () => {
+    expect(needsTranscode('h264', 'High', none, 'yuv420p')).toBe(false)
+    expect(needsTranscode('h264', 'Main', none, 'yuvj420p')).toBe(false)
+    expect(needsTranscode('h264', null, none, null)).toBe(false)
+  })
+})

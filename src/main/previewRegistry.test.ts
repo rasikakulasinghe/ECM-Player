@@ -26,4 +26,13 @@ describe('createPreviewRegistry', () => {
   it('cancelling an unknown token is harmless', () => {
     expect(() => createPreviewRegistry().cancel('nope')).not.toThrow()
   })
+  it('reusing a token aborts the run that held it (F33)', () => {
+    const registry = createPreviewRegistry()
+    const first = registry.start('t')
+    const second = registry.start('t')
+    expect(first.signal.aborted).toBe(true)
+    expect(second.signal.aborted).toBe(false)
+    registry.cancel('t')
+    expect(second.signal.aborted).toBe(true)
+  })
 })
