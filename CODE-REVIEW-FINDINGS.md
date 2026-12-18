@@ -409,7 +409,7 @@
 ## Group 7 — Renderer shell and other components (App, ProjectorWindow, Compare*, FileListPanel, DrawToolbar…)
 
 - [x] **F91 · Medium · Verified · Decide (D3). No Content-Security-Policy.** *(blind-hunter + verification-gap)* **Resolution:** Partly false: the packaged build already got a strict CSP from a build-only plugin. Per D3 the CSP now sits in src/renderer/index.html (no remote origins, file:/blob:/data: for media); a serve-only plugin relaxes script-src/connect-src for hot reload. electron-vite build checked (one CSP, script-src 'self'); csp.test.ts pins it. npm run dev not exercised.
-- [ ] **F92 · Medium · Reported · Fix. Projector window robustness** (`ProjectorWindow.tsx`).
+- [x] **F92 · Medium · Reported · Fix. Projector window robustness** (`ProjectorWindow.tsx`). **Resolution:** Settings are read on their own (a failure keeps names hidden, the header still loads); kind 'other' never goes through playback.preview and shows the placeholder on either side; an image that fails with no base shows 'Couldn't load this recording' and no shapes; both sides share the laser frame loop. main.tsx: a missing/NaN id was already shown black by shownRecordingId (CR-46), so unchanged.
   - A rejected `settings.get()` fails the whole load, and the header is never fetched (~93-97).
   - A `kind:'other'` file goes through `playback.preview` before the `isOther` check (~99).
   - On an `img` error with no `baseImagePath`, the audience sees a broken image and the shapes stick (~204-207).

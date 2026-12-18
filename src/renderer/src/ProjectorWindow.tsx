@@ -36,6 +36,32 @@ function usePaneSize(): [(el: HTMLDivElement | null) => void, { width: number; h
 }
 
 /**
+ * The laser fades between syncs (its array no longer changes every frame), so re-render every frame
+ * while a laser stroke is on screen -- on either side (F92).
+ */
+function useLaserFrames(hasLaser: boolean): void {
+  const [, setFadeFrame] = useState(0)
+  useEffect(() => {
+    if (!hasLaser) return
+    let raf = 0
+    const tick = (): void => {
+      setFadeFrame((n) => (n + 1) % 1_000_000)
+      raf = requestAnimationFrame(tick)
+    }
+    raf = requestAnimationFrame(tick)
+    return () => cancelAnimationFrame(raf)
+  }, [hasLaser])
+}
+
+/** Where a recording's file comes from here: pictures and unpreviewable files as they are, videos through the playable copy. */
+async function playablePathFor(rec: Recording | null, token: string): Promise<string | null> {
+  if (!rec) return null
+  // F92: a `kind: 'other'` file is never sent to the transcode; it shows the placeholder.
+  if (rec.kind === 'image' || rec.kind === 'other') return rec.filePath
+  return (await api.playback.preview(rec.id, token, hevcSupported())).path
+}
+
+/**
  * A second, chrome-light window that follows the main window: whichever file is
  * opened there, or black when none is selected or the screen is blanked. It has
  * no interactive controls of its own -- everything follows `projector:sync`.
@@ -81,6 +107,8 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   const [loadedImageSrc, setLoadedImageSrc] = useState<string | null>(null)
   const [failedBaseSrc, setFailedBaseSrc] = useState<string | null>(null)
+  // F92: the file itself (not a base) failed to show -- say so instead of a broken picture.
+  const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null)
   const shownShapesRef = useRef<Shape[]>([])
   const videoRef = useRef<HTMLVideoElement>(null)
   const [paneRef, paneSize] = usePaneSize()
@@ -89,17 +117,22 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
     let cancelled = false
     // Abortable: a switch to another recording stops a transcode nobody waits for any more.
     const token = crypto.randomUUID()
+    // Separate renderer: read Hide patient names directly (the audience must not see names either).
+    // F92: on its own, so a failed read doesn't stop the picture -- and then names stay hidden.
+    api.projector
+      .settings()
+      .then((settings) => {
+        if (!cancelled) setHideNamesAtOpen(settings.hidePatientNames)
+      })
+      .catch(() => {
+        if (!cancelled) setHideNamesAtOpen(true)
+      })
     void (async () => {
-      const [rec, settings] = await Promise.all([
-        api.library.getRecording(recordingId),
-        // Separate renderer: read Hide patient names directly (the audience must not see names either).
-        api.projector.settings()
-      ])
+      const rec = await api.library.getRecording(recordingId)
       // Pictures are shown as they are -- never sent through the video transcode.
-      const playablePath = !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(recordingId, token, hevcSupported())).path
+      const playablePath = await playablePathFor(rec, token)
       if (cancelled) return
       setRecording(rec)
-      setHideNamesAtOpen(settings.hidePatientNames)
       setPath(playablePath)
       if (!playablePath) setLoadFailed(true)
     })().catch(() => {
@@ -129,6 +162,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
 
   // A failed base image is forgotten when the picture or its version changes (E-90).
   useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion])
+  useLaserFrames(!!payload && (payload.shapes.some((sh) => sh.kind === 'laser') || payload.inProgress?.kind === 'laser'))
 
   useEffect(() => applyPlaybackSpeed(videoRef.current, payload?.speed), [payload?.speed, path])
 
@@ -167,7 +201,8 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   // image, so toggling draw mode never briefly doubles or drops saved drawings.
   const imageReady = !isImage || wantedImageSrc === loadedImageSrc
   if (imageReady) shownShapesRef.current = syncedShapes
-  const shapes = imageReady ? syncedShapes : shownShapesRef.current
+  const imageFailed = isImage && wantedImageSrc !== null && failedImageSrc === wantedImageSrc
+  const shapes = imageFailed ? [] : imageReady ? syncedShapes : shownShapesRef.current
   const badge = recording ? badgeFor(recording) : null
   // The pan arrives in media px: show it at this pane's own scale (media here, as on the Stage, never grows past natural size).
   const displayScale = mediaDisplayScale(paneSize, mediaSize?.w, mediaSize?.h, false)
@@ -201,11 +236,15 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
             transformOrigin: 'center center'
           }}
         >
-          {isImage ? (
+          {isImage && imageFailed ? (
+            <div style={{ color: 'var(--text-muted)' }}>Couldn&rsquo;t load this recording.</div>
+          ) : isImage ? (
             <img
               src={wantedImageSrc ?? undefined}
               onError={() => {
-                if (payload?.baseImagePath) setFailedBaseSrc(payload.baseImagePath)
+                // A failed base falls back to the file (E-90); a failed file shows a message, not a broken picture.
+                if (payload?.baseImagePath && failedBaseSrc !== payload.baseImagePath) setFailedBaseSrc(payload.baseImagePath)
+                else setFailedImageSrc(wantedImageSrc)
               }}
               alt=""
               draggable={false}
@@ -257,20 +296,7 @@ function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<
   const videoRef = useRef<HTMLVideoElement>(null)
   const [paneRef, paneSize] = usePaneSize()
 
-  // The laser fades between syncs (its array no longer changes every frame), so
-  // re-render locally every frame while a laser stroke is on screen.
-  const [, setFadeFrame] = useState(0)
-  const hasLaser = compare.shapes.some((sh) => sh.kind === 'laser')
-  useEffect(() => {
-    if (!hasLaser) return
-    let raf = 0
-    const tick = (): void => {
-      setFadeFrame((n) => (n + 1) % 1_000_000)
-      raf = requestAnimationFrame(tick)
-    }
-    raf = requestAnimationFrame(tick)
-    return () => cancelAnimationFrame(raf)
-  }, [hasLaser])
+  useLaserFrames(compare.shapes.some((sh) => sh.kind === 'laser'))
 
   useEffect(() => {
     setFailed(false)
@@ -279,7 +305,7 @@ function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<
     // Pictures are shown as they are -- never sent through the video transcode (A-66).
     void api.library
       .getRecording(compare.recordingId)
-      .then(async (rec) => ({ rec, path: !rec ? null : rec.kind === 'image' ? rec.filePath : (await api.playback.preview(compare.recordingId, token, hevcSupported())).path }))
+      .then(async (rec) => ({ rec, path: await playablePathFor(rec, token) }))
       .then(({ rec, path: playablePath }) => {
         if (cancelled) return
         setRecording(rec)
@@ -338,6 +364,8 @@ function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<
               onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
               style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: mediaFilter }}
             />
+          ) : recording?.kind === 'other' ? (
+            <UnpreviewablePlaceholder />
           ) : (
             <video
               ref={videoRef}
