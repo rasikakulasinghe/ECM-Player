@@ -140,7 +140,7 @@
   - Junction or symlinked patient folders are silently not scanned.
 
   *(blind-hunter + edge-case)*
-- [ ] **F18 · Low · Reported · Fix. Maintenance.**
+- [x] **F18 · Low · Reported · Fix. Maintenance.** **Resolution:** failureMemo sweeps expired entries (tested); recordings.ts JSDoc moved onto probeAndThumbnail and the stale names fixed; importShape.folderSlug removed (F36).
   - `failureMemo.ts` entries are never swept, because keys include size and mtime. Sweep or cap them.
   - The `recordings.ts` JSDoc for `probeAndThumbnail` sits on `const failedMedia`, names the nonexistent `importRecordingFile`, and calls `insertCaptureRecording`'s helper "scan.ts upsertRecording".
   - `importShape.ts` `folderSlug` duplicates `export.ts`'s cleaning rule; see F36.
@@ -172,7 +172,7 @@
   - `usedFallback` is guessed with the regex `/[\\/]Converted$/`, which misfires when a patient folder is itself named "Converted".
 
   Return `{dir, usedFallback}`, and try a real write probe. *(blind-hunter + verification-gap)*
-- [ ] **F31 · Medium · Reported · Fix. No path-length limits on Windows.**
+- [x] **F31 · Medium · Reported · Fix. No path-length limits on Windows.** **Resolution:** Every written name segment is capped at 100 characters (safeNameSegment, surrogate-safe); runExport refuses up front, before copying, when longestExportPath exceeds 259 characters, naming the length. converter fileSlug capped too.
   - `exportNaming.ts` `slug`/`mediaFileName` don't cap segment lengths.
   - `folderNameProblem` allows 120 characters, then `uniqueFolderName` appends " (n)", and the final path is never checked in `exportPreflight`.
   - `converterNames.ts` `fileSlug` doesn't cap long DICOM labels.
@@ -188,7 +188,7 @@
   - `dicomPixels.ffmpegcheck.ts` lacks 16-bit MONOCHROME1 and 12-bit + MONOCHROME1 cases.
 
   *(blind-hunter)*
-- [ ] **F36 · Low · Reported · Fix. Three copies of the file-name sanitiser.** `exportNaming.ts` `slug`, `packagePaths.ts` `safeFolderName`, `shared/converterNames.ts` `fileSlug`, plus `importShape.ts` `folderSlug`. If they drift apart, imports stop matching patients. Move the rule into one `src/shared/` helper. *(blind-hunter ×2)*
+- [x] **F36 · Low · Reported · Fix. Three copies of the file-name sanitiser.** `exportNaming.ts` `slug`, `packagePaths.ts` `safeFolderName`, `shared/converterNames.ts` `fileSlug`, plus `importShape.ts` `folderSlug`. If they drift apart, imports stop matching patients. Move the rule into one `src/shared/` helper. *(blind-hunter ×2)* **Resolution:** One rule in src/shared/fileNameSlug.ts (safeNameSegment, tested); exportNaming.slug, packagePaths.safeFolderName, converterNames.fileSlug and importShape (now uses slug) build on it.
 
 ## Group 3 — IPC handlers, preload, shared modules
 

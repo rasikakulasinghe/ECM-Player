@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { suggestedFolderName } from '@shared/exportName'
-import { createExportNamer, createPatientLabeler, slug } from './exportNaming'
+import { createExportNamer, createPatientLabeler, slug, longestExportPath } from './exportNaming'
 
 const library = [
   { id: '05996', name: 'BONAKA' },
@@ -89,5 +89,16 @@ describe('createPatientLabeler (V-14)', () => {
     l.label(jane)
     expect(l.nameOf('1001')).toBe('Patient 01')
     expect(l.label(null).name).toBe('Unlinked files')
+  })
+})
+
+describe('longestExportPath (F31)', () => {
+  it('adds the destination, the folder with room for " (n)" and ".part", and the deepest media path', () => {
+    const n = longestExportPath('D:\\exports\\', 'Teaching', ['Cases'], [
+      { patientFolder: 'P01', kind: 'video', fileName: '12_a.mp4' },
+      { patientFolder: 'Unlinked files', kind: 'image', fileName: '3_b.png' }
+    ])
+    // D:\exports + \ + Teaching (99).part + \media\ + Cases (99) + \ + Unlinked files\image\3_b.png
+    expect(n).toBe('D:\\exports'.length + 1 + 'Teaching (99).part'.length + '\\media\\'.length + 'Cases (99)'.length + 1 + 'Unlinked files\\image\\3_b.png'.length)
   })
 })

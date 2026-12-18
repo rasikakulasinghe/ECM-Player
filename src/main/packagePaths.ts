@@ -1,5 +1,6 @@
 import { realpathSync } from 'node:fs'
 import { isAbsolute, relative, resolve, sep } from 'node:path'
+import { safeNameSegment } from '@shared/fileNameSlug'
 
 /**
  * Path rules for reading an export package (BUG-REVIEW A-1/A-2/A-45/E-25/E-41/E-42/V-10).
@@ -89,18 +90,8 @@ export function findUnsafeManifestEntry(manifest: {
   return null
 }
 
-const RESERVED_WINDOWS_NAME = /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i
-
 /** A patient name made into one safe folder name, never `.`/`..`, a device name, or the shared "Unlinked files" folder. */
 export function safeFolderName(name: string): string {
-  let folder = String(name ?? '')
-    .trim()
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\\/:*?"<>|\x00-\x1f]/g, '')
-    .replace(/\s+/g, ' ')
-    .replace(/[. ]+$/, '')
-  if (folder === '') folder = 'Patient'
-  if (RESERVED_WINDOWS_NAME.test(folder)) folder = `_${folder}`
-  if (folder.toLowerCase() === 'unlinked files') folder = `${folder} (patient)`
-  return folder
+  const folder = safeNameSegment(name, { fallback: 'Patient' })
+  return folder.toLowerCase() === 'unlinked files' ? `${folder} (patient)` : folder
 }

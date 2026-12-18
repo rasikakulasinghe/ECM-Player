@@ -1,3 +1,4 @@
+import { slug } from './exportNaming'
 // Pure shape check of an export package's parsed JSON, run before Import
 // copies any file or writes any row. The JSON files are untrusted input: a
 // damaged or hand-edited package must be refused up front rather than throw
@@ -105,11 +106,6 @@ export function mediaKeysToImport(checksums: Record<string, string> | undefined)
   return Object.keys(checksums ?? {}).filter((p) => !/^annotations[\\/]/.test(p))
 }
 
-/** A folder-name form of an export label (the same cleaning export.ts applies to a patient folder). */
-function folderSlug(name: string): string {
-  const cleaned = name.trim().replace(/[\\/:*?"<>|]/g, '').replace(/\s+/g, ' ')
-  return cleaned.length > 0 ? cleaned : 'untitled'
-}
 
 /**
  * The exported patient a media file belongs to. A v3 package names it in `mediaPatients`, which wins;
@@ -125,7 +121,7 @@ export function matchImportedPatient<P extends { id: string; name: string }>(
   if (named !== undefined) return patients.find((p) => p.id === named) ?? null
   const underMedia = relativePath.startsWith('media/') || relativePath.startsWith('media\\')
   const folderSegment = underMedia ? relativePath.split(/[\\/]/)[1] : null
-  return patients.find((p) => folderSlug(manifest.hidePatientNames ? p.id : p.name) === folderSegment) ?? null
+  return patients.find((p) => slug(manifest.hidePatientNames ? p.id : p.name) === folderSegment) ?? null
 }
 
 /** True for a JSON list of shapes, each with a string `id` and `kind` (the only drawings Import re-creates). */

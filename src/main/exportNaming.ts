@@ -1,4 +1,5 @@
 import { exportMasker, type NamedPatient } from '@shared/patientMask'
+import { safeNameSegment } from '@shared/fileNameSlug'
 
 /**
  * Names written into an export package (guide §14). With "Hide patient names"
@@ -52,14 +53,7 @@ export function createExportNamer(hidePatientNames: boolean, libraryPatients: re
 
 /** Windows-safe file/folder name (no separators, reserved names or trailing dots/spaces). */
 export function slug(name: string): string {
-  const cleaned = name
-    .trim()
-    .replace(/[\u0000-\u001f\\/:*?"<>|]/g, '')
-    .replace(/\s+/g, ' ')
-    // Windows: no trailing dots/spaces, no dot-only names (".." would escape the folder).
-    .replace(/[. ]+$/, '')
-  if (!cleaned) return 'untitled'
-  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned
+  return safeNameSegment(name, { fallback: 'untitled' })
 }
 
 function neutralKind(kind: string): string {
@@ -110,4 +104,20 @@ export function createPatientLabeler(hidePatientNames: boolean): PatientLabeler 
     nameOf: (patientId) => names.get(patientId),
     exported: () => Array.from(labels.keys()).map((realId) => ({ realId, id: hidePatientNames ? labels.get(realId)! : realId, name: names.get(realId) ?? '' }))
   }
+}
+
+/** The longest full path Windows tools (Explorer, the other computer) handle without long-path support. */
+export const MAX_EXPORT_PATH = 259
+
+/**
+ * The longest path the export would write (F31): `<destination>\<folder> (nn).part\media\<playlist>
+ * (nn)\<patient>\<kind>\<file>`, allowing for the " (n)" a taken name gets and the ".part" suffix
+ * while it is written.
+ */
+export function longestExportPath(destinationFolder: string, folderName: string, playlistFolders: readonly string[], files: readonly { patientFolder: string; kind: string; fileName: string }[]): number {
+  const SUFFIX = ' (99)'.length
+  const root = destinationFolder.replace(/[\\/]+$/, '').length + 1 + folderName.length + SUFFIX + '.part'.length
+  const playlist = Math.max(0, ...playlistFolders.map((f) => f.length + SUFFIX))
+  const file = Math.max(0, ...files.map((f) => f.patientFolder.length + 1 + f.kind.length + 1 + f.fileName.length))
+  return root + '\\media\\'.length + playlist + 1 + file
 }

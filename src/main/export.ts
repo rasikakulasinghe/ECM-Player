@@ -7,7 +7,7 @@ import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportReque
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, maskShapesJson, neededBytes, pruneExcluded } from '@shared/exportContents'
 import { exportNeedsSafety } from '@shared/exportSafety'
-import { createExportNamer, createPatientLabeler, slug } from './exportNaming'
+import { createExportNamer, createPatientLabeler, longestExportPath, MAX_EXPORT_PATH, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
 import { exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
 import { renamePartFolderToFinal, reservePartFolder, sha1Stream } from './partFiles'
@@ -151,6 +151,24 @@ export async function runExport(
   const wanted = namer.text(request.folderName?.trim() || suggestedFolderName(playlists.map((p) => namer.text(p.name)))).trim()
   const problem = folderNameProblem(wanted)
   if (problem) throw new Error(problem)
+  // F31: refuse up front, before anything is copied, a package whose paths Windows can't hold.
+  const longest = longestExportPath(
+    destinationFolder,
+    wanted,
+    namer.playlistNames(playlists.map((p) => p.name)).map((n) => slug(n)),
+    plans.flatMap((plan) =>
+      plan.present.map((recording) => {
+        const patient = patientForRecording(recording)
+        const patientFolder = slug(!patient ? 'Unlinked files' : hidePatientNames ? 'P999' : patient.name)
+        return { patientFolder, kind: recording.kind, fileName: namer.mediaFileName(recording, hidePatientNames ? 'P999' : (patient?.id ?? 'unlinked')) }
+      })
+    )
+  )
+  if (longest > MAX_EXPORT_PATH) {
+    throw new Error(
+      `Some files would get a path of ${longest} characters, longer than Windows allows (${MAX_EXPORT_PATH}). Choose a folder nearer the top of the drive, or a shorter folder name.`
+    )
+  }
   // Never merge into or overwrite an earlier export: "(2)", "(3)"… if the name is taken.
   // The package is written into "<name>.part" and renamed to "<name>" only once complete (A-46), so the
   // partials registry only ever lists the ".part" folder -- a stale registry entry can never name a

@@ -1,15 +1,9 @@
+import { safeNameSegment } from './fileNameSlug'
 // How a converter source's name appears in file names, and how it is hidden again on screen.
 
 /** A Windows-safe stem: no separators or control characters, no trailing dots/spaces, no reserved device names (A-59). */
 export function fileSlug(name: string): string {
-  const cleaned = name
-    .trim()
-    // eslint-disable-next-line no-control-regex
-    .replace(/[\u0000-\u001f\\/:*?"<>|]/g, '')
-    .replace(/\s+/g, '_')
-    .replace(/[. _]+$/, '')
-  if (!cleaned) return 'file'
-  return /^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\..*)?$/i.test(cleaned) ? `_${cleaned}` : cleaned
+  return safeNameSegment(name, { space: '_', fallback: 'file' })
 }
 
 /**
