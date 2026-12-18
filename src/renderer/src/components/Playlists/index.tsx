@@ -41,6 +41,7 @@ export default function Playlists(): JSX.Element {
   const [titleValue, setTitleValue] = useState('')
   // Escape closes the editor, and removing it blurs it: that blur must not rename.
   const renameCancelledRef = useRef(false)
+  const createCancelledRef = useRef(false)
   const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
   const [exportOpen, setExportOpen] = useState(false)
   const [ctxExportTarget, setCtxExportTarget] = useState<number | null>(null)
@@ -143,16 +144,30 @@ export default function Playlists(): JSX.Element {
               autoFocus
               value={newName}
               onChange={(e) => setNewName(e.target.value)}
-              onBlur={() => void handleCreate()}
+              onBlur={() => {
+                if (!createCancelledRef.current) void handleCreate()
+              }}
               onKeyDown={(e) => {
                 if (e.key === 'Enter') e.currentTarget.blur()
-                if (e.key === 'Escape') setCreating(false)
+                if (e.key === 'Escape') {
+                  // F77: Escape removes the field, and that blur must not create "New playlist".
+                  e.stopPropagation()
+                  createCancelledRef.current = true
+                  setCreating(false)
+                  setNewName('')
+                }
               }}
               placeholder="Playlist name"
               style={{ height: 40, padding: '0 10px', borderRadius: 8, border: '1px solid var(--accent)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 15 }}
             />
           ) : (
-            <button className="btn btn-accent" onClick={() => setCreating(true)}>
+            <button
+              className="btn btn-accent"
+              onClick={() => {
+                createCancelledRef.current = false
+                setCreating(true)
+              }}
+            >
               + New playlist
             </button>
           )}
@@ -364,9 +379,13 @@ export default function Playlists(): JSX.Element {
             role="menuitem"
             className="menu-item"
             onClick={() => {
-              if (activePlaylistId !== ctxMenu.playlistId) reportFailure(selectPlaylist(ctxMenu.playlistId))
-              startRename(ctxMenu.playlistId, ctxMenu.name)
+              const { playlistId, name } = ctxMenu
               closeCtxMenu(false)
+              // F88: rename only once that playlist is open; a failed switch leaves no editor waiting.
+              if (activePlaylistId === playlistId) startRename(playlistId, name)
+              else reportFailure(selectPlaylist(playlistId).then(() => {
+                if (useAppStore.getState().activePlaylistId === playlistId) startRename(playlistId, name)
+              }))
             }}
           >
             Rename

@@ -429,7 +429,9 @@ Before deleting, the app asks you to confirm. The recordings themselves are alwa
 **Arranging items**
 
 - The **↑ ↓** arrows move an item up or down. You can also drag items to reorder them or drop them into a group.
-- **✕** takes it out of the playlist. The recording itself is not deleted.
+- **✕** takes it out of the playlist, with **Undo** on the message that follows. The recording itself is not deleted.
+- **⇤** moves an item out of its group, to the end of the playlist. Dropping it on the playlist outside any group does the same.
+- A file no longer in the library shows as **Missing file**, so you can remove it.
 - Click the small arrow in front of a group or folder to open or close it.
 - Files inside a linked folder follow the folder, so they have no arrows of their own.
 

@@ -328,9 +328,9 @@
 
 ## Group 6 — Renderer components: Playlists, Converter, Import, SidePanel, Settings, Search
 
-- [ ] **F77 · Medium · Verified · Fix. Pressing Escape in the new-playlist name field still creates "New playlist".** In `Playlists/index.tsx:146-149` and `SidePanel/Lists.tsx:163-166`, Escape unmounts the input, its `onBlur` then calls `handleCreate()`. Add a cancelled ref, like `renameCancelledRef` in the same file. *(blind-hunter + edge-case)*
-- [ ] **F78 · Medium · Reported · Fix. Pressing Escape on a group rename can still commit it.** `PlaylistTree.tsx` ~213-222: same blur-on-unmount problem. Re-entering rename also doesn't reset `renameValue`. *(blind-hunter + edge-case)*
-- [ ] **F79 · Medium · Verified · Fix. A playlist item whose file is missing disappears.** `PlaylistTree.tsx:96` returns `<></>` when `recording` is null. The item can't be removed but still counts toward the totals and Play all. Render a "Missing file" row with a remove button. *(blind-hunter + edge-case)*
+- [x] **F77 · Medium · Verified · Fix. Pressing Escape in the new-playlist name field still creates "New playlist".** In `Playlists/index.tsx:146-149` and `SidePanel/Lists.tsx:163-166`, Escape unmounts the input, its `onBlur` then calls `handleCreate()`. Add a cancelled ref, like `renameCancelledRef` in the same file. *(blind-hunter + edge-case)* **Resolution:** Both new-playlist fields (Playlists tab, side-panel Lists) set a cancelled ref on Escape, so the blur that follows creates nothing.
+- [x] **F78 · Medium · Reported · Fix. Pressing Escape on a group rename can still commit it.** `PlaylistTree.tsx` ~213-222: same blur-on-unmount problem. Re-entering rename also doesn't reset `renameValue`. *(blind-hunter + edge-case)* **Resolution:** Group rename: Escape sets a cancelled ref the blur checks; starting a rename resets the value to the current name.
+- [x] **F79 · Medium · Verified · Fix. A playlist item whose file is missing disappears.** `PlaylistTree.tsx:96` returns `<></>` when `recording` is null. The item can't be removed but still counts toward the totals and Play all. Render a "Missing file" row with a remove button. *(blind-hunter + edge-case)* **Resolution:** An item with no recording renders a 'Missing file' row with its remove (and order) buttons.
 - [ ] **F80 · Medium · Verified · Fix. The export dialog's file count is wrong when playlists share a file.** `ExportModal.tsx:110-121` `tickedFileCount` counts a recording once across all playlists, but `exportCopyPlan` copies it once per playlist, so the footer count and size estimate are low. It also counts stale exclusions and unloaded trees. Compute the count from `exportCopyPlan(pruneExcluded(...))` in a tested `lib/` helper. *(verification-gap + edge-case)*
 - [ ] **F81 · Medium · Reported · Fix. Export dialog safety and preview issues.**
   - When `export.preflight` rejects, the fallback `patientCount:0` hides the "drive kept safe" confirmation, which main then requires, so the user is stuck.
@@ -382,7 +382,7 @@
   - "Database connected." is a fixed string.
 
   *(blind-hunter + edge-case + verification-gap)*
-- [ ] **F87 · Low · Reported · Fix. Playlist tree usability.**
+- [x] **F87 · Low · Reported · Fix. Playlist tree usability.** **Resolution:** ✕ removes with an Undo toast that re-adds the item (a group with its contents) via restorePlaylistItems; ⇤ and a drop on the list move an item back to the top level (moveItemToGroup accepts null, refuses files inside linked folders, IPC validates); drags use PLAYLIST_ITEM_DRAG_TYPE (draggedPlaylistItemId, tested); colours are theme variables; the expand label names linked folders. Guide §11 updated.
   - Removing an item (even a group with its whole subtree) has no confirmation or Undo.
   - Moving into a group is drag-only, with no way back to the top level.
   - Drag uses numeric `text/plain`, so a foreign drop of "12" moves item 12; use a custom MIME type.
@@ -390,7 +390,7 @@
   - The expand label says "group" on linked folders.
 
   *(blind-hunter + edge-case)*
-- [ ] **F88 · Low · Reported · Fix. The shortcut table and the code disagree.** Settings says F2/Delete act on "the playlist or playlist item", but only the playlist is handled. "Delete playlist (Del)" works only when `tab === 'playlists'`. In `Playlists/index.tsx` ~367, a context-menu Rename followed by a `selectPlaylist` rejection leaves `renamingId` set. *(blind-hunter + edge-case)*
+- [x] **F88 · Low · Reported · Fix. The shortcut table and the code disagree.** Settings says F2/Delete act on "the playlist or playlist item", but only the playlist is handled. "Delete playlist (Del)" works only when `tab === 'playlists'`. In `Playlists/index.tsx` ~367, a context-menu Rename followed by a `selectPlaylist` rejection leaves `renamingId` set. *(blind-hunter + edge-case)* **Resolution:** F2/Delete act on a focused tree item (rename a group or folder, remove with Undo); Delete deletes the selected playlist from the side-panel Lists too; context-menu Rename starts only after the playlist switch succeeds.
 - [ ] **F89 · Low · Reported · Fix. SearchEverything.**
   - The notes search covers only the open recording, although the box says "notes".
   - The recent rows can't be reached by keyboard, and there are no listbox semantics.

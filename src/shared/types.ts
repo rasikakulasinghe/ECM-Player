@@ -710,7 +710,8 @@ export interface PreloadApi {
     renameItem: (itemId: number, name: string) => Promise<void>
     removeItem: (itemId: number) => Promise<void>
     moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
-    moveItemToGroup: (itemId: number, newParentGroupId: number) => Promise<void>
+    /** `null` moves the item back to the playlist's top level. */
+    moveItemToGroup: (itemId: number, newParentGroupId: number | null) => Promise<void>
     addLinkedFolder: (
       playlistId: number,
       parentGroupId: number | null,

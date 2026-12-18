@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import PlaylistTree from '../Playlists/PlaylistTree'
 import AddVideosModal from '../Playlists/AddVideosModal'
@@ -9,6 +9,7 @@ import { reportFailure } from '../../lib/reportFailure'
 import { maskForDisplay } from '../../lib/usePatientMask'
 import Masked from '../Masked'
 import { activateOnKey } from '../../lib/activateOnKey'
+import { isTypingTarget } from '../../lib/isTypingTarget'
 import { flattenRecordings } from '../../state/store'
 
 const SELECTED = { border: '1px solid var(--accent)', color: 'var(--accent-light)' }
@@ -29,6 +30,11 @@ export default function Lists(): JSX.Element {
 
   const [creating, setCreating] = useState(false)
   const [newName, setNewName] = useState('')
+  const createCancelledRef = useRef(false)
+  function startCreating(): void {
+    createCancelledRef.current = false
+    setCreating(true)
+  }
   // The group to add to (null: the playlist's root), or 'none' while the dialog is closed.
   const [addVideosTarget, setAddVideosTarget] = useState<number | null | 'none'>('none')
   const [newFromFolderPath, setNewFromFolderPath] = useState<string | null>(null)
@@ -102,7 +108,15 @@ export default function Lists(): JSX.Element {
   }
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+    <div
+      style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+      onKeyDown={(e) => {
+        // F88: Delete deletes the selected playlist here too (guide §11), unless typing or a tree item has it.
+        if (e.key !== 'Delete' || e.defaultPrevented || !playlistDetail || isTypingTarget(e.target, e.key)) return
+        e.preventDefault()
+        requestDeletePlaylist(playlistDetail.id)
+      }}
+    >
       <div style={{ padding: '14px 14px 10px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
         <div style={{ flex: 1, fontSize: 18, fontWeight: 600 }}>Lists</div>
         <div role="group" aria-label="Sort playlists" style={{ display: 'flex', gap: 4 }}>
@@ -160,10 +174,18 @@ export default function Lists(): JSX.Element {
             autoFocus
             value={newName}
             onChange={(e) => setNewName(e.target.value)}
-            onBlur={() => void handleCreate()}
+            onBlur={() => {
+              if (!createCancelledRef.current) void handleCreate()
+            }}
             onKeyDown={(e) => {
               if (e.key === 'Enter') e.currentTarget.blur()
-              if (e.key === 'Escape') setCreating(false)
+              if (e.key === 'Escape') {
+                // F77: Escape removes the field, and that blur must not create "New playlist".
+                e.stopPropagation()
+                createCancelledRef.current = true
+                setCreating(false)
+                setNewName('')
+              }
             }}
             placeholder="Playlist name"
             style={{ width: '100%', boxSizing: 'border-box', height: 36, padding: '0 10px', borderRadius: 6, border: '1px solid var(--accent)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 14 }}
@@ -186,7 +208,7 @@ export default function Lists(): JSX.Element {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderTop: '1px solid var(--border)' }}>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button className="icon-btn" title="New playlist" aria-label="New playlist" onClick={() => setCreating(true)}>
+          <button className="icon-btn" title="New playlist" aria-label="New playlist" onClick={startCreating}>
             +
           </button>
           <button
@@ -221,7 +243,7 @@ export default function Lists(): JSX.Element {
             style={{ flex: 1 }}
             disabled={!selectedRecording}
             title="Add current video to this playlist (P)"
-            onClick={() => void addCurrentRecordingToActivePlaylist()}
+            onClick={() => reportFailure(addCurrentRecordingToActivePlaylist(), 'Could not add it to the playlist.')}
           >
             + Add current video
           </button>

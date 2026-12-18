@@ -257,12 +257,24 @@ export function moveItem(itemId: number, direction: 'up' | 'down'): void {
   })
 }
 
-export function moveItemToGroup(itemId: number, newParentGroupId: number): void {
+/** Moves an item into a group, or (null) back to the playlist's top level (F87). */
+export function moveItemToGroup(itemId: number, newParentGroupId: number | null): void {
   const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
     | PlaylistItemRow
     | undefined
   if (!item) return
   if (newParentGroupId === item.parent_group_id) return
+  // Files inside a linked folder follow the folder (guide §11): they never move on their own.
+  if (item.parent_group_id !== null) {
+    const parent = getDb().prepare('SELECT kind FROM playlist_items WHERE id = ?').get(item.parent_group_id) as { kind: string } | undefined
+    if (parent?.kind === 'linked_folder') return
+  }
+  if (newParentGroupId === null) {
+    getDb()
+      .prepare('UPDATE playlist_items SET parent_group_id = NULL, position = ? WHERE id = ?')
+      .run(nextPosition(item.playlist_id, null), itemId)
+    return
+  }
 
   const group = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(newParentGroupId) as
     | PlaylistItemRow

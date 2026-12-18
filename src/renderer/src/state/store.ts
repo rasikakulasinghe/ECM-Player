@@ -285,7 +285,7 @@ interface AppState {
   renameItem: (itemId: number, name: string) => Promise<void>
   removeItem: (itemId: number) => Promise<void>
   moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
-  moveItemToGroup: (itemId: number, newParentGroupId: number) => Promise<void>
+  moveItemToGroup: (itemId: number, newParentGroupId: number | null) => Promise<void>
   /** With an explicit `folderPath` (e.g. Undo restoration), skips the native folder picker. */
   addLinkedFolder: (playlistId: number, parentGroupId: number | null, folderPath?: string) => Promise<void>
   rescanLinkedFolder: (itemId: number) => Promise<void>
@@ -999,6 +999,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     const playlistId = get().activePlaylistId
     if (!recording || playlistId === null) {
       get().showToast('Pick a playlist in the Lists tab first.')
+      return
+    }
+    // F84: a second press doesn't quietly add a second copy.
+    const detail = await window.api.playlists.getTree(playlistId)
+    if (flattenRecordings(detail.items).some((r) => r.id === recording.id)) {
+      get().showToast('Already in this playlist.')
       return
     }
     await get().addRecordingToPlaylist(playlistId, recording.id, null)

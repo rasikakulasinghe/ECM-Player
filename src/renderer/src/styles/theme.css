@@ -26,6 +26,15 @@
   --mark-pink: #ff6b81;
   /* Yellow warnings (e.g. export files left out); AA on the panel background. */
   --warning: #e8c547;
+  /* Playlist tree rows (F87): groups purple, linked folders gold. */
+  --group-bg: #1b1a2b;
+  --group-border: #3a2f4f;
+  --group-icon: #b48ee0;
+  --linked-bg: #221d12;
+  --linked-border: #4a3d1c;
+  --linked-icon: #f2c14e;
+  --linked-icon-fill: #c98a1a;
+  --linked-badge-text: #f2d68a;
   --badge-echo: #2fa3bf;
   --badge-cath: #8b5fd1;
   --badge-img: #b9842f;

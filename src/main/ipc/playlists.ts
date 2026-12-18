@@ -53,9 +53,11 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     playlists.moveItem(itemId, direction)
   )
 
-  ipcMain.handle('playlists:moveItemToGroup', (_event, itemId: number, newParentGroupId: number): void =>
+  ipcMain.handle('playlists:moveItemToGroup', (_event, itemId: unknown, newParentGroupId: unknown): void => {
+    if (typeof itemId !== 'number' || !Number.isInteger(itemId)) throw new Error('Invalid playlist item.')
+    if (newParentGroupId !== null && (typeof newParentGroupId !== 'number' || !Number.isInteger(newParentGroupId))) throw new Error('Invalid group.')
     playlists.moveItemToGroup(itemId, newParentGroupId)
-  )
+  })
 
   ipcMain.handle(
     'playlists:addLinkedFolder',
