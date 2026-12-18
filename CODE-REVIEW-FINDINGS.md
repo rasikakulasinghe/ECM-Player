@@ -341,7 +341,7 @@
   - A stale `initialPlaylistId` stays selected invisibly and is sent to preflight and run.
 
   *(blind-hunter + edge-case)*
-- [ ] **F82 · Medium · Reported · Fix. Import dialog issues.**
+- [x] **F82 · Medium · Reported · Fix. Import dialog issues.** **Resolution:** Header ✕ on the done step goes through finish (toast); a failed check says the bad files are left out and the rest imports (guide §15); progress resets at runImport; resolveConflicts uses a latest-request token reset on reopen; the step bar shows Check/Choose/Import/Done.
   - On the done step, the header ✕ calls `closeImport` and skips the result toast (Escape and the backdrop go through `finish`).
   - When `verifyResult.ok === false`, Continue stays enabled with no explanation.
   - `progress` isn't reset at `runImport`.

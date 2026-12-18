@@ -17,6 +17,8 @@ import { maskedPatientName } from '@shared/patientMask'
 import { errorWithoutPaths } from '../../lib/ipcError'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
+/** What the step bar shows for each step (F82: not the raw ids). */
+const STEP_LABELS: Record<Step, string> = { check: 'Check', resolve: 'Choose', run: 'Import', done: 'Done' }
 
 /** An ISO timestamp as a date in the user's locale (the raw value if it doesn't parse). */
 function localDate(iso: string): string {
@@ -59,10 +61,13 @@ export default function ImportModal(): JSX.Element | null {
   const namesKnown = !hideNames || !!verifyResult
   // Which check owns the screen: a slower one for a folder since replaced is dropped (CR-21).
   const verifyRequest = useRef(createLatestRequest())
+  // F82: a conflict check still running when the dialog is closed and reopened must not land on the new session.
+  const resolveRequest = useRef(createLatestRequest())
 
   useEffect(() => {
     if (!open) return
     verifyRequest.current.begin()
+    resolveRequest.current.begin()
     setBusy(false)
     setStep('check')
     setFolder(initialFolder)
@@ -117,10 +122,12 @@ export default function ImportModal(): JSX.Element | null {
 
   async function continueToResolve(): Promise<void> {
     if (!folder) return
+    const token = resolveRequest.current.begin()
     setBusy(true)
     setError(null)
     try {
       const result = await window.api.import.resolveConflicts(folder)
+      if (!resolveRequest.current.isLatest(token)) return
       setConflicts(result)
       // Left empty on purpose -- the user must explicitly pick a resolution
       // for each conflict (merge or keep-separate) before Import enables;
@@ -129,9 +136,9 @@ export default function ImportModal(): JSX.Element | null {
       setPlaylistChoices({})
       setStep('resolve')
     } catch (err) {
-      setError(cleanIpcError(err))
+      if (resolveRequest.current.isLatest(token)) setError(cleanIpcError(err))
     } finally {
-      setBusy(false)
+      if (resolveRequest.current.isLatest(token)) setBusy(false)
     }
   }
 
@@ -147,6 +154,8 @@ export default function ImportModal(): JSX.Element | null {
     setStep('run')
     setBusy(true)
     setError(null)
+    // F82: the bar starts empty, not where the last attempt stopped.
+    setProgress(null)
     let result: ImportRunResult
     try {
       const resolutions: ImportResolutions = { patients: patientChoices, playlists: playlistChoices, copyTo }
@@ -191,12 +200,12 @@ export default function ImportModal(): JSX.Element | null {
             {(['check', 'resolve', 'run', 'done'] as Step[]).map((s, i) => (
               <span key={s} style={{ color: step === s ? 'var(--accent-light)' : 'var(--text-faint)', fontWeight: step === s ? 700 : 400 }}>
                 {i > 0 ? ' → ' : ''}
-                {s}
+                {STEP_LABELS[s]}
               </span>
             ))}
           </div>
           {step !== 'run' ? (
-            <button className="icon-btn" onClick={closeImport} aria-label="Close">
+            <button className="icon-btn" onClick={step === 'done' ? finish : closeImport} aria-label="Close">
               &#10005;
             </button>
           ) : null}
@@ -226,6 +235,11 @@ export default function ImportModal(): JSX.Element | null {
                     {verifyResult.patients.length} patient{verifyResult.patients.length === 1 ? '' : 's'} &middot; {verifyResult.playlistNames.length} playlist
                     {verifyResult.playlistNames.length === 1 ? '' : 's'} &middot; {verifyResult.files.length} file{verifyResult.files.length === 1 ? '' : 's'}
                   </div>
+                  {!verifyResult.ok ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      You can still continue: the files below are left out and the rest is imported.
+                    </div>
+                  ) : null}
                   {badFiles.length > 0 ? (
                     <div style={{ maxHeight: 160, overflow: 'auto', border: '1px solid var(--danger)', borderRadius: 8, padding: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
                       {badFiles.map((f) => (
