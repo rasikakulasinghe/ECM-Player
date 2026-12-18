@@ -2032,7 +2032,11 @@ export default function Stage(): JSX.Element {
           break
         case 's':
         case 'S':
-          if (!e.ctrlKey && !e.metaKey) seekTo(0)
+          // D7: Stop pauses and goes back to the start (guide §3).
+          if (!e.ctrlKey && !e.metaKey) {
+            videoRef.current?.pause()
+            seekTo(0)
+          }
           break
         case '1':
         case '2':

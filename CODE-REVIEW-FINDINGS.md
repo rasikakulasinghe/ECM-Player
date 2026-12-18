@@ -321,7 +321,7 @@
   - The capture/annotate pipeline is copied four times (`captureFrame`, `tryCaptureComparePane`, `saveAnnotatedFrame`, `saveRightAnnotated`).
 
   Extract to `lib/` and reuse. *(verification-gap + blind-hunter)*
-- [ ] **F73 · Medium · Verified · Decide (D7). S rewinds but doesn't stop.** *(blind-hunter)*
+- [x] **F73 · Medium · Verified · Decide (D7). S rewinds but doesn't stop.** *(blind-hunter)* **Resolution:** Per D7: S pauses and seeks to 0; Settings shortcut table and guide §3/§20 say Stop pauses and goes back to the start. Not tried in npm run dev.
 - [ ] **F74 · Medium · Reported · Decide (D8). Full screen while comparing.** *(blind-hunter)*
 - [ ] **F75 · Medium · Reported · Decide (D9). Brightness/contrast is baked into annotated saves.** *(blind-hunter)*
 - [ ] **F76 · Low · Reported · Fix. Accessibility.** The label `<textarea>` has no `aria-label`, and its position is fixed when it opens, so it drifts on zoom or resize. The mini-map (`role="img"`) can only be used with a pointer. *(blind-hunter)*

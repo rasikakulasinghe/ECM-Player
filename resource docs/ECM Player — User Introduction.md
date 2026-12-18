@@ -174,7 +174,7 @@ Click the round **Play** button under the video, or press <kbd>Space</kbd>. Pres
 - Or turn the **mouse wheel** over the video: one notch = one frame, with <kbd>Shift</kbd> = 10 frames. You can turn this off in Settings › Playback.
 - Every recording moves at its own true speed (for example 30, 50 or 60 frames each second), so each step is exactly one frame.
 
-**Stop** (<kbd>S</kbd>) goes back to the start. Playback speed (0.25× to 2×) is in Settings › Playback. The speed also applies to both sides of a compare and to the projector.
+**Stop** (<kbd>S</kbd>) pauses and goes back to the start. Playback speed (0.25× to 2×) is in Settings › Playback. The speed also applies to both sides of a compare and to the projector.
 
 **The file list on the right**
 
@@ -715,7 +715,7 @@ You never need these, but they save time. The playing and picture keys work on t
 | Next / previous frame | <kbd>→</kbd> / <kbd>←</kbd> |
 | Jump one second | <kbd>Shift</kbd>+<kbd>→</kbd> / <kbd>←</kbd> |
 | Step frames with the mouse | Mouse wheel over the video (<kbd>Shift</kbd> = 10 frames) |
-| Back to the start | <kbd>S</kbd> |
+| Stop: pause and go back to the start | <kbd>S</kbd> |
 | Repeat on / off | <kbd>R</kbd> |
 | Previous / next file (Repeat on) | <kbd>Ctrl</kbd>+<kbd>←</kbd> / <kbd>→</kbd> |
 | Full screen on / off | <kbd>F</kbd>, or double-click the video |

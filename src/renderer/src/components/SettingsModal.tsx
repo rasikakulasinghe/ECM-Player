@@ -15,7 +15,7 @@ const SHORTCUTS: [string, string][] = [
   ['Shift + ← / →', 'Seek one second'],
   ['R', 'Toggle repeat'],
   ['Ctrl + ← / →', 'Repeat on: previous / next file'],
-  ['S', 'Stop: seek back to the start'],
+  ['S', 'Stop: pause and go back to the start'],
   ['P', 'Add the open recording to the playlist selected in the Lists tab'],
   ['Z', 'Toggle zoom (100% / 2x)'],
   ['Ctrl + wheel', 'Zoom in/out centered at the pointer'],
