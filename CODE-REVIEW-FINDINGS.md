@@ -80,7 +80,7 @@
 - [x] **F1 · High · Verified · Fix. Database loader throws away a newer, complete `.tmp`.** `src/main/dbFile.ts` `loadDbFile` (~137-160) promotes `.tmp` only when the main file is missing. A crash after `.tmp` is fsynced but before main is rotated to `.bak` leaves the newest write in `.tmp`, and the loader then `rmSync`s it, so the last write is lost silently. Writes are sequential and a failed write removes `.tmp`, so a `.tmp` that passes `openChecked` is always the newest. Fix: when main exists, still validate `.tmp` with `openChecked`. If it is valid, rotate main to `.bak` and promote `.tmp`, using the same recovery notice. Add a case to `dbFile.test.ts`. *(blind-hunter)* **Resolution:** loadDbFile now promotes a valid .tmp even when main exists (main rotated to .bak); test added.
 - [x] **F2 · Medium · Verified · Fix. A capture lands inside a linked folder when its video is in a nested linked subfolder.** `src/main/playlists.ts` `insertRecordingAfter` (~184-187) climbs only one parent. Loop while `parent.kind === 'linked_folder'` up to the outermost linked folder. *(verification-gap + edge-case)* **Resolution:** insertRecordingAfterRows climbs to the outermost linked folder (tested).
 - [x] **F3 · Medium · Verified · Decide (D5). `relinkFolder` rewrites linked folders that aren't its descendants.** `playlists.ts` ~467: the query uses `playlist_id = ? AND kind='linked_folder' AND id <> ?`. *(blind-hunter + edge-case)* **Resolution:** Per D5: relinkFolderRows rewrites only rows reachable through parent_group_id (tested).
-- [ ] **F4 · Medium · Reported · Fix. Adding files can leave empty visits and patients, and borrow can't clean them up.** `src/main/diskImport.ts` `importFilesIntoLibrary`:
+- [x] **F4 · Medium · Reported · Fix. Adding files can leave empty visits and patients, and borrow can't clean them up.** `src/main/diskImport.ts` `importFilesIntoLibrary`: **Resolution:** Extracted importFilesCore (importVisits.ts): probe first, then visit + row in one transaction; probe vs DB failures reported separately. Attaching a linked-folder-only row is not added to the borrow list on purpose: releasing it would delete a row a linked folder owns.
   - `visitFor()` inserts the patient and visit *before* `insertRecordingForAssessment` probes the file. A probe failure leaves an empty visit and patient, not recorded in `added`.
   - Later files reuse that visit with `createdVisit:false` (`importVisits.ts`), so compare's "Don't add" can't remove it (guide §7).
   - An existing linked-folder row (`assessment_id NULL`) attached through `visitFor` is not recorded either.
@@ -109,7 +109,7 @@
   - `readSettings` passes `importedPackages` through `parseJson` as a bare cast. Use the existing `parseImportedPackages`.
 
   *(blind-hunter + edge-case)*
-- [ ] **F10 · Medium · Reported · Fix. Duplicate rows from path letter-case and separator differences on Windows.**
+- [x] **F10 · Medium · Reported · Fix. Duplicate rows from path letter-case and separator differences on Windows.** **Resolution:** pathMatchSql (case + separator) used by recordingRowByPath and visitForFolder; insertRecordingForAssessment/insertCaptureRecording update the row found under another spelling instead of inserting; findRelinkCandidates and uniqueOutputPath's reserved check compare by pathKey. Tests added.
   - `recordingRowByPath` (`recordingRows.ts`) uses `COLLATE NOCASE` but doesn't normalise separators, so `D:/x/a.mp4` and `D:\x\a.mp4` don't match.
   - The upserts in `recordings.ts` rely on the case-sensitive `ON CONFLICT(file_path)`, so they can insert a duplicate and return the older row (also `insertCaptureRecording`).
   - `importVisits.ts` looks up a visit with `folder_path = ?` case-sensitively, which creates a duplicate visit.
@@ -467,7 +467,7 @@ Group 1 (main storage/import)
 - [x] **T2** `playlists.ts` `syncFolderChildren` and `relinkFolder`: no duplicates on rescan, `added_at` set only on rescan, the descendant path rewrite. **Resolution:** relinkFolderRows and writeFolderLevel (the sync's DB step) tested in playlistRows.test.ts.
 - [ ] **T3** `import.ts` ~448-484: re-import reuses the same patient (E-27), and keep-separate ids don't mint `P1-3`. Extract `resolveImportedPatient(db, …)`.
 - [ ] **T4** `scan.ts` ~300-328: the case-variant `storedPath` (CR-50) is only tested by a copy of the logic. Extract the folder write step.
-- [ ] **T5** `diskImport.ts` `importFilesIntoLibrary`: attach for `assessment_id NULL`, existing rows untouched, `.dcm` skipped. Inject `Db`.
+- [x] **T5** `diskImport.ts` `importFilesIntoLibrary`: attach for `assessment_id NULL`, existing rows untouched, `.dcm` skipped. Inject `Db`. **Resolution:** importFilesCore tested against sql.js (attach for assessment_id NULL, known rows untouched, .dcm skipped, no empty visit on probe failure).
 
 Group 2 (main media/export)
 - [ ] **T6** `converter.ts` `resolveFormat`, the lossless-only-for-DICOM skip, and `deIdentify` → `stripMetadata`.

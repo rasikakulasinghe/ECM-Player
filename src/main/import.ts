@@ -26,6 +26,7 @@ import type {
 } from '@shared/types'
 import { createAnnotation, newAnnotationBasePath } from './annotations'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, packageFile, safeFolderName, safePackagePath } from './packagePaths'
+import { pathKey } from './pathKey'
 import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport } from './importShape'
 import {
   findPreviousImport,
@@ -622,7 +623,7 @@ export async function findRelinkCandidates(deadPath: string): Promise<RelinkResu
       for (const entry of await readdir(dir, { withFileTypes: true })) {
         if (!entry.isDirectory()) continue
         const full = join(dir, entry.name)
-        if (full === deadPath) continue
+        if (pathKey(full) === pathKey(deadPath)) continue
         if (entry.name.toLowerCase() === targetName) candidates.add(full)
       }
     } catch {

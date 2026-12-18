@@ -1,4 +1,5 @@
 import { dirname, join } from 'node:path'
+import { pathKey } from './pathKey'
 
 const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
 
@@ -30,7 +31,9 @@ export function uniqueOutputPath(
 ): string {
   for (let n = 1; n <= MAX_UNIQUE_SUFFIX_ATTEMPTS; n++) {
     const candidate = join(dir, n === 1 ? `${stem}${suffix}${ext}` : `${stem}${suffix} (${n})${ext}`)
-    if (!exists(candidate) && !reserved.has(candidate)) {
+    // F10: a reserved path spelt with another case or separator is the same file on Windows.
+    const key = pathKey(candidate)
+    if (!exists(candidate) && ![...reserved].some((r) => pathKey(r) === key)) {
       reserved.add(candidate)
       return candidate
     }

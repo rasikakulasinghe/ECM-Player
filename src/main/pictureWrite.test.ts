@@ -20,6 +20,11 @@ describe('uniqueOutputPath', () => {
     expect(next()).toBe(join(visit, 'loop_f3 (3).png'))
   })
 
+  it.runIf(process.platform === 'win32')('treats a reserved path in another letter case as taken (F10)', () => {
+    const reserved = new Set([join(visit, 'loop_f3.png').toUpperCase()])
+    expect(uniqueOutputPath(visit, 'loop', '_f3', '.png', reserved, () => false)).toBe(join(visit, 'loop_f3 (2).png'))
+  })
+
   it('gives up with a typed error', () => {
     expect(() => uniqueOutputPath(visit, 'loop', '_f3', '.png', new Set(), () => true)).toThrow(NoFreeNameError)
   })

@@ -1,4 +1,5 @@
 import type { Db } from './dbWrap'
+import { pathMatchSql } from './pathKey'
 
 // Electron-free SQL for finding and recording library files, so it can be tested against sql.js.
 
@@ -7,8 +8,9 @@ import type { Db } from './dbWrap'
  * are compared case-insensitively on win32 only; the stored path is left as it was.
  */
 export function recordingRowByPath(db: Db, filePath: string, platform: string = process.platform): unknown {
-  const where = platform === 'win32' ? 'file_path = ? COLLATE NOCASE' : 'file_path = ?'
-  return db.prepare(`SELECT * FROM recordings WHERE ${where} ORDER BY id LIMIT 1`).get(filePath)
+  // F10: separators too ("D:/x/a.mp4" is "D:\x\a.mp4").
+  const match = pathMatchSql('file_path', platform)
+  return db.prepare(`SELECT * FROM recordings WHERE ${match.sql} ORDER BY id LIMIT 1`).get(match.param(filePath))
 }
 
 /**

@@ -1,7 +1,7 @@
 import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { wrap, type Db } from './dbWrap'
-import { createImportedRows, visitForFolder, type ParseFolderName } from './importVisits'
+import { createImportedRows, importFilesCore, visitForFolder, type ParseFolderName } from './importVisits'
 
 let SQL: SqlJsStatic
 beforeAll(async () => {
@@ -55,5 +55,73 @@ describe('visits for real folder names', () => {
     const visit = visitForFolder(db, '/pc/02-12-2026/1_26_NAME')
     expect(visit.createdPatientId).toBe('1')
     expect(db.prepare('SELECT patient_id, date FROM assessments WHERE id = ?').get(visit.id)).toEqual({ patient_id: '1', date: '2026-12-02' })
+  })
+})
+
+describe('importFilesCore (F4, T5)', () => {
+  const probed = { fps: 30, frameCount: 90, duration: 3, codec: 'h264', thumbPath: null }
+  const classify = (ext: string): 'video' | 'image' | 'other' => (ext === '.mp4' ? 'video' : ext === '.png' ? 'image' : 'other')
+
+  async function full(): Promise<Db> {
+    const { createTables, migrate } = await import('./dbSchema')
+    const raw = new SQL.Database()
+    createTables(raw)
+    const d = wrap(raw, () => {})
+    migrate(raw, d)
+    return d
+  }
+  const count = (d: Db, table: string): number => (d.prepare(`SELECT COUNT(*) AS n FROM ${table}`).get() as { n: number }).n
+
+  it('a file that cannot be read leaves no empty visit or patient', async () => {
+    const d = await full()
+    const res = await importFilesCore(d, ['C:\\pc\\P1_x\\a.mp4'], {
+      probe: async () => {
+        throw new Error('bad')
+      },
+      classify,
+      parse,
+      platform: 'win32'
+    })
+    expect(res.skipped).toEqual(['a.mp4: could not read this file'])
+    expect(count(d, 'assessments')).toBe(0)
+    expect(count(d, 'patients')).toBe(0)
+  })
+
+  it('adds a new file under its folder visit and reports the created visit and patient', async () => {
+    const d = await full()
+    const res = await importFilesCore(d, ['C:\\pc\\P1_x\\a.mp4', 'C:\\pc\\P1_x\\b.mp4'], { probe: async () => probed, classify, parse, platform: 'win32' })
+    expect(res.recordingIds).toHaveLength(2)
+    expect(res.added.every((r) => r.createdVisitId !== null && r.createdPatientId === 'P1')).toBe(true)
+    expect(count(d, 'assessments')).toBe(1)
+  })
+
+  it('attaches a linked-folder-only row (no visit) to its folder visit, and leaves a known row untouched', async () => {
+    const d = await full()
+    d.prepare("INSERT INTO recordings (file_path, file_name, kind) VALUES ('C:\\pc\\P1_x\\a.mp4', 'a.mp4', 'video')").run()
+    const res = await importFilesCore(d, ['c:/PC/P1_x/a.mp4'], { probe: async () => probed, classify, parse, platform: 'win32' })
+    expect(res.added).toEqual([])
+    expect(res.recordingIds).toHaveLength(1)
+    const row = d.prepare('SELECT assessment_id FROM recordings').get() as { assessment_id: number | null }
+    expect(row.assessment_id).not.toBeNull()
+    // Imported again: nothing changes.
+    const again = await importFilesCore(d, ['C:\\pc\\P1_x\\a.mp4'], { probe: async () => probed, classify, parse, platform: 'win32' })
+    expect(again.recordingIds).toEqual(res.recordingIds)
+    expect(count(d, 'recordings')).toBe(1)
+    expect(count(d, 'assessments')).toBe(1)
+  })
+
+  it('skips DICOM and unknown files with a pointer to the Converter', async () => {
+    const d = await full()
+    const res = await importFilesCore(d, ['C:\\pc\\x\\a.dcm', 'C:\\pc\\x\\b.xyz'], { probe: async () => probed, classify, parse, platform: 'win32' })
+    expect(res.skipped[0]).toMatch(/DICOM files need converting first/)
+    expect(res.skipped[1]).toMatch(/unrecognised file type/)
+    expect(count(d, 'recordings')).toBe(0)
+  })
+
+  it('finds a visit whose folder is spelt with another case or separator (F10)', () => {
+    const d = db
+    const first = visitForFolder(d, 'C:\\pc\\P1_x', parse, 'win32')
+    const second = visitForFolder(d, 'c:/PC/p1_x', parse, 'win32')
+    expect(second).toEqual({ id: first.id, createdVisit: false, createdPatientId: null })
   })
 })

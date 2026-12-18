@@ -159,6 +159,13 @@ export async function insertRecordingForAssessment(
 ): Promise<Recording> {
   const { fps, frameCount, duration, codec, thumbPath } = await probeAndThumbnail(filePath, kind)
 
+  // F10: the row for this file may be stored under another case or separator spelling -- update that
+  // row rather than inserting a duplicate (ON CONFLICT(file_path) only catches the exact spelling).
+  const existing = getRecordingByPath(filePath)
+  if (existing) {
+    getDb().prepare('UPDATE recordings SET assessment_id = ?, source = COALESCE(?, source) WHERE id = ?').run(assessmentId, source, existing.id)
+    return getRecordingById(existing.id)!
+  }
   getDb()
     .prepare(
       `INSERT INTO recordings (assessment_id, file_path, file_name, kind, source, captured_at, fps, frame_count, duration, codec, thumb_path)
@@ -191,6 +198,17 @@ export async function insertCaptureRecording(
 ): Promise<Recording> {
   const { thumbPath } = await probeAndThumbnail(filePath, 'image')
 
+  // F10: a row stored under another spelling of this path is updated, never duplicated.
+  const existing = getRecordingByPath(filePath)
+  if (existing) {
+    getDb()
+      .prepare(
+        `UPDATE recordings SET assessment_id = ?, file_name = ?, kind = 'image', source = 'capture', study_type = ?, captured_at = ?, thumb_path = ?,
+           fps = NULL, frame_count = NULL, duration = NULL, codec = NULL WHERE id = ?`
+      )
+      .run(assessmentId, fileName, studyType, new Date().toISOString(), thumbPath, existing.id)
+    return getRecordingById(existing.id)!
+  }
   getDb()
     .prepare(
       `INSERT INTO recordings (assessment_id, file_path, file_name, kind, study_type, source, captured_at, fps, frame_count, duration, codec, thumb_path)
