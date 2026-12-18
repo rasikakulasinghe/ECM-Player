@@ -91,3 +91,26 @@ export function exportPatientRecords(
     })
   }
 }
+
+/**
+ * F19: text labels in a saved drawing can hold a patient name. With Hide patient names on,
+ * every text shape's words go through `maskText`. Unreadable JSON is replaced by no shapes
+ * rather than copied verbatim (fails closed).
+ */
+export function maskShapesJson(shapesJson: string, maskText: (text: string) => string): string {
+  let parsed: unknown
+  try {
+    parsed = JSON.parse(shapesJson)
+  } catch {
+    return '[]'
+  }
+  if (!Array.isArray(parsed)) return '[]'
+  const masked = parsed.map((shape: unknown) => {
+    if (shape && typeof shape === 'object' && (shape as { kind?: unknown }).kind === 'text') {
+      const text = (shape as { text?: unknown }).text
+      return { ...(shape as object), text: typeof text === 'string' ? maskText(text) : '' }
+    }
+    return shape
+  })
+  return JSON.stringify(masked)
+}

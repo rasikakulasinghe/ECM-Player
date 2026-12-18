@@ -5,7 +5,7 @@ import { getDb } from './db'
 import { getPlaylistTree } from './playlists'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
-import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, neededBytes, pruneExcluded } from '@shared/exportContents'
+import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, maskShapesJson, neededBytes, pruneExcluded } from '@shared/exportContents'
 import { exportNeedsSafety } from '@shared/exportSafety'
 import { createExportNamer, createPatientLabeler, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
@@ -316,7 +316,7 @@ export async function runExport(
         fileCount++
         totalBytes += fileSize(join(root, baseRel))
         checksums[baseRel] = await sha1File(join(root, baseRel))
-        for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? []) annotationsOut.push({ mediaPath, shapesJson: row.shapes_json, basePath: baseRel })
+        for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? []) annotationsOut.push({ mediaPath, shapesJson: hidePatientNames ? maskShapesJson(row.shapes_json, namer.text) : row.shapes_json, basePath: baseRel })
       }
     }
     writeFileSync(join(root, 'annotations.json'), JSON.stringify(annotationsOut, null, 2))

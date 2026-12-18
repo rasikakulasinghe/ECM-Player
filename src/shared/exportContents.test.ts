@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlaylistItemNode, Recording } from './types'
-import { exportCopyPlan, hasFilesToCopy, neededBytes, pruneExcluded, runOrUndo } from './exportContents'
+import { exportCopyPlan, hasFilesToCopy, maskShapesJson, neededBytes, pruneExcluded, runOrUndo } from './exportContents'
 
 const node = (id: number, kind: PlaylistItemNode['kind'], children: PlaylistItemNode[] = []): PlaylistItemNode =>
   ({ id, kind, position: id, recording: null, name: `n${id}`, folderPath: null, linkedAt: null, missing: false, children }) as PlaylistItemNode
@@ -77,5 +77,25 @@ describe('runOrUndo', () => {
     expect(err).not.toBe(boom)
     expect(err.message).toBe('ENOSPC The partly written export folder could not be removed; delete it by hand.')
     expect(err.cause).toBe(boom)
+  })
+})
+
+describe('maskShapesJson (F19)', () => {
+  const mask = (t: string): string => t.replace(/ALVAREZ/g, 'Patient 01')
+
+  it('masks the words of text shapes and leaves other shapes alone', () => {
+    const shapes = [
+      { id: 'a', kind: 'text', color: '#fff', width: 2, at: { x: 1, y: 2 }, text: 'ALVAREZ LAD', fontSize: 20, bg: null },
+      { id: 'b', kind: 'arrow', color: '#fff', width: 2, from: { x: 0, y: 0 }, to: { x: 5, y: 5 } }
+    ]
+    const out = JSON.parse(maskShapesJson(JSON.stringify(shapes), mask))
+    expect(out[0].text).toBe('Patient 01 LAD')
+    expect(out[0].at).toEqual({ x: 1, y: 2 })
+    expect(out[1]).toEqual(shapes[1])
+  })
+
+  it('fails closed on unreadable or non-array JSON', () => {
+    expect(maskShapesJson('not json', mask)).toBe('[]')
+    expect(maskShapesJson('{"text":"ALVAREZ"}', mask)).toBe('[]')
   })
 })
