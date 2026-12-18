@@ -63,6 +63,8 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
     const stop = new AbortController()
     stopRef.current = stop
     let items: ConverterSourceItem[] | null
+    // F83: only a failure while copying is the disc's; anything else is about the series.
+    let copyStarted = false
     try {
       items = await itemsForSelection(window.api.converter, {
         series,
@@ -72,13 +74,18 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
         keepRoots,
         signal: stop.signal,
         onCopying: () => {
+          copyStarted = true
           setCopying(true)
           setPercent(null)
           setCopyError(null)
         }
       })
     } catch (err) {
-      setCopyError(`Could not copy the disc: ${cleanIpcError(err) || 'unknown error'}. Untick "Copy the disc to this PC first" to read it directly.`)
+      setCopyError(
+        copyStarted
+          ? `Could not copy the disc: ${cleanIpcError(err) || 'unknown error'}. Untick "Copy the disc to this PC first" to read it directly.`
+          : `Could not add the series: ${cleanIpcError(err) || 'unknown error'}`
+      )
       setCopying(false)
       return
     }

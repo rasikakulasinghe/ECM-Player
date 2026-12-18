@@ -21,6 +21,7 @@ import { toFileUrl } from '../../lib/fileUrl'
 import { sourceScanMessage } from '../../lib/sourceScanMessage'
 import { reportFailure } from '../../lib/reportFailure'
 import { batchCrf, sliderQuality } from '../../lib/converterQuality'
+import { JOB_STATUS_LABELS, isUnfinishedJob, nextPresetState, unfinishedSources, type PresetAction } from '../../lib/converterRules'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -65,14 +66,22 @@ export default function Converter(): JSX.Element {
   const [previewFailed, setPreviewFailed] = useState(false)
   const [quality, setQuality] = useState(18)
   const [scalePercent, setScalePercent] = useState(100)
+  /** Preset and format follow each other (T31); a preset also brings its quality and size. */
+  function applyPresetAction(action: PresetAction): void {
+    const next = nextPresetState({ preset, format }, action)
+    if (next.preset !== preset) {
+      const p = PRESETS.find((x) => x.id === next.preset)
+      if (p?.quality !== undefined) setQuality(p.quality)
+      if (p?.scalePercent !== undefined) setScalePercent(p.scalePercent)
+    }
+    setPreset(next.preset)
+    setFormat(next.format)
+  }
   function choosePreset(id: ConverterPreset): void {
-    setPreset(id)
+    applyPresetAction({ kind: 'preset', id })
     const p = PRESETS.find((x) => x.id === id)
     if (p?.quality !== undefined) setQuality(p.quality)
     if (p?.scalePercent !== undefined) setScalePercent(p.scalePercent)
-    // A lossless copy is a format of its own.
-    if (id === 'lossless') setFormat('lossless-mkv')
-    else if (format === 'lossless-mkv') setFormat('same')
   }
   const [stripAudio, setStripAudio] = useState(false)
   const [deIdentify, setDeIdentify] = useState(defaultHidePatientNames)
@@ -89,22 +98,24 @@ export default function Converter(): JSX.Element {
   // The lossless archive only applies to DICOM sources: once the last one is removed, go back (E-57).
   useEffect(() => {
     if (sources.some((s) => s.isDicom)) return
-    if (preset === 'lossless') choosePreset('visually-lossless')
-    else if (format === 'lossless-mkv') setFormat('same')
+    if (preset === 'lossless' || format === 'lossless-mkv') applyPresetAction({ kind: 'no-dicom' })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sources, preset, format])
 
   useEffect(() => {
     reportFailure(window.api.converter.listEncoders().then(setEncoders), 'Could not check which formats are available.')
     // The live queue first (E-13): the tab may be opened while a batch is already running.
+    // F83: a progress event newer than this snapshot wins over it.
+    let progressSeen = false
     void Promise.all([window.api.converter.getJobs(), window.api.converter.getQueueState()])
       .then(([live, saved]) => {
-        setJobs(live)
+        if (!progressSeen) setJobs(live)
         // A batch that is running right now is not an "interrupted" one.
-        setResumeBanner(live.some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused') ? null : saved)
+        setResumeBanner(live.some((j) => isUnfinishedJob(j.status)) ? null : saved)
       })
       .catch(() => undefined)
     return window.api.converter.onProgress((next) => {
+      progressSeen = true
       setJobs(next)
       // A finished job that got linked into the library (outputRecordingId
       // set) needs the patient tree reloaded so it actually shows up there --
@@ -210,9 +221,7 @@ export default function Converter(): JSX.Element {
     setStripAudio(resumeBanner.options.stripAudio)
     setDeIdentify(resumeBanner.options.deIdentify)
     setDestination(resumeBanner.destinationFolder === PATIENT_FOLDER_DESTINATION ? null : resumeBanner.destinationFolder)
-    const pending = resumeBanner.sources.filter((s) =>
-      resumeBanner.jobs.some((j) => j.sourceKey === s.key && (j.status === 'queued' || j.status === 'error' || j.status === 'running' || j.status === 'paused'))
-    )
+    const pending = unfinishedSources(resumeBanner.sources, resumeBanner.jobs)
     // Only what didn't finish -- re-running everything would make duplicate copies.
     try {
       if (pending.length > 0) await window.api.converter.enqueue(pending, resumeBanner.destinationFolder, resumeBanner.options)
@@ -232,7 +241,8 @@ export default function Converter(): JSX.Element {
     }
   }
 
-  const queueActive = jobs.length > 0
+  // Guide §17: the one-file preview gives way only to a batch still going, not to finished lines (F83).
+  const queueActive = jobs.some((j) => isUnfinishedJob(j.status))
   // Guide §17 "One file": one non-DICOM source shows its details, a preview and a size estimate.
   const single = sources.length === 1 ? sources[0] : null
   useEffect(() => {
@@ -259,15 +269,21 @@ export default function Converter(): JSX.Element {
   // `activeOptions` module state) -- never let a second batch be started
   // while any job from the current one hasn't reached a final status yet.
   // Paused lines are unfinished too: a new batch would replace their format and destination.
-  const batchRunning = jobs.some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused')
+  const batchRunning = jobs.some((j) => isUnfinishedJob(j.status))
 
   const formatRows = useMemo(
     () =>
-      FORMAT_OPTIONS.map((opt) => ({
-        ...opt,
-        disabled: !!opt.needsEncoder && !encoders[opt.needsEncoder]
-      })),
-    [encoders]
+      FORMAT_OPTIONS.map((opt) => {
+        const noEncoder = !!opt.needsEncoder && !encoders[opt.needsEncoder]
+        // F83: the lossless archive is only for DICOM sources (E-57), so it can't be picked without one.
+        const noDicom = opt.id === 'lossless-mkv' && !sources.some((s) => s.isDicom)
+        return {
+          ...opt,
+          disabled: noEncoder || noDicom,
+          why: noEncoder ? 'This ffmpeg build lacks the encoder for it' : noDicom ? 'Only for DICOM sources -- add DICOM first' : undefined
+        }
+      }),
+    [encoders, sources]
   )
 
   return (
@@ -321,7 +337,7 @@ export default function Converter(): JSX.Element {
             {formatRows.map((opt) => (
               <label
                 key={opt.id}
-                title={opt.disabled ? 'Not supported by the bundled ffmpeg build on this machine.' : undefined}
+                title={opt.why}
                 style={{
                   display: 'flex',
                   alignItems: 'center',
@@ -333,12 +349,7 @@ export default function Converter(): JSX.Element {
                   cursor: opt.disabled ? 'not-allowed' : 'pointer'
                 }}
               >
-                <input type="radio" name="converter-format" disabled={opt.disabled} checked={format === opt.id} onChange={() => {
-                    setFormat(opt.id)
-                    // Choosing a format by hand means the preset no longer describes it.
-                    if (opt.id === 'lossless-mkv') setPreset('lossless')
-                    else if (preset === 'lossless') setPreset('custom')
-                  }} />
+                <input type="radio" name="converter-format" disabled={opt.disabled} checked={format === opt.id} onChange={() => applyPresetAction({ kind: 'format', id: opt.id })} />
                 <span style={{ fontSize: 13 }}>{opt.label}</span>
               </label>
             ))}
@@ -436,7 +447,7 @@ export default function Converter(): JSX.Element {
         {resumeBanner ? (
           <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--accent)', background: 'rgba(47,163,191,.1)', display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ flex: 1, fontSize: 13.5 }}>An interrupted batch was found from a previous session.</div>
-            <button className="btn" onClick={() => void discardInterrupted()}>
+            <button className="btn" disabled={starting} onClick={() => void startOnce(discardInterrupted)}>
               Discard
             </button>
             <button className="btn btn-primary" disabled={starting} onClick={() => void startOnce(resumeInterrupted)}>
@@ -449,8 +460,10 @@ export default function Converter(): JSX.Element {
           // Guide §17 "One file": its details, a preview and the size estimate before Convert.
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontSize: 16, fontWeight: 600 }}>{shownSource(single.label, single.label, single.maskedLabel)}</div>
-            {single.isDicom || !single.filePath ? (
+            {single.isDicom ? (
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>DICOM series — no preview before converting.</div>
+            ) : !single.filePath ? (
+              <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No preview for this file before converting.</div>
             ) : single.kind === 'image' ? (
               previewFailed ? (
                 <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>No preview for this picture type (it can still be converted).</div>
@@ -525,7 +538,7 @@ export default function Converter(): JSX.Element {
                 type="button"
                 className="btn"
                 style={ROW_BTN}
-                disabled={!jobs.some((j) => j.status === 'queued' || j.status === 'running' || j.status === 'paused')}
+                disabled={!jobs.some((j) => isUnfinishedJob(j.status))}
                 onClick={() => reportFailure(window.api.converter.cancelAll())}
               >
                 Cancel all
@@ -562,7 +575,7 @@ export default function Converter(): JSX.Element {
                                 : 'var(--text-muted)'
                     }}
                   >
-                    {job.status}
+                    {JOB_STATUS_LABELS[job.status]}
                   </span>
                   {job.status === 'queued' || job.status === 'running' ? (
                     <button type="button" className="btn" style={ROW_BTN} title="Pause" onClick={() => reportFailure(window.api.converter.pauseJob(job.id))}>
@@ -574,14 +587,17 @@ export default function Converter(): JSX.Element {
                       {job.status === 'error' ? 'Retry' : 'Resume'}
                     </button>
                   ) : null}
-                  {job.status === 'queued' || job.status === 'running' || job.status === 'paused' ? (
+                  {isUnfinishedJob(job.status) ? (
                     <button type="button" className="btn" style={ROW_BTN} title="Cancel" onClick={() => reportFailure(window.api.converter.cancelJob(job.id))}>
                       Cancel
                     </button>
                   ) : null}
-                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title="Remove from the queue" aria-label="Remove from the queue" onClick={() => reportFailure(window.api.converter.removeJob(job.id))}>
-                    &#10005;
-                  </button>
+                  {/* F83: a job still going is stopped with Cancel first; ✕ only clears a finished line. */}
+                  {!isUnfinishedJob(job.status) ? (
+                    <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} title="Remove from the queue" aria-label="Remove from the queue" onClick={() => reportFailure(window.api.converter.removeJob(job.id))}>
+                      &#10005;
+                    </button>
+                  ) : null}
                 </div>
                 {job.status === 'running' ? (
                   <div role="progressbar" aria-label="Conversion progress" aria-valuemin={0} aria-valuemax={100} aria-valuenow={job.progressPct} style={{ height: 6, borderRadius: 3, background: 'var(--bg-input)', overflow: 'hidden' }}>

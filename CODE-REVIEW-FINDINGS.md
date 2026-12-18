@@ -349,7 +349,7 @@
   - The raw step ids are shown.
 
   *(blind-hunter + edge-case)*
-- [ ] **F83 · Medium · Reported · Fix. Converter UI issues.**
+- [x] **F83 · Medium · Reported · Fix. Converter UI issues.** **Resolution:** Lossless MKV radio disabled (with reason) without a DICOM source; queueActive counts only unfinished jobs; ✕ shows only on finished lines (Cancel first); a progress event beats an older getJobs snapshot; Discard goes through startOnce with Resume; a non-DICOM source without a path says 'No preview for this file'; the picker names the disc only when copying failed; statuses use JOB_STATUS_LABELS.
   - The Lossless MKV format radio is enabled with no DICOM source, then reverted at once by the E-57 effect, so the click looks ignored.
   - `queueActive = jobs.length > 0` counts finished jobs, which hides the one-file preview (guide §17).
   - The job ✕ works on a running job with no confirmation.
@@ -502,8 +502,8 @@ Group 5 (Stage)
 - [x] **T29** Label commit rules: extract `textCommitAction` and use it on both sides. **Resolution:** textCommitAction in drawingHandoff.ts (tested), used by both sides and commitLabelDraft.
 
 Group 6 (components)
-- [ ] **T30** Converter "unfinished" status set, repeated four times. Extract `isUnfinishedJob`/`unfinishedSources`.
-- [ ] **T31** Converter preset/format coupling. Extract `nextPresetState`.
+- [x] **T30** Converter "unfinished" status set, repeated four times. Extract `isUnfinishedJob`/`unfinishedSources`. **Resolution:** isUnfinishedJob/unfinishedSources in lib/converterRules.ts (tested) replace the repeated status sets.
+- [x] **T31** Converter preset/format coupling. Extract `nextPresetState`. **Resolution:** nextPresetState in lib/converterRules.ts (tested) drives preset, format and the no-DICOM fallback.
 - [x] **T32** `Import/index.tsx:48` `patientLabel` masking. Add `localName`/`importedName` to `SENSITIVE_EXACT` in `maskingCallSites.test.ts`. **Resolution:** localName/importedName added to SENSITIVE_EXACT; patientLabel renamed maskedPatientLabel so the check recognises it.
 - [x] **T33** Export `tickedFileCount` vs `exportCopyPlan` (see F80). **Resolution:** exportFileCount.test.ts covers shared files, duplicates, pruned groups, stale ids and unloaded trees.
 - [ ] **T34** Recent-folder push at three sites. Add `pushRecentFolder` and `folderPath.test.ts`.
