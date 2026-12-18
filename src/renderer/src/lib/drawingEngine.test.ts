@@ -15,6 +15,18 @@ describe('drawing engine', () => {
     expect(clientToMediaPoint(600, 250, rect, { x: 0, y: 0 }, 2, scale, 1600, 400)).toEqual({ x: 900, y: 200 })
   })
 
+  it('maps a small picture shown at natural size (never enlarged) to its own pixels (F63)', () => {
+    // A 320x240 picture centred in a 1280x960 stage is shown at 320x240, not stretched to 1280x960.
+    const rect = { left: 0, top: 0, width: 1280, height: 960 }
+    const scale = computeFitScale(rect, 320, 240, false)
+    expect(scale).toBe(1)
+    expect(computeFitScale(rect, 320, 240)).toBe(4)
+    // The picture's right edge on screen is x = 640 + 160 = 800: native x 320.
+    expect(clientToMediaPoint(800, 480, rect, { x: 0, y: 0 }, 1, scale, 320, 240)).toEqual({ x: 320, y: 120 })
+    // A large picture still shrinks to fit.
+    expect(computeFitScale(rect, 2560, 960, false)).toBe(0.5)
+  })
+
   it('hit-tests lines and boxes with a radius', () => {
     expect(hitTestShape(line, { x: 5, y: 1 }, 2)).toBe(true)
     expect(hitTestShape(line, { x: 5, y: 5 }, 2)).toBe(false)

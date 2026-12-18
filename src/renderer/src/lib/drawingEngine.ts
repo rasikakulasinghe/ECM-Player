@@ -42,9 +42,11 @@ export function newShapeId(): string {
 }
 
 /** How much a 1-native-pixel stroke is shown on screen right now: min(container/media) per axis, "contain" fit, same as the <video>/<img> element's own sizing and the SVG overlay's `preserveAspectRatio`. */
-export function computeFitScale(containerRect: { width: number; height: number }, mediaW: number, mediaH: number): number {
+export function computeFitScale(containerRect: { width: number; height: number }, mediaW: number, mediaH: number, upscale = true): number {
   if (!mediaW || !mediaH) return 1
-  return Math.min(containerRect.width / mediaW, containerRect.height / mediaH) || 1
+  const fit = Math.min(containerRect.width / mediaW, containerRect.height / mediaH) || 1
+  // F63: the main stage shows media contained but never enlarged, so its pointer mapping must not enlarge either.
+  return upscale ? fit : Math.min(fit, 1)
 }
 
 /** Converts a mouse event's screen position into the recording's native media pixel space, accounting for the stage's current pan/zoom. */

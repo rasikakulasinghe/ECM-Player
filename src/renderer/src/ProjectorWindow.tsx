@@ -170,7 +170,10 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   const shapes = imageReady ? syncedShapes : shownShapesRef.current
   const badge = recording ? badgeFor(recording) : null
   // The pan arrives in media px: show it at this pane's own scale (media here, as on the Stage, never grows past natural size).
-  const pan = payload ? panFromMedia(payload.pan, mediaDisplayScale(paneSize, mediaSize?.w, mediaSize?.h, false)) : { x: 0, y: 0 }
+  const displayScale = mediaDisplayScale(paneSize, mediaSize?.w, mediaSize?.h, false)
+  const pan = payload ? panFromMedia(payload.pan, displayScale) : { x: 0, y: 0 }
+  // F63: the drawings sit over the picture as shown (centred, never enlarged), not over the whole pane.
+  const drawBox = mediaSize ? { width: mediaSize.w * displayScale, height: mediaSize.h * displayScale } : undefined
 
   return (
     <div style={{ height: '100vh', width: '100vw', background: '#000', display: 'flex', flexDirection: 'column', color: 'var(--text)' }}>
@@ -226,7 +229,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
               style={{ maxWidth: '100%', maxHeight: '100%', filter: filterCss }}
             />
           )}
-          {mediaSize ? <DrawingLayer shapes={shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
+          {mediaSize ? <DrawingLayer shapes={shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} box={drawBox} /> : null}
         </div>
       ) : (
         <div style={{ color: 'var(--text-muted)' }}>{loadFailed ? "Couldn't load this recording." : 'Loading…'}</div>

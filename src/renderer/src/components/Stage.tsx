@@ -915,30 +915,37 @@ export default function Stage(): JSX.Element {
     useAppStore.getState().showUndoToast(
       maskForDisplay(`${label} to ${path}${playlistNote}`),
       () => {
-        void window.api.library
-          .deleteCapture(recordingId)
-          .then(() => {
-            const s = useAppStore.getState()
-            s.dropCompareRecording(recordingId)
-            s.removeFromPlayQueue(recordingId)
-            // If the removed picture is on screen, move on (Play all) or clear the stage.
-            if (s.selectedRecording?.id === recordingId) {
-              const nq = useAppStore.getState().playQueue
-              const next = nq?.items[nq.index]
-              if (next) useAppStore.getState().selectRecording(next, patientIdForRecording(useAppStore.getState().patients, next))
-              else
-                useAppStore.setState({
-                  selectedRecording: null,
-                  selectedPatientId: null,
-                  playbackPath: null,
-                  annotation: null,
-                  videoNotes: []
-                })
-            }
-            void useAppStore.getState().refreshAfterLibrarySave()
-            showToast('Capture removed.')
-          })
-          .catch((err) => showToast(`Could not undo the capture: ${cleanIpcError(err)}`))
+        // F62: removing the picture on screen leaves it, so unsaved drawings on it go through the
+        // same Save / Discard / Cancel prompt as any other switch; Cancel keeps the capture.
+        const removeCapture = (): void => {
+          void window.api.library
+            .deleteCapture(recordingId)
+            .then(() => {
+              const s = useAppStore.getState()
+              s.dropCompareRecording(recordingId)
+              s.removeFromPlayQueue(recordingId)
+              // If the removed picture is on screen, move on (Play all) or clear the stage.
+              if (s.selectedRecording?.id === recordingId) {
+                const nq = useAppStore.getState().playQueue
+                const next = nq?.items[nq.index]
+                if (next) useAppStore.getState().selectRecording(next, patientIdForRecording(useAppStore.getState().patients, next))
+                else
+                  useAppStore.setState({
+                    selectedRecording: null,
+                    selectedPatientId: null,
+                    playbackPath: null,
+                    annotation: null,
+                    videoNotes: []
+                  })
+              }
+              void useAppStore.getState().refreshAfterLibrarySave()
+              showToast('Capture removed.')
+            })
+            .catch((err) => showToast(`Could not undo the capture: ${cleanIpcError(err)}`))
+        }
+        const s = useAppStore.getState()
+        if (s.selectedRecording?.id === recordingId && s.navigationGuard?.(removeCapture)) return
+        removeCapture()
       },
       6000,
       'success',
@@ -1350,7 +1357,7 @@ export default function Stage(): JSX.Element {
       return
     }
     const rect = container.getBoundingClientRect()
-    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h, false)
     const point = clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, mediaSize.w, mediaSize.h)
 
     if (tool === 'text') {
@@ -1396,7 +1403,7 @@ export default function Stage(): JSX.Element {
     const container = stageContainerRef.current
     if (!d || !container || !mediaSize) return
     const rect = container.getBoundingClientRect()
-    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h, false)
     const point = clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, mediaSize.w, mediaSize.h)
 
     if (d.tool === 'eraser') {
@@ -1425,7 +1432,7 @@ export default function Stage(): JSX.Element {
       drag.moved = true
     }
     const rect = container.getBoundingClientRect()
-    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h, false)
     const point = clientToMediaPoint(e.clientX, e.clientY, rect, pan, zoom, scale, mediaSize.w, mediaSize.h)
     const at = { x: drag.shape.at.x + point.x - drag.startPoint.x, y: drag.shape.at.y + point.y - drag.startPoint.y }
     const id = drag.shape.id
@@ -1451,7 +1458,7 @@ export default function Stage(): JSX.Element {
     const container = stageContainerRef.current
     if (!container || !mediaSize) return
     const rect = container.getBoundingClientRect()
-    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h)
+    const scale = computeFitScale(rect, mediaSize.w, mediaSize.h, false)
     // Inverse of clientToMediaPoint, relative to the container.
     const screenX = rect.width / 2 + pan.x + (shape.at.x - mediaSize.w / 2) * scale * zoom
     const screenY = rect.height / 2 + pan.y + (shape.at.y - mediaSize.h / 2) * scale * zoom
@@ -2613,7 +2620,7 @@ export default function Stage(): JSX.Element {
                 <div style={{ color: 'var(--text-muted)' }}>Preparing video…</div>
               )}
 
-              {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
+              {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} box={{ width: fitW, height: fitH }} /> : null}
             </div>
           ) : (
             <div style={{ color: 'var(--text-muted)', fontSize: 15 }}>Select a recording from the left to begin.</div>

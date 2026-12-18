@@ -53,22 +53,32 @@ export function DrawingLayer({
   shapes,
   mediaW,
   mediaH,
-  now
+  now,
+  box
 }: {
   shapes: Shape[]
   mediaW: number
   mediaH: number
   now: number
+  /**
+   * The media's on-screen size (CSS px, before zoom), when the picture is shown centred and never
+   * enlarged. Without it the layer fills its parent, which matches only media stretched to fit (F63).
+   */
+  box?: { width: number; height: number }
 }): JSX.Element | null {
   if (!mediaW || !mediaH) return null
 
   return (
     <svg
       viewBox={`0 0 ${mediaW} ${mediaH}`}
-      width="100%"
-      height="100%"
+      width={box ? box.width : '100%'}
+      height={box ? box.height : '100%'}
       preserveAspectRatio="xMidYMid meet"
-      style={{ position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible' }}
+      style={
+        box
+          ? { position: 'absolute', left: '50%', top: '50%', transform: 'translate(-50%, -50%)', pointerEvents: 'none', overflow: 'visible' }
+          : { position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible' }
+      }
     >
       {shapes.map((shape) => {
         const opacity = shapeOpacity(shape, now)
