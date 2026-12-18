@@ -1,20 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
 import type { Mark, PatientTreeNode, PlaylistSummary, Recording, VideoNote } from '@shared/types'
-import Masked from './Masked'
 import { activateOnKey } from '../lib/activateOnKey'
 import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import { matchTitles, searchTitles } from '../lib/searchTitles'
 
 // The Ctrl+K "search everything" modal -- distinct from the in-player file
-// search in SidePanel/Search.tsx. Per the spec, its index is built entirely
-// from state the renderer already has loaded (patients/playlists/marks/
-// videoNotes) rather than a new DB query path. One real consequence: the
-// `videoNotes` store slice only ever holds notes for the currently-open
-// recording (lazy-loaded per recording), so the "Video notes" group here can
-// only ever surface matches on whichever recording is open right now, not a
-// true library-wide note search.
+// search in SidePanel/Search.tsx. Its index is the state the renderer already
+// has (patients/playlists/marks), plus every video note, read once when it
+// opens (F89: the store only holds the open recording's notes).
 
 const GROUP_CAP = 5
 
@@ -48,7 +43,6 @@ export default function SearchEverything(): JSX.Element | null {
   const playlists = useAppStore((s) => s.playlists)
   const marks = useAppStore((s) => s.marks)
   const videoNotes = useAppStore((s) => s.videoNotes)
-  const selectedRecording = useAppStore((s) => s.selectedRecording)
   const recentRecordingIds = useAppStore((s) => s.recentRecordingIds)
   const setTab = useAppStore((s) => s.setTab)
   const setQuery = useAppStore((s) => s.setQuery)
@@ -58,21 +52,36 @@ export default function SearchEverything(): JSX.Element | null {
   const [query, setLocalQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
+  const listId = useId()
+  // Every recording's notes (F89); the open recording's until they arrive, or if they can't be read.
+  const [allNotes, setAllNotes] = useState<VideoNote[] | null>(null)
 
   useEffect(() => {
     if (open) {
       setLocalQuery('')
       setActiveIndex(0)
       setTimeout(() => inputRef.current?.focus(), 0)
+      let cancelled = false
+      setAllNotes(null)
+      window.api.videoNotes
+        .listAll()
+        .then((notes) => {
+          if (!cancelled) setAllNotes(notes)
+        })
+        .catch(() => undefined)
+      return () => {
+        cancelled = true
+      }
     }
   }, [open])
+  const notes = allNotes ?? videoNotes
 
   const allRecordings = useMemo(() => flattenRecordings(patients), [patients])
   // `patients` is already masked in the store; the other texts are masked here (CR-1).
   const mask = usePatientMask()
   const shown = useMemo(
-    () => searchTitles(open ? { files: allRecordings, playlists, notes: videoNotes, bookmarks: marks } : { files: [], playlists: [], notes: [], bookmarks: [] }, mask),
-    [open, allRecordings, playlists, videoNotes, marks, mask]
+    () => searchTitles(open ? { files: allRecordings, playlists, notes, bookmarks: marks } : { files: [], playlists: [], notes: [], bookmarks: [] }, mask),
+    [open, allRecordings, playlists, notes, marks, mask]
   )
 
   function goToPatient(patientName: string): void {
@@ -90,21 +99,48 @@ export default function SearchEverything(): JSX.Element | null {
     closeSearch()
   }
 
+  const gone = (): void => useAppStore.getState().showToast('This is no longer in the library.')
+
+  /** Opens a recording the patient tree may not hold (one only in a linked folder) by its id, then `then`. */
+  function openRecordingById(recordingId: number, then?: () => void): void {
+    const found = allRecordings.find((r) => r.recording.id === recordingId)
+    if (found) {
+      setTab('player')
+      selectRecording(found.recording, found.patientId, then)
+      closeSearch()
+      return
+    }
+    window.api.library
+      .getRecording(recordingId)
+      .then((recording) => {
+        if (!recording) return gone()
+        setTab('player')
+        selectRecording(recording, null, then)
+        closeSearch()
+      })
+      .catch(gone)
+  }
+
   function goToNote(note: VideoNote): void {
-    setTab('player')
-    useAppStore.getState().requestSeekToFrame(note.frame, note.recordingId)
-    closeSearch()
+    const seek = (): void => useAppStore.getState().requestSeekToFrame(note.frame, note.recordingId)
+    if (useAppStore.getState().selectedRecording?.id === note.recordingId) {
+      setTab('player')
+      seek()
+      closeSearch()
+      return
+    }
+    openRecordingById(note.recordingId, seek)
   }
 
   function goToMark(mark: Mark): void {
     if (mark.kind === 'patient') {
       const patient = patients.find((p) => p.id === mark.refId)
+      // F89: a bookmark whose target is gone says so instead of doing nothing.
       if (patient) goToPatient(patient.name)
+      else gone()
       return
     }
-    const recId = Number(mark.refId)
-    const found = allRecordings.find((r) => r.recording.id === recId)
-    if (found) goToRecording(found.recording, found.patientId)
+    openRecordingById(Number(mark.refId))
   }
 
   function goToPlaylist(playlist: PlaylistSummary): void {
@@ -153,7 +189,10 @@ export default function SearchEverything(): JSX.Element | null {
           kind: 'note' as const,
           key: `note-${n.id}`,
           title,
-          subtitle: selectedRecording ? `${maskForDisplay(selectedRecording.fileName)} — frame ${n.frame}` : `Frame ${n.frame}`,
+          subtitle: (() => {
+            const file = allRecordings.find((r) => r.recording.id === n.recordingId)?.recording.fileName
+            return file ? `${maskForDisplay(file)} — frame ${n.frame}` : `Frame ${n.frame}`
+          })(),
           action: () => goToNote(n)
         }))
       },
@@ -181,9 +220,7 @@ export default function SearchEverything(): JSX.Element | null {
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     ]
-  }, [query, patients, shown, selectedRecording])
-
-  const flatEntries = useMemo(() => groups.flatMap((g) => g.entries), [groups])
+  }, [query, patients, shown, allRecordings])
 
   const recentFiles = useMemo(
     () =>
@@ -207,6 +244,41 @@ export default function SearchEverything(): JSX.Element | null {
     return out.slice(0, 5)
   }, [recentFiles, patients])
 
+  // F89: with no query the recent rows are the list -- reachable with the arrow keys like results.
+  const recentGroups = useMemo<Group[]>(
+    () => [
+      {
+        label: 'Recently opened',
+        totalMatches: recentFiles.length,
+        entries: recentFiles.map((f) => ({
+          kind: 'file' as const,
+          key: `recent-file-${f.recording.id}`,
+          title: maskForDisplay(f.recording.fileName),
+          subtitle: f.patientName,
+          action: () => goToRecording(f.recording, f.patientId)
+        }))
+      },
+      {
+        label: 'Recent patients',
+        totalMatches: recentPatients.length,
+        entries: recentPatients.map((p) => ({
+          kind: 'patient' as const,
+          key: `recent-patient-${p.id}`,
+          title: p.name,
+          subtitle: `ID ${p.id}`,
+          action: () => goToPatient(p.name)
+        }))
+      }
+    ],
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [recentFiles, recentPatients]
+  )
+  const sections = query.trim() ? groups : recentGroups
+  const flatEntries = useMemo(() => sections.flatMap((g) => g.entries), [sections])
+  // F89: a shorter list never leaves the highlight past its end.
+  const current = Math.min(activeIndex, Math.max(0, flatEntries.length - 1))
+  const optionId = (index: number): string => `${listId}-option-${index}`
+
   // Its input focuses itself on open, so don't move focus to the panel.
   const dialog = useModalDialog({ onClose: closeSearch, open, focusPanelOnOpen: false, ariaLabel: 'Search' })
 
@@ -215,13 +287,13 @@ export default function SearchEverything(): JSX.Element | null {
   function onKeyDown(e: React.KeyboardEvent): void {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
-      setActiveIndex((i) => Math.min(i + 1, Math.max(0, flatEntries.length - 1)))
+      setActiveIndex(Math.min(current + 1, Math.max(0, flatEntries.length - 1)))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
-      setActiveIndex((i) => Math.max(i - 1, 0))
+      setActiveIndex(Math.max(current - 1, 0))
     } else if (e.key === 'Enter') {
       e.preventDefault()
-      flatEntries[activeIndex]?.action()
+      flatEntries[current]?.action()
     }
   }
 
@@ -261,68 +333,52 @@ export default function SearchEverything(): JSX.Element | null {
               onKeyDown={onKeyDown}
               placeholder="Search patients, files, notes, bookmarks and playlists…"
               aria-label="Search everything"
+              role="combobox"
+              aria-expanded={flatEntries.length > 0}
+              aria-controls={listId}
+              aria-activedescendant={flatEntries.length > 0 ? optionId(current) : undefined}
               style={{ flex: 1, background: 'transparent', border: 'none', color: 'var(--text)', fontSize: 16, outline: 'none' }}
             />
           </div>
         </div>
 
-        <div style={{ flex: 1, overflow: 'auto', padding: '10px 14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
-          {!query.trim() ? (
-            <>
-              <div>
+        <div id={listId} role="listbox" aria-label="Results" style={{ flex: 1, overflow: 'auto', padding: '10px 14px 16px', display: 'flex', flexDirection: 'column', gap: 14 }}>
+          {sections.map((group) =>
+            group.entries.length === 0 && query.trim() ? null : (
+              <div key={group.label} role="group" aria-label={group.label}>
                 <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 6 }}>
-                  Recently opened
+                  {group.label}
                 </div>
-                {recentFiles.length === 0 ? (
-                  <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '4px 10px' }}>Nothing opened yet.</div>
-                ) : (
-                  recentFiles.map((f) => (
-                    <div key={f.recording.id} role="button" tabIndex={0} onClick={() => goToRecording(f.recording, f.patientId)} onKeyDown={(e) => activateOnKey(e, () => goToRecording(f.recording, f.patientId))} style={rowStyle(false)}>
-                      <div style={{ fontSize: 14, fontWeight: 600 }}><Masked text={f.recording.fileName} /></div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{f.patientName}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-              <div>
-                <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 6 }}>
-                  Recent patients
-                </div>
-                {recentPatients.length === 0 ? (
-                  <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '4px 10px' }}>No recent patients.</div>
-                ) : (
-                  recentPatients.map((p) => (
-                    <div key={p.id} role="button" tabIndex={0} onClick={() => goToPatient(p.name)} onKeyDown={(e) => activateOnKey(e, () => goToPatient(p.name))} style={rowStyle(false)}>
-                      <div style={{ fontSize: 14, fontWeight: 600 }}>{p.name}</div>
-                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>ID {p.id}</div>
-                    </div>
-                  ))
-                )}
-              </div>
-            </>
-          ) : (
-            groups.map((group) =>
-              group.entries.length === 0 ? null : (
-                <div key={group.label}>
-                  <div style={{ fontSize: 11, fontWeight: 700, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em', marginBottom: 6 }}>
-                    {group.label}
+                {group.entries.length === 0 ? (
+                  <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '4px 10px' }}>
+                    {group.label === 'Recently opened' ? 'Nothing opened yet.' : 'No recent patients.'}
                   </div>
-                  {group.entries.map((entry) => {
-                    // Its own value per row: a handler reading `flatIndex` would see the last row's (CR-16).
-                    const index = ++flatIndex
-                    const active = index === activeIndex
-                    return (
-                      <div key={entry.key} role="button" tabIndex={0} onClick={entry.action} onKeyDown={(e) => activateOnKey(e, entry.action)} onMouseEnter={() => setActiveIndex(index)} style={rowStyle(active)}>
-                        <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.title}</div>
-                        <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{entry.subtitle}</div>
-                      </div>
-                    )
-                  })}
-                  {group.totalMatches > group.entries.length ? (
-                    <div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '4px 10px' }}>+{group.totalMatches - group.entries.length} more</div>
-                  ) : null}
-                </div>
-              )
+                ) : null}
+                {group.entries.map((entry) => {
+                  // Its own value per row: a handler reading `flatIndex` would see the last row's (CR-16).
+                  const index = ++flatIndex
+                  const active = index === current
+                  return (
+                    <div
+                      key={entry.key}
+                      id={optionId(index)}
+                      role="option"
+                      aria-selected={active}
+                      tabIndex={-1}
+                      onClick={entry.action}
+                      onKeyDown={(e) => activateOnKey(e, entry.action)}
+                      onMouseEnter={() => setActiveIndex(index)}
+                      style={rowStyle(active)}
+                    >
+                      <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.title}</div>
+                      <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>{entry.subtitle}</div>
+                    </div>
+                  )
+                })}
+                {group.totalMatches > group.entries.length ? (
+                  <div style={{ fontSize: 12, color: 'var(--text-faint)', padding: '4px 10px' }}>+{group.totalMatches - group.entries.length} more</div>
+                ) : null}
+              </div>
             )
           )}
           {query.trim() && flatEntries.length === 0 ? (

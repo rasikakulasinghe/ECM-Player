@@ -28,7 +28,6 @@ const CALLBACK_METHODS = new Set(['map', 'flatMap', 'filter', 'forEach'])
 /** Sites that are safe as they stand: `file: expression` and why. */
 const ALLOWED: Record<string, string> = {
   'ProjectorWindow.tsx: headerText?.fileName': 'Masked in the main process before it reaches the projector (projectorHeader.ts, CR-6).',
-  'components/SearchEverything.tsx: f.patientName': "From the store's `patients` tree, whose names are already hidden."
 }
 
 // A yes/no flag such as `hidePatientNames` holds no name.

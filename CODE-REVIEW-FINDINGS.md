@@ -391,7 +391,7 @@
 
   *(blind-hunter + edge-case)*
 - [x] **F88 · Low · Reported · Fix. The shortcut table and the code disagree.** Settings says F2/Delete act on "the playlist or playlist item", but only the playlist is handled. "Delete playlist (Del)" works only when `tab === 'playlists'`. In `Playlists/index.tsx` ~367, a context-menu Rename followed by a `selectPlaylist` rejection leaves `renamingId` set. *(blind-hunter + edge-case)* **Resolution:** F2/Delete act on a focused tree item (rename a group or folder, remove with Undo); Delete deletes the selected playlist from the side-panel Lists too; context-menu Rename starts only after the playlist switch succeeds.
-- [ ] **F89 · Low · Reported · Fix. SearchEverything.**
+- [x] **F89 · Low · Reported · Fix. SearchEverything.** **Resolution:** Notes search reads every note (videoNotes.listAll) when it opens and a note result opens its recording before seeking; recent rows are the list with no query (arrow keys, Enter); combobox/listbox/option semantics with aria-activedescendant; a bookmark or note whose target is gone says so (getRecording fallback for linked-folder files); the highlight is clamped to the list.
   - The notes search covers only the open recording, although the box says "notes".
   - The recent rows can't be reached by keyboard, and there are no listbox semantics.
   - A missing bookmark target does nothing on Enter, with no feedback.
