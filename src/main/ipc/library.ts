@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { assemblePatientTree, createMtimeCache, type TreeAssessmentRow } from '../patientTree'
 import { annotatedSaveOutcome, saveResult } from '../saveOutcome'
 import { deleteCapture } from '../captureDelete'
 import { existsSync, type Dirent } from 'node:fs'
@@ -86,22 +87,7 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
 }
 
 // The tree is rebuilt often: re-list a visit folder only when its modified time changed (A-38).
-const otherFilesCache = new Map<string, { mtimeMs: number; files: OtherFile[] }>()
-
-async function otherFilesIn(folderPath: string): Promise<OtherFile[]> {
-  let mtimeMs: number
-  try {
-    mtimeMs = (await stat(folderPath)).mtimeMs
-  } catch {
-    otherFilesCache.delete(folderPath)
-    return []
-  }
-  const cached = otherFilesCache.get(folderPath)
-  if (cached && cached.mtimeMs === mtimeMs) return cached.files
-  const files = await listOtherFiles(folderPath)
-  otherFilesCache.set(folderPath, { mtimeMs, files })
-  return files
-}
+const otherFilesIn = createMtimeCache<OtherFile>(async (folder) => (await stat(folder)).mtimeMs, (folder) => listOtherFiles(folder))
 
 async function listOtherFiles(folderPath: string): Promise<OtherFile[]> {
   const out: OtherFile[] = []
@@ -179,7 +165,7 @@ export function registerLibraryHandlers(): void {
       name: string
     }[]
     // Three queries for the whole tree, grouped here, instead of two per patient and per visit (A-38).
-    type AssessmentRow = { id: number; patient_id: string; folder_path: string; raw_folder_name: string; date: string | null }
+    type AssessmentRow = TreeAssessmentRow
     const assessmentRows = db
       .prepare('SELECT id, patient_id, folder_path, raw_folder_name, date FROM assessments ORDER BY date')
       .all() as AssessmentRow[]
@@ -187,39 +173,18 @@ export function registerLibraryHandlers(): void {
     const bookmarked = new Set(
       (db.prepare("SELECT ref_id FROM marks WHERE kind = 'patient'").all() as { ref_id: string }[]).map((m) => m.ref_id)
     )
-    const recordingsByAssessment = new Map<number, Recording[]>()
-    for (const row of recordingRows) {
-      const id = Number(row.assessment_id)
-      const list = recordingsByAssessment.get(id)
-      if (list) list.push(toRecording(row))
-      else recordingsByAssessment.set(id, [toRecording(row)])
-    }
-    const assessmentsByPatient = new Map<string, AssessmentRow[]>()
-    for (const row of assessmentRows) {
-      const list = assessmentsByPatient.get(row.patient_id)
-      if (list) list.push(row)
-      else assessmentsByPatient.set(row.patient_id, [row])
-    }
-
     // Folders are listed off the main thread, a few at a time, so a big or network root never freezes it (CR-51).
     const folders = assessmentRows.map((a) => a.folder_path)
     const listed = await mapLimit(folders, 8, otherFilesIn)
     const otherFiles = new Map(folders.map((folder, i) => [folder, listed[i]]))
 
-    return patients.map((patient) => ({
-      id: patient.id,
-      name: patient.name,
-      assessments: (assessmentsByPatient.get(patient.id) ?? []).map((assessment) => ({
-        id: assessment.id,
-        patientId: assessment.patient_id,
-        folderPath: assessment.folder_path,
-        rawFolderName: assessment.raw_folder_name,
-        date: assessment.date,
-        recordings: recordingsByAssessment.get(assessment.id) ?? [],
-        otherFiles: otherFiles.get(assessment.folder_path) ?? []
-      })),
-      bookmarked: bookmarked.has(patient.id)
-    }))
+    return assemblePatientTree(
+      patients,
+      assessmentRows,
+      recordingRows.map((row) => ({ assessmentId: Number(row.assessment_id), recording: toRecording(row) })),
+      otherFiles,
+      bookmarked
+    )
   })
 
   ipcMain.handle(
