@@ -481,7 +481,7 @@ Group 2 (main media/export)
 - [x] **T14** `export.ts` ~196-203: case-insensitive de-duplication of playlist folder names. **Resolution:** playlistFolderNames (main/exportNaming.ts) does the case-insensitive folder de-duplication; tested.
 
 Group 3 (IPC/preload/shared)
-- [ ] **T15** `library:deleteCapture`: the captures-only guard and the unlink-then-delete order. A regression here could delete an original recording.
+- [x] **T15** `library:deleteCapture`: the captures-only guard and the unlink-then-delete order. A regression here could delete an original recording. **Resolution:** The capture-only guard and unlink-then-delete order live in src/main/captureDelete.ts (used by library:deleteCapture) and are tested: refusal touches nothing, order, kept rows on failure, ENOENT.
 - [ ] **T16** `library:saveAnnotatedFrame` / `saveNewAnnotatedPicture`: the warnings and the decision to drop the base. Extract `annotatedSaveOutcome`.
 - [ ] **T17** `result()` / `saveCapture` / `saveCompareFrame`: `recordingId` and `'saved-elsewhere'`; Undo depends on them.
 - [ ] **T18** `library:getPatientTree` assembly and the `otherFilesCache` mtime check.

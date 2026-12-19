@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { deleteCapture } from '../captureDelete'
 import { existsSync, type Dirent } from 'node:fs'
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -388,21 +389,15 @@ export function registerLibraryHandlers(): void {
   ipcMain.handle('library:deleteCapture', async (_event, recordingId: number): Promise<void> => {
     const recording = getRecordingById(recordingId)
     if (!recording) return
-    if (recording.source !== 'capture') throw new Error('Only saved captures can be undone.')
-    const annotation = getAnnotation(recordingId)
-    // File first: if it can't be removed, keep the row (a rescan would re-import the file anyway) and say so.
-    try {
-      await unlink(recording.filePath)
-    } catch (err) {
-      if ((err as NodeJS.ErrnoException).code !== 'ENOENT') throw new Error('The picture file could not be deleted.')
-    }
-    // Cascades to playlist_items and annotations; the file bookmarks pointing at it go too (A-33).
-    getDb().transaction(() => {
-      getDb().prepare("DELETE FROM marks WHERE kind = 'file' AND ref_id = ?").run(String(recordingId))
-      getDb().prepare('DELETE FROM recordings WHERE id = ?').run(recordingId)
+    await deleteCapture(recording, getAnnotation(recordingId)?.basePath ?? null, {
+      unlink,
+      // Cascades to playlist_items and annotations; the file bookmarks pointing at it go too (A-33).
+      deleteRows: (id) =>
+        getDb().transaction(() => {
+          getDb().prepare("DELETE FROM marks WHERE kind = 'file' AND ref_id = ?").run(String(id))
+          getDb().prepare('DELETE FROM recordings WHERE id = ?').run(id)
+        })
     })
-    if (recording.thumbPath) await unlink(recording.thumbPath).catch(() => undefined)
-    if (annotation?.basePath) await unlink(annotation.basePath).catch(() => undefined)
   })
 
   ipcMain.handle(
