@@ -30,3 +30,53 @@ export const UPSERT_SCANNED_RECORDING = `
     codec = COALESCE(excluded.codec, recordings.codec),
     thumb_path = COALESCE(excluded.thumb_path, recordings.thumb_path)
 `
+
+/** One probed file of a visit folder, as a scan writes it. */
+export interface ScannedFile {
+  filePath: string
+  fileName: string
+  kind: 'video' | 'image'
+  capturedAt: string | null
+  fps: number | null
+  frameCount: number | null
+  duration: number | null
+  codec: string | null
+  thumbPath: string | null
+}
+
+/** The path a scan stores a file under: a row already stored under another letter case keeps its path (CR-50). */
+export function storedScanPath(db: Db, filePath: string, platform: string = process.platform): string {
+  const known = recordingRowByPath(db, filePath, platform) as { file_path: string } | undefined
+  return known?.file_path ?? filePath
+}
+
+/**
+ * A scan's write for one visit folder (T4): its patient (unless already written this scan), the visit,
+ * and every probed file, in one transaction -- so a crash mid-scan leaves the folder fully recorded or not at all.
+ */
+export function writeScannedFolder(
+  db: Db,
+  patient: { id: string; name: string; alreadyWritten: boolean },
+  visit: { folderPath: string; folderName: string; date: string | null },
+  files: readonly ScannedFile[]
+): void {
+  const upsertPatient = db.prepare('INSERT INTO patients (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name')
+  const upsertAssessment = db.prepare(`
+    INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)
+    VALUES (?, ?, ?, ?)
+    ON CONFLICT(folder_path) DO UPDATE SET
+      patient_id = excluded.patient_id,
+      raw_folder_name = excluded.raw_folder_name,
+      date = COALESCE(excluded.date, assessments.date)
+  `)
+  const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
+  const upsertRecording = db.prepare(UPSERT_SCANNED_RECORDING)
+  db.transaction(() => {
+    if (!patient.alreadyWritten) upsertPatient.run(patient.id, patient.name)
+    upsertAssessment.run(patient.id, visit.folderPath, visit.folderName, visit.date)
+    const assessmentRow = getAssessmentId.get(visit.folderPath) as { id: number }
+    for (const r of files) {
+      upsertRecording.run(assessmentRow.id, r.filePath, r.fileName, r.kind, r.capturedAt, r.fps, r.frameCount, r.duration, r.codec, r.thumbPath)
+    }
+  })
+}

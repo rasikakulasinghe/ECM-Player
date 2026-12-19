@@ -8,7 +8,7 @@ import { findPatientFolders, visitDate, type FolderEntry, type PatientFolderSear
 import { thumbCachePath } from './ffmpeg'
 import { getRecordingByPath, probeAndThumbnail } from './recordings'
 import { unchangedSinceScanned } from './scanSkip'
-import { UPSERT_SCANNED_RECORDING } from './recordingRows'
+import { storedScanPath, writeScannedFolder, type ScannedFile } from './recordingRows'
 import type { ScanResult } from '@shared/types'
 
 // Folder and file names follow the convention parsed by `nameParse.ts`.
@@ -36,19 +36,6 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   let assessmentCount = 0
   let recordingCount = 0
 
-  const upsertPatient = db.prepare(
-    'INSERT INTO patients (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name'
-  )
-  const upsertAssessment = db.prepare(`
-    INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)
-    VALUES (?, ?, ?, ?)
-    ON CONFLICT(folder_path) DO UPDATE SET
-      patient_id = excluded.patient_id,
-      raw_folder_name = excluded.raw_folder_name,
-      date = COALESCE(excluded.date, assessments.date)
-  `)
-  const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
-  const upsertRecording = db.prepare(UPSERT_SCANNED_RECORDING)
 
   let found: PatientFolderSearch
   try {
@@ -76,17 +63,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
     // Probe every new or changed file first (async), then record the whole visit folder in one
     // transaction, so a crash mid-scan leaves each folder fully recorded or not at all.
-    const probed: {
-      filePath: string
-      fileName: string
-      kind: 'video' | 'image'
-      capturedAt: string | null
-      fps: number | null
-      frameCount: number | null
-      duration: number | null
-      codec: string | null
-      thumbPath: string | null
-    }[] = []
+    const probed: ScannedFile[] = []
 
     for (const { dir, file } of fileEntries) {
       if (!file.isFile()) continue
@@ -106,7 +83,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
       // A row stored under another letter case is the same file: keep its path, so it isn't added twice (CR-50).
       const known = getRecordingByPath(filePath)
-      const storedPath = known?.filePath ?? filePath
+      const storedPath = storedScanPath(db, filePath)
 
       let fps: number | null = null
       let frameCount: number | null = null
@@ -137,29 +114,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
     const date = visitDate(folder, probed.map((r) => r.fileName))
 
-    db.transaction(() => {
-      if (!seenPatients.has(parsed.patientId)) {
-        upsertPatient.run(parsed.patientId, parsed.name)
-      }
-
-      upsertAssessment.run(parsed.patientId, folderPath, folderName, date)
-      const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
-
-      for (const r of probed) {
-        upsertRecording.run(
-          assessmentRow.id,
-          r.filePath,
-          r.fileName,
-          r.kind,
-          r.capturedAt,
-          r.fps,
-          r.frameCount,
-          r.duration,
-          r.codec,
-          r.thumbPath
-        )
-      }
-    })
+    writeScannedFolder(db, { id: parsed.patientId, name: parsed.name, alreadyWritten: seenPatients.has(parsed.patientId) }, { folderPath, folderName, date }, probed)
 
     if (!seenPatients.has(parsed.patientId)) {
       seenPatients.add(parsed.patientId)

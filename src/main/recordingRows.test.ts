@@ -2,7 +2,7 @@ import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createTables, migrate } from './dbSchema'
 import { wrap, type Db } from './dbWrap'
-import { recordingRowByPath, UPSERT_SCANNED_RECORDING } from './recordingRows'
+import { recordingRowByPath, storedScanPath, UPSERT_SCANNED_RECORDING, writeScannedFolder, type ScannedFile } from './recordingRows'
 
 let SQL: SqlJsStatic
 beforeAll(async () => {
@@ -39,5 +39,34 @@ describe('rescanning a known file', () => {
     scanned(db, found.file_path, [null, null, null, null, null])
     expect(all(db)).toHaveLength(1)
     expect(recordingRowByPath(db, 'C:/V/A.MP4', 'linux')).toBeUndefined()
+  })
+})
+
+describe('writeScannedFolder (T4)', () => {
+  const file = (filePath: string): ScannedFile => ({ filePath, fileName: 'a.mp4', kind: 'video', capturedAt: null, fps: 25, frameCount: 50, duration: 2, codec: 'h264', thumbPath: null })
+  const visit = { folderPath: 'C:/v', folderName: 'v', date: null }
+
+  it('writes the patient, the visit and its files', () => {
+    const db = library()
+    writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: false }, visit, [file('C:/v/a.mp4')])
+    expect(db.prepare('SELECT id, name FROM patients').all()).toEqual([{ id: 'p1', name: 'Jane' }])
+    expect(db.prepare('SELECT file_path FROM recordings').all()).toEqual([{ file_path: 'C:/v/a.mp4' }])
+  })
+
+  it('stores a case-variant path under the row already there, so a rescan adds no second row (CR-50)', () => {
+    const db = library()
+    writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: false }, visit, [file('C:/v/a.mp4')])
+    const stored = storedScanPath(db, 'C:/V/A.MP4', 'win32')
+    expect(stored).toBe('C:/v/a.mp4')
+    writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: true }, visit, [file(stored)])
+    expect(all(db)).toHaveLength(1)
+    expect(storedScanPath(db, 'C:/V/A.MP4', 'linux')).toBe('C:/V/A.MP4')
+  })
+
+  it('leaves the patient alone when this scan already wrote it', () => {
+    const db = library()
+    writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: false }, visit, [])
+    writeScannedFolder(db, { id: 'p1', name: 'Other', alreadyWritten: true }, { ...visit, folderPath: 'C:/w' }, [])
+    expect(db.prepare('SELECT name FROM patients').all()).toEqual([{ name: 'Jane' }])
   })
 })

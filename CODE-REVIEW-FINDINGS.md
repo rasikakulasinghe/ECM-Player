@@ -466,7 +466,7 @@ Group 1 (main storage/import)
 - [x] **T1** `playlists.ts` `insertRecordingAfter`: capture placement (sibling shift, linked-folder anchor, append fallback). Move it to an Electron-free `playlistRows.ts` that takes a `Db`, and test it with sql.js. **Resolution:** playlistRows.ts insertRecordingAfterRows + playlistRows.test.ts.
 - [x] **T2** `playlists.ts` `syncFolderChildren` and `relinkFolder`: no duplicates on rescan, `added_at` set only on rescan, the descendant path rewrite. **Resolution:** relinkFolderRows and writeFolderLevel (the sync's DB step) tested in playlistRows.test.ts.
 - [x] **T3** `import.ts` ~448-484: re-import reuses the same patient (E-27), and keep-separate ids don't mint `P1-3`. Extract `resolveImportedPatient(db, …)`. **Resolution:** resolveImportedPatient(db, ...) extracted to importIds.ts and tested (re-import reuses the folder's patient, keep-separate never mints P1-3).
-- [ ] **T4** `scan.ts` ~300-328: the case-variant `storedPath` (CR-50) is only tested by a copy of the logic. Extract the folder write step.
+- [x] **T4** `scan.ts` ~300-328: the case-variant `storedPath` (CR-50) is only tested by a copy of the logic. Extract the folder write step. **Resolution:** The folder write step is writeScannedFolder (with storedScanPath) in recordingRows.ts, used by scan.ts and tested against sql.js, including the case-variant path.
 - [x] **T5** `diskImport.ts` `importFilesIntoLibrary`: attach for `assessment_id NULL`, existing rows untouched, `.dcm` skipped. Inject `Db`. **Resolution:** importFilesCore tested against sql.js (attach for assessment_id NULL, known rows untouched, .dcm skipped, no empty visit on probe failure).
 
 Group 2 (main media/export)
