@@ -432,7 +432,7 @@
 
   *(blind-hunter + edge-case)*
 - [x] **F96 · Medium · Reported · Fix. `CompareKeepDialog` can be resolved twice.** `addingRef` guards only Add. "Don't add", Escape or the backdrop can still `resolve(null)` while the add is running. Use one resolved guard and pass `busy` to `useModalDialog`. *(blind-hunter)* **Resolution:** One resolved guard covers Add, Don't add, Escape and the backdrop; busy is passed to useModalDialog while the add runs and both buttons are disabled.
-- [ ] **F97 · Low · Reported · Fix. CompareChooser.**
+- [x] **F97 · Low · Reported · Fix. CompareChooser.** **Resolution:** Reopening resets This PC (ids and records); a drop while adding says so; a row with no patient/folder shows no stray ' · '; added files are kept by their own record so a failed loadPatients still lists and allows picking them; CompareFoldersDialog reports picker and default-folder failures.
   - The reset misses `pcRecordingIds`, so released files stay in "This PC".
   - A drop while busy is silently ignored.
   - A fallback row's second line renders as " · ".

@@ -26,7 +26,10 @@ export default function CompareFoldersDialog({ onClose }: { onClose: () => void 
       .then((defaults) => {
         if (!cancelled) setFolders((prev) => [...new Set([...defaults, ...prev])])
       })
-      .catch(() => undefined)
+      .catch(() => {
+        // F97: say so instead of an empty list with no reason.
+        if (!cancelled) setError('Couldn’t read the suggested folders; you can still add your own.')
+      })
     return () => {
       cancelled = true
     }
@@ -42,8 +45,15 @@ export default function CompareFoldersDialog({ onClose }: { onClose: () => void 
   }
 
   async function addFolder(): Promise<void> {
-    const folder = await window.api.settings.pickFolder('Choose a folder for compare to search').catch(() => null)
+    let folder: string | null
+    try {
+      folder = await window.api.settings.pickFolder('Choose a folder for compare to search')
+    } catch (err) {
+      setError(`Couldn’t open the folder picker: ${cleanIpcError(err) || 'unknown error'}`)
+      return
+    }
     if (!folder) return
+    setError(null)
     setFolders((prev) => (prev.includes(folder) ? prev : [...prev, folder]))
     setTicked((prev) => new Set(prev).add(folder))
   }

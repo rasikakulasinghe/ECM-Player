@@ -65,6 +65,8 @@ export default function CompareChooser(): JSX.Element | null {
   const [playlistRecordings, setPlaylistRecordings] = useState<Recording[] | null>(null)
   const [patientId, setPatientId] = useState<string | null>(null)
   const [pcRecordingIds, setPcRecordingIds] = useState<number[]>([])
+  // The added files' own records: listed under This PC even if the patient tree couldn't be re-read (F97).
+  const [pcRecordings, setPcRecordings] = useState<Map<number, Recording>>(new Map())
   const [pcError, setPcError] = useState<string | null>(null)
   const [noteText, setNoteText] = useState<Map<number, string>>(new Map())
   const [dragOver, setDragOver] = useState(false)
@@ -91,6 +93,9 @@ export default function CompareChooser(): JSX.Element | null {
     setPlaylistId(null)
     setPlaylistRecordings(null)
     setPatientId(null)
+    // F97: files from an earlier compare were released when it closed; This PC starts empty.
+    setPcRecordingIds([])
+    setPcRecordings(new Map())
     setPcError(null)
     setDragOver(false)
     dragDepth.current = 0
@@ -156,7 +161,10 @@ export default function CompareChooser(): JSX.Element | null {
   const byId = useMemo(() => new Map(all.map((c) => [c.recording.id, c])), [all])
 
   const sectionList = useMemo<CompareCandidate[] | null>(() => {
-    const fromIds = (ids: number[]): CompareCandidate[] => ids.map((id) => byId.get(id)).filter((c): c is CompareCandidate => !!c)
+    const fromIds = (ids: number[]): CompareCandidate[] =>
+      ids
+        .map((id) => byId.get(id) ?? (pcRecordings.has(id) ? { recording: pcRecordings.get(id)!, patientId: '', patientName: '', assessmentDate: null, folderName: '' } : undefined))
+        .filter((c): c is CompareCandidate => !!c)
     switch (section) {
       case 'suggested':
         return suggestedCandidates(all, main, mainPatientId, recentIds)
@@ -171,7 +179,7 @@ export default function CompareChooser(): JSX.Element | null {
       case 'pc':
         return fromIds(pcRecordingIds)
     }
-  }, [section, all, byId, main, mainPatientId, recentIds, playlistId, playlistRecordings, patientId, pcRecordingIds])
+  }, [section, all, byId, main, mainPatientId, recentIds, playlistId, playlistRecordings, patientId, pcRecordingIds, pcRecordings])
 
   // Typing searches everything; otherwise the chosen "Look in" place.
   const searching = query.trim().length > 0
@@ -206,6 +214,7 @@ export default function CompareChooser(): JSX.Element | null {
       if (recordings.length > 0) {
         await loadPatients().catch(() => undefined)
         if (generation !== openGeneration.current) return
+        setPcRecordings((prev) => new Map([...prev, ...recordings.map((r) => [r.id, r] as const)]))
         setPcRecordingIds((prev) => mergePcIds(prev, recordings.map((r) => r.id)))
         setPicked(recordings[0])
       }
@@ -249,7 +258,12 @@ export default function CompareChooser(): JSX.Element | null {
     e.preventDefault()
     dragDepth.current = 0
     setDragOver(false)
-    if (!isFileDrag(e.dataTransfer.types) || pcBusyRef.current) return
+    if (!isFileDrag(e.dataTransfer.types)) return
+    if (pcBusyRef.current) {
+      // F97: say why nothing happened.
+      setPcError('Still adding the last files. Drop these again when that is done.')
+      return
+    }
     const all = Array.from(e.dataTransfer.files).map((f) => window.api.getPathForFile(f))
     const paths = all.filter((p) => !!p)
     const pathless = all.length - paths.length
@@ -472,7 +486,8 @@ export default function CompareChooser(): JSX.Element | null {
                         <div style={{ minWidth: 0 }}>
                           <div style={{ fontSize: 13, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{mask(c.recording.fileName)}</div>
                           <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>
-                            {mask(c.patientName)} · {c.assessmentDate ?? mask(c.folderName)}
+                            {/* F97: a row known only by its file has no patient or folder: no stray " · ". */}
+                            {[mask(c.patientName), c.assessmentDate ?? mask(c.folderName)].filter(Boolean).join(' · ')}
                             {c.recording.studyType && c.recording.studyType !== 'IMG' ? ` · ${c.recording.studyType === 'ECHO' ? 'Echo' : 'Cath'}` : ''}
                             {pcRecordingIds.includes(c.recording.id) ? <span style={{ marginLeft: 6, fontSize: 10.5, fontWeight: 700, color: 'var(--accent)' }}>ON THIS PC</span> : null}
                           </div>
