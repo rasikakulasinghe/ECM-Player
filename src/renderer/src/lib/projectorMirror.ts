@@ -177,3 +177,16 @@ export function awayPayload(input: {
   if (last && !last.idle && last.recordingId === selectedId) return { ...frozenPayload(last), hidePatientNames, imageVersion, speed }
   return stillPayload({ recordingId: selectedId, frame, hidePatientNames, imageVersion, speed })
 }
+
+/**
+ * The drawings the projector puts over the main side (T39): the synced shapes plus the stroke in progress.
+ * While the pristine base failed and the annotated file stands in for it, its saved shapes are already
+ * burned in, so only the unsaved ones are drawn (E-89).
+ */
+export function projectorShapes(payload: Pick<ProjectorSyncPayload, 'shapes' | 'inProgress' | 'baseImagePath' | 'burnedShapeIds'> | null, failedBaseSrc: string | null): Shape[] {
+  if (!payload) return []
+  const usingFallback = !!payload.baseImagePath && failedBaseSrc === payload.baseImagePath
+  const burned = new Set(payload.burnedShapeIds ?? [])
+  const base = usingFallback ? payload.shapes.filter((s) => !burned.has(s.id)) : payload.shapes
+  return payload.inProgress ? [...base, payload.inProgress] : base
+}

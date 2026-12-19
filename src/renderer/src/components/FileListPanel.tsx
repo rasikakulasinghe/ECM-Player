@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { nextComparePick } from '../lib/fileStep'
 import { cleanIpcError } from '../lib/ipcError'
 import { useAppStore } from '../state/store'
 import { toFileUrl } from '../lib/fileUrl'
@@ -342,16 +343,14 @@ export default function FileListPanel(): JSX.Element | null {
       selectRecording(r, patient!.id)
       return
     }
-    const next = multiSelect.some((m) => m.id === r.id) ? multiSelect.filter((m) => m.id !== r.id) : [...multiSelect, r].slice(-2)
-    if (next.length === 2) {
-      setMultiSelect([])
+    const { picked, open } = nextComparePick(multiSelect, r)
+    setMultiSelect(picked)
+    if (open) {
       // Only once the main recording actually opens (unsaved drawings may hold the switch).
-      selectRecording(next[0], patient!.id, () => {
-        useAppStore.getState().chooseCompareRecording(next[1])
+      selectRecording(open[0], patient!.id, () => {
+        useAppStore.getState().chooseCompareRecording(open[1])
         showToast('Opened both in Compare.')
       })
-    } else {
-      setMultiSelect(next)
     }
   }
 

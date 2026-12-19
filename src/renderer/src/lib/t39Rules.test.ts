@@ -1,0 +1,98 @@
+import { describe, expect, it, vi } from 'vitest'
+import type { Shape } from '@shared/types'
+import { projectorShapes } from './projectorMirror'
+import { unsavedDrawingCount } from './annotationDiff'
+import { appEscapeAction, type EscapeState } from './escapeLayer'
+import { runStartupLoads } from './startupLoads'
+import { nextComparePick } from './fileStep'
+
+const sh = (id: string): Shape => ({ id, kind: 'line', from: { x: 0, y: 0 }, to: { x: 1, y: 1 }, color: '#fff', width: 2 }) as unknown as Shape
+
+describe('projectorShapes (T39)', () => {
+  const payload = { shapes: [sh('a'), sh('b')], inProgress: sh('c'), baseImagePath: 'C:/base.png', burnedShapeIds: ['a'] }
+  it('draws the synced shapes and the stroke in progress', () => {
+    expect(projectorShapes(payload, null).map((s) => s.id)).toEqual(['a', 'b', 'c'])
+  })
+  it('leaves out burned-in shapes while the annotated file stands in for a failed base', () => {
+    expect(projectorShapes(payload, 'C:/base.png').map((s) => s.id)).toEqual(['b', 'c'])
+  })
+  it('is empty before the first sync', () => {
+    expect(projectorShapes(null, null)).toEqual([])
+  })
+})
+
+describe('unsavedDrawingCount (T39)', () => {
+  it('counts new shapes, changed saved ones and a label being typed', () => {
+    const saved = new Map([['s', sh('s')]])
+    expect(unsavedDrawingCount([sh('s'), sh('n'), sh('k')], new Set(['k']), saved, null)).toBe(1)
+    expect(unsavedDrawingCount([sh('n')], new Set(), saved, null)).toBe(2) // 'n' new, 's' removed
+    expect(unsavedDrawingCount([sh('s')], new Set(), saved, { value: 'hi', editing: null })).toBe(1)
+    expect(unsavedDrawingCount([sh('s')], new Set(), saved, { value: '  ', editing: null })).toBe(0)
+    expect(unsavedDrawingCount([sh('s')], new Set(), saved, { value: 'same', editing: { text: 'same' } })).toBe(0)
+  })
+})
+
+describe('appEscapeAction (T39)', () => {
+  const idle: EscapeState = {
+    busyDialog: false,
+    searchOpen: false,
+    relinkOpen: false,
+    importOpen: false,
+    exportOpen: false,
+    settingsOpen: false,
+    query: '',
+    panelOpen: false,
+    focusInPanel: false,
+    compareOpen: false,
+    compareChooserOpen: false,
+    tab: 'player',
+    anyModal: false
+  }
+  it('takes the topmost layer first', () => {
+    expect(appEscapeAction({ ...idle, searchOpen: true, settingsOpen: true, query: 'x' })).toBe('closeSearch')
+    expect(appEscapeAction({ ...idle, settingsOpen: true, query: 'x' })).toBe('closeSettings')
+    expect(appEscapeAction({ ...idle, query: 'x', compareOpen: true })).toBe('clearQuery')
+    expect(appEscapeAction({ ...idle, panelOpen: true, focusInPanel: true, compareOpen: true })).toBe('closePanel')
+    expect(appEscapeAction({ ...idle, compareOpen: true })).toBe('closeCompare')
+  })
+  it('does nothing behind a busy dialog, and leaves compare alone behind a modal, its chooser or another tab', () => {
+    expect(appEscapeAction({ ...idle, busyDialog: true, searchOpen: true })).toBe('none')
+    expect(appEscapeAction({ ...idle, compareOpen: true, anyModal: true })).toBe('none')
+    expect(appEscapeAction({ ...idle, compareOpen: true, compareChooserOpen: true })).toBe('none')
+    expect(appEscapeAction({ ...idle, compareOpen: true, tab: 'playlists' })).toBe('none')
+    expect(appEscapeAction({ ...idle, panelOpen: true })).toBe('none')
+  })
+})
+
+describe('runStartupLoads (T39, A-65)', () => {
+  it('runs every load in order even after a failure, and names the failures', async () => {
+    const order: string[] = []
+    const ok = (name: string) => vi.fn(async () => void order.push(name))
+    const failures = await runStartupLoads([
+      ['settings', ok('settings')],
+      ['patients', async () => {
+        order.push('patients')
+        throw new Error('disk gone')
+      }],
+      ['bookmarks', ok('bookmarks')]
+    ])
+    expect(order).toEqual(['settings', 'patients', 'bookmarks'])
+    expect(failures).toEqual(['patients: disk gone'])
+  })
+})
+
+describe('nextComparePick (T39)', () => {
+  const a = { id: 1 }
+  const b = { id: 2 }
+  const c = { id: 3 }
+  it('opens the second pick with the first as the main side', () => {
+    expect(nextComparePick([], a)).toEqual({ picked: [a], open: null })
+    expect(nextComparePick([a], b)).toEqual({ picked: [], open: [a, b] })
+  })
+  it('a second Ctrl+click on the same file unpicks it', () => {
+    expect(nextComparePick([a], a)).toEqual({ picked: [], open: null })
+  })
+  it('keeps the last two', () => {
+    expect(nextComparePick([a, b], c)).toEqual({ picked: [], open: [b, c] })
+  })
+})

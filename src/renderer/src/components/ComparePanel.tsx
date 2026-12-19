@@ -9,7 +9,7 @@ import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer } from '../lib/drawingShapes'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 import { registerDrawingSide } from '../lib/drawingHandoff'
-import { countPendingSavedEdits, parseSavedShapes } from '../lib/annotationDiff'
+import { countPendingSavedEdits, parseSavedShapes, unsavedDrawingCount } from '../lib/annotationDiff'
 import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
 import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
@@ -212,12 +212,11 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     onStateChange({ canUndo: drawing.canUndo, canRedo: drawing.canRedo, unsavedCount })
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawing.canUndo, drawing.canRedo, unsavedCount])
-  const draft = drawing.textDraft
-  // A new label with text, or an edit that changes (or empties) a label.
-  const pendingLabel = draft && (draft.editing ? draft.value.trim() !== draft.editing.text : !!draft.value.trim()) ? 1 : 0
+  // What the Discard prompt counts: unsaved shapes plus a label being typed (T39).
+  const rightUnsaved = unsavedDrawingCount(drawing.shapes, drawing.savedIds, savedById, drawing.textDraft)
   useEffect(() => {
-    useAppStore.setState({ compareRightUnsaved: unsavedCount + pendingLabel })
-  }, [unsavedCount, pendingLabel])
+    useAppStore.setState({ compareRightUnsaved: rightUnsaved })
+  }, [rightUnsaved])
   // Time (for Swap) and the projector mirror: no Stage state, just a nudge.
   const baseImagePath = showingBase && annotation ? annotation.basePath : null
   // The recording this side's time, drawings and view belong to: it catches up with a new one in the
@@ -393,7 +392,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             recordingId,
             shownRecordingId: compareRecording?.id ?? null,
             loadedAnnotationRecordingId: annotation?.recordingId ?? null,
-            unsavedCount: unsavedCount + pendingLabel,
+            unsavedCount: rightUnsaved,
             force
           })
         )
@@ -430,7 +429,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       }
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [compareRecording, playbackPath, loadError, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, pendingLabel, mediaSize, baseImagePath, savedById]
+    [compareRecording, playbackPath, loadError, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, rightUnsaved, mediaSize, baseImagePath, savedById]
   )
 
   // The label editor is placed for the view it opened in: a zoom or pan commits it (like clicking elsewhere).

@@ -4,7 +4,7 @@ import { viewFilterCss } from './lib/sideView'
 import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
-import { applyPlaybackSpeed, planMirror, shownRecordingId } from './lib/projectorMirror'
+import { applyPlaybackSpeed, planMirror, projectorShapes, shownRecordingId } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
@@ -186,10 +186,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   const filterCss = payload ? `brightness(${payload.brightness}%) contrast(${payload.contrast}%)` : 'none'
   // While the base image failed and the annotated file is shown instead, its saved shapes are already burned in:
   // overlay only the unsaved ones (E-89).
-  const usingFallback = !!payload?.baseImagePath && failedBaseSrc === payload.baseImagePath
-  const burned = new Set(payload?.burnedShapeIds ?? [])
-  const baseShapes = payload ? (usingFallback ? payload.shapes.filter((s) => !burned.has(s.id)) : payload.shapes) : []
-  const syncedShapes = payload ? (payload.inProgress ? [...baseShapes, payload.inProgress] : baseShapes) : []
+  const syncedShapes = projectorShapes(payload, failedBaseSrc)
   // Base image (draw mode on an annotated picture) or the file itself; falls back to the file if the base fails to load.
   const wantedImageSrc = path
     ? payload?.baseImagePath && failedBaseSrc !== payload.baseImagePath

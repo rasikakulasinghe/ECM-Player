@@ -202,3 +202,12 @@ export function arrowKeyAction(s: { ctrl: boolean; shift: boolean; repeatOn: boo
   if (!s.ctrl || s.shift || !s.repeatOn) return 'seek'
   return s.keyRepeat ? 'held' : 'file'
 }
+
+/**
+ * Ctrl+click in the file list (T39): toggles a file in the compare pick, keeping the last two. With two
+ * picked, `open` names them (main side first) and the pick starts over.
+ */
+export function nextComparePick<T extends { id: number }>(picked: readonly T[], clicked: T): { picked: T[]; open: [T, T] | null } {
+  const next = picked.some((m) => m.id === clicked.id) ? picked.filter((m) => m.id !== clicked.id) : [...picked, clicked].slice(-2)
+  return next.length === 2 ? { picked: [], open: [next[0], next[1]] } : { picked: next, open: null }
+}

@@ -513,7 +513,7 @@ Group 6 (components)
 - [x] **T38** SettingsModal `nearest()` tie-breaking. **Resolution:** nearest moved to lib/folderPath.ts with tie-breaking tests.
 
 Group 7 (shell)
-- [ ] **T39** Untested inline logic:
+- [x] **T39** Untested inline logic: **Resolution:** Extracted and tested in lib/t39Rules.test.ts: projectorShapes (projectorMirror.ts), unsavedDrawingCount (annotationDiff.ts, the right side's Discard count), appEscapeAction (lib/escapeLayer.ts, App's Escape layers), runStartupLoads (lib/startupLoads.ts), nextComparePick (fileStep.ts).
   - The projector shape selection on fallback (`burnedShapeIds`): extract `projectorShapes`.
   - The right-side unsaved count that drives the Discard prompt.
   - App's Escape layer order (`lib/escapeLayer.ts`).

@@ -1,4 +1,6 @@
 import { reportFailure } from './lib/reportFailure'
+import { runStartupLoads } from './lib/startupLoads'
+import { appEscapeAction } from './lib/escapeLayer'
 import { useEffect, useMemo } from 'react'
 import { projectorMemory, useAppStore } from './state/store'
 import { awayPayload } from './lib/projectorMirror'
@@ -51,18 +53,12 @@ export default function App(): JSX.Element {
     let offRepaired: (() => void) | null = null
     void (async () => {
       // One failing load must not stop the others (A-65): each runs, and the failures are reported.
-      const failures: string[] = []
-      const step = async (what: string, load: () => Promise<unknown>): Promise<void> => {
-        try {
-          await load()
-        } catch (err) {
-          failures.push(`${what}: ${cleanIpcError(err) || 'failed'}`)
-        }
-      }
-      await step('settings', loadSettings)
-      await step('patients', loadPatients)
-      await step('bookmarks', loadMarks)
-      await step('playlists', loadPlaylists)
+      const failures = await runStartupLoads([
+        ['settings', loadSettings],
+        ['patients', loadPatients],
+        ['bookmarks', loadMarks],
+        ['playlists', loadPlaylists]
+      ])
       if (!useAppStore.getState().settings.rootFolder) openSettings()
       else checkResumePrompt()
       if (failures.length) useAppStore.getState().showToast(`Some data could not be loaded (${failures.join('; ')}).`, 8000)
@@ -144,29 +140,36 @@ export default function App(): JSX.Element {
         return
       }
       if (e.key === 'Escape') {
-        // A dialog mid-operation (relink, import run, export…) can't be closed from here either.
-        if (document.querySelector('[role="dialog"][data-busy="true"]')) return
         const state = useAppStore.getState()
-        if (state.searchOpen) state.closeSearch()
-        else if (state.relinkTarget) state.closeRelink()
-        else if (state.importOpen) state.closeImport()
-        else if (state.exportOpen) state.closeExport()
-        else if (state.settingsOpen) state.closeSettings()
-        else if (state.query) state.setQuery('')
-        else if (
-          state.panelOpen &&
-          !isTypingTarget(document.activeElement, e.key) &&
-          document.getElementById(SIDE_PANEL_CONTENT_ID)?.contains(document.activeElement)
-        ) {
-          // Keyboard users who tabbed into the side panel close it here and land back on its rail button
-          // (not while typing in one of its inputs -- Escape there shouldn't discard the panel).
+        const action = appEscapeAction({
+          // A dialog mid-operation (relink, import run, export…) can't be closed from here either.
+          busyDialog: !!document.querySelector('[role="dialog"][data-busy="true"]'),
+          searchOpen: state.searchOpen,
+          relinkOpen: !!state.relinkTarget,
+          importOpen: state.importOpen,
+          exportOpen: state.exportOpen,
+          settingsOpen: state.settingsOpen,
+          query: state.query,
+          panelOpen: state.panelOpen,
+          // Keyboard users who tabbed into the side panel close it here (not while typing in one of its inputs).
+          focusInPanel: !isTypingTarget(document.activeElement, e.key) && !!document.getElementById(SIDE_PANEL_CONTENT_ID)?.contains(document.activeElement),
+          compareOpen: state.compareOpen,
+          compareChooserOpen: !!state.compareChooser,
+          tab: state.tab,
+          anyModal: !!document.querySelector('[aria-modal="true"]')
+        })
+        if (action === 'closeSearch') state.closeSearch()
+        else if (action === 'closeRelink') state.closeRelink()
+        else if (action === 'closeImport') state.closeImport()
+        else if (action === 'closeExport') state.closeExport()
+        else if (action === 'closeSettings') state.closeSettings()
+        else if (action === 'clearQuery') state.setQuery('')
+        else if (action === 'closePanel') {
+          // ...and land back on its rail button.
           const tab = state.sideTab
           state.togglePanel(tab)
           document.getElementById(sideRailItemId(tab))?.focus()
-        } else if (state.compareOpen && !state.compareChooser && state.tab === 'player' && !document.querySelector('[aria-modal="true"]')) {
-          // Guide §7: Esc closes compare -- the last Escape layer.
-          state.toggleCompare()
-        }
+        } else if (action === 'closeCompare') state.toggleCompare()
         return
       }
       if (isTypingTarget(e.target, e.key)) return
