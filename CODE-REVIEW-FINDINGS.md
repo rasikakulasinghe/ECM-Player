@@ -485,7 +485,7 @@ Group 3 (IPC/preload/shared)
 - [ ] **T16** `library:saveAnnotatedFrame` / `saveNewAnnotatedPicture`: the warnings and the decision to drop the base. Extract `annotatedSaveOutcome`.
 - [ ] **T17** `result()` / `saveCapture` / `saveCompareFrame`: `recordingId` and `'saved-elsewhere'`; Undo depends on them.
 - [ ] **T18** `library:getPatientTree` assembly and the `otherFilesCache` mtime check.
-- [ ] **T19** Preload channel names vs `ipcMain.handle`/`on` registrations: add `src/main/ipcChannels.test.ts`, a source-scan test like `maskingCallSites.test.ts`.
+- [x] **T19** Preload channel names vs `ipcMain.handle`/`on` registrations: add `src/main/ipcChannels.test.ts`, a source-scan test like `maskingCallSites.test.ts`. **Resolution:** src/main/ipcChannels.test.ts scans both preloads and main: every invoke has a handle, every send an ipcMain.on, every listened event is sent by main, every handle is used.
 
 Group 4 (state/lib)
 - [x] **T20** `store.ts` Play all realignment keeps the same occurrence (see F51). **Resolution:** queueIndexAfterSelect tests in playQueueIndex.test.ts.
