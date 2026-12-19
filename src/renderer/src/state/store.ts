@@ -22,7 +22,7 @@ import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { hevcSupported } from '../lib/hevcSupport'
-import { mayClearPlaybackLoading, playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
+import { playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
 import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 import type { KindFilter, StudyFilter } from '../lib/fileStep'
 import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
@@ -728,7 +728,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch (err) {
       answer({ error: cleanIpcError(err) || 'Unknown error.' })
     } finally {
-      if (mayClearPlaybackLoading(playbackRequests.isLatest(token))) set({ playbackLoading: false })
+      // Only the newest request's end clears the spinner.
+      if (playbackRequests.isLatest(token)) set({ playbackLoading: false })
     }
   },
 

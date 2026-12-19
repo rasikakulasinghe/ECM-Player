@@ -19,11 +19,6 @@ export function playbackAnswerPatch(a: PlaybackAnswer): { playbackPath: string }
   return null
 }
 
-/** The spinner is cleared only by the newest request: an older one finishing late must not hide a newer one's loading. */
-export function mayClearPlaybackLoading(latest: boolean): boolean {
-  return latest
-}
-
 export interface VideoNotesAnswer {
   latest: boolean
   stillSelected: boolean

@@ -20,7 +20,7 @@ describe('assemblePatientTree (T18)', () => {
         { assessmentId: 10, recording: rec(1) },
         { assessmentId: 11, recording: rec(2) }
       ],
-      new Map([['C:/b', [{ name: 'x.pdf' } as OtherFile]]]),
+      new Map([['C:/b', [{ name: 'x.pdf' } as unknown as OtherFile]]]),
       new Set(['p1'])
     )
     expect(tree.map((p) => [p.id, p.bookmarked, p.assessments.map((a) => a.id)])).toEqual([

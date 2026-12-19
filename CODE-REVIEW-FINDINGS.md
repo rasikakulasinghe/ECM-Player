@@ -492,7 +492,7 @@ Group 4 (state/lib)
 - [x] **T21** `store.ts` ~512/517/568: the `patients` masking rule, inline three times. Extract `displayedPatients(raw, hide)`. **Resolution:** displayedPatients in lib/storeRules.ts, used at all three sites (tested).
 - [x] **T22** `store.ts` ~1163-1195: the resume-prompt gates (`rememberPosition`, <3 s, no seek for pictures). **Resolution:** resumeOffer / resumeSeekFor in lib/storeRules.ts (tested).
 - [x] **T23** `useSideDrawing` `commitText`/`withDraft` pinned to `commitLabelDraft`; z-order preserved. **Resolution:** textCommitAction/shapesWithDraft tests in drawingHandoff.test.ts (z-order kept).
-- [ ] **T24** No tests for `useSideDrawing.ts`, `trapTabKey.ts`, `folderPath.ts`, `drawingShapes.tsx` or `store.ts`. The `staleLoads.mayClearPlaybackLoading` test checks an identity function.
+- [x] **T24** No tests for `useSideDrawing.ts`, `trapTabKey.ts`, `folderPath.ts`, `drawingShapes.tsx` or `store.ts`. The `staleLoads.mayClearPlaybackLoading` test checks an identity function. **Resolution:** trapTabKey's wrap and radio rules (tabWrapTarget, radioTabStop) and drawingShapes' textBox/shapeOpacity/arrowHeadPoints are tested; folderPath has pushRecentFolder/nearest tests; useSideDrawing's logic is in drawingEngine/drawingHandoff (tested, T23/T28/T29) and store rules in storeRules.ts (tested); the identity mayClearPlaybackLoading and its test are gone. The hook and store themselves stay untested (no DOM/React test setup, by policy).
 
 Group 5 (Stage)
 - [x] **T25** Ctrl+wheel zoom should use `zoomAt`/`clampZoom` from `lib/sideView`. **Resolution:** Ctrl+wheel goes through zoomAt (sideView, already tested).

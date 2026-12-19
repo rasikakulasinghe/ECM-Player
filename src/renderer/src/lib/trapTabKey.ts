@@ -11,8 +11,22 @@ function tabbable(el: HTMLElement, panel: HTMLElement): boolean {
   if (el.tabIndex < 0 || el.getClientRects().length === 0 || el.matches(':disabled')) return false
   if (!(el instanceof HTMLInputElement) || el.type !== 'radio' || !el.name) return true
   const group = Array.from(panel.querySelectorAll<HTMLInputElement>('input[type="radio"]')).filter((r) => r.name === el.name && !r.disabled)
-  const checked = group.find((r) => r.checked)
-  return checked ? checked === el : group[0] === el
+  return radioTabStop(group) === el
+}
+
+/** The one radio of a group Tab lands on: the checked one, else the first (T24). */
+export function radioTabStop<R extends { checked: boolean }>(group: readonly R[]): R | undefined {
+  return group.find((r) => r.checked) ?? group[0]
+}
+
+/**
+ * Where Tab wraps to (T24): from the last item (or from outside the items) to the first, Shift+Tab from the
+ * first (or outside) to the last; null lets the browser move focus normally.
+ */
+export function tabWrapTarget(count: number, activeIndex: number, shift: boolean): 'first' | 'last' | null {
+  const outside = activeIndex < 0
+  if (shift) return activeIndex === 0 || outside ? 'last' : null
+  return activeIndex === count - 1 || outside ? 'first' : null
 }
 
 /**
@@ -31,15 +45,10 @@ export function trapTabKey(e: ReactKeyboardEvent<HTMLElement>): void {
     panel.focus()
     return
   }
-  const first = items[0]
-  const last = items[items.length - 1]
   const active = document.activeElement
   const outside = !panel.contains(active) || active === panel
-  if (e.shiftKey && (active === first || outside)) {
-    e.preventDefault()
-    last.focus()
-  } else if (!e.shiftKey && (active === last || outside)) {
-    e.preventDefault()
-    first.focus()
-  }
+  const target = tabWrapTarget(items.length, outside ? -1 : items.indexOf(active as HTMLElement), e.shiftKey)
+  if (target === null) return
+  e.preventDefault()
+  ;(target === 'first' ? items[0] : items[items.length - 1]).focus()
 }

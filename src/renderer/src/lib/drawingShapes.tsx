@@ -30,12 +30,12 @@ export function textBox(shape: TextShape): { x: number; y: number; width: number
 }
 
 /** 1 for anything permanent; fades to 0 over `LASER_FADE_MS` for a laser stroke. */
-function shapeOpacity(shape: Shape, now: number): number {
+export function shapeOpacity(shape: Shape, now: number): number {
   if (shape.kind !== 'laser') return 1
   return Math.max(0, 1 - (now - shape.createdAt) / LASER_FADE_MS)
 }
 
-function arrowHeadPoints(from: Point, to: Point, size: number): string {
+export function arrowHeadPoints(from: Point, to: Point, size: number): string {
   const angle = Math.atan2(to.y - from.y, to.x - from.x)
   const a1 = angle + Math.PI * 0.85
   const a2 = angle - Math.PI * 0.85
