@@ -18,17 +18,25 @@ export default function CompareKeepDialog(): JSX.Element | null {
   const loadPlaylists = useAppStore((s) => s.loadPlaylists)
   const mask = usePatientMask()
   const open = !!prompt
-  const dialog = useModalDialog({ onClose: () => void resolve(null), open, focusPanelOnOpen: false })
+  // F96: one answer per prompt, however it comes (Add twice, or Don't add / Esc / backdrop while adding).
+  const resolvedRef = useRef(false)
+  const [adding, setAdding] = useState(false)
+  function settle(answer: Parameters<typeof resolve>[0]): void {
+    if (resolvedRef.current) return
+    resolvedRef.current = true
+    if (answer) setAdding(true)
+    void Promise.resolve(resolve(answer)).finally(() => setAdding(false))
+  }
+  const dialog = useModalDialog({ onClose: () => settle(null), open, busy: adding, focusPanelOnOpen: false })
 
   const [ticked, setTicked] = useState<Set<number>>(new Set())
-  // One Add per prompt, however fast the second click comes (CR-32).
-  const addingRef = useRef(false)
   const [patientFor, setPatientFor] = useState<Map<number, string | null>>(new Map())
   const [playlistId, setPlaylistId] = useState<number | null>(null)
 
   useEffect(() => {
     if (!prompt) return
-    addingRef.current = false
+    resolvedRef.current = false
+    setAdding(false)
     setTicked(new Set(prompt.items.map((i) => i.recording.id)))
     setPatientFor(new Map(prompt.items.map((i) => [i.recording.id, i.patientId])))
     setPlaylistId(null)
@@ -38,9 +46,8 @@ export default function CompareKeepDialog(): JSX.Element | null {
   if (!prompt) return null
 
   function add(): void {
-    if (!prompt || addingRef.current) return
-    addingRef.current = true
-    void resolve({
+    if (!prompt) return
+    settle({
       add: prompt.items.filter((i) => ticked.has(i.recording.id)).map((i) => ({ recordingId: i.recording.id, patientId: patientFor.get(i.recording.id) ?? null })),
       playlistId
     })
@@ -118,10 +125,10 @@ export default function CompareKeepDialog(): JSX.Element | null {
           </select>
         </label>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button type="button" className="btn" onClick={() => void resolve(null)}>
+          <button type="button" className="btn" disabled={adding} onClick={() => settle(null)}>
             Don&rsquo;t add
           </button>
-          <button type="button" className="btn btn-primary" disabled={ticked.size === 0} onClick={add}>
+          <button type="button" className="btn btn-primary" disabled={ticked.size === 0 || adding} onClick={add}>
             Add
           </button>
         </div>

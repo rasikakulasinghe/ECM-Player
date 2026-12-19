@@ -431,7 +431,7 @@
   - The Play button never reflects playing or paused, and −1/+1 lack `aria-label`s.
 
   *(blind-hunter + edge-case)*
-- [ ] **F96 · Medium · Reported · Fix. `CompareKeepDialog` can be resolved twice.** `addingRef` guards only Add. "Don't add", Escape or the backdrop can still `resolve(null)` while the add is running. Use one resolved guard and pass `busy` to `useModalDialog`. *(blind-hunter)*
+- [x] **F96 · Medium · Reported · Fix. `CompareKeepDialog` can be resolved twice.** `addingRef` guards only Add. "Don't add", Escape or the backdrop can still `resolve(null)` while the add is running. Use one resolved guard and pass `busy` to `useModalDialog`. *(blind-hunter)* **Resolution:** One resolved guard covers Add, Don't add, Escape and the backdrop; busy is passed to useModalDialog while the add runs and both buttons are disabled.
 - [ ] **F97 · Low · Reported · Fix. CompareChooser.**
   - The reset misses `pcRecordingIds`, so released files stay in "This PC".
   - A drop while busy is silently ignored.
