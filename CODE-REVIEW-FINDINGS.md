@@ -476,7 +476,7 @@ Group 2 (main media/export)
 - [x] **T9** `converter.ts` `destinationForJob` fallback order and `usedFallback`. **Resolution:** Extracted to converterPlan.ts and tested in converterPlan.test.ts.
 - [x] **T10** `converter.ts` `isFolderInUse` job→paths mapping (series files + DICOMDIR, CR-13). **Resolution:** Extracted to converterPlan.ts and tested in converterPlan.test.ts.
 - [x] **T11** `ffmpeg.ts` `parseFrameRate`/`probe`: fps and frame-count derivation. Extract `parseProbe(stdout)`. **Resolution:** parseProbe/parseFrameRate moved to Electron-free src/main/probeParse.ts (ffmpeg.ts probe calls it) and tested: fps sources, nb_frames vs fps x duration, format duration, stream choice, no video.
-- [ ] **T12** `dicomDir.ts`: multiple series and patients, an empty series, a nested DICOMDIR.
+- [x] **T12** `dicomDir.ts`: multiple series and patients, an empty series, a nested DICOMDIR. **Resolution:** dicomDir.test.ts: several patients and series (own patient, study date not carried over), an empty series dropped, a DICOMDIR one folder down.
 - [ ] **T13** `export.ts` ~281-295: note and bookmark masking and per-copy fan-out.
 - [ ] **T14** `export.ts` ~196-203: case-insensitive de-duplication of playlist folder names.
 

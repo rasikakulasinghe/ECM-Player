@@ -84,3 +84,66 @@ describe('seriesKeys (F23)', () => {
     expect(k1.startsWith('1.2#')).toBe(true)
   })
 })
+
+describe('parseDicomDir structure (T12)', () => {
+  let base = ''
+  beforeAll(() => {
+    base = mkdtempSync(join(tmpdir(), 'ecm-dicomdir-t12-'))
+  })
+  afterAll(() => rmSync(base, { recursive: true, force: true }))
+
+  /** A disc folder holding the given image files, with the DICOMDIR at `dirOf` (relative). */
+  function disc(name: string, images: string[], content: Buffer, dirOf = ''): string {
+    const root = join(base, name)
+    const dir = join(root, dirOf)
+    mkdirSync(join(dir, 'IMG'), { recursive: true })
+    for (const f of images) writeFileSync(join(dir, 'IMG', f), 'x')
+    writeFileSync(join(dir, 'DICOMDIR'), content)
+    return root
+  }
+  const img = (f: string): Buffer[] => record('IMAGE', element(0x0004, 0x1500, 'CS', `IMG\\${f}`))
+
+  it('groups several patients and series, each series with its own patient and study date', async () => {
+    const content = dicomDir([
+      record('PATIENT', element(0x0010, 0x0010, 'PN', 'ONE^A'), element(0x0010, 0x0020, 'LO', 'P1')),
+      record('STUDY', element(0x0008, 0x0020, 'DA', '20260101')),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '1.1')),
+      img('A1'),
+      img('A2'),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '1.2')),
+      img('A3'),
+      record('PATIENT', element(0x0010, 0x0010, 'PN', 'TWO^B'), element(0x0010, 0x0020, 'LO', 'P2')),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '2.1')),
+      img('B1')
+    ])
+    const root = disc('multi', ['A1', 'A2', 'A3', 'B1'], content)
+    const result = await parseDicomDir(root)
+    expect(result.errors).toEqual([])
+    expect(result.series.map((s) => [s.seriesUid, s.patientName, s.patientId, s.studyDate, s.instanceCount])).toEqual([
+      ['1.1', 'ONE A', 'P1', '20260101', 2],
+      ['1.2', 'ONE A', 'P1', '20260101', 1],
+      // The second patient has no study record: the first patient's date doesn't carry over (F23).
+      ['2.1', 'TWO B', 'P2', null, 1]
+    ])
+    expect(result.files.get('1.1')).toEqual([join(root, 'IMG', 'A1'), join(root, 'IMG', 'A2')])
+  })
+
+  it('leaves out a series with no images', async () => {
+    const content = dicomDir([
+      record('PATIENT', element(0x0010, 0x0010, 'PN', 'ONE^A')),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '9.1')),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '9.2')),
+      img('C1')
+    ])
+    const result = await parseDicomDir(disc('empty-series', ['C1'], content))
+    expect(result.series.map((s) => s.seriesUid)).toEqual(['9.2'])
+  })
+
+  it('finds a DICOMDIR one folder down and resolves files beside it', async () => {
+    const content = dicomDir([record('PATIENT', element(0x0010, 0x0010, 'PN', 'ONE^A')), record('SERIES', element(0x0020, 0x000e, 'UI', '7.1')), img('D1')])
+    const root = disc('nested', ['D1'], content, 'VENDOR')
+    const result = await parseDicomDir(root)
+    expect(result.series).toMatchObject([{ seriesUid: '7.1', instanceCount: 1, rootPath: root }])
+    expect(result.files.get('7.1')).toEqual([join(root, 'VENDOR', 'IMG', 'D1')])
+  })
+})
