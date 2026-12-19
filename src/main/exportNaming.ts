@@ -121,3 +121,18 @@ export function longestExportPath(destinationFolder: string, folderName: string,
   const file = Math.max(0, ...files.map((f) => f.patientFolder.length + 1 + f.kind.length + 1 + f.fileName.length))
   return root + '\\media\\'.length + playlist + 1 + file
 }
+
+/**
+ * One package folder per playlist, from its (already masked) name (T14): two names that differ only in
+ * letter case are the same folder on Windows, so a later one gets " (2)", " (3)"...
+ */
+export function playlistFolderNames(names: readonly string[]): string[] {
+  const folders: string[] = []
+  for (const name of names) {
+    const base = slug(name)
+    let folderName = base
+    for (let n = 2; folders.some((x) => x.toLowerCase() === folderName.toLowerCase()); n++) folderName = `${base} (${n})`
+    folders.push(folderName)
+  }
+  return folders
+}

@@ -120,3 +120,19 @@ export function maskShapesJson(shapesJson: string, maskText: (text: string) => s
   })
   return JSON.stringify(masked)
 }
+
+/**
+ * Notes and bookmarks fanned out to every copy of their recording (T13): each copy is its own recording
+ * on the other computer, so each gets the text -- masked with `maskText` when names are hidden.
+ */
+export function perCopyEntries<R>(
+  rows: readonly R[],
+  recordingIdOf: (row: R) => number,
+  noteOf: (row: R) => string,
+  copiesByRecordingId: ReadonlyMap<number, readonly string[]>,
+  maskText: ((text: string) => string) | null
+): { row: R; mediaPath: string; note: string }[] {
+  return rows.flatMap((row) =>
+    (copiesByRecordingId.get(recordingIdOf(row)) ?? []).map((mediaPath) => ({ row, mediaPath, note: maskText ? maskText(noteOf(row)) : noteOf(row) }))
+  )
+}

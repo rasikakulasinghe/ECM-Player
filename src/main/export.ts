@@ -6,9 +6,9 @@ import { getPlaylistTree } from './playlists'
 import type { AnnotationView, ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { parseAnnotationView } from '@shared/annotationView'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
-import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, maskShapesJson, neededBytes, pruneExcluded } from '@shared/exportContents'
+import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, maskShapesJson, neededBytes, perCopyEntries, pruneExcluded } from '@shared/exportContents'
 import { exportNeedsSafety } from '@shared/exportSafety'
-import { createExportNamer, createPatientLabeler, longestExportPath, MAX_EXPORT_PATH, slug } from './exportNaming'
+import { createExportNamer, createPatientLabeler, longestExportPath, MAX_EXPORT_PATH, playlistFolderNames, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
 import { exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
 import { renamePartFolderToFinal, reservePartFolder, sha1Stream } from './partFiles'
@@ -214,14 +214,8 @@ export async function runExport(
     // Playlist names as written to the package (masked and kept distinct while names are hidden).
     const playlistNamesOut = namer.playlistNames(playlists.map((p) => p.name))
 
-    const playlistFolders: string[] = []
-    for (const name of playlistNamesOut) {
-      const base = slug(name)
-      let folderName = base
-      // Case-insensitive: "Cases" and "cases" are the same folder on Windows.
-      for (let n = 2; playlistFolders.some((x) => x.toLowerCase() === folderName.toLowerCase()); n++) folderName = `${base} (${n})`
-      playlistFolders.push(folderName)
-    }
+    // Case-insensitive: "Cases" and "cases" are the same folder on Windows.
+    const playlistFolders = playlistFolderNames(playlistNamesOut)
     const totalToCopy = plans.reduce((n, plan) => n + plan.present.length, 0)
     let copiedSoFar = 0
 
@@ -303,13 +297,18 @@ export async function runExport(
       if (includeNotes) {
         const noteRows = exportVideoNotes(getDb(), recordingIds)
         // Every copy is its own recording on the other computer, so each gets the note.
-        notesOut = noteRows.flatMap((r) => (copiesByRecordingId.get(r.recording_id) ?? []).map((mediaPath) => ({ mediaPath, frame: r.frame, note: hidePatientNames ? namer.text(r.note) : r.note })))
+        notesOut = perCopyEntries(noteRows, (r) => r.recording_id, (r) => r.note, copiesByRecordingId, hidePatientNames ? namer.text : null).map(
+          ({ row, mediaPath, note }) => ({ mediaPath, frame: row.frame, note })
+        )
       }
 
       if (includeBookmarks) {
         // Every bookmark counts, whatever its note -- an empty note is the default (A-26, E-36).
         const markRows = exportFileMarks(getDb(), recordingIds)
-        bookmarksOut = markRows.flatMap((m) => (copiesByRecordingId.get(Number(m.ref_id)) ?? []).map((mediaPath) => ({ mediaPath, note: hidePatientNames ? namer.text(m.note) : m.note })))
+        bookmarksOut = perCopyEntries(markRows, (m) => Number(m.ref_id), (m) => m.note, copiesByRecordingId, hidePatientNames ? namer.text : null).map(({ mediaPath, note }) => ({
+          mediaPath,
+          note
+        }))
       }
     }
     // Patient bookmarks of every exported patient, keyed by the exported id (the P01 label with names hidden).

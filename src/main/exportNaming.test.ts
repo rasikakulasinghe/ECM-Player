@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import { suggestedFolderName } from '@shared/exportName'
-import { createExportNamer, createPatientLabeler, slug, longestExportPath } from './exportNaming'
+import { createExportNamer, createPatientLabeler, slug, longestExportPath, playlistFolderNames } from './exportNaming'
+import { perCopyEntries } from '@shared/exportContents'
 
 const library = [
   { id: '05996', name: 'BONAKA' },
@@ -100,5 +101,38 @@ describe('longestExportPath (F31)', () => {
     ])
     // D:\exports + \ + Teaching (99).part + \media\ + Cases (99) + \ + Unlinked files\image\3_b.png
     expect(n).toBe('D:\\exports'.length + 1 + 'Teaching (99).part'.length + '\\media\\'.length + 'Cases (99)'.length + 1 + 'Unlinked files\\image\\3_b.png'.length)
+  })
+})
+
+describe('playlistFolderNames (T14)', () => {
+  it('keeps names that differ only in letter case apart', () => {
+    expect(playlistFolderNames(['Cases', 'cases', 'CASES', 'Other'])).toEqual(['Cases', 'cases (2)', 'CASES (3)', 'Other'])
+  })
+})
+
+describe('perCopyEntries (T13)', () => {
+  const notes = [
+    { recording_id: 1, note: `Ask ${library[0].name} about it` },
+    { recording_id: 2, note: 'plain' },
+    { recording_id: 3, note: 'not exported' }
+  ]
+  const copies = new Map([
+    [1, ['media/A/x.mp4', 'media/B/x.mp4']],
+    [2, ['media/A/y.mp4']]
+  ])
+  it('gives every copy of a recording its note, and none to a recording not exported', () => {
+    const out = perCopyEntries(notes, (r) => r.recording_id, (r) => r.note, copies, null)
+    expect(out.map((e) => [e.mediaPath, e.note])).toEqual([
+      ['media/A/x.mp4', notes[0].note],
+      ['media/B/x.mp4', notes[0].note],
+      ['media/A/y.mp4', 'plain']
+    ])
+  })
+  it('masks patient names in the text when names are hidden', () => {
+    const namer = createExportNamer(true, library)
+    const out = perCopyEntries(notes, (r) => r.recording_id, (r) => r.note, copies, namer.text)
+    expect(out[0].note).not.toContain(library[0].name)
+    expect(out[1].note).toBe(out[0].note)
+    expect(out[2].note).toBe('plain')
   })
 })
