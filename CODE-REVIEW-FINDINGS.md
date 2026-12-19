@@ -418,8 +418,8 @@
   - `main.tsx:8`: a missing or NaN `recordingId` loads recording 0 or NaN instead of a black screen.
 
   *(blind-hunter + edge-case + verification-gap)*
-- [ ] **F93 · Medium · Reported · Fix. Escape on the first-run tour also triggers App's Escape actions.** `FirstRunTour.tsx:93-103`: App's window listener was registered first, so `stopImmediatePropagation` comes too late. The query is cleared, the side panel closes, or compare exits. Register the tour listener in the capture phase. The listener also uses a stale `finish` and fires inside text fields. *(blind-hunter + edge-case)*
-- [ ] **F94 · Medium · Reported · Fix. Window drop and the P key.**
+- [x] **F93 · Medium · Reported · Fix. Escape on the first-run tour also triggers App's Escape actions.** `FirstRunTour.tsx:93-103`: App's window listener was registered first, so `stopImmediatePropagation` comes too late. The query is cleared, the side panel closes, or compare exits. Register the tour listener in the capture phase. The listener also uses a stale `finish` and fires inside text fields. *(blind-hunter + edge-case)* **Resolution:** The tour's Escape listener is in the capture phase (runs before App's), reads finish through a ref, and leaves Escape in text fields alone.
+- [x] **F94 · Medium · Reported · Fix. Window drop and the P key.** **Resolution:** Window drop: skipped if a panel handled it, refused with a toast behind an open dialog, says when only the first item is used; dragover accepts only file drags. P ignores Ctrl/Meta/Alt and auto-repeat.
   - In `App.tsx` `onDrop`, a dropped folder opens Import even while another `aria-modal` dialog is open. Only the first item is used, silently. `onDragOver` accepts non-file drags.
   - `App.tsx:170-173`: P fires with Ctrl/Meta/Alt held and on auto-repeat, so it can add to the playlist several times.
 

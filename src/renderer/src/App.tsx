@@ -172,7 +172,8 @@ export default function App(): JSX.Element {
       if (isTypingTarget(e.target, e.key)) return
       // A checkbox or radio in a dialog is no typing target, but P must not act behind the dialog.
       if (document.querySelector('[aria-modal="true"]')) return
-      if ((e.key === 'p' || e.key === 'P') && useAppStore.getState().tab === 'player') {
+      // F94: plain P only, once per press.
+      if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && useAppStore.getState().tab === 'player') {
         e.preventDefault()
         reportFailure(useAppStore.getState().addCurrentRecordingToActivePlaylist(), 'Could not add it to the playlist.')
       }
@@ -201,16 +202,29 @@ export default function App(): JSX.Element {
   }, [tab])
 
   function onDrop(e: React.DragEvent): void {
+    // A drop a panel already handled (a thumbnail onto a playlist) is not an import.
+    if (e.defaultPrevented) return
     e.preventDefault()
+    const files = e.dataTransfer.files
+    if (files.length === 0) return
+    // F94: not behind another dialog.
+    if (document.querySelector('[aria-modal="true"]')) {
+      useAppStore.getState().showToast('Close the open dialog first, then drop the export folder again.')
+      return
+    }
     // Guide §15: drag the export folder onto the window. `File.path` is gone in Electron 33+; ask preload.
-    const file = e.dataTransfer.files[0]
-    const path = file ? window.api.getPathForFile(file) : ''
-    if (path) openImport(path)
+    const path = window.api.getPathForFile(files[0])
+    if (!path) return
+    if (files.length > 1) useAppStore.getState().showToast('Only the first dropped item is imported. Drop one export folder at a time.')
+    openImport(path)
   }
 
   return (
     <div
-      onDragOver={(e) => e.preventDefault()}
+      onDragOver={(e) => {
+        // F94: only files from disk can be dropped here.
+        if (e.dataTransfer.types.includes('Files')) e.preventDefault()
+      }}
       onDrop={onDrop}
       style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}
     >

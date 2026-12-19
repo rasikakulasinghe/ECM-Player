@@ -1,6 +1,7 @@
 import { useEffect, useId, useLayoutEffect, useRef, useState } from 'react'
 import { useAppStore } from '../state/store'
 import { cleanIpcError } from '../lib/ipcError'
+import { isTypingTarget } from '../lib/isTypingTarget'
 import { CARD_W, placeCard } from '../lib/placeCard'
 
 interface Step {
@@ -90,16 +91,20 @@ export default function FirstRunTour(): JSX.Element | null {
     updateSettings({ firstRunTips: false }).catch((err: unknown) => showToast(`Could not save that setting: ${cleanIpcError(err) || 'unknown error'}`))
   }
 
-  // Escape dismisses the tips from anywhere while they're showing.
+  const finishRef = useRef(finish)
+  finishRef.current = finish
+  // Escape dismisses the tips while they're showing (not while typing in a field). F93: in the capture
+  // phase, so App's window listener (registered earlier) never also acts on the same press.
   useEffect(() => {
     if (!visible) return
     const onKey = (e: KeyboardEvent): void => {
-      if (e.key !== 'Escape') return
+      if (e.key !== 'Escape' || isTypingTarget(e.target, e.key)) return
       e.stopImmediatePropagation()
-      finish()
+      e.stopPropagation()
+      finishRef.current()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [visible])
 
   if (!visible || !rect) return null
