@@ -1,4 +1,5 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { annotatedSaveOutcome, saveResult } from '../saveOutcome'
 import { deleteCapture } from '../captureDelete'
 import { existsSync, type Dirent } from 'node:fs'
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises'
@@ -236,10 +237,7 @@ export function registerLibraryHandlers(): void {
   function logBookkeeping(what: string, err: unknown): void {
     console.error(`[library] ${what} failed:`, err)
   }
-  const result = (path: string, warnings: SaveWarning[], recordingId?: number): SaveResult => {
-    const all: SaveWarning[] = savedElsewhere.delete(path) ? [...warnings, 'saved-elsewhere'] : warnings
-    return { path, ...(all.length ? { warnings: all } : {}), ...(recordingId !== undefined ? { recordingId } : {}) }
-  }
+  const result = (path: string, warnings: SaveWarning[], recordingId?: number): SaveResult => saveResult(path, warnings, savedElsewhere, recordingId)
 
   /**
    * Writes a new annotated picture of `recording` and makes it re-editable: a copy of
@@ -511,21 +509,19 @@ export function registerLibraryHandlers(): void {
           logBookkeeping('adding annotated frame to library', err)
         }
 
-        const warnings: SaveWarning[] = []
-        if (newRecordingId === null) warnings.push('not-in-library')
+        let annotationCreated = false
         if (newRecordingId !== null && baseWritten && basePath) {
           try {
             createAnnotation(newRecordingId, shapesJson, basePath, { view: options.view })
+            annotationCreated = true
           } catch (err) {
             logBookkeeping('creating annotation', err)
-            warnings.push('not-re-editable')
           }
-        } else {
-          warnings.push('not-re-editable')
         }
+        const outcome = annotatedSaveOutcome({ inLibrary: newRecordingId !== null, baseWritten: baseWritten && !!basePath, annotationCreated })
         // A written base that no annotation row will reference is just clutter.
-        if (warnings.includes('not-re-editable') && baseWritten && basePath) await unlink(basePath).catch(() => undefined)
-        return result(outPath, warnings)
+        if (outcome.dropBase && basePath) await unlink(basePath).catch(() => undefined)
+        return result(outPath, outcome.warnings)
       } finally {
         releaseOutputPath(outPath)
       }

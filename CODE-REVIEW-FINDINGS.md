@@ -482,8 +482,8 @@ Group 2 (main media/export)
 
 Group 3 (IPC/preload/shared)
 - [x] **T15** `library:deleteCapture`: the captures-only guard and the unlink-then-delete order. A regression here could delete an original recording. **Resolution:** The capture-only guard and unlink-then-delete order live in src/main/captureDelete.ts (used by library:deleteCapture) and are tested: refusal touches nothing, order, kept rows on failure, ENOENT.
-- [ ] **T16** `library:saveAnnotatedFrame` / `saveNewAnnotatedPicture`: the warnings and the decision to drop the base. Extract `annotatedSaveOutcome`.
-- [ ] **T17** `result()` / `saveCapture` / `saveCompareFrame`: `recordingId` and `'saved-elsewhere'`; Undo depends on them.
+- [x] **T16** `library:saveAnnotatedFrame` / `saveNewAnnotatedPicture`: the warnings and the decision to drop the base. Extract `annotatedSaveOutcome`. **Resolution:** annotatedSaveOutcome (src/main/saveOutcome.ts) decides the warnings and dropping the base for a first annotated video frame; tested. saveNewAnnotatedPicture's two early returns are direct and unchanged.
+- [x] **T17** `result()` / `saveCapture` / `saveCompareFrame`: `recordingId` and `'saved-elsewhere'`; Undo depends on them. **Resolution:** result() is saveResult in src/main/saveOutcome.ts (saved-elsewhere once, recordingId); tested.
 - [ ] **T18** `library:getPatientTree` assembly and the `otherFilesCache` mtime check.
 - [x] **T19** Preload channel names vs `ipcMain.handle`/`on` registrations: add `src/main/ipcChannels.test.ts`, a source-scan test like `maskingCallSites.test.ts`. **Resolution:** src/main/ipcChannels.test.ts scans both preloads and main: every invoke has a handle, every send an ipcMain.on, every listened event is sent by main, every handle is used.
 
