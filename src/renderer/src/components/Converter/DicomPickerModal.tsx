@@ -99,7 +99,7 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
       <div {...dialog.panelProps} style={{ outline: 'none', width: 560, maxHeight: '75%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={dialog.titleId} style={{ flex: 1, margin: 0, fontSize: 16, fontWeight: 600 }}>DICOM series</h2>
-          <button className="icon-btn" onClick={onClose} disabled={copying} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={onClose} disabled={copying} aria-label="Close">
             &#10005;
           </button>
         </div>
@@ -175,7 +175,7 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
             ) : null}
           </div>
 
-          <button
+          <button type="button"
             className="btn"
             onClick={(e) => {
               // The second click of a double-click on "Stop copying" must not close the picker.
@@ -186,7 +186,7 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
           >
             {copying ? 'Stop copying' : 'Cancel'}
           </button>
-          <button className="btn btn-primary" disabled={selected.size === 0 || copying} onClick={() => void addSelected()}>
+          <button type="button" className="btn btn-primary" disabled={selected.size === 0 || copying} onClick={() => void addSelected()}>
             {copying ? `Copying the disc…${percent === null ? '' : ` ${percent}%`}` : `Add ${selected.size || ''} series`}
           </button>
         </div>

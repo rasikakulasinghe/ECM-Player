@@ -199,7 +199,7 @@ export default function Bookmarks(): JSX.Element {
                 >
                   {label}
                 </button>
-                <button
+                <button type="button"
                   onClick={() => void handleRemove(m.id, m.kind, m.refId, m.note)}
                   title="Delete"
                   aria-label={`Delete ${label}`}
@@ -224,7 +224,7 @@ export default function Bookmarks(): JSX.Element {
       {undo ? (
         <div style={{ margin: 10, padding: '8px 10px', borderRadius: 8, background: 'var(--bg-button)', display: 'flex', alignItems: 'center', gap: 8, fontSize: 13 }}>
           <span style={{ flex: 1 }}>Bookmark deleted.</span>
-          <button
+          <button type="button"
             className="btn"
             style={{ height: 30, padding: '0 10px' }}
             onClick={() => {
@@ -243,7 +243,7 @@ export default function Bookmarks(): JSX.Element {
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderTop: '1px solid var(--border)' }}>
         <div style={{ fontSize: 13, color: 'var(--text-muted)', padding: '0 2px' }}>Bookmark what&apos;s open now</div>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button
+          <button type="button"
             className="btn"
             disabled={!selectedPatientId || patientBookmarked}
             onClick={() => selectedPatientId && reportFailure(addMark('patient', selectedPatientId, ''), 'Could not add the bookmark.')}
@@ -251,7 +251,7 @@ export default function Bookmarks(): JSX.Element {
           >
             {patientBookmarked ? '✓ Patient' : '+ Patient'}
           </button>
-          <button
+          <button type="button"
             className="btn"
             disabled={!selectedRecording || fileBookmarked}
             onClick={() => selectedRecording && reportFailure(addMark('file', String(selectedRecording.id), ''), 'Could not add the bookmark.')}

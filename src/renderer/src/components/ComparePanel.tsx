@@ -557,16 +557,16 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
                   style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}
                 >
                   <span className="stage-info">Zoom</span>
-                  <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomButton(-ZOOM_STEP)} title="Zoom out (right side)" aria-label="Zoom out (right side)">
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomButton(-ZOOM_STEP)} title="Zoom out (right side)" aria-label="Zoom out (right side)">
                     −
                   </button>
                   <span className="stage-info" style={{ width: 44, textAlign: 'center' }}>
                     {Math.round(view.zoom * 100)}%
                   </span>
-                  <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomButton(ZOOM_STEP)} disabled={view.zoom >= ZOOM_MAX} title="Zoom in (right side)" aria-label="Zoom in (right side)">
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomButton(ZOOM_STEP)} disabled={view.zoom >= ZOOM_MAX} title="Zoom in (right side)" aria-label="Zoom in (right side)">
                     +
                   </button>
-                  <button
+                  <button type="button"
                     className="icon-btn"
                     style={{ width: 24, height: 24, fontSize: 10 }}
                     onClick={() => onViewChange((v) => ({ ...v, zoom: ZOOM_MIN, pan: { x: 0, y: 0 } }))}

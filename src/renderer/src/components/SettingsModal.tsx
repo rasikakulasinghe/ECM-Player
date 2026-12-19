@@ -143,7 +143,7 @@ export default function SettingsModal(): JSX.Element | null {
       >
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={dialog.titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Settings</h2>
-          <button className="icon-btn" onClick={closeSettings} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={closeSettings} aria-label="Close">
             &#10005;
           </button>
         </div>
@@ -161,7 +161,7 @@ export default function SettingsModal(): JSX.Element | null {
           }
           style={{ display: 'flex', borderBottom: '1px solid var(--border)', overflowX: 'auto' }}>
           {SECTIONS.map((s) => (
-            <button
+            <button type="button"
               key={s.id}
               role="tab"
               id={`settings-tab-${s.id}`}
@@ -193,7 +193,7 @@ export default function SettingsModal(): JSX.Element | null {
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {settings.rootFolder ? mask(settings.rootFolder) : 'No folder selected'}
                   </div>
-                  <button className="btn" onClick={() => void chooseRootFolder()}>
+                  <button type="button" className="btn" onClick={() => void chooseRootFolder()}>
                     Change&hellip;
                   </button>
                 </div>
@@ -206,7 +206,7 @@ export default function SettingsModal(): JSX.Element | null {
                   <div style={{ flex: 1, fontSize: 13.5 }}>
                     {libraryCounts.patients} patient{libraryCounts.patients === 1 ? '' : 's'}, {libraryCounts.recordings} recording{libraryCounts.recordings === 1 ? '' : 's'} in the library.
                   </div>
-                  <button className="btn" disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
+                  <button type="button" className="btn" disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
                     {scanning ? 'Scanning…' : 'Rescan folders'}
                   </button>
                 </div>
@@ -216,7 +216,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Text size</div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {TEXT_SIZES.map((t) => (
-                    <button
+                    <button type="button"
                       key={t.id}
                       className="btn"
                       aria-pressed={settings.textSize === t.id}
@@ -233,7 +233,7 @@ export default function SettingsModal(): JSX.Element | null {
                 <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>File list panel position</div>
                 <div style={{ display: 'flex', gap: 6 }}>
                   {FILE_LIST_POSITIONS.map((t) => (
-                    <button
+                    <button type="button"
                       key={t.id}
                       className="btn"
                       aria-pressed={settings.fileListPosition === t.id}
@@ -278,7 +278,7 @@ export default function SettingsModal(): JSX.Element | null {
                     <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>Three short tips that point to the main controls (search, side menu, file list).</div>
                   </span>
                 </label>
-                <button
+                <button type="button"
                   className="btn"
                   disabled={!settings.rootFolder}
                   onClick={() => {
@@ -301,7 +301,7 @@ export default function SettingsModal(): JSX.Element | null {
                   {PICTURE_DURATIONS.map((d) => {
                     const isSelected = d === nearest(settings.playAllPictureDurationSeconds, PICTURE_DURATIONS)
                     return (
-                      <button
+                      <button type="button"
                         key={d}
                         className="btn"
                         aria-pressed={isSelected}
@@ -321,7 +321,7 @@ export default function SettingsModal(): JSX.Element | null {
                   {AFTER_VIDEO_MODES.map((m) => {
                     const isSelected = settings.afterVideoEndsMode === m.id
                     return (
-                      <button
+                      <button type="button"
                         key={m.id}
                         className="btn"
                         aria-pressed={isSelected}
@@ -341,7 +341,7 @@ export default function SettingsModal(): JSX.Element | null {
                   {AUTO_ADVANCE_PICTURE_CHOICES.map((d) => {
                     const isSelected = d === nearest(settings.autoAdvancePictureSeconds, AUTO_ADVANCE_PICTURE_CHOICES)
                     return (
-                      <button
+                      <button type="button"
                         key={d}
                         className="btn"
                         aria-pressed={isSelected}
@@ -361,7 +361,7 @@ export default function SettingsModal(): JSX.Element | null {
                   {PLAYBACK_SPEEDS.map((sp) => {
                     const isSelected = sp === nearest(settings.playbackSpeed, PLAYBACK_SPEEDS)
                     return (
-                      <button
+                      <button type="button"
                         key={sp}
                         className="btn"
                         aria-pressed={isSelected}
@@ -407,14 +407,14 @@ export default function SettingsModal(): JSX.Element | null {
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {settings.recentExportFolders[0] ? mask(settings.recentExportFolders[0]) : 'Not set'}
                   </div>
-                  <button className="btn" onClick={() => reportFailure(pickExportFolder(), 'Could not set the folder.')}>
+                  <button type="button" className="btn" onClick={() => reportFailure(pickExportFolder(), 'Could not set the folder.')}>
                     Browse&hellip;
                   </button>
                 </div>
                 {settings.recentExportFolders.length > 1 ? (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                     {settings.recentExportFolders.slice(1).map((f) => (
-                      <button
+                      <button type="button"
                         key={f}
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
@@ -449,14 +449,14 @@ export default function SettingsModal(): JSX.Element | null {
                   <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                     {settings.recentImportFolders[0] ? mask(settings.recentImportFolders[0]) : 'Not set'}
                   </div>
-                  <button className="btn" onClick={() => reportFailure(pickImportFolder(), 'Could not set the folder.')}>
+                  <button type="button" className="btn" onClick={() => reportFailure(pickImportFolder(), 'Could not set the folder.')}>
                     Browse&hellip;
                   </button>
                 </div>
                 {settings.recentImportFolders.length > 1 ? (
                   <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6, marginTop: 8 }}>
                     {settings.recentImportFolders.slice(1).map((f) => (
-                      <button
+                      <button type="button"
                         key={f}
                         className="btn"
                         style={{ height: 30, fontSize: 12 }}
@@ -487,7 +487,7 @@ export default function SettingsModal(): JSX.Element | null {
                             <span className="badge" style={{ background: 'var(--danger)' }}>
                               missing
                             </span>
-                            <button className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => openRelink({ kind: 'imported_package', packageId: p.id, deadPath: p.folderPath })}>
+                            <button type="button" className="btn" style={{ height: 30, fontSize: 12 }} onClick={() => openRelink({ kind: 'imported_package', packageId: p.id, deadPath: p.folderPath })}>
                               Locate&hellip;
                             </button>
                           </>
@@ -533,7 +533,7 @@ export default function SettingsModal(): JSX.Element | null {
                   <a href="mailto:rasikakulasinghe@gmail.com" target="_blank" rel="noreferrer" style={{ textDecoration: 'underline' }}>
                     rasikakulasinghe@gmail.com
                   </a>
-                  <button
+                  <button type="button"
                     onClick={() => flash('website')}
                     style={{ background: 'none', border: 'none', padding: 0, color: 'var(--accent-light)', cursor: 'pointer', fontSize: 13 }}
                   >
@@ -542,7 +542,7 @@ export default function SettingsModal(): JSX.Element | null {
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 4 }}>
                   {DEV_SOCIAL.map((s) => (
-                    <button
+                    <button type="button"
                       key={s.label}
                       className="icon-btn"
                       title={s.label}

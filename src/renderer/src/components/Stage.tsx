@@ -2267,7 +2267,7 @@ export default function Stage(): JSX.Element {
                 }}
               />
             </label>
-            <button
+            <button type="button"
               className="btn"
               onClick={() => {
                 if (rightDrawActive) setRightView((r) => ({ ...r, brightness: BRIGHTNESS_DEFAULT, contrast: CONTRAST_DEFAULT }))
@@ -2700,16 +2700,16 @@ export default function Stage(): JSX.Element {
                   style={{ display: 'flex', alignItems: 'center', gap: 4, pointerEvents: 'auto' }}
                 >
                   <span className="stage-info">Zoom</span>
-                  <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(-ZOOM_STEP)} title="Zoom out" aria-label="Zoom out">
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(-ZOOM_STEP)} title="Zoom out" aria-label="Zoom out">
                     −
                   </button>
                   <span className="stage-info" style={{ width: 44, textAlign: 'center' }}>
                     {Math.round(zoom * 100)}%
                   </span>
-                  <button className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} title="Zoom in" aria-label="Zoom in">
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24 }} onClick={() => zoomBy(ZOOM_STEP)} disabled={zoom >= ZOOM_MAX} title="Zoom in" aria-label="Zoom in">
                     +
                   </button>
-                  <button className="icon-btn" style={{ width: 24, height: 24, fontSize: 10 }} onClick={resetZoom} title="Back to 100%" aria-label="Back to 100%">
+                  <button type="button" className="icon-btn" style={{ width: 24, height: 24, fontSize: 10 }} onClick={resetZoom} title="Back to 100%" aria-label="Back to 100%">
                     1:1
                   </button>
                 </div>

@@ -63,7 +63,7 @@ export default function RelinkDialog(): JSX.Element | null {
       }
       closeRelink()
     } catch (err) {
-      showToast(cleanIpcError(err))
+      showToast(`Could not relink: ${cleanIpcError(err) || 'unknown error'}`)
     } finally {
       setRelinking(false)
     }
@@ -97,7 +97,7 @@ export default function RelinkDialog(): JSX.Element | null {
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflow: 'auto' }}>
             {candidates.map((c) => (
-              <button
+              <button type="button"
                 key={c.path}
                 className="btn"
                 disabled={relinking}
@@ -111,10 +111,10 @@ export default function RelinkDialog(): JSX.Element | null {
         </div>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button className="btn" onClick={closeRelink} disabled={relinking}>
+          <button type="button" className="btn" onClick={closeRelink} disabled={relinking}>
             Cancel
           </button>
-          <button className="btn btn-primary" onClick={() => void browse()} disabled={relinking}>
+          <button type="button" className="btn btn-primary" onClick={() => void browse()} disabled={relinking}>
             Browse&hellip;
           </button>
         </div>

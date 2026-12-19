@@ -44,10 +44,10 @@ export default function ResumeDialog(): JSX.Element | null {
         <div style={{ fontSize: 13, color: 'var(--mark-green)', marginTop: 4 }}>at {formatTime(positionSeconds)}</div>
       </div>
       <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-        <button className="btn" onClick={dismissResumePrompt}>
+        <button type="button" className="btn" onClick={dismissResumePrompt}>
           Start fresh
         </button>
-        <button
+        <button type="button"
           className="btn btn-primary"
           onClick={() => {
             setTab('player')

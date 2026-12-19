@@ -57,7 +57,7 @@ export default function TabBar(): JSX.Element {
       {TABS.map((t) => {
         const active = t.id === tab
         return (
-          <button
+          <button type="button"
             key={t.id}
             role="tab"
             id={mainTabId(t.id)}

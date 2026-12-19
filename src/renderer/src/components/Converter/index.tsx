@@ -322,7 +322,7 @@ export default function Converter(): JSX.Element {
               {sources.map((s) => (
                 <div key={s.key} style={{ display: 'flex', alignItems: 'center', gap: 6, fontSize: 12.5, padding: '4px 6px', borderRadius: 6, background: 'var(--bg-input)' }}>
                   <span style={{ flex: 1, minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{shownSource(s.label, s.label, s.maskedLabel)}</span>
-                  <button className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => removeSource(s.key)} title="Remove">
+                  <button type="button" className="icon-btn" style={{ width: 22, height: 22 }} onClick={() => removeSource(s.key)} title="Remove">
                     &#10005;
                   </button>
                 </div>
@@ -427,18 +427,18 @@ export default function Converter(): JSX.Element {
             >
               {destination ? mask(destination) : "Patient's own folder"}
             </div>
-            <button className="btn" onClick={() => void pickDestination()}>
+            <button type="button" className="btn" onClick={() => void pickDestination()}>
               Change&hellip;
             </button>
             {destination ? (
-              <button className="btn" onClick={() => setDestination(null)} title="Save into each patient's own folder again">
+              <button type="button" className="btn" onClick={() => setDestination(null)} title="Save into each patient's own folder again">
                 Reset
               </button>
             ) : null}
           </div>
         </div>
 
-        <button className="btn btn-primary" disabled={sources.length === 0 || batchRunning || starting} onClick={() => void startOnce(startBatch)} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
+        <button type="button" className="btn btn-primary" disabled={sources.length === 0 || batchRunning || starting} onClick={() => void startOnce(startBatch)} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
           {sources.length === 1 ? 'Convert' : `Start batch (${sources.length})`}
         </button>
       </div>
@@ -447,10 +447,10 @@ export default function Converter(): JSX.Element {
         {resumeBanner ? (
           <div style={{ padding: 12, borderRadius: 8, border: '1px solid var(--accent)', background: 'rgba(47,163,191,.1)', display: 'flex', alignItems: 'center', gap: 10 }}>
             <div style={{ flex: 1, fontSize: 13.5 }}>An interrupted batch was found from a previous session.</div>
-            <button className="btn" disabled={starting} onClick={() => void startOnce(discardInterrupted)}>
+            <button type="button" className="btn" disabled={starting} onClick={() => void startOnce(discardInterrupted)}>
               Discard
             </button>
-            <button className="btn btn-primary" disabled={starting} onClick={() => void startOnce(resumeInterrupted)}>
+            <button type="button" className="btn btn-primary" disabled={starting} onClick={() => void startOnce(resumeInterrupted)}>
               Resume
             </button>
           </div>

@@ -1,4 +1,6 @@
 import { useLayoutEffect, useRef, useState, type RefObject, type CSSProperties, type MouseEvent as ReactMouseEvent } from 'react'
+import type { DrawTool } from '@shared/types'
+import { LASER_COLOR } from '../lib/drawingShapes'
 
 /** Smallest the toolbar may shrink to fit a short stage (keeps buttons ~23px, still clickable). */
 const MIN_FIT_SCALE = 0.6
@@ -36,8 +38,6 @@ function useFitScale(): { ref: RefObject<HTMLDivElement>; scale: number } {
   }, [])
   return { ref, scale }
 }
-import type { DrawTool } from '@shared/types'
-import { LASER_COLOR } from '../lib/drawingShapes'
 
 // Presets (screen px; Stage converts them to native media px via its fit scale).
 
@@ -218,6 +218,27 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
     onSetMenu(openMenu === menu ? null : menu)
   }
 
+  /**
+   * F99: in a flyout the arrow keys move between its buttons (and don't reach the Stage's seek keys);
+   * Escape closes it and puts focus back on its group (the Stage's Escape layer also closes it).
+   */
+  function onFlyoutKeyDown(e: React.KeyboardEvent<HTMLDivElement>): void {
+    const buttons = Array.from(e.currentTarget.querySelectorAll<HTMLButtonElement>('button:not(:disabled)'))
+    const i = buttons.indexOf(document.activeElement as HTMLButtonElement)
+    if (e.key === 'ArrowDown' || e.key === 'ArrowRight' || e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+      e.preventDefault()
+      e.stopPropagation()
+      const step = e.key === 'ArrowDown' || e.key === 'ArrowRight' ? 1 : -1
+      buttons[(i + step + buttons.length) % buttons.length]?.focus()
+    } else if (e.key === 'Escape') {
+      e.preventDefault()
+      e.stopPropagation()
+      const groupButton = e.currentTarget.parentElement?.querySelector<HTMLButtonElement>('button')
+      onSetMenu(null)
+      groupButton?.focus()
+    }
+  }
+
   function pickTool(t: DrawTool): void {
     onSelectTool(t)
     onSetMenu(null)
@@ -294,7 +315,7 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
         </button>
         {menu && options ? moreButton(menu, moreLabel) : null}
         {menu && options && openMenu === menu ? (
-          <div style={FLYOUT} role="group" aria-label={moreLabel}>
+          <div style={FLYOUT} role="group" aria-label={moreLabel} onKeyDown={onFlyoutKeyDown}>
             {options}
           </div>
         ) : null}

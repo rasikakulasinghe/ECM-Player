@@ -106,12 +106,12 @@ export default function Transport(props: TransportProps): JSX.Element {
           // Guide §8: click a note's mark on the time line to jump to it. A wider
           // transparent hit area around the thin pink line keeps it easy to hit.
           <button
-            key={i}
+            // F99: keyed by its time (index only to tell two notes at one time apart), and reachable with Tab.
+            key={`${t}-${i}`}
             type="button"
             className="seek-mark"
             title={`Note at ${formatTime(t)}`}
             aria-label={`Jump to note at ${formatTime(t)}`}
-            tabIndex={-1}
             disabled={disabled}
             // Don't start a time-line drag (or take focus) from the mark.
             onPointerDown={(e) => e.stopPropagation()}

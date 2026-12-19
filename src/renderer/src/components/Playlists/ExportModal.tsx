@@ -219,7 +219,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         style={{ outline: 'none', width: 760, maxHeight: '85%', background: 'var(--bg-panel)', border: '1px solid var(--border)', borderRadius: 10, display: 'flex', flexDirection: 'column', overflow: 'hidden' }}>
         <div style={{ display: 'flex', alignItems: 'center', padding: '14px 16px', borderBottom: '1px solid var(--border)' }}>
           <h2 id={titleId} style={{ flex: 1, margin: 0, fontSize: 17, fontWeight: 600 }}>Export playlists</h2>
-          <button className="icon-btn" onClick={onClose} disabled={exporting} aria-label="Close">
+          <button type="button" className="icon-btn" onClick={onClose} disabled={exporting} aria-label="Close">
             &#10005;
           </button>
         </div>
@@ -246,7 +246,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
               </div>
             ) : null}
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
-              <button className="btn btn-primary" onClick={onClose}>
+              <button type="button" className="btn btn-primary" onClick={onClose}>
                 Done
               </button>
             </div>
@@ -357,7 +357,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                     <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                       {destination ? <Masked text={destination} /> : 'Choose a folder…'}
                     </div>
-                    <button className="btn" disabled={exporting} onClick={() => void pickDestination()}>
+                    <button type="button" className="btn" disabled={exporting} onClick={() => void pickDestination()}>
                       Browse&hellip;
                     </button>
                   </div>
@@ -449,10 +449,10 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
                 </div>
               ) : null}
               <div style={{ flex: 1 }} />
-              <button className="btn" onClick={onClose} disabled={exporting}>
+              <button type="button" className="btn" onClick={onClose} disabled={exporting}>
                 Cancel
               </button>
-              <button className="btn btn-primary" disabled={!!blockedReason || exporting} onClick={() => void handleExport()}>
+              <button type="button" className="btn btn-primary" disabled={!!blockedReason || exporting} onClick={() => void handleExport()}>
                 {exporting ? 'Exporting…' : 'Export'}
               </button>
             </div>

@@ -174,7 +174,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
             >
               {mask(folderPath)}
             </div>
-            <button className="btn" onClick={() => void handleChangeFolder()} disabled={busy}>
+            <button type="button" className="btn" onClick={() => void handleChangeFolder()} disabled={busy}>
               Change&hellip;
             </button>
           </div>
@@ -213,15 +213,15 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
         </label>
 
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-          <button className="btn" onClick={onClose} disabled={busy}>
+          <button type="button" className="btn" onClick={onClose} disabled={busy}>
             Cancel
           </button>
           {currentTarget ? (
-            <button className="btn" onClick={() => void handleAddToCurrent()} disabled={busy || !canCommit}>
+            <button type="button" className="btn" onClick={() => void handleAddToCurrent()} disabled={busy || !canCommit}>
               {busyAction === 'add' ? 'Adding…' : `Add to "${mask(currentTarget.name)}"`}
             </button>
           ) : null}
-          <button className="btn btn-accent" onClick={() => void handleCreateNew()} disabled={busy || !canCommit}>
+          <button type="button" className="btn btn-accent" onClick={() => void handleCreateNew()} disabled={busy || !canCommit}>
             {busyAction === 'create' ? 'Creating…' : 'New playlist'}
           </button>
         </div>

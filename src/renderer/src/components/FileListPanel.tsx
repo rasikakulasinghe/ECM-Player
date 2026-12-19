@@ -237,7 +237,7 @@ function StudyTypeMenu({ recording, x, y, onClose }: { recording: Recording; x: 
       {STUDY_TYPE_CHOICES.map((t) => {
         const current = recording.studyType === t.value
         return (
-          <button
+          <button type="button"
             key={t.label}
             role="menuitemradio"
             aria-checked={current}
@@ -446,7 +446,7 @@ export default function FileListPanel(): JSX.Element | null {
             Showing {recordings.length} of {allRecordings.length}
           </span>
           <span>—</span>
-          <button
+          <button type="button"
             onClick={clearFilters}
             style={{
               background: 'none',

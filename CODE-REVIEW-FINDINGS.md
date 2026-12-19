@@ -446,7 +446,7 @@
   - The Ctrl+click compare pick survives filter changes, so compare can open with a file the user can't see.
 
   *(blind-hunter)*
-- [ ] **F99 · Low · Reported · Fix. Small UI items.**
+- [x] **F99 · Low · Reported · Fix. Small UI items.** **Resolution:** Status dot reflects whether the patient tree read (store libraryReadFailed); note marks are keyed by time and reachable with Tab; DrawToolbar imports at the top, flyouts take arrow keys and Escape; RelinkDialog toast never empty; TitleBar isMaximized caught and not applied after a newer change event, all window buttons titled; CompareDiscardDialog never says '0 drawings'; PlayAllBanner disables Previous at the first item, says Next ends Play all at the last, SVG icons; every button without a type now has type="button" (93 across the renderer).
   - App's "connected" status dot ignores whether the DB actually loaded.
   - Transport note marks can't be reached by keyboard and are keyed by index.
   - DrawToolbar has imports in the middle of the file, and its flyouts have no Escape or arrow keys.

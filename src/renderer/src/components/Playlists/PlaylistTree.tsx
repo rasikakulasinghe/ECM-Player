@@ -335,7 +335,7 @@ function TreeNode({
             <span style={{ fontSize: 11, color: 'var(--danger-text)', flex: 'none' }} title={maskForDisplay(node.folderPath ?? '')}>
               not found
             </span>
-            <button
+            <button type="button"
               className="btn"
               style={{ height: 26, padding: '0 8px', fontSize: 11 }}
               onClick={() => openRelink({ kind: 'linked_folder', itemId: node.id, deadPath: node.folderPath ?? '' })}

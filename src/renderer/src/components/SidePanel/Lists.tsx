@@ -198,7 +198,7 @@ export default function Lists(): JSX.Element {
           <div style={{ padding: 16, fontSize: 13, color: 'var(--text-muted)', textAlign: 'center' }}>Pick a playlist above.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8 }}>
-            <button className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
+            <button type="button" className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
               ▶ Play all
             </button>
             <PlaylistTree items={playlistDetail.items} onAddVideos={(groupId) => setAddVideosTarget(groupId)} />
@@ -208,10 +208,10 @@ export default function Lists(): JSX.Element {
 
       <div style={{ display: 'flex', flexDirection: 'column', gap: 6, padding: 10, borderTop: '1px solid var(--border)' }}>
         <div style={{ display: 'flex', gap: 6 }}>
-          <button className="icon-btn" title="New playlist" aria-label="New playlist" onClick={startCreating}>
+          <button type="button" className="icon-btn" title="New playlist" aria-label="New playlist" onClick={startCreating}>
             +
           </button>
-          <button
+          <button type="button"
             className="icon-btn"
             title="New playlist from folder"
             aria-label="New playlist from folder"
@@ -229,7 +229,7 @@ export default function Lists(): JSX.Element {
               <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
             </svg>
           </button>
-          <button
+          <button type="button"
             className="icon-btn"
             title="Delete playlist (Del)"
             aria-label="Delete playlist (Del)"
@@ -238,7 +238,7 @@ export default function Lists(): JSX.Element {
           >
             🗑
           </button>
-          <button
+          <button type="button"
             className="btn"
             style={{ flex: 1 }}
             disabled={!selectedRecording}

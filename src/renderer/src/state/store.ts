@@ -173,6 +173,8 @@ interface AppState {
   scanning: boolean
   scanError: string | null
   loadPatients: () => Promise<void>
+  /** The last patient-tree read failed (F99: the status dot says so instead of "connected"). */
+  libraryReadFailed: boolean
   /** Bumped after a capture/annotation save so thumbnails re-load even when the file path is unchanged. */
   thumbVersion: number
   /**
@@ -609,13 +611,20 @@ export const useAppStore = create<AppState>((set, get) => ({
     ])
     for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after save failed:', r.reason)
   },
+  libraryReadFailed: false,
   loadPatients: () => {
     const token = patientsRequest.begin()
     const load = (async () => {
-      const rawPatients = await window.api.library.getPatientTree()
+      let rawPatients: Awaited<ReturnType<typeof window.api.library.getPatientTree>>
+      try {
+        rawPatients = await window.api.library.getPatientTree()
+      } catch (err) {
+        if (patientsRequest.isLatest(token)) set({ libraryReadFailed: true })
+        throw err
+      }
       // Loads can finish out of order: an overtaken one leaves the screen to the newer one, and waits for it.
       if (!patientsRequest.isLatest(token)) return patientsLoad
-      set({ rawPatients, patients: displayedPatients(rawPatients, get().settings.hidePatientNames) })
+      set({ rawPatients, patients: displayedPatients(rawPatients, get().settings.hidePatientNames), libraryReadFailed: false })
     })()
     patientsLoad = load
     return load

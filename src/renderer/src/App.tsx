@@ -184,6 +184,7 @@ export default function App(): JSX.Element {
 
   // The folder of the recording on screen (masked where names are hidden), else the data folder.
   const selectedRecording = useAppStore((s) => s.selectedRecording)
+  const libraryReadFailed = useAppStore((s) => s.libraryReadFailed)
   const allPatients = useAppStore((s) => s.patients)
   const statusFolder = useMemo(() => {
     if (selectedRecording?.assessmentId != null) {
@@ -267,8 +268,10 @@ export default function App(): JSX.Element {
         }}
       >
         <span
-          style={{ width: 8, height: 8, borderRadius: '50%', background: settings.rootFolder ? '#1f9d55' : '#9fb0c0' }}
-          title={settings.rootFolder ? 'ecm-player.sqlite connected' : 'No folder selected'}
+          role="img"
+          aria-label={libraryReadFailed ? 'The library could not be read' : settings.rootFolder ? 'Library loaded' : 'No folder selected'}
+          style={{ width: 8, height: 8, borderRadius: '50%', background: libraryReadFailed ? 'var(--danger)' : settings.rootFolder ? 'var(--success)' : 'var(--text-muted)' }}
+          title={libraryReadFailed ? 'The library could not be read' : settings.rootFolder ? 'Library loaded' : 'No folder selected'}
         />
         <span>
           Folder: {statusFolder ? <Masked text={statusFolder} /> : '—'}
@@ -332,7 +335,7 @@ export default function App(): JSX.Element {
               }}
             >
               <span><Masked text={undoToast.message} /></span>
-              <button
+              <button type="button"
                 className="btn btn-accent"
                 style={{ height: 30, padding: '0 12px', fontSize: 13 }}
                 onClick={() => {

@@ -18,7 +18,8 @@ export default function CompareDiscardDialog(): JSX.Element | null {
           Discard the right side&rsquo;s drawings?
         </h2>
         <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>
-          {count === 1 ? 'One drawing' : `${count} drawings`} on the right side {count === 1 ? "isn't" : "aren't"} saved. To keep them, choose Cancel, click the right
+          {/* F99: the count can be 0 when only a label draft is pending. */}
+          {count <= 1 ? 'A drawing' : `${count} drawings`} on the right side {count <= 1 ? "isn't" : "aren't"} saved. To keep them, choose Cancel, click the right
           side and press Ctrl+S.
         </div>
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>

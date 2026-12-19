@@ -161,7 +161,7 @@ export default function Playlists(): JSX.Element {
               style={{ height: 40, padding: '0 10px', borderRadius: 8, border: '1px solid var(--accent)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 15 }}
             />
           ) : (
-            <button
+            <button type="button"
               className="btn btn-accent"
               onClick={() => {
                 createCancelledRef.current = false
@@ -171,10 +171,10 @@ export default function Playlists(): JSX.Element {
               + New playlist
             </button>
           )}
-          <button className="btn" onClick={() => void handleNewFromFolder()}>
+          <button type="button" className="btn" onClick={() => void handleNewFromFolder()}>
             New playlist from folder…
           </button>
-          <button className="btn" onClick={() => setExportOpen(true)} disabled={playlists.length === 0}>
+          <button type="button" className="btn" onClick={() => setExportOpen(true)} disabled={playlists.length === 0}>
             <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
               <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
             </svg>
@@ -260,29 +260,29 @@ export default function Playlists(): JSX.Element {
                   <Masked text={playlistDetail.name} />
                 </div>
               )}
-              <button
+              <button type="button"
                 className="btn"
                 onClick={() => startRename(playlistDetail.id, playlistDetail.name)}
               >
                 Rename
               </button>
-              <button className="btn btn-danger" onClick={() => requestDeletePlaylist(playlistDetail.id)}>
+              <button type="button" className="btn btn-danger" onClick={() => requestDeletePlaylist(playlistDetail.id)}>
                 Delete
               </button>
-              <button className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
+              <button type="button" className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
                 ▶ Play all
               </button>
             </div>
 
             <div style={{ display: 'flex', gap: 8, padding: '12px 20px' }}>
-              <button
+              <button type="button"
                 className="btn"
                 style={{ border: '1px dashed #b48ee0', color: '#d6c1f2', background: 'transparent' }}
                 onClick={() => void addGroup(playlistDetail.id, null, 'New group')}
               >
                 + Group
               </button>
-              <button
+              <button type="button"
                 className="btn"
                 style={{ border: '1px dashed #c98a1a', color: '#f2d68a', background: 'transparent' }}
                 onClick={() => {
@@ -304,7 +304,7 @@ export default function Playlists(): JSX.Element {
             </div>
 
             <div style={{ padding: '0 20px 20px' }}>
-              <button
+              <button type="button"
                 onClick={() => setAddVideosTarget(null)}
                 style={{ width: '100%', height: 46, border: '2px dashed var(--border)', borderRadius: 8, background: 'transparent', color: 'var(--accent-light)', fontSize: 15, fontWeight: 600 }}
               >
@@ -364,7 +364,7 @@ export default function Playlists(): JSX.Element {
           >
             <Masked text={ctxMenu.name} />
           </div>
-          <button
+          <button type="button"
             role="menuitem"
             className="menu-item"
             onClick={() => {
@@ -375,7 +375,7 @@ export default function Playlists(): JSX.Element {
           >
             Export…
           </button>
-          <button
+          <button type="button"
             role="menuitem"
             className="menu-item"
             onClick={() => {
@@ -390,7 +390,7 @@ export default function Playlists(): JSX.Element {
           >
             Rename
           </button>
-          <button
+          <button type="button"
             role="menuitem"
             className="menu-item"
             style={{ color: 'var(--danger-text)' }}

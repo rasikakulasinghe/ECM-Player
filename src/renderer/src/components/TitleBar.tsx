@@ -18,8 +18,18 @@ export default function TitleBar(): JSX.Element {
   const toggleProjectorBlank = useAppStore((s) => s.toggleProjectorBlank)
   const [maximized, setMaximized] = useState(false)
   useEffect(() => {
-    const unsubscribe = window.api.windowControls.onMaximizedChange(setMaximized)
-    void window.api.windowControls.isMaximized().then(setMaximized)
+    // F99: a change event that comes first wins over the initial answer, which may be stale by then.
+    let changed = false
+    const unsubscribe = window.api.windowControls.onMaximizedChange((value) => {
+      changed = true
+      setMaximized(value)
+    })
+    window.api.windowControls
+      .isMaximized()
+      .then((value) => {
+        if (!changed) setMaximized(value)
+      })
+      .catch(() => undefined)
     return unsubscribe
   }, [])
 
@@ -67,15 +77,17 @@ export default function TitleBar(): JSX.Element {
         <span style={{ flex: 'none', whiteSpace: 'nowrap', color: 'var(--text-faint)' }}>&middot; Every loop, every frame, every detail.</span>
         <div style={{ flex: 1 }} />
         <div style={{ display: 'flex', height: '100%', ...noDrag }}>
-          <button onClick={() => window.api.windowControls.minimize()} aria-label="Minimize" style={windowBtnStyle}>
+          <button type="button" onClick={() => window.api.windowControls.minimize()} aria-label="Minimize" title="Minimize" style={windowBtnStyle}>
             &ndash;
           </button>
-          <button onClick={() => window.api.windowControls.maximize()} aria-label={maximized ? 'Restore' : 'Maximize'} title={maximized ? 'Restore' : 'Maximize'} style={windowBtnStyle}>
+          <button type="button" onClick={() => window.api.windowControls.maximize()} aria-label={maximized ? 'Restore' : 'Maximize'} title={maximized ? 'Restore' : 'Maximize'} style={windowBtnStyle}>
             {maximized ? '\u2750' : '\u25a1'}
           </button>
           <button
+            type="button"
             onClick={() => window.api.windowControls.close()}
             aria-label="Close"
+            title="Close"
             style={{ ...windowBtnStyle, color: 'inherit' }}
             onMouseEnter={(e) => {
               e.currentTarget.style.background = 'var(--danger)'
@@ -111,7 +123,7 @@ export default function TitleBar(): JSX.Element {
           <TabBar />
         </div>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10, ...noDrag }}>
-          <button
+          <button type="button"
             data-tour="search"
             onClick={openSearch}
             title="Search patients, files, notes, bookmarks and playlists (Ctrl+K)"
@@ -169,13 +181,13 @@ export default function TitleBar(): JSX.Element {
             </svg>
           </button>
           <div data-tour="import-export" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-            <button className="btn" onClick={() => openImport()} title="Import an export folder" style={{ height: 32, padding: '0 12px', fontSize: 13.5 }}>
+            <button type="button" className="btn" onClick={() => openImport()} title="Import an export folder" style={{ height: 32, padding: '0 12px', fontSize: 13.5 }}>
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
                 <path d="M12 3v12M7 10l5 5 5-5M5 21h14" />
               </svg>
               Import&hellip;
             </button>
-            <button
+            <button type="button"
               className="btn"
               onClick={() => openExport(activePlaylistId)}
               title="Export playlists to a folder"
@@ -188,7 +200,7 @@ export default function TitleBar(): JSX.Element {
             </button>
           </div>
           <div style={{ width: 1, height: 22, background: 'var(--border)' }} />
-          <button className="icon-btn" onClick={() => openSettings()} title="Settings" aria-label="Settings" style={{ background: 'transparent' }}>
+          <button type="button" className="icon-btn" onClick={() => openSettings()} title="Settings" aria-label="Settings" style={{ background: 'transparent' }}>
             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={1.7} strokeLinejoin="round">
               <path d="M19.27 10.60 L21.54 10.89 L21.54 13.11 L19.27 13.40 L18.13 16.15 L19.53 17.96 L17.96 19.53 L16.15 18.13 L13.40 19.27 L13.11 21.54 L10.89 21.54 L10.60 19.27 L7.85 18.13 L6.04 19.53 L4.47 17.96 L5.87 16.15 L4.73 13.40 L2.46 13.11 L2.46 10.89 L4.73 10.60 L5.87 7.85 L4.47 6.04 L6.04 4.47 L7.85 5.87 L10.60 4.73 L10.89 2.46 L13.11 2.46 L13.40 4.73 L16.15 5.87 L17.96 4.47 L19.53 6.04 L18.13 7.85Z" />
               <circle cx="12" cy="12" r="3.2" />

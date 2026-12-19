@@ -205,7 +205,7 @@ export default function ImportModal(): JSX.Element | null {
             ))}
           </div>
           {step !== 'run' ? (
-            <button className="icon-btn" onClick={step === 'done' ? finish : closeImport} aria-label="Close">
+            <button type="button" className="icon-btn" onClick={step === 'done' ? finish : closeImport} aria-label="Close">
               &#10005;
             </button>
           ) : null}
@@ -218,7 +218,7 @@ export default function ImportModal(): JSX.Element | null {
                 <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 13, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
                   {folder ? (namesKnown ? mask(folder) : 'Package folder chosen (path hidden)') : 'Choose an exported package folder (contains export.json)…'}
                 </div>
-                <button className="btn" onClick={() => void pickFolder()} disabled={busy}>
+                <button type="button" className="btn" onClick={() => void pickFolder()} disabled={busy}>
                   Browse&hellip;
                 </button>
               </div>
@@ -272,7 +272,7 @@ export default function ImportModal(): JSX.Element | null {
                   >
                     {copyTo || suggestedCopyTo ? mask(copyTo ?? suggestedCopyTo) : 'The app’s own _Imported folder'}
                   </div>
-                  <button
+                  <button type="button"
                     className="btn"
                     disabled={busy}
                     onClick={() =>
@@ -285,7 +285,7 @@ export default function ImportModal(): JSX.Element | null {
                     Change&hellip;
                   </button>
                   {copyTo ? (
-                    <button className="btn" disabled={busy} onClick={() => setCopyTo(null)} title="Use the suggested folder">
+                    <button type="button" className="btn" disabled={busy} onClick={() => setCopyTo(null)} title="Use the suggested folder">
                       Use default
                     </button>
                   ) : null}
@@ -306,14 +306,14 @@ export default function ImportModal(): JSX.Element | null {
                     Patient ID <b>{mask(c.importedId)}</b> is already used locally as <b>{maskedPatientLabel(c.importedId, c.localName)}</b>, but this package has it as <b>{maskedPatientLabel(c.importedId, c.importedName)}</b>.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button
+                    <button type="button"
                       className="btn"
                       style={patientChoices[c.importedId] === 'keep-separate' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
                       onClick={() => setPatientChoices((prev) => ({ ...prev, [c.importedId]: 'keep-separate' }))}
                     >
                       Keep separate (new ID, e.g. {mask(c.importedId)}-2)
                     </button>
-                    <button
+                    <button type="button"
                       className="btn"
                       style={patientChoices[c.importedId] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
                       onClick={() => setPatientChoices((prev) => ({ ...prev, [c.importedId]: 'merge' }))}
@@ -329,14 +329,14 @@ export default function ImportModal(): JSX.Element | null {
                     A local playlist is already named <b>{mask(c.importedName)}</b>.
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
-                    <button
+                    <button type="button"
                       className="btn"
                       style={playlistChoices[c.importedName] === 'keep-separate' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
                       onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.importedName]: 'keep-separate' }))}
                     >
                       Keep both
                     </button>
-                    <button
+                    <button type="button"
                       className="btn"
                       style={playlistChoices[c.importedName] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
                       onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.importedName]: 'merge' }))}
@@ -382,20 +382,20 @@ export default function ImportModal(): JSX.Element | null {
         <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, padding: 14, borderTop: '1px solid var(--border)' }}>
           {step === 'check' ? (
             <>
-              <button className="btn" onClick={closeImport}>
+              <button type="button" className="btn" onClick={closeImport}>
                 Cancel
               </button>
-              <button className="btn btn-primary" disabled={!verifyResult || busy} onClick={() => void continueToResolve()}>
+              <button type="button" className="btn btn-primary" disabled={!verifyResult || busy} onClick={() => void continueToResolve()}>
                 Continue
               </button>
             </>
           ) : null}
           {step === 'resolve' ? (
             <>
-              <button className="btn" onClick={() => setStep('check')}>
+              <button type="button" className="btn" onClick={() => setStep('check')}>
                 Back
               </button>
-              <button className="btn btn-primary" disabled={!allResolved || busy} onClick={() => void runImport()}>
+              <button type="button" className="btn btn-primary" disabled={!allResolved || busy} onClick={() => void runImport()}>
                 Import
               </button>
             </>
@@ -403,7 +403,7 @@ export default function ImportModal(): JSX.Element | null {
           {step === 'done' ? (
             <>
               {runResult && runResult.playlistIds.length > 0 ? (
-                <button
+                <button type="button"
                   className="btn"
                   onClick={() => {
                     const id = runResult.playlistIds[0]
@@ -415,7 +415,7 @@ export default function ImportModal(): JSX.Element | null {
                   {runResult.playlistIds.length > 1 ? 'Open the first playlist' : 'Open playlist'}
                 </button>
               ) : null}
-              <button className="btn btn-primary" onClick={finish}>
+              <button type="button" className="btn btn-primary" onClick={finish}>
                 Done
               </button>
             </>
