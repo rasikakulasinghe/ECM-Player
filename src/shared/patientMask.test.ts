@@ -50,6 +50,13 @@ describe('maskText', () => {
     expect(maskText('D:\\Jane Doe', [])).toBe('D:\\Jane Doe')
   })
 
+  it('masks a patient-named path inside main-process error text (F49)', () => {
+    const err = "Scan failed: EPERM: operation not permitted, scandir 'D:\\Patients\\Jane Doe 2024\\echo'"
+    const out = maskText(err, patients)
+    expect(out).not.toContain('Jane')
+    expect(out).toBe("Scan failed: EPERM: operation not permitted, scandir 'D:\\Patients\\Patient #1042 2024\\echo'")
+  })
+
   it('masks accented names, falling back to the whole segment if offsets differ', () => {
     expect(maskText('José Peña echo', patients)).not.toContain('Jos')
   })

@@ -41,6 +41,7 @@ import { compareStatusText, linkApplies } from '../lib/compareRules'
 import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, textCommitAction, type DrawingSnapshot } from '../lib/drawingHandoff'
 import { keySide, leavePromptAfter, playAllPictureSeconds, stageEscLayer } from '../lib/stageRules'
 import { canvasToPng, composeFrame, framePng, loadImage } from '../lib/frameCapture'
+import { undoCaptureThroughGuard } from '../lib/captureUndo'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
@@ -896,8 +897,7 @@ export default function Stage(): JSX.Element {
             .catch((err) => showToast(`Could not undo the capture: ${cleanIpcError(err)}`))
         }
         const s = useAppStore.getState()
-        if (s.selectedRecording?.id === recordingId && s.navigationGuard?.(removeCapture)) return
-        removeCapture()
+        undoCaptureThroughGuard(s.selectedRecording?.id === recordingId, s.navigationGuard, removeCapture)
       },
       6000,
       'success',
