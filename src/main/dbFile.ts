@@ -47,7 +47,8 @@ export function writeDbFileAtomic(path: string, bytes: Uint8Array, io: DbFileIo 
     try {
       rmSync(tmp, { force: true })
     } catch {
-      // Best effort; a stale .tmp is ignored at load and overwritten next time.
+      // Best effort; a stale .tmp is overwritten next time. At load, a .tmp that opens as a valid
+      // database is promoted (F1) -- never this one: a failed write leaves no valid database behind.
     }
     throw err
   }
@@ -98,10 +99,10 @@ type OpenResult = { state: 'missing' } | { state: 'bad' } | { state: 'ok'; db: S
  * A read error (e.g. the file is briefly locked) is thrown, not treated as damage, so a healthy
  * library is never set aside just because it couldn't be read this moment.
  */
-function openChecked(SQL: SqlJsStatic, file: string): OpenResult {
+function openChecked(SQL: SqlJsStatic, file: string, read: (file: string) => Uint8Array): OpenResult {
   if (!existsSync(file)) return { state: 'missing' }
   if (statSync(file).size === 0) return { state: 'bad' }
-  const bytes = readFileSync(file)
+  const bytes = read(file)
   let db: SqlJsDatabase | null = null
   try {
     db = new SQL.Database(bytes)
@@ -134,10 +135,13 @@ function setAside(file: string, mainPath: string): string {
 
 /**
  * Loads the library file at `path`, falling back to `.bak` and then to a fresh
- * database. Damaged files are renamed aside, never deleted. `recovery` is null
- * when the main file loaded normally, or on a first run (neither file exists).
+ * database. Damaged files are renamed aside, never deleted. A leftover `.tmp` that opens as a valid
+ * database is the newest write and is promoted to the main file first (F1). `recovery` is null when the
+ * main file loaded normally, when a valid `.tmp` was promoted (nothing is lost, so no notice), or on a
+ * first run (no file exists). `read` is injectable for tests.
  */
-export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
+export function loadDbFile(SQL: SqlJsStatic, path: string, read: (file: string) => Uint8Array = readFileSync): LoadedDb {
+  const open = (file: string): OpenResult => openChecked(SQL, file, read)
   const bak = `${path}.bak`
   const tmp = `${path}.tmp`
   // E-62 / F1: persist writes and fsyncs .tmp before touching the main file, and a failed write
@@ -146,9 +150,20 @@ export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
   // promote it rather than lose it, keeping the current main as .bak like a normal persist.
   let tmpDamaged = false
   let keptTmp: string | null = null
+  let tmpUnread = false
   if (existsSync(tmp)) {
     const hadMain = existsSync(path)
-    const pending = openChecked(SQL, tmp)
+    let pending: OpenResult
+    try {
+      pending = open(tmp)
+    } catch (err) {
+      // Unreadable this moment (e.g. locked by antivirus): with a main file there, load that as before
+      // F1 rather than refuse to start; without one, a read error still stops the load.
+      if (!hadMain) throw err
+      // Left in place: it may be the newest write, promoted at the next launch.
+      tmpUnread = true
+      pending = { state: 'missing' }
+    }
     if (pending.state === 'ok') {
       try {
         if (hadMain) renameSync(path, bak)
@@ -164,18 +179,20 @@ export function loadDbFile(SQL: SqlJsStatic, path: string): LoadedDb {
       keptTmp = setAside(tmp, path)
     }
   }
-  try {
-    rmSync(tmp, { force: true })
-  } catch {
-    // A leftover from an interrupted persist; harmless if it stays.
+  if (!tmpUnread) {
+    try {
+      rmSync(tmp, { force: true })
+    } catch {
+      // A leftover from an interrupted persist; harmless if it stays.
+    }
   }
 
-  const main = openChecked(SQL, path)
+  const main = open(path)
   if (main.state === 'ok') return { db: main.db, recovery: null }
 
   let corruptPath: string | null = main.state === 'bad' ? setAside(path, path) : keptTmp
 
-  const backup = openChecked(SQL, bak)
+  const backup = open(bak)
   if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath } }
   if (backup.state === 'bad') {
     const keptBak = setAside(bak, path)

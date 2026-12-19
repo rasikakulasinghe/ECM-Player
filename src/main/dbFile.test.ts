@@ -208,6 +208,31 @@ describe('loadDbFile', () => {
     expect(markerOf(new SQL.Database(readFileSync(bak)))).toBe('main')
   })
 
+  it('valid main with an unreadable .tmp (e.g. locked): main loads instead of failing the start (F1)', () => {
+    writeFileSync(main, dbBytes('main'))
+    writeFileSync(tmp, dbBytes('newest'))
+    const lockedTmp = (file: string): Uint8Array => {
+      if (file === tmp) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+      return readFileSync(file)
+    }
+    const { db, recovery } = loadDbFile(SQL, main, lockedTmp)
+    expect(recovery).toBeNull()
+    expect(markerOf(db)).toBe('main')
+    // Kept for the next launch, which promotes it once it can be read.
+    expect(existsSync(tmp)).toBe(true)
+    expect(markerOf(loadDbFile(SQL, main).db)).toBe('newest')
+  })
+
+  it('no main and an unreadable .tmp: the read error still stops the load', () => {
+    writeFileSync(tmp, dbBytes('newest'))
+    const lockedTmp = (file: string): Uint8Array => {
+      if (file === tmp) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+      return readFileSync(file)
+    }
+    expect(() => loadDbFile(SQL, main, lockedTmp)).toThrow('locked')
+    expect(existsSync(tmp)).toBe(true)
+  })
+
   it('main missing with a garbage .tmp: .tmp set aside, .bak used', () => {
     writeFileSync(bak, dbBytes('bak'))
     writeFileSync(tmp, Buffer.from('half written '.repeat(100)))
