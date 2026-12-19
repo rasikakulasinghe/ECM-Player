@@ -440,7 +440,7 @@
   - `CompareFoldersDialog` `addFolder` swallows picker and default-folder errors.
 
   *(blind-hunter + edge-case)*
-- [ ] **F98 · Low · Reported · Fix. FileListPanel.**
+- [x] **F98 · Low · Reported · Fix. FileListPanel.** **Resolution:** Border side and show/hide arrows follow fileListPosition; the collapsed strip has aria-label and aria-expanded (Hide button too); the Ctrl+click compare pick is cleared when a filter changes.
   - Always uses `borderLeft` and right-facing arrows, even when `fileListPosition === 'left'`.
   - The collapsed strip lacks `aria-label`/`aria-expanded`.
   - The Ctrl+click compare pick survives filter changes, so compare can open with a file the user can't see.

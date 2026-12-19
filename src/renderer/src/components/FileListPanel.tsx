@@ -303,6 +303,14 @@ export default function FileListPanel(): JSX.Element | null {
 
   // A file picked for Compare belongs to the patient it was picked under (CR-30).
   useEffect(() => setMultiSelect([]), [selectedPatientId])
+  // F98: nor does it survive a filter change -- compare must not open with a file the user can't see.
+  useEffect(() => setMultiSelect([]), [kind, studyType])
+  // F98: on the left the panel's edge and arrows face the other way.
+  const onLeft = useAppStore((s) => s.settings.fileListPosition === 'left')
+  const edge = onLeft ? { borderRight: '1px solid var(--border)' } : { borderLeft: '1px solid var(--border)' }
+  // "Show" points into the window, "hide" towards the panel's own edge.
+  const showArrow = onLeft ? 'M9 18l6-6-6-6' : 'M15 18l-6-6 6-6'
+  const hideArrow = onLeft ? 'M15 18l-6-6 6-6' : 'M9 18l6-6-6-6'
 
   const patient = patients.find((p) => p.id === selectedPatientId)
 
@@ -355,11 +363,13 @@ export default function FileListPanel(): JSX.Element | null {
         onClick={() => setCollapsed(false)}
         onKeyDown={(e) => activateOnKey(e, () => setCollapsed(false))}
         title="Show file list"
+        aria-label={`Show file list (${recordings.length} files)`}
+        aria-expanded={false}
         style={{
           width: 44,
           flex: 'none',
           background: 'var(--bg-panel)',
-          borderLeft: '1px solid var(--border)',
+          ...edge,
           display: 'flex',
           flexDirection: 'column',
           alignItems: 'center',
@@ -378,8 +388,9 @@ export default function FileListPanel(): JSX.Element | null {
           strokeLinecap="round"
           strokeLinejoin="round"
           style={{ color: 'var(--text-muted)' }}
+          aria-hidden="true"
         >
-          <path d="M15 18l-6-6 6-6" />
+          <path d={showArrow} />
         </svg>
         <span
           style={{
@@ -402,7 +413,7 @@ export default function FileListPanel(): JSX.Element | null {
   const visitDates = new Map(patient.assessments.map((a) => [a.id, a.date]))
 
   return (
-    <div data-tour="file-list" style={{ width, flex: 'none', background: 'var(--bg-panel)', borderLeft: '1px solid var(--border)', display: 'flex', flexDirection: 'column', minHeight: 0 }}>
+    <div data-tour="file-list" style={{ width, flex: 'none', background: 'var(--bg-panel)', ...edge, display: 'flex', flexDirection: 'column', minHeight: 0 }}>
       <div style={{ padding: '14px 12px 10px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
         <div style={{ flex: 1, minWidth: 0 }}>
           <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', textTransform: 'uppercase', letterSpacing: '.06em' }}>Patient folder</div>
@@ -410,9 +421,9 @@ export default function FileListPanel(): JSX.Element | null {
             {patient.name}
           </div>
         </div>
-        <button type="button" className="icon-btn" onClick={() => setCollapsed(true)} title="Hide file list" aria-label="Hide file list" style={{ flex: 'none' }}>
+        <button type="button" className="icon-btn" onClick={() => setCollapsed(true)} title="Hide file list" aria-label="Hide file list" aria-expanded={true} style={{ flex: 'none' }}>
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M9 18l6-6-6-6" />
+            <path d={hideArrow} />
           </svg>
         </button>
       </div>
