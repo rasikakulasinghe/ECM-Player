@@ -9,6 +9,7 @@ import Masked from './Masked'
 import { maskForDisplay } from '../lib/usePatientMask'
 import { activateOnKey } from '../lib/activateOnKey'
 import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
+import { revealScrollTop, type Span } from '../lib/revealScroll'
 import { matchesFileFilters, type KindFilter as Kind, type StudyFilter } from '../lib/fileStep'
 
 type Layout = '1' | '2' | 'list'
@@ -324,6 +325,48 @@ export default function FileListPanel(): JSX.Element | null {
     return allRecordings.filter((r) => matchesFileFilters(r, kind, studyType))
   }, [allRecordings, kind, studyType])
 
+  // Keep the open recording in view, with the one after it below it where both fit: auto-advance,
+  // Play all and the file arrows move the selection with no click here. Also re-run on any change
+  // to what the list shows (reopened, side, layout, size, filters, patient, files added or arriving).
+  const listRef = useRef<HTMLDivElement>(null)
+  // Where a smooth scroll still running is heading: measure from there, not from a mid-animation position.
+  const scrollTargetRef = useRef<number | null>(null)
+  // React 18 has no onScrollEnd prop. The list exists only while a patient is shown and the panel is open.
+  const listShown = !!patient && !view.collapsed
+  useEffect(() => {
+    const list = listRef.current
+    if (!list) return
+    const done = (): void => {
+      scrollTargetRef.current = null
+    }
+    list.addEventListener('scrollend', done)
+    return () => list.removeEventListener('scrollend', done)
+  }, [listShown])
+  const selectedId = selectedRecording?.id ?? null
+  const selectedListed = selectedId !== null && recordings.some((r) => r.id === selectedId)
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      const list = listRef.current
+      const item = list?.querySelector<HTMLElement>('[aria-current="true"]')
+      // A list that left the page (panel hidden) or already reached the target has no scroll running.
+      if (!list || (scrollTargetRef.current !== null && Math.abs(list.scrollTop - scrollTargetRef.current) < 1)) scrollTargetRef.current = null
+      if (!list || !item) return
+      const listTop = list.getBoundingClientRect().top - list.scrollTop
+      const span = (el: Element): Span => {
+        const r = el.getBoundingClientRect()
+        return { top: r.top - listTop, bottom: r.bottom - listTop }
+      }
+      const from = scrollTargetRef.current ?? list.scrollTop
+      const next = item.nextElementSibling
+      const top = revealScrollTop({ top: from, bottom: from + list.clientHeight }, span(item), next ? span(next) : null, 8)
+      if (top === null) return
+      const reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      scrollTargetRef.current = reduce ? null : top
+      list.scrollTo({ top, behavior: reduce ? 'auto' : 'smooth' })
+    })
+    return () => cancelAnimationFrame(frame)
+  }, [selectedId, selectedListed, recordings.length, selectedPatientId, onLeft, view.layout, view.size, view.collapsed, kind, studyType])
+
   if (!patient) return null
 
   const { layout, size, collapsed } = view
@@ -468,6 +511,7 @@ export default function FileListPanel(): JSX.Element | null {
       ) : null}
 
       <div
+        ref={listRef}
         style={{
           flex: 1,
           overflow: 'auto',
