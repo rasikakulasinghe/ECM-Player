@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { hevcSupported } from '../lib/hevcSupport'
 import type { FolderHit, LibraryAddResult, PlaylistSummary, Recording } from '@shared/types'
-import { flattenRecordings, useAppStore } from '../state/store'
+import { flattenRecordings, refreshAfterMissing, useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
 import { usePatientMask } from '../lib/usePatientMask'
 import { toFileUrl } from '../lib/fileUrl'
@@ -51,6 +51,7 @@ export default function CompareChooser(): JSX.Element | null {
   const searchFolderKey = useAppStore((s) => s.settings.compareSearchFolders.join('|'))
   const mask = usePatientMask()
   const thumbVersion = useAppStore((s) => s.thumbVersion)
+  const missingVersion = useAppStore((s) => s.missingVersion)
   const open = !!chooser
   const dialog = useModalDialog({ onClose: close, open, focusPanelOnOpen: false })
 
@@ -105,16 +106,30 @@ export default function CompareChooser(): JSX.Element | null {
     setFolderHits([])
     setPlaylists(null) // re-read: playlists may have changed since last time
     searchRef.current?.focus()
-    // Notes are searchable too ("words in notes").
+  }, [open])
+
+  // Notes are searchable too ("words in notes"); read again when what is hidden may have changed.
+  useEffect(() => {
+    if (!open) return
+    let cancelled = false
     window.api.videoNotes
       .listAll()
       .then((notes) => {
+        if (cancelled) return
         const m = new Map<number, string>()
         for (const n of notes) m.set(n.recordingId, `${m.get(n.recordingId) ?? ''} ${n.note}`)
         setNoteText(m)
       })
-      .catch(() => setNoteText(new Map()))
-  }, [open])
+      .catch(() => {
+        if (!cancelled) setNoteText(new Map())
+      })
+    return () => {
+      cancelled = true
+    }
+  }, [open, missingVersion])
+
+  // Missing files changed what is hidden: the playlists' counts are read again (their contents below).
+  useEffect(() => setPlaylists(null), [missingVersion])
 
   useEffect(() => {
     if (!open || section !== 'playlists' || playlists) return
@@ -139,7 +154,7 @@ export default function CompareChooser(): JSX.Element | null {
     return () => {
       cancelled = true
     }
-  }, [playlistId])
+  }, [playlistId, missingVersion])
 
   // Typing also looks in the chosen folders (debounced; a reply to an older query is ignored).
   useEffect(() => {
@@ -210,10 +225,13 @@ export default function CompareChooser(): JSX.Element | null {
       const { recordings, skipped, borrowed } = await fetch()
       // Even when the window has closed meanwhile, so the store can release what it never showed.
       addCompareBorrowed(borrowed ?? [])
-      if (generation !== openGeneration.current) return
       if (recordings.length > 0) {
         await loadPatients().catch(() => undefined)
-        if (generation !== openGeneration.current) return
+        // An added file may be one that was missing: its bookmark, notes and playlist rows show again.
+        void refreshAfterMissing()
+      }
+      if (generation !== openGeneration.current) return
+      if (recordings.length > 0) {
         setPcRecordings((prev) => new Map([...prev, ...recordings.map((r) => [r.id, r] as const)]))
         setPcRecordingIds((prev) => mergePcIds(prev, recordings.map((r) => r.id)))
         setPicked(recordings[0])

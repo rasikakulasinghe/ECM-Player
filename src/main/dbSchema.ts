@@ -21,7 +21,8 @@ const RECORDINGS_COLUMNS = `(
     duration      REAL,
     codec         TEXT,
     thumb_path    TEXT,
-    source        TEXT CHECK (source IN ('capture','converted') OR source IS NULL)
+    source        TEXT CHECK (source IN ('capture','converted') OR source IS NULL),
+    missing       TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL)
   )`
 
 const VIDEO_NOTES_COLUMNS = `(
@@ -72,7 +73,8 @@ export function createTables(rawDb: SqlJsDatabase): void {
       folder_path     TEXT NOT NULL UNIQUE,
       raw_folder_name TEXT NOT NULL,
       date            TEXT,
-      source_folder   TEXT
+      source_folder   TEXT,
+      missing         TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL)
     );
 
     CREATE TABLE IF NOT EXISTS marks (
@@ -160,6 +162,17 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
     if (!assessmentColumns.some((c) => c.name === 'source_folder')) {
       rawDb.run('ALTER TABLE assessments ADD COLUMN source_folder TEXT;')
       tagVisitsOfOldDataFolder(rawDb)
+    }
+  }
+
+  // Additive migration: nullable `missing` on recordings (file gone from its source folder) and on
+  // assessments (visit folder gone): 'missing', or 'kept' once the user chose Keep (missingFiles.ts).
+  // Stored, so Keep is remembered. Before any rebuildTable() of recordings below, like the others.
+  for (const table of ['recordings', 'assessments']) {
+    if (!tableExists(rawDb, table)) continue
+    const cols = rowsFromExec(rawDb.exec(`PRAGMA table_info(${table})`)) as { name: string }[]
+    if (!cols.some((c) => c.name === 'missing')) {
+      rawDb.run(`ALTER TABLE ${table} ADD COLUMN missing TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL);`)
     }
   }
 

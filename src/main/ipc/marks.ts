@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import { getDb } from '../db'
 import { assertMarkInput } from '../captureInput'
+import { hiddenWork, markHidden } from '../missingFiles'
 import type { Mark } from '@shared/types'
 
 interface MarkRow {
@@ -16,9 +17,11 @@ function toMark(row: MarkRow): Mark {
 }
 
 export function registerMarkHandlers(): void {
+  // Bookmarks of missing recordings and patients are left out (guide §1).
   ipcMain.handle('marks:list', (): Mark[] => {
+    const hidden = hiddenWork(getDb())
     const rows = getDb().prepare('SELECT * FROM marks ORDER BY created_at DESC').all() as MarkRow[]
-    return rows.map(toMark)
+    return rows.filter((row) => !markHidden(row, hidden)).map(toMark)
   })
 
   ipcMain.handle(

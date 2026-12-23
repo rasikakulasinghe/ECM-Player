@@ -164,14 +164,14 @@ export async function insertRecordingForAssessment(
   // row rather than inserting a duplicate (ON CONFLICT(file_path) only catches the exact spelling).
   const existing = getRecordingByPath(filePath)
   if (existing) {
-    getDb().prepare('UPDATE recordings SET assessment_id = ?, source = COALESCE(?, source) WHERE id = ?').run(assessmentId, source, existing.id)
+    getDb().prepare('UPDATE recordings SET assessment_id = ?, source = COALESCE(?, source), missing = NULL WHERE id = ?').run(assessmentId, source, existing.id)
     return getRecordingById(existing.id)!
   }
   getDb()
     .prepare(
       `INSERT INTO recordings (assessment_id, file_path, file_name, kind, source, captured_at, fps, frame_count, duration, codec, thumb_path)
        VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id, source = COALESCE(excluded.source, recordings.source)`
+       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id, source = COALESCE(excluded.source, recordings.source), missing = NULL`
     )
     .run(assessmentId, filePath, fileName, kind, source, fps, frameCount, duration, codec, thumbPath)
 
@@ -205,7 +205,7 @@ export async function insertCaptureRecording(
     getDb()
       .prepare(
         `UPDATE recordings SET assessment_id = ?, file_name = ?, kind = 'image', source = 'capture', study_type = ?, captured_at = ?, thumb_path = ?,
-           fps = NULL, frame_count = NULL, duration = NULL, codec = NULL WHERE id = ?`
+           fps = NULL, frame_count = NULL, duration = NULL, codec = NULL, missing = NULL WHERE id = ?`
       )
       .run(assessmentId, fileName, studyType, new Date().toISOString(), thumbPath, existing.id)
     return getRecordingById(existing.id)!
@@ -222,7 +222,7 @@ export async function insertCaptureRecording(
          study_type = excluded.study_type,
          captured_at = excluded.captured_at,
          thumb_path = excluded.thumb_path,
-         fps = NULL, frame_count = NULL, duration = NULL, codec = NULL`
+         fps = NULL, frame_count = NULL, duration = NULL, codec = NULL, missing = NULL`
     )
     .run(assessmentId, filePath, fileName, studyType, new Date().toISOString(), thumbPath)
 

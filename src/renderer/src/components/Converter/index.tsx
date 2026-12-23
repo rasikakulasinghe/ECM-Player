@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { useAppStore } from '../../state/store'
+import { refreshAfterMissing, useAppStore } from '../../state/store'
 import DicomPickerModal from './DicomPickerModal'
 import type {
   ConverterEncoderSupport,
@@ -123,7 +123,10 @@ export default function Converter(): JSX.Element {
       const newlyLinked = next.some((j) => j.outputRecordingId !== null && !seenRecordingIds.current.has(j.outputRecordingId))
       if (newlyLinked) {
         for (const j of next) if (j.outputRecordingId !== null) seenRecordingIds.current.add(j.outputRecordingId)
+        // An output written to a missing recording's path brings its bookmark, notes and playlist rows back.
         void loadPatients()
+          .catch(() => undefined)
+          .then(refreshAfterMissing)
       }
     })
   }, [loadPatients])

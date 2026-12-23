@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { cleanIpcError } from '../../lib/ipcError'
 import { createLatestRequest } from '../../lib/latestRequest'
-import { useAppStore } from '../../state/store'
+import { refreshAfterMissing, useAppStore } from '../../state/store'
 import { useModalDialog } from '../../lib/useModalDialog'
 import type {
   ImportConflicts,
@@ -31,8 +31,6 @@ export default function ImportModal(): JSX.Element | null {
   const initialFolder = useAppStore((s) => s.importInitialFolder)
   const closeImport = useAppStore((s) => s.closeImport)
   const loadPatients = useAppStore((s) => s.loadPatients)
-  const loadPlaylists = useAppStore((s) => s.loadPlaylists)
-  const loadMarks = useAppStore((s) => s.loadMarks)
   const loadSettings = useAppStore((s) => s.loadSettings)
   const showToast = useAppStore((s) => s.showToast)
 
@@ -170,7 +168,8 @@ export default function ImportModal(): JSX.Element | null {
     setStep('done')
     setBusy(false)
     // The import has committed: a failed reload must not read as a failed import (E-44).
-    void Promise.allSettled([loadPatients(), loadPlaylists(), loadMarks(), loadSettings()])
+    // The last step reads the playlists, bookmarks, notes and Play all queue again.
+    void Promise.allSettled([loadPatients(), loadSettings()]).then(refreshAfterMissing)
   }
 
   function finish(): void {

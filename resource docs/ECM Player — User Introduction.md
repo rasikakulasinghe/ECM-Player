@@ -93,9 +93,18 @@ Each source shows its folder name and, under it, its full path (hidden like a pa
 
 **Removing a source.** Click **✕** on its row. Its patients leave the list at once (a patient who also has visits in another source stays, with just those visits). Nothing is deleted: not your files, and not your notes, bookmarks or drawings. Click **Undo** on the message straight away, or add the same folder again later, and its patients come back. Recordings you imported (section 15) or added from the computer never depend on a source, so they always stay.
 
-**If a source can't be read** (for example its USB drive is unplugged), a rescan still looks through the other sources and a message names the one it could not read.
+**If a source can't be read** (for example its USB drive is unplugged), a rescan still looks through the other sources and a message names the one it could not read. Its patients stay in the list.
 
-**How your folders should be named.** The app finds patients by folder name, in the form `ID_code_NAME_YYYYMMDD`, for example `204817_26_ALVAREZ MARIA_20261209`. Such a folder can sit directly in a source folder, or inside day folders named like `09-12-2026`. Videos (`.mp4`, `.avi`, `.mov`, `.mkv`, `.webm`) and pictures (`.jpg`, `.png`, `.bmp`, `.tif`) inside it are added. A sub-folder called `images` is read too. Your files are never moved or changed. After adding files, click the **refresh** button next to "Find a patient" (or in the Sources panel) to look through every source again.
+**How your folders should be named.** The app finds patients by folder name, in the form `ID_code_NAME_YYYYMMDD`, for example `204817_26_ALVAREZ MARIA_20261209`. Such a folder can sit directly in a source folder, or inside day folders named like `09-12-2026`. Videos (`.mp4`, `.avi`, `.mov`, `.mkv`, `.webm`) and pictures (`.jpg`, `.png`, `.bmp`, `.tif`) inside it are added. A sub-folder called `images` is read too. Your files are never moved or changed. After adding files, click the **refresh** button next to "Find a patient" (or in the Sources panel) to look through every source again. The same click takes recordings that are no longer there off the list.
+
+**If you delete recordings from a source folder** (in Windows Explorer, for example), they leave the patient list by themselves the next time you return to the app or start it. A patient or visit whose folder is still there stays in the list with 0 items; it leaves when the folder is gone. If a missing recording has notes, a bookmark, drawings or a place in a playlist, or a missing patient is bookmarked, the app asks once what to do with that work:
+
+- **Keep** (also <kbd>Esc</kbd>) stores it, hidden. When the file is back in its folder, the recording returns to the list with all its work.
+- **Delete permanently** removes the notes, bookmarks, drawings and playlist entries for good.
+
+Until the file is back, the missing recording and its work are hidden everywhere, also before you answer: the patient list, Bookmarks, Video notes, Search everything, the compare window, playlists (with their counts and **Play all**) and exports. A recording that is open in the player keeps showing its bookmark and notes until you open another one.
+
+The app never deletes a file in your source folders. Nothing leaves the list because a drive is unplugged. A renamed file counts as a missing one, plus a new one after the next refresh.
 
 ### The main screen
 
@@ -138,7 +147,7 @@ Type part of a name, a patient ID, a visit date or a folder name in the search b
 
 *Picture 4 — Searching for "2109". The list shows only matching patients.*
 
-**Only one source.** With two or more source folders, a **Source** box appears under the search box. Choose a source to list only the visits found in it (and only the patients who have such visits); choose **All sources** to see everyone again.
+**Only one source.** With two or more source folders, a second box with a folder icon appears under the search box, set to **All sources**. Click it and choose a source to list only the visits found in it (and only the patients who have such visits); choose **All sources** to see everyone again.
 
 If the list says **"Add a source folder in Sources, then Rescan."**, no patients have been found yet: see section 1.
 
@@ -673,7 +682,7 @@ Click the **gear** at the top right (or **Setup** in the side menu). Changes tak
 | Setting | What it does |
 | --- | --- |
 | Source folders | How many folders the app reads patients from. **Manage…** opens the **Sources** panel, where you add and remove them (section 1) |
-| Database | How many patients and recordings the library holds. **Rescan folders** looks through every source folder again for new files |
+| Database | How many patients and recordings the library holds. **Rescan folders** looks through every source folder again for new and missing files |
 | Text size | Makes everything on screen bigger (Small, Medium, Large) |
 | File list panel position | Put the file list to the right or left of the player |
 | Hide patient names by default | For teaching or screen sharing (section 13). Also pre-ticks the hide and de-identify options in Export and the Converter |
@@ -769,7 +778,7 @@ You never need these, but they save time. The playing and picture keys work on t
 | --- | --- |
 | Windows says "Windows protected your PC" when I install | The installer is not signed by a commercial certificate authority. Click **More info**, then **Run anyway** |
 | The list says "Add a source folder in Sources, then Rescan." | Click **Sources** in the side menu, then **Add folder…**. Folders must be named like `204817_26_ALVAREZ MARIA_20261209` (section 1) |
-| Some patients disappeared | Their source folder was probably removed. Click **Sources**, then **Add folder…** and choose it again. Nothing was deleted |
+| Some patients disappeared | Their source folder was probably removed. Click **Sources**, then **Add folder…** and choose it again. Nothing was deleted. Or their folders were deleted, moved or renamed on the disk: put them back, then click the refresh button (section 1) |
 | New files I added are not in the list | Click the refresh button beside "Find a patient", or **Rescan folders** in Settings |
 | Will zoom, brightness or drawing change my recording? | No. They change only what you see. The Converter makes new copies and never touches the original |
 | I can't see the play buttons on the video | Move the mouse over the video. The buttons appear in its bottom-right corner |

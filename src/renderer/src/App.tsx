@@ -2,7 +2,7 @@ import { reportFailure } from './lib/reportFailure'
 import { runStartupLoads } from './lib/startupLoads'
 import { appEscapeAction } from './lib/escapeLayer'
 import { useEffect, useMemo } from 'react'
-import { projectorMemory, useAppStore } from './state/store'
+import { projectorMemory, refreshAfterMissing, useAppStore } from './state/store'
 import { awayPayload } from './lib/projectorMirror'
 import TitleBar from './components/TitleBar'
 import Masked from './components/Masked'
@@ -18,6 +18,7 @@ import ImportModal from './components/Import'
 import CompareChooser from './components/CompareChooser'
 import CompareDiscardDialog from './components/CompareDiscardDialog'
 import CompareKeepDialog from './components/CompareKeepDialog'
+import MissingFilesDialog from './components/MissingFilesDialog'
 import ExportModal from './components/Playlists/ExportModal'
 import RelinkDialog from './components/RelinkDialog'
 import Playlists from './components/Playlists'
@@ -53,6 +54,8 @@ export default function App(): JSX.Element {
   useEffect(() => {
     let unmounted = false
     let offRepaired: (() => void) | null = null
+    // Guide §1: files deleted in File Explorer leave the list on return to the app.
+    const checkMissing = (): void => void useAppStore.getState().checkMissing()
     void (async () => {
       // One failing load must not stop the others (A-65): each runs, and the failures are reported.
       const failures = await runStartupLoads([
@@ -68,11 +71,15 @@ export default function App(): JSX.Element {
       // Subscribed only now: the reload must not run before the settings (Hide patient names) are in.
       if (!unmounted) {
         offRepaired = window.api.library.onThumbnailsRepaired(() => void useAppStore.getState().refreshAfterLibrarySave({ bustThumbs: true }))
+        // Also only now, so its question never shows a name that should be hidden.
+        window.addEventListener('focus', checkMissing)
+        checkMissing()
       }
     })()
     return () => {
       unmounted = true
       offRepaired?.()
+      window.removeEventListener('focus', checkMissing)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
@@ -261,6 +268,8 @@ export default function App(): JSX.Element {
     // (A rescan above reloads the patient list itself.)
     if (result.recordings.length) {
       await useAppStore.getState().loadPatients().catch((err: unknown) => useAppStore.getState().showToast(cleanIpcError(err) || 'Could not reload the patient list.'))
+      // A dropped file may be one that was missing: its bookmark, notes and playlist rows show again.
+      void refreshAfterMissing()
     }
     const message = dropMessage({ playing: result.recordings.length, skipped: result.skipped, sourcesAdded: result.sourcesAdded, sourceRefusals: result.sourceRefusals, pathless })
     if (message) useAppStore.getState().showToast(message, 8000)
@@ -335,6 +344,7 @@ export default function App(): JSX.Element {
       <CompareChooser />
       <CompareDiscardDialog />
       <CompareKeepDialog />
+      <MissingFilesDialog />
       <ResumeDialog />
       {/* Always mounted: a live region added together with its text is not announced (CR-57). */}
         <div

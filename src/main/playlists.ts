@@ -24,7 +24,19 @@ import type {
 import { parsePatientFolder } from './nameParse'
 import { walkFiles } from './folderWalk'
 import { wouldCreateCycle } from './playlistTree'
-import { childrenByParent, insertRecordingAfterRows, nextPosition as nextPositionIn, relinkFolderRows, writeFolderLevel, type PlannedFolderEntry } from './playlistRows'
+import { hiddenWork } from './missingFiles'
+import {
+  childrenByParent,
+  insertRecordingAfterRows,
+  moveItemRow,
+  nextPosition as nextPositionIn,
+  playlistItemRows,
+  playlistSummaryRows,
+  relinkFolderRows,
+  restoreItemRows,
+  writeFolderLevel,
+  type PlannedFolderEntry
+} from './playlistRows'
 
 interface PlaylistItemRow {
   id: number
@@ -44,19 +56,7 @@ function nextPosition(playlistId: number, parentGroupId: number | null): number 
 }
 
 export function listPlaylists(): PlaylistSummary[] {
-  const rows = getDb()
-    .prepare(
-      `SELECT pl.id, pl.name, pl.created_at,
-              COUNT(r.id) AS item_count,
-              COALESCE(SUM(r.duration), 0) AS total_duration
-       FROM playlists pl
-       LEFT JOIN playlist_items pi ON pi.playlist_id = pl.id AND pi.kind = 'recording'
-       LEFT JOIN recordings r ON r.id = pi.recording_id
-       GROUP BY pl.id
-       ORDER BY pl.created_at`
-    )
-    .all() as { id: number; name: string; created_at: string; item_count: number; total_duration: number }[]
-
+  const rows = playlistSummaryRows(getDb(), hiddenWork(getDb()).recordingIds)
   return rows.map((r) => ({ id: r.id, name: r.name, itemCount: r.item_count, totalDuration: r.total_duration, createdAt: r.created_at }))
 }
 
@@ -76,7 +76,13 @@ export function removePlaylist(playlistId: number): void {
   getDb().prepare('DELETE FROM playlists WHERE id = ?').run(playlistId)
 }
 
-function itemNode(row: PlaylistItemRow, recordingsById: Map<number, RecordingRow>, children: PlaylistItemNode[], exists: (path: string) => boolean): PlaylistItemNode {
+interface TreeContext {
+  byParent: Map<number | null, PlaylistItemRow[]>
+  recordingsById: Map<number, RecordingRow>
+  exists: (path: string) => boolean
+}
+
+function itemNode(row: PlaylistItemRow, { recordingsById, exists }: TreeContext, children: PlaylistItemNode[]): PlaylistItemNode {
   if (row.kind === 'recording') {
     const recRow = row.recording_id !== null ? recordingsById.get(row.recording_id) : undefined
     return {
@@ -106,8 +112,8 @@ function itemNode(row: PlaylistItemRow, recordingsById: Map<number, RecordingRow
   }
 }
 
-function buildTree(byParent: Map<number | null, PlaylistItemRow[]>, recordingsById: Map<number, RecordingRow>, parentId: number | null, exists: (path: string) => boolean): PlaylistItemNode[] {
-  return (byParent.get(parentId) ?? []).map((row) => itemNode(row, recordingsById, buildTree(byParent, recordingsById, row.id, exists), exists))
+function buildTree(context: TreeContext, parentId: number | null): PlaylistItemNode[] {
+  return (context.byParent.get(parentId) ?? []).map((row) => itemNode(row, context, buildTree(context, row.id)))
 }
 
 /** How long one linked folder's presence check may take before it counts as missing (an offline share). */
@@ -117,7 +123,7 @@ const FOLDER_CHECK_MS = 3000
  * The playlist tree for the screen. Linked folders are checked asynchronously and in parallel first, so an
  * offline network path never stalls the main process (F13).
  */
-export async function getPlaylistTreeChecked(playlistId: number): Promise<PlaylistDetail> {
+export async function getPlaylistTreeChecked(playlistId: number, includeHidden = false): Promise<PlaylistDetail> {
   const paths = (getDb().prepare("SELECT DISTINCT folder_path FROM playlist_items WHERE playlist_id = ? AND kind = 'linked_folder' AND folder_path IS NOT NULL").all(playlistId) as {
     folder_path: string
   }[]).map((r) => r.folder_path)
@@ -138,18 +144,21 @@ export async function getPlaylistTreeChecked(playlistId: number): Promise<Playli
       if (ok) present.add(path)
     })
   )
-  return getPlaylistTree(playlistId, (path) => present.has(path))
+  return getPlaylistTree(playlistId, (path) => present.has(path), includeHidden)
 }
 
-export function getPlaylistTree(playlistId: number, exists: (path: string) => boolean = existsSync): PlaylistDetail {
+/**
+ * The playlist without its missing recordings (guide §1). `includeHidden` brings them too:
+ * only for the snapshot an Undo restores, never to show.
+ */
+export function getPlaylistTree(playlistId: number, exists: (path: string) => boolean = existsSync, includeHidden = false): PlaylistDetail {
   const playlist = getDb().prepare('SELECT id, name, created_at FROM playlists WHERE id = ?').get(playlistId) as
     | { id: number; name: string; created_at: string }
     | undefined
   if (!playlist) throw new Error(`Playlist ${playlistId} not found`)
 
-  const items = getDb()
-    .prepare('SELECT * FROM playlist_items WHERE playlist_id = ?')
-    .all(playlistId) as PlaylistItemRow[]
+  const { recordingIds: hidden } = hiddenWork(getDb())
+  const items = playlistItemRows<PlaylistItemRow>(getDb(), playlistId, hidden, includeHidden)
 
   const recordingIds = items.filter((i) => i.recording_id !== null).map((i) => i.recording_id as number)
   const recordingsById = new Map<number, RecordingRow>()
@@ -161,12 +170,12 @@ export function getPlaylistTree(playlistId: number, exists: (path: string) => bo
     rows.forEach((r) => recordingsById.set(r.id, r))
   }
 
-  const tree = buildTree(childrenByParent(items), recordingsById, null, exists)
+  const tree = buildTree({ byParent: childrenByParent(items), recordingsById, exists }, null)
   let itemCount = 0
   let totalDuration = 0
   for (const id of recordingIds) {
     const rec = recordingsById.get(id)
-    if (rec) {
+    if (rec && !hidden.has(id)) {
       itemCount++
       totalDuration += rec.duration ?? 0
     }
@@ -220,41 +229,17 @@ export function renameItem(itemId: number, name: string): void {
   getDb().prepare('UPDATE playlist_items SET name = ? WHERE id = ?').run(name, itemId)
 }
 
+/** Undo of a removed item or playlist: see `restoreItemRows`. Returns what could not be put back. */
+export function restoreItems(playlistId: number, parentGroupId: number | null, items: readonly PlaylistItemNode[]): string[] {
+  return restoreItemRows(getDb(), playlistId, parentGroupId, items)
+}
+
 export function removeItem(itemId: number): void {
   getDb().prepare('DELETE FROM playlist_items WHERE id = ?').run(itemId)
 }
 
 export function moveItem(itemId: number, direction: 'up' | 'down'): void {
-  const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
-    | PlaylistItemRow
-    | undefined
-  if (!item) return
-
-  const siblings = (
-    item.parent_group_id === null
-      ? getDb()
-          .prepare(
-            'SELECT id, position FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS NULL ORDER BY position'
-          )
-          .all(item.playlist_id)
-      : getDb()
-          .prepare(
-            'SELECT id, position FROM playlist_items WHERE playlist_id = ? AND parent_group_id = ? ORDER BY position'
-          )
-          .all(item.playlist_id, item.parent_group_id)
-  ) as { id: number; position: number }[]
-
-  const index = siblings.findIndex((s) => s.id === itemId)
-  const swapIndex = direction === 'up' ? index - 1 : index + 1
-  if (index === -1 || swapIndex < 0 || swapIndex >= siblings.length) return
-
-  const a = siblings[index]
-  const b = siblings[swapIndex]
-  const update = getDb().prepare('UPDATE playlist_items SET position = ? WHERE id = ?')
-  getDb().transaction(() => {
-    update.run(b.position, a.id)
-    update.run(a.position, b.id)
-  })
+  moveItemRow(getDb(), itemId, direction, hiddenWork(getDb()).recordingIds)
 }
 
 /** Moves an item into a group, or (null) back to the playlist's top level (F87). */

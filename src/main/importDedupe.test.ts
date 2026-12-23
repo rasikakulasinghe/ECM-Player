@@ -296,7 +296,7 @@ describe('upsertImportedRecording', () => {
     ...over
   })
   beforeEach(() => {
-    db.exec('CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, assessment_id INTEGER, file_path TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, kind TEXT NOT NULL, captured_at TEXT, fps REAL, frame_count INTEGER, duration REAL, codec TEXT, thumb_path TEXT)')
+    db.exec('CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, assessment_id INTEGER, file_path TEXT NOT NULL UNIQUE, file_name TEXT NOT NULL, kind TEXT NOT NULL, captured_at TEXT, fps REAL, frame_count INTEGER, duration REAL, codec TEXT, thumb_path TEXT, missing TEXT)')
   })
   it('a new file is added; the same file again is not counted as added', () => {
     expect(upsertImportedRecording(db, 1, fields()).added).toBe(true)

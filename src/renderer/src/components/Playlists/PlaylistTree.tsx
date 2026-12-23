@@ -1,7 +1,6 @@
 import { reportFailure } from '../../lib/reportFailure'
 import { useEffect, useRef, useState } from 'react'
 import { PLAYLIST_ITEM_DRAG_TYPE, draggedPlaylistItemId } from '../../lib/dragTypes'
-import { restorePlaylistItems, type RestoreActions } from '../../state/restorePlaylist'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useAppStore } from '../../state/store'
 import { toFileUrl } from '../../lib/fileUrl'
@@ -53,11 +52,12 @@ function ReorderButtons(props: RowButtonsProps): JSX.Element {
   )
 }
 
-/** Plain create/add calls for putting a removed item back (one refresh at the end). */
-const UNDO_ACTIONS: RestoreActions = {
-  addGroup: (playlistId, parentGroupId, name) => window.api.playlists.addGroup(playlistId, parentGroupId, name),
-  addRecordingToPlaylist: (playlistId, recordingId, parentGroupId) => window.api.playlists.addRecording(playlistId, recordingId, parentGroupId),
-  addLinkedFolder: (playlistId, parentGroupId, folderPath) => window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folderPath!)
+function findNode(items: readonly PlaylistItemNode[], id: number): PlaylistItemNode | null {
+  for (const item of items) {
+    const found = item.id === id ? item : findNode(item.children, id)
+    if (found) return found
+  }
+  return null
 }
 
 /**
@@ -67,13 +67,20 @@ const UNDO_ACTIONS: RestoreActions = {
 async function removeWithUndo(node: PlaylistItemNode, parentGroupId: number | null, label: string): Promise<void> {
   const store = useAppStore.getState()
   const playlistId = store.activePlaylistId
+  // A group or linked folder may hold hidden rows (missing recordings, guide §1): Undo brings those back too.
+  let snapshot = node
+  if (playlistId !== null && node.kind !== 'recording') {
+    const detail = await window.api.playlists.getTree(playlistId, { includeHidden: true }).catch(() => null)
+    snapshot = (detail && findNode(detail.items, node.id)) ?? node
+  }
   await store.removeItem(node.id)
   if (playlistId === null) return
   store.showUndoToast(`Removed ${label} from the playlist.`, () => {
-    const failures: string[] = []
-    void restorePlaylistItems([node], playlistId, parentGroupId, UNDO_ACTIONS, failures)
-      .then(() => useAppStore.getState().refreshAfterLibrarySave())
-      .then(() => {
+    void window.api.playlists
+      .restoreItems(playlistId, parentGroupId, [snapshot])
+      // Also after a failure: one to save on disk still put the rows back in memory.
+      .finally(() => useAppStore.getState().refreshAfterLibrarySave())
+      .then((failures) => {
         if (failures.length) useAppStore.getState().showToast(`Couldn’t put everything back: ${maskForDisplay(failures.slice(0, 3).join('; '))}`, 6000)
       })
       .catch((err: unknown) => useAppStore.getState().showToast(cleanIpcError(err) || 'Couldn’t put the item back.'))

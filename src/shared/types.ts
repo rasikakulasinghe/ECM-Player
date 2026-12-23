@@ -108,6 +108,31 @@ export interface ScanResult {
   unreadableSources: string[]
 }
 
+/** Recordings, and bookmarked patients, named in the missing-files question or its answer. */
+export interface MissingIds {
+  recordingIds: number[]
+  patientIds: string[]
+}
+
+/** What went missing from the source folders although it holds saved work, so the user is asked. */
+export interface MissingAsk {
+  recordings: { id: number; fileName: string }[]
+  /** Bookmarked patients whose visit folders are all gone. */
+  patients: { id: string; name: string }[]
+}
+
+export interface MissingCheckResult {
+  /** The patient list is different now. */
+  changed: boolean
+  ask: MissingAsk
+}
+
+export interface MissingDeleteResult {
+  deleted: number
+  /** Asked for but left alone: back on disk, not readable just now, or open in the player. */
+  skipped: number
+}
+
 /** Sources › Add folder…: the list afterwards, the folder added (null when cancelled or refused), and why it was refused. */
 export interface AddSourceFolderResult {
   sourceFolders: string[]
@@ -683,6 +708,25 @@ export interface PreloadApi {
     /** Scans every source folder in turn, or only `sourcePath` when given (it must be listed). */
     scan: (sourcePath?: string) => Promise<ScanResult>
     getPatientTree: () => Promise<PatientTreeNode[]>
+    /** Every patient in the library, also those the tree leaves out: Hide patient names must know them all. */
+    getPatientNames: () => Promise<{ id: string; name: string }[]>
+    /**
+     * Guide §1: takes recordings whose files are gone from the source folders off the list, and returns the
+     * ones with saved work to ask about. `openIds` (both sides of the player) are hidden but never removed;
+     * a call made while a check runs joins it and updates them.
+     */
+    checkMissing: (openIds: number[]) => Promise<MissingCheckResult>
+    /** "Delete permanently": checks the disk again, then removes what is still gone, with its saved work. No file is touched. */
+    deleteMissing: (ids: MissingIds, openIds: number[]) => Promise<MissingDeleteResult>
+    /**
+     * What is open on both sides of the player: a missing recording's own work shows only while it is open.
+     * True when this changed what is hidden, so lists of saved work must be read again.
+     */
+    setOpenRecordings: (openIds: number[]) => Promise<boolean>
+    /** Those of `ids` still in the library and not hidden as missing. */
+    shownRecordingIds: (ids: number[]) => Promise<number[]>
+    /** "Keep": stays hidden, with its saved work, until the file is back. */
+    keepMissing: (ids: MissingIds) => Promise<void>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>
     /** Undo of a capture: removes a `source = 'capture'` recording, its file, thumbnail, annotation base and playlist rows. */
@@ -744,7 +788,8 @@ export interface PreloadApi {
   }
   playlists: {
     list: () => Promise<PlaylistSummary[]>
-    getTree: (playlistId: number) => Promise<PlaylistDetail>
+    /** Without its missing recordings (guide §1); `includeHidden` adds them, for the snapshot an Undo restores only. */
+    getTree: (playlistId: number, options?: { includeHidden?: boolean }) => Promise<PlaylistDetail>
     create: (name: string) => Promise<PlaylistSummary>
     rename: (playlistId: number, name: string) => Promise<void>
     remove: (playlistId: number) => Promise<void>
@@ -754,6 +799,11 @@ export interface PreloadApi {
     addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
     renameItem: (itemId: number, name: string) => Promise<void>
     removeItem: (itemId: number) => Promise<void>
+    /**
+     * Undo: writes snapshot items back at the end of `parentGroupId` (null: top level), without looking on
+     * disk. Returns a line for each recording that could not be put back (unmasked: it names files).
+     */
+    restoreItems: (playlistId: number, parentGroupId: number | null, items: PlaylistItemNode[]) => Promise<string[]>
     moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
     /** `null` moves the item back to the playlist's top level. */
     moveItemToGroup: (itemId: number, newParentGroupId: number | null) => Promise<void>

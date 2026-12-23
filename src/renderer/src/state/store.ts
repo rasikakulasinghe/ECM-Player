@@ -5,6 +5,8 @@ import type {
   AppSettingsUpdate,
   BorrowedRecording,
   Mark,
+  MissingAsk,
+  MissingCheckResult,
   PatientTreeNode,
   PlaylistDetail,
   PlaylistItemNode,
@@ -17,7 +19,7 @@ import { annotationAfterLoad } from '../lib/annotationAfterLoad'
 import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from '../lib/playQueueIndex'
 import { dropPlayStart } from '../lib/dropPlay'
 import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll } from '../lib/storeRules'
-import { restorePlaylistItems, restoreSummary, type RestoreActions } from './restorePlaylist'
+import { restoreSummary } from './restorePlaylist'
 import { maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
@@ -179,6 +181,8 @@ interface AppState {
   patients: PatientTreeNode[]
   /** The unmasked tree, for masking display text (paths, folder names) -- never render names from it. */
   rawPatients: PatientTreeNode[]
+  /** Every library patient, also those not in the tree (removed source, missing files): what masking looks for. */
+  patientNames: { id: string; name: string }[]
   scanning: boolean
   scanError: string | null
   loadPatients: () => Promise<void>
@@ -194,6 +198,13 @@ interface AppState {
   refreshAfterLibrarySave: (opts?: { bustThumbs?: boolean }) => Promise<void>
   /** Scans every source folder, or only `source` (a just-added one). */
   rescan: (source?: string) => Promise<void>
+  /** Guide §1: takes recordings whose files are gone off the list. Automatic, so a failure changes and shows nothing. */
+  checkMissing: () => Promise<void>
+  /** Missing recordings with saved work, waiting for Delete permanently or Keep. */
+  missingPrompt: MissingAsk | null
+  /** Bumped whenever missing files, or files found again, may have changed what is hidden, so open lists of saved work read it again. */
+  missingVersion: number
+  resolveMissing: (choice: 'delete' | 'keep') => Promise<void>
 
   query: string
   setQuery: (query: string) => void
@@ -464,8 +475,94 @@ function swapSides(then?: () => void): void {
  * it, because main-process error text often carries a patient-named path (F49).
  */
 export function maskForDisplay(text: string): string {
-  const { settings, rawPatients } = useAppStore.getState()
-  return settings.hidePatientNames ? maskText(text, rawPatients) : text
+  const { settings, patientNames } = useAppStore.getState()
+  return settings.hidePatientNames ? maskText(text, patientNames) : text
+}
+
+/** The recordings on either side of the player: a check for missing files never removes their rows. */
+function openRecordingIds(): number[] {
+  const { selectedRecording, compareRecording } = useAppStore.getState()
+  return [selectedRecording, compareRecording].flatMap((r) => (r ? [r.id] : []))
+}
+
+/** Checks for missing files running now (a rescan's own can overlap an automatic one). */
+let missingChecks = 0
+let answeringMissing = false
+
+/** One check for missing files; a recording opened while it runs is reported too, so its row is not removed. */
+async function findMissing(): Promise<MissingCheckResult> {
+  const ask = (): Promise<MissingCheckResult> => {
+    const answer = window.api.library.checkMissing(openRecordingIds())
+    // Awaited below; this only stops an overtaken one counting as unhandled.
+    answer.catch(() => undefined)
+    return answer
+  }
+  missingChecks++
+  let request = ask()
+  const unsubscribe = useAppStore.subscribe((now, before) => {
+    if (now.selectedRecording !== before.selectedRecording || now.compareRecording !== before.compareRecording) request = ask()
+  })
+  try {
+    let changed = false
+    for (;;) {
+      const current = request
+      const result = await current
+      changed = changed || result.changed
+      if (current === request) return { changed, ask: result.ask }
+    }
+  } finally {
+    unsubscribe()
+    missingChecks--
+  }
+}
+
+/**
+ * The Play all queue without the recordings that are gone. The one on screen stays, so it plays on; it
+ * leaves once it is closed (see the subscription at the end of this file).
+ */
+async function refreshPlayQueue(): Promise<void> {
+  const { getState: get } = useAppStore
+  const q = get().playQueue
+  if (!q) return
+  if (q.playlistId !== null) return get().reloadPlayQueue()
+  // A drop's queue has no playlist to re-read.
+  const shown = new Set(await window.api.library.shownRecordingIds(q.items.map((r) => r.id)))
+  const latest = get().playQueue
+  if (!latest || latest.playlistId !== null || latest.dropId !== q.dropId) return
+  const open = openRecordingIds()
+  for (const { id } of q.items) if (!shown.has(id) && !open.includes(id)) get().removeFromPlayQueue(id)
+}
+
+/**
+ * After what is hidden may have changed (files went missing, or a scan or an import found them again):
+ * playlists, bookmarks, notes, Play all and the resume offer follow. Never rejects.
+ */
+export async function refreshAfterMissing(): Promise<void> {
+  const { getState: get, setState: set } = useAppStore
+  set((s) => ({ missingVersion: s.missingVersion + 1 }))
+  const results = await Promise.allSettled([
+    get().activePlaylistId !== null ? get().refreshActivePlaylist() : get().loadPlaylists(),
+    get().loadMarks(),
+    refreshPlayQueue()
+  ])
+  for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after the missing-files check failed:', r.reason)
+  // Asked of main: a recording known only through a playlist's linked folder is not in the patient tree.
+  const resume = get().resumePrompt
+  if (resume) {
+    const shown = await window.api.library.shownRecordingIds([resume.recording.id]).catch(() => null)
+    if (shown?.length === 0 && get().resumePrompt === resume) set({ resumePrompt: null })
+  }
+  // A patient who left the list is not left selected: Bookmarks would offer to bookmark them again.
+  const { selectedPatientId, selectedRecording, rawPatients } = get()
+  if (selectedPatientId && !selectedRecording && !rawPatients.some((p) => p.id === selectedPatientId)) set({ selectedPatientId: null })
+}
+
+function askAboutMissing(ask: MissingAsk): void {
+  // While an answer is being carried out, what else is missing waits for the next check.
+  if (answeringMissing) return
+  // Without the patients' names the question could not hide them; the next check asks.
+  if (useAppStore.getState().libraryReadFailed) return
+  useAppStore.setState({ missingPrompt: ask.recordings.length + ask.patients.length > 0 ? ask : null })
 }
 
 function keptMessages(kept: { fileName: string }[]): string[] {
@@ -646,6 +743,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   patients: [],
   rawPatients: [],
+  patientNames: [],
   scanning: false,
   scanError: null,
   thumbVersion: 0,
@@ -653,28 +751,29 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (opts?.bustThumbs) set((s) => ({ thumbVersion: s.thumbVersion + 1 }))
     // Independent: one failing must not skip the other. A stale view is
     // acceptable (the save itself succeeded), but leave a local trace.
-    const results = await Promise.allSettled([
-      get().loadPatients(),
-      get().activePlaylistId !== null ? get().refreshActivePlaylist() : Promise.resolve(),
-      // Item counts in the playlist list can change too (captures added during Play all, or undone).
-      get().loadPlaylists()
-    ])
-    for (const r of results) if (r.status === 'rejected') console.warn('[library] refresh after save failed:', r.reason)
+    await get()
+      .loadPatients()
+      .catch((err: unknown) => console.warn('[library] refresh after save failed:', err))
+    // Playlist contents and counts can change too (captures added during Play all, or undone), and a save
+    // onto a missing recording's file brings its bookmark and notes back.
+    await refreshAfterMissing()
   },
   libraryReadFailed: false,
   loadPatients: () => {
     const token = patientsRequest.begin()
     const load = (async () => {
       let rawPatients: Awaited<ReturnType<typeof window.api.library.getPatientTree>>
+      let patientNames: Awaited<ReturnType<typeof window.api.library.getPatientNames>>
       try {
         rawPatients = await window.api.library.getPatientTree()
+        patientNames = await window.api.library.getPatientNames()
       } catch (err) {
         if (patientsRequest.isLatest(token)) set({ libraryReadFailed: true })
         throw err
       }
       // Loads can finish out of order: an overtaken one leaves the screen to the newer one, and waits for it.
       if (!patientsRequest.isLatest(token)) return patientsLoad
-      set({ rawPatients, patients: displayedPatients(rawPatients, get().settings.hidePatientNames), libraryReadFailed: false })
+      set({ rawPatients, patientNames, patients: displayedPatients(rawPatients, get().settings.hidePatientNames), libraryReadFailed: false })
     })()
     patientsLoad = load
     return load
@@ -685,11 +784,59 @@ export const useAppStore = create<AppState>((set, get) => ({
       const result = await window.api.library.scan(source)
       // M5: an unplugged drive doesn't stop the other sources; say which could not be read.
       if (result.unreadableSources.length > 0) set({ scanError: unreadableSourcesMessage(result.unreadableSources) })
+      // The scan only adds: the same pass takes missing files off. A failed check leaves them listed.
+      const missing = await findMissing().catch((err: unknown) => {
+        console.warn('[library] check for missing files failed:', err)
+        return null
+      })
       await get().loadPatients()
+      // Also when the check reports no change: the scan itself may have brought a missing file back.
+      await refreshAfterMissing()
+      if (missing) askAboutMissing(missing.ask)
     } catch (err) {
       set({ scanError: cleanIpcError(err) })
     } finally {
       set({ scanning: false })
+    }
+  },
+  checkMissing: async () => {
+    // A rescan does its own; an open question is answered first.
+    if (get().scanning || missingChecks > 0 || get().missingPrompt) return
+    try {
+      const { changed, ask } = await findMissing()
+      if (changed) {
+        await get().loadPatients()
+        await refreshAfterMissing()
+      }
+      askAboutMissing(ask)
+    } catch (err) {
+      console.warn('[library] check for missing files failed:', err)
+    }
+  },
+  missingPrompt: null,
+  missingVersion: 0,
+  resolveMissing: async (choice) => {
+    const prompt = get().missingPrompt
+    if (!prompt || answeringMissing) return
+    answeringMissing = true
+    const ids = { recordingIds: prompt.recordings.map((r) => r.id), patientIds: prompt.patients.map((p) => p.id) }
+    try {
+      if (choice === 'keep') await window.api.library.keepMissing(ids)
+      else {
+        const { skipped } = await window.api.library.deleteMissing(ids, openRecordingIds())
+        if (skipped > 0) {
+          get().showToast(`${skipped === 1 ? 'One was' : `${skipped} were`} not deleted: back on the disk, open in the player, or not possible to check just now.`, 6000)
+        }
+      }
+      // Taken down before the patients reload: a deleted patient's name could no longer be masked in it.
+      set({ missingPrompt: null })
+      await get().loadPatients()
+      await refreshAfterMissing()
+    } catch (err) {
+      get().showToast(cleanIpcError(err) || (choice === 'keep' ? 'Could not save that choice.' : 'Could not delete the missing recordings.'), 5000)
+    } finally {
+      answeringMissing = false
+      set({ missingPrompt: null })
     }
   },
 
@@ -944,7 +1091,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     // (non-undoable) delete rather than blocking the deletion on it.
     let snapshot: PlaylistDetail | null = null
     try {
-      snapshot = await window.api.playlists.getTree(playlistId)
+      snapshot = await window.api.playlists.getTree(playlistId, { includeHidden: true })
     } catch {
       snapshot = null
     }
@@ -971,14 +1118,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       get().showToast(`Could not restore "${maskForDisplay(snapshot.name)}": ${cleanIpcError(err)}`)
       return
     }
-    // Straight IPC calls: the store actions would reload the tree and toast for every item.
-    const actions: RestoreActions = {
-      addGroup: window.api.playlists.addGroup,
-      addRecordingToPlaylist: window.api.playlists.addRecording,
-      addLinkedFolder: (playlistId, parentGroupId, folderPath) => window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folderPath!)
+    try {
+      failures.push(...(await window.api.playlists.restoreItems(playlist.id, null, snapshot.items)))
+    } catch (err) {
+      failures.push(cleanIpcError(err))
     }
     try {
-      await restorePlaylistItems(snapshot.items, playlist.id, null, actions, failures)
       await get().loadPlaylists()
       await get().selectPlaylist(playlist.id)
     } catch (err) {
@@ -1335,3 +1480,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     window.api.settings.setResume(recordingId, positionSeconds).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not save the resume position.'))
   }
 }))
+
+// A missing recording's work shows only while it is open (guide §1), so main always knows what is open, and
+// closing such a recording hides its work everywhere. Its row is left for a later check.
+useAppStore.subscribe((now, before) => {
+  if (now.selectedRecording?.id === before.selectedRecording?.id && now.compareRecording?.id === before.compareRecording?.id) return
+  window.api.library
+    .setOpenRecordings(openRecordingIds())
+    .then((changed) => (changed ? refreshAfterMissing() : undefined))
+    .catch((err: unknown) => console.warn('[library] could not report the open recordings:', err))
+})

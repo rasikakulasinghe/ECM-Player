@@ -142,23 +142,28 @@ export default function Search(): JSX.Element {
       </div>
 
       {sourceFolders.length >= 2 ? (
-        <div style={{ padding: '0 14px 10px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
-          <label htmlFor="search-source-filter" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
-            Source
-          </label>
-          <select
-            id="search-source-filter"
-            value={sourceFilter ?? ''}
-            onChange={(e) => setChosenSource(e.target.value || null)}
-            style={{ flex: 1, minWidth: 0, height: 32, padding: '0 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 13.5 }}
-          >
-            <option value="">All sources</option>
-            {sourceFolders.map((source) => (
-              <option key={source} value={source} title={mask(source)}>
-                {mask(folderLabel(source))}
-              </option>
-            ))}
-          </select>
+        <div style={{ padding: '0 14px 10px 16px' }}>
+          <div className="source-filter">
+            <svg className="source-filter-folder" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinejoin="round" aria-hidden="true">
+              <path d="M3 6h6l2 2h10v11H3z" />
+            </svg>
+            <select
+              aria-label="Show patients from source"
+              title={sourceFilter ? mask(sourceFilter) : undefined}
+              value={sourceFilter ?? ''}
+              onChange={(e) => setChosenSource(e.target.value || null)}
+            >
+              <option value="">All sources</option>
+              {sourceFolders.map((source) => (
+                <option key={source} value={source} title={mask(source)}>
+                  {mask(folderLabel(source))}
+                </option>
+              ))}
+            </select>
+            <svg className="source-filter-arrow" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+              <path d="M6 9l6 6 6-6" />
+            </svg>
+          </div>
         </div>
       ) : null}
 

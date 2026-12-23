@@ -16,7 +16,8 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const rememberLastExportFolder = useAppStore((s) => s.settings.rememberLastExportFolder)
   const recentExportFolders = useAppStore((s) => s.settings.recentExportFolders)
   const updateSettings = useAppStore((s) => s.updateSettings)
-  const rawPatients = useAppStore((s) => s.rawPatients)
+  const patientNames = useAppStore((s) => s.patientNames)
+  const missingVersion = useAppStore((s) => s.missingVersion)
   const [options, setOptions] = useState<ExportPlaylistOption[] | null>(null)
   const [selected, setSelected] = useState<Set<number>>(new Set(initialPlaylistId !== null ? [initialPlaylistId] : []))
   const [hidePatientNamesChoice, setHidePatientNames] = useState(defaultHidePatientNames)
@@ -54,7 +55,9 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         setSelected((prev) => new Set([...prev].filter((id) => list.some((o) => o.id === id))))
       })
       .catch((err: unknown) => setError(`Could not list the playlists: ${cleanIpcError(err) || 'unknown error'}`))
-  }, [])
+    // Read again when missing files changed what the playlists show.
+    setTrees({})
+  }, [missingVersion])
 
   useEffect(() => window.api.export.onProgress(setProgress), [])
 
@@ -121,7 +124,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
 
   // With Hide patient names on, the suggestion has patient names/IDs masked the same way the export
   // masks them (E-40); toggling the switch re-suggests unless the user has typed their own name.
-  const exportMask = useMemo(() => (hidePatientNames ? exportMasker(rawPatients) : (text: string) => text), [hidePatientNames, rawPatients])
+  const exportMask = useMemo(() => (hidePatientNames ? exportMasker(patientNames) : (text: string) => text), [hidePatientNames, patientNames])
   useEffect(() => {
     if (!folderNameEdited) setFolderName(exportMask(suggestedFolderName(chosen.map((o) => exportMask(o.name)))))
   }, [chosen, folderNameEdited, exportMask])

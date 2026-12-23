@@ -1,6 +1,8 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import * as playlists from '../playlists'
 import { findRelinkCandidates } from '../import'
+import { assertId } from '../captureInput'
+import { assertSnapshotItems } from '../playlistRows'
 import type {
   FolderPreviewResult,
   LinkedFolderScanResult,
@@ -13,8 +15,8 @@ import type {
 export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('playlists:list', (): PlaylistSummary[] => playlists.listPlaylists())
 
-  ipcMain.handle('playlists:getTree', (_event, playlistId: number): Promise<PlaylistDetail> =>
-    playlists.getPlaylistTreeChecked(playlistId)
+  ipcMain.handle('playlists:getTree', (_event, playlistId: number, options?: { includeHidden?: boolean }): Promise<PlaylistDetail> =>
+    playlists.getPlaylistTreeChecked(playlistId, options?.includeHidden === true)
   )
 
   ipcMain.handle('playlists:create', (_event, name: string): PlaylistSummary => playlists.createPlaylist(name))
@@ -48,6 +50,13 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
   )
 
   ipcMain.handle('playlists:removeItem', (_event, itemId: number): void => playlists.removeItem(itemId))
+
+  ipcMain.handle('playlists:restoreItems', (_event, playlistId: unknown, parentGroupId: unknown, items: unknown): string[] => {
+    assertId(playlistId)
+    if (parentGroupId !== null) assertId(parentGroupId)
+    assertSnapshotItems(items)
+    return playlists.restoreItems(playlistId, parentGroupId, items)
+  })
 
   ipcMain.handle('playlists:moveItem', (_event, itemId: number, direction: 'up' | 'down'): void =>
     playlists.moveItem(itemId, direction)

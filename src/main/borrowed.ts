@@ -95,8 +95,8 @@ export function borrowImported(db: Db, added: readonly BorrowedEntry[], options:
   return registerBorrowed(db, added).map((e) => ({ recordingId: e.recordingId, visitCreated: e.createdVisitId !== null }))
 }
 
-/** True when the recording has notes, file bookmarks, an annotation or playlist rows -- releasing it would lose them. */
-function hasSavedData(db: Db, recordingId: number): boolean {
+/** True when the recording has notes, file bookmarks, an annotation or playlist rows -- removing its row would lose them. */
+export function hasSavedData(db: Db, recordingId: number): boolean {
   const checks: [string, unknown[]][] = [
     ['SELECT 1 FROM video_notes WHERE recording_id = ? LIMIT 1', [recordingId]],
     ["SELECT 1 FROM marks WHERE kind = 'file' AND ref_id = ? LIMIT 1", [String(recordingId)]],
@@ -106,14 +106,14 @@ function hasSavedData(db: Db, recordingId: number): boolean {
   return checks.some(([sql, args]) => !!db.prepare(sql).get(...args))
 }
 
-/** Removes a borrow-created visit once it holds no recordings. */
-function removeVisitIfEmpty(db: Db, visitId: number): void {
+/** Removes a visit (borrow-created, or whose folder is gone) once it holds no recordings. */
+export function removeVisitIfEmpty(db: Db, visitId: number): void {
   if (db.prepare('SELECT 1 FROM recordings WHERE assessment_id = ? LIMIT 1').get(visitId)) return
   db.prepare('DELETE FROM assessments WHERE id = ?').run(visitId)
 }
 
-/** Removes a borrow-created patient once it has no visits and no patient bookmark (a bookmark would be left dangling). */
-function removePatientIfEmpty(db: Db, patientId: string): void {
+/** Removes a patient once it has no visits and no patient bookmark (a bookmark would be left dangling). */
+export function removePatientIfEmpty(db: Db, patientId: string): void {
   if (db.prepare('SELECT 1 FROM assessments WHERE patient_id = ? LIMIT 1').get(patientId)) return
   if (db.prepare("SELECT 1 FROM marks WHERE kind = 'patient' AND ref_id = ? LIMIT 1").get(patientId)) return
   db.prepare('DELETE FROM patients WHERE id = ?').run(patientId)

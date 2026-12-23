@@ -94,6 +94,20 @@ describe('schema migration', () => {
     }
   })
 
+  it('adds the empty `missing` column to recordings and visits, and keeps a stored answer on the next start', () => {
+    const raw = phase1()
+    createTables(raw)
+    migrate(raw, wrap(raw, () => {}))
+    expect(rows(raw, 'SELECT missing FROM recordings')).toEqual([{ missing: null }, { missing: null }])
+    expect(rows(raw, 'SELECT missing FROM assessments')).toEqual([{ missing: null }])
+    raw.run("UPDATE recordings SET missing = 'kept' WHERE id = 1")
+    raw.run("UPDATE assessments SET missing = 'missing'")
+    migrate(raw, wrap(raw, () => {}))
+    expect(rows(raw, 'SELECT missing FROM recordings ORDER BY id')).toEqual([{ missing: 'kept' }, { missing: null }])
+    expect(rows(raw, 'SELECT missing FROM assessments')).toEqual([{ missing: 'missing' }])
+    expect(() => raw.run("UPDATE recordings SET missing = 'x'")).toThrow()
+  })
+
   it("accepts source = 'converted' after migrating, and cascades still work", () => {
     const raw = phase1()
     createTables(raw)

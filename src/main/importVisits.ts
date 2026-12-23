@@ -104,10 +104,13 @@ export interface ImportFilesDeps {
 /**
  * M9: an explicit add (Add from disk, a compare pick) into a visit of a removed source clears that
  * visit's source, so it shows again -- like any added-from-disk visit. A visit of a listed source keeps it.
+ * With no source its files are never checked again (missingFiles.ts), so none may stay marked missing.
  */
 export function unhideVisit(db: Db, assessmentId: number, sources: readonly string[], platform: string = process.platform): void {
   const row = db.prepare('SELECT source_folder FROM assessments WHERE id = ?').get(assessmentId) as { source_folder: string | null } | undefined
-  if (row && !visibleAssessment(row, sources, platform)) db.prepare('UPDATE assessments SET source_folder = NULL WHERE id = ?').run(assessmentId)
+  if (!row || visibleAssessment(row, sources, platform)) return
+  db.prepare('UPDATE assessments SET source_folder = NULL, missing = NULL WHERE id = ?').run(assessmentId)
+  db.prepare('UPDATE recordings SET missing = NULL WHERE assessment_id = ? AND missing IS NOT NULL').run(assessmentId)
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -133,7 +136,7 @@ export async function importFilesCore(
   }
   for (const filePath of paths) {
     const name = basename(filePath)
-    const existing = recordingRowByPath(db, filePath, platform) as { id: number; assessment_id: number | null } | undefined
+    const existing = recordingRowByPath(db, filePath, platform) as { id: number; assessment_id: number | null; missing?: string | null } | undefined
     if (existing) {
       try {
         if (existing.assessment_id === null) {
@@ -143,7 +146,11 @@ export async function importFilesCore(
             unhide(visit.id)
           })
         } else {
-          db.transaction(() => unhide(Number(existing.assessment_id)))
+          db.transaction(() => {
+            unhide(Number(existing.assessment_id))
+            // The user just picked it from disk, so it is not missing.
+            if (existing.missing) db.prepare('UPDATE recordings SET missing = NULL WHERE id = ?').run(existing.id)
+          })
         }
         recordingIds.push(Number(existing.id))
       } catch (err) {

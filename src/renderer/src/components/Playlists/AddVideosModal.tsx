@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react'
-import { flattenRecordings, useAppStore } from '../../state/store'
+import { flattenRecordings, refreshAfterMissing, useAppStore } from '../../state/store'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useModalDialog } from '../../lib/useModalDialog'
 import type { Recording } from '@shared/types'
@@ -180,6 +180,8 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
         }
       }
       await Promise.allSettled([refreshAfterAdd(), loadPatients(), loadPlaylistContents()])
+      // An added file may be one that was missing: its bookmark and notes show again.
+      void refreshAfterMissing()
       const already = alreadyCount ? `${alreadyCount} already in this playlist` : ''
       if (failures.length === 0 && addedCount > 0) {
         showToast(`Added ${addedCount} file${addedCount === 1 ? '' : 's'} from disk${already ? ` (${already})` : ''}.`)

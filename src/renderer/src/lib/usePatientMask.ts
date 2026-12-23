@@ -8,8 +8,8 @@ import { incomingPatients, maskText, type NamedPatient } from '@shared/patientMa
  */
 export function usePatientMask(incoming?: readonly NamedPatient[]): (text: string) => string {
   const hide = useAppStore((s) => s.settings.hidePatientNames)
-  const rawPatients = useAppStore((s) => s.rawPatients)
-  const patients = useMemo(() => (incoming ? [...rawPatients, ...incomingPatients(incoming)] : rawPatients), [rawPatients, incoming])
+  const known = useAppStore((s) => s.patientNames)
+  const patients = useMemo(() => (incoming ? [...known, ...incomingPatients(incoming)] : known), [known, incoming])
   return useCallback((text: string) => (hide ? maskText(text, patients) : text), [hide, patients])
 }
 

@@ -24,6 +24,7 @@ const SMALL_BTN = { height: 26, padding: '0 8px', fontSize: 12 }
 export default function VideoNotes(): JSX.Element {
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const videoNotes = useAppStore((s) => s.videoNotes)
+  const missingVersion = useAppStore((s) => s.missingVersion)
   const addVideoNote = useAppStore((s) => s.addVideoNote)
   const updateVideoNote = useAppStore((s) => s.updateVideoNote)
   const removeVideoNote = useAppStore((s) => s.removeVideoNote)
@@ -74,7 +75,8 @@ export default function VideoNotes(): JSX.Element {
     }
   }, [saver])
 
-  // The "All videos" list re-reads whenever this recording's notes change (add/edit/move/delete).
+  // The "All videos" list re-reads whenever this recording's notes change (add/edit/move/delete), and when
+  // missing files left the library or came back.
   useEffect(() => {
     if (scope !== 'all') return
     let cancelled = false
@@ -87,7 +89,7 @@ export default function VideoNotes(): JSX.Element {
     return () => {
       cancelled = true
     }
-  }, [scope, videoNotes])
+  }, [scope, videoNotes, missingVersion])
 
   const recordingInfo = useMemo(() => {
     const map = new Map<number, { recording: Recording; patientId: string; patientName: string }>()

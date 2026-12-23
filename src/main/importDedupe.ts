@@ -226,7 +226,7 @@ export function upsertImportedRecording(db: Db, destAssessmentId: number, f: Imp
     .prepare(
       `INSERT INTO recordings (assessment_id, file_path, file_name, kind, captured_at, fps, frame_count, duration, codec, thumb_path)
        VALUES (?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)
-       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id`
+       ON CONFLICT(file_path) DO UPDATE SET assessment_id = excluded.assessment_id, missing = NULL`
     )
     .run(destAssessmentId, f.destPath, f.fileName, f.kind, f.fps, f.frameCount, f.duration, f.codec, f.thumbPath)
   const row = db.prepare('SELECT id FROM recordings WHERE file_path = ?').get(f.destPath) as { id: number } | undefined

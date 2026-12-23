@@ -192,6 +192,43 @@ input[type='range'] {
   background: var(--bg-button-hover);
 }
 
+/* Find a patient › source filter: the search box's look on a native select. */
+.source-filter {
+  position: relative;
+}
+
+.source-filter select {
+  width: 100%;
+  height: 40px;
+  padding: 0 36px 0 38px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--bg-input);
+  color: var(--text);
+  font-family: inherit;
+  font-size: 14.5px;
+  appearance: none;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.source-filter svg {
+  position: absolute;
+  top: 12px;
+  color: var(--text-faint);
+  pointer-events: none;
+}
+
+.source-filter-folder {
+  left: 13px;
+}
+
+.source-filter-arrow {
+  right: 11px;
+}
+
 /* Shared dropdown/context-menu item (the Playlists
    sidebar context menu): consistent hover + keyboard-focus feedback instead
    of relying on each menu's own duplicated inline style. */

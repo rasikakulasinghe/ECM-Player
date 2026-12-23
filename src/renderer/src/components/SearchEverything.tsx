@@ -43,6 +43,7 @@ export default function SearchEverything(): JSX.Element | null {
   const playlists = useAppStore((s) => s.playlists)
   const marks = useAppStore((s) => s.marks)
   const videoNotes = useAppStore((s) => s.videoNotes)
+  const missingVersion = useAppStore((s) => s.missingVersion)
   const recentRecordingIds = useAppStore((s) => s.recentRecordingIds)
   const setTab = useAppStore((s) => s.setTab)
   const setQuery = useAppStore((s) => s.setQuery)
@@ -61,8 +62,13 @@ export default function SearchEverything(): JSX.Element | null {
       setLocalQuery('')
       setActiveIndex(0)
       setTimeout(() => inputRef.current?.focus(), 0)
-      let cancelled = false
       setAllNotes(null)
+    }
+  }, [open])
+  // Again when missing files changed what is hidden.
+  useEffect(() => {
+    if (open) {
+      let cancelled = false
       window.api.videoNotes
         .listAll()
         .then((notes) => {
@@ -73,7 +79,7 @@ export default function SearchEverything(): JSX.Element | null {
         cancelled = true
       }
     }
-  }, [open])
+  }, [open, missingVersion])
   const notes = allNotes ?? videoNotes
 
   const allRecordings = useMemo(() => flattenRecordings(patients), [patients])

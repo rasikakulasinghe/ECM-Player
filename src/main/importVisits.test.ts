@@ -126,6 +126,21 @@ describe('importFilesCore (F4, T5)', () => {
     ])
   })
 
+  it('clears the missing marks of a file picked again, and of a whole visit that leaves its removed source', async () => {
+    const d = await full()
+    d.prepare("INSERT INTO patients (id, name) VALUES ('P1', 'Name')").run()
+    for (const root of ['A:', 'B:']) {
+      d.prepare("INSERT INTO assessments (patient_id, folder_path, raw_folder_name, source_folder, missing) VALUES ('P1', ?, 'v', ?, 'missing')").run(`${root}\\v`, `${root}\\`)
+    }
+    for (const [visit, path] of [[1, 'A:\\v\\a.mp4'], [1, 'A:\\v\\b.mp4'], [2, 'B:\\v\\a.mp4'], [2, 'B:\\v\\b.mp4']]) {
+      d.prepare("INSERT INTO recordings (assessment_id, file_path, file_name, kind, missing) VALUES (?, ?, 'f', 'video', 'kept')").run(visit, path)
+    }
+    await importFilesCore(d, ['A:\\v\\a.mp4', 'B:\\v\\a.mp4'], { probe: async () => probed, classify, parse, platform: 'win32', sources: ['A:\\'] })
+    // A: is still a source, so its other file waits for the next check; B:'s files are never checked again.
+    expect(d.prepare('SELECT missing FROM recordings ORDER BY id').all()).toEqual([{ missing: null }, { missing: 'kept' }, { missing: null }, { missing: null }])
+    expect(d.prepare('SELECT missing FROM assessments WHERE id = 2').get()).toEqual({ missing: null })
+  })
+
   it('skips DICOM and unknown files with a pointer to the Converter', async () => {
     const d = await full()
     const res = await importFilesCore(d, ['C:\\pc\\x\\a.dcm', 'C:\\pc\\x\\b.xyz'], { probe: async () => probed, classify, parse, platform: 'win32' })

@@ -9,13 +9,15 @@ export interface TreeAssessmentRow {
   raw_folder_name: string
   date: string | null
   source_folder: string | null
+  /** Set while its folder is gone from the source (missingFiles.ts). */
+  missing: string | null
 }
 
 /**
  * The patient tree from three flat reads (A-38): patients in their order, each with its visits in
  * theirs, each visit with its recordings (in theirs) and its other files.
  *
- * `visible` leaves out the visits of a removed source folder (M3). A patient who had visits but has
+ * `visible` leaves out the visits of a removed source folder (M3) and those whose folder is gone. A patient who had visits but has
  * none left is left out too; a patient who never had a visit is still listed, as before.
  */
 export function assemblePatientTree(

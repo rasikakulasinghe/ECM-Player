@@ -12,8 +12,8 @@ describe('assemblePatientTree (T18)', () => {
         { id: 'p1', name: 'Beta' }
       ],
       [
-        { id: 10, patient_id: 'p1', folder_path: 'C:/a', raw_folder_name: 'a', date: '2026-01-01', source_folder: null },
-        { id: 11, patient_id: 'p1', folder_path: 'C:/b', raw_folder_name: 'b', date: '2026-02-01', source_folder: 'C:/' }
+        { id: 10, patient_id: 'p1', folder_path: 'C:/a', raw_folder_name: 'a', date: '2026-01-01', source_folder: null, missing: null },
+        { id: 11, patient_id: 'p1', folder_path: 'C:/b', raw_folder_name: 'b', date: '2026-02-01', source_folder: 'C:/', missing: null }
       ],
       [
         { assessmentId: 11, recording: rec(3) },
@@ -35,10 +35,10 @@ describe('assemblePatientTree (T18)', () => {
 
 describe('assemblePatientTree hiding a removed source (M3, M6)', () => {
   const visits = [
-    { id: 1, patient_id: 'both', folder_path: 'A/1', raw_folder_name: '1', date: null, source_folder: 'A' },
-    { id: 2, patient_id: 'both', folder_path: 'B/2', raw_folder_name: '2', date: null, source_folder: 'B' },
-    { id: 3, patient_id: 'onlyB', folder_path: 'B/3', raw_folder_name: '3', date: null, source_folder: 'B' },
-    { id: 4, patient_id: 'imported', folder_path: 'X/4', raw_folder_name: '4', date: null, source_folder: null }
+    { id: 1, patient_id: 'both', folder_path: 'A/1', raw_folder_name: '1', date: null, source_folder: 'A', missing: null },
+    { id: 2, patient_id: 'both', folder_path: 'B/2', raw_folder_name: '2', date: null, source_folder: 'B', missing: null },
+    { id: 3, patient_id: 'onlyB', folder_path: 'B/3', raw_folder_name: '3', date: null, source_folder: 'B', missing: null },
+    { id: 4, patient_id: 'imported', folder_path: 'X/4', raw_folder_name: '4', date: null, source_folder: null, missing: null }
   ]
   const patients = ['both', 'onlyB', 'imported', 'novisits'].map((id) => ({ id, name: id }))
 

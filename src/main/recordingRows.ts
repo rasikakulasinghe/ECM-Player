@@ -15,7 +15,7 @@ export function recordingRowByPath(db: Db, filePath: string, platform: string = 
 
 /**
  * A scan's insert-or-update. A rescan passes nulls for a file it did not probe (CR-47), so what is
- * already stored is kept.
+ * already stored is kept. The file was just listed, so it is no longer missing (missingFiles.ts).
  */
 export const UPSERT_SCANNED_RECORDING = `
   INSERT INTO recordings (
@@ -28,7 +28,8 @@ export const UPSERT_SCANNED_RECORDING = `
     frame_count = COALESCE(excluded.frame_count, recordings.frame_count),
     duration = COALESCE(excluded.duration, recordings.duration),
     codec = COALESCE(excluded.codec, recordings.codec),
-    thumb_path = COALESCE(excluded.thumb_path, recordings.thumb_path)
+    thumb_path = COALESCE(excluded.thumb_path, recordings.thumb_path),
+    missing = NULL
 `
 
 /** One probed file of a visit folder, as a scan writes it. */
@@ -68,7 +69,8 @@ export function writeScannedFolder(
       patient_id = excluded.patient_id,
       raw_folder_name = excluded.raw_folder_name,
       date = COALESCE(excluded.date, assessments.date),
-      source_folder = COALESCE(excluded.source_folder, assessments.source_folder)
+      source_folder = COALESCE(excluded.source_folder, assessments.source_folder),
+      missing = NULL
   `)
   const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
   const upsertRecording = db.prepare(UPSERT_SCANNED_RECORDING)

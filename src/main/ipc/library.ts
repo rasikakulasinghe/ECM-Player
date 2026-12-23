@@ -19,6 +19,7 @@ import { addSource, firstExistingSource, readSourceFolders, samePath, SOURCE_FOL
 import { mapLimit } from '../mapLimit'
 import { createSingleFlight } from '../singleFlight'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
+import { checkMissing, deleteMissing, keepMissing, openRecordings, setOpenRecordings, shownRecordingIds, visitStillThere, type FolderNames, type MissingDeps } from '../missingFiles'
 import { borrowImported, isBorrowOption, keepBorrowed, releaseBorrowed, type KeepRequest } from '../borrowed'
 import { searchFolders } from '../folderSearch'
 import { pictureFolderCandidates } from '../pictureFolders'
@@ -41,6 +42,9 @@ import type {
   DropToPlayResult,
   FolderHit,
   LibraryAddResult,
+  MissingCheckResult,
+  MissingDeleteResult,
+  MissingIds,
   OtherFile,
   PatientTreeNode,
   Recording,
@@ -147,8 +151,30 @@ function isKeepList(value: unknown): value is KeepRequest[] {
   )
 }
 
+function isMissingIds(value: unknown): value is MissingIds {
+  if (!value || typeof value !== 'object') return false
+  const { recordingIds, patientIds } = value as Record<string, unknown>
+  return isIdList(recordingIds) && Array.isArray(patientIds) && patientIds.every((id) => typeof id === 'string')
+}
+
 /** The single-flight key of a scan of every source (a real path never contains a NUL). */
 const ALL_SOURCES = '\u0000all'
+/** ...and of a check for missing files. */
+const CHECK_MISSING = '\u0000missing'
+
+const missingDeps: MissingDeps = {
+  list: async (folder): Promise<FolderNames> => {
+    try {
+      return await readdir(folder)
+    } catch (err) {
+      const code = (err as NodeJS.ErrnoException).code
+      return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'unreadable'
+    }
+  },
+  sources: () => readSourceFolders(getSetting),
+  openIds: openRecordings,
+  unlink
+}
 
 const DEFAULT_SEARCH_FOLDERS = ['desktop', 'documents', 'downloads', 'videos', 'pictures'] as const
 
@@ -165,7 +191,12 @@ function parseFolderList(raw: string | null): string[] {
 export function registerLibraryHandlers(): void {
   // Listing folders is asynchronous, so a second Rescan could otherwise run through the first: one
   // scan at a time, and a Rescan while one runs joins it. The list is read when the scan starts.
-  const scanOnce = createSingleFlight((key: string): Promise<ScanResult> => scanSources(key === ALL_SOURCES ? readSourceFolders(getSetting) : [key]))
+  // The check for missing files takes its turn with them: it must not judge by a listing older than a scan.
+  const libraryJob = createSingleFlight(
+    (key: string): Promise<ScanResult | MissingCheckResult> =>
+      key === CHECK_MISSING ? checkMissing(getDb(), missingDeps) : scanSources(key === ALL_SOURCES ? readSourceFolders(getSetting) : [key])
+  )
+  const scanOnce = (key: string): Promise<ScanResult> => libraryJob(key) as Promise<ScanResult>
 
   ipcMain.handle('library:scan', async (_event, sourcePath?: unknown): Promise<ScanResult> => {
     const sources = readSourceFolders(getSetting)
@@ -177,6 +208,39 @@ export function registerLibraryHandlers(): void {
     return scanOnce(source)
   })
 
+  // Guide §1: files deleted from a source folder leave the list.
+  ipcMain.handle('library:checkMissing', (_event, openIds: unknown): Promise<MissingCheckResult> => {
+    if (!isIdList(openIds)) throw new Error('Expected a list of recording ids.')
+    // Also for a check already running, which reads them just before it removes anything.
+    setOpenRecordings(getDb(), openIds)
+    return libraryJob(CHECK_MISSING) as Promise<MissingCheckResult>
+  })
+
+  ipcMain.handle('library:deleteMissing', (_event, ids: unknown, openIds: unknown): Promise<MissingDeleteResult> => {
+    if (!isMissingIds(ids) || !isIdList(openIds)) throw new Error('Expected the missing recordings and patients to delete.')
+    setOpenRecordings(getDb(), openIds)
+    return deleteMissing(getDb(), ids, missingDeps)
+  })
+
+  ipcMain.handle('library:keepMissing', (_event, ids: unknown): void => {
+    if (!isMissingIds(ids)) throw new Error('Expected the missing recordings and patients to keep.')
+    keepMissing(getDb(), ids)
+  })
+
+  ipcMain.handle('library:setOpenRecordings', (_event, openIds: unknown): boolean => {
+    if (!isIdList(openIds)) throw new Error('Expected a list of recording ids.')
+    return setOpenRecordings(getDb(), openIds)
+  })
+
+  ipcMain.handle('library:shownRecordingIds', (_event, ids: unknown): number[] => {
+    if (!isIdList(ids)) throw new Error('Expected a list of recording ids.')
+    return shownRecordingIds(getDb(), ids)
+  })
+
+  ipcMain.handle('library:getPatientNames', (): { id: string; name: string }[] =>
+    getDb().prepare('SELECT id, name FROM patients').all() as { id: string; name: string }[]
+  )
+
   ipcMain.handle('library:getPatientTree', async (): Promise<PatientTreeNode[]> => {
     const db = getDb()
     const patients = db.prepare('SELECT id, name FROM patients ORDER BY name').all() as {
@@ -186,13 +250,15 @@ export function registerLibraryHandlers(): void {
     // Three queries for the whole tree, grouped here, instead of two per patient and per visit (A-38).
     type AssessmentRow = TreeAssessmentRow
     const allAssessmentRows = db
-      .prepare('SELECT id, patient_id, folder_path, raw_folder_name, date, source_folder FROM assessments ORDER BY date')
+      .prepare('SELECT id, patient_id, folder_path, raw_folder_name, date, source_folder, missing FROM assessments ORDER BY date')
       .all() as AssessmentRow[]
     // A removed source's visits are left out here, never deleted (M3); untagged visits always show (M6).
     const sources = readSourceFolders(getSetting)
-    const isVisible = (row: TreeAssessmentRow): boolean => visibleAssessment(row, sources)
+    // Files gone from their source folder are left out too, and so are visits whose folder is.
+    const recordingRows = db.prepare('SELECT * FROM recordings WHERE assessment_id IS NOT NULL AND missing IS NULL ORDER BY captured_at').all() as RecordingRow[]
+    const liveVisits = new Set(recordingRows.map((row) => Number(row.assessment_id)))
+    const isVisible = (row: TreeAssessmentRow): boolean => visibleAssessment(row, sources) && visitStillThere(row, liveVisits)
     const assessmentRows = allAssessmentRows.filter(isVisible)
-    const recordingRows = db.prepare('SELECT * FROM recordings WHERE assessment_id IS NOT NULL ORDER BY captured_at').all() as RecordingRow[]
     const bookmarked = new Set(
       (db.prepare("SELECT ref_id FROM marks WHERE kind = 'patient'").all() as { ref_id: string }[]).map((m) => m.ref_id)
     )

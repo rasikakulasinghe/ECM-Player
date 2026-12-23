@@ -27,6 +27,9 @@ import type {
   ImportRunResult,
   ImportVerifyResult,
   LibraryAddResult,
+  MissingCheckResult,
+  MissingDeleteResult,
+  MissingIds,
   LinkedFolderScanResult,
   Mark,
   PatientTreeNode,
@@ -108,6 +111,12 @@ const api: PreloadApi = {
     },
     scan: (sourcePath?: string) => ipcRenderer.invoke('library:scan', sourcePath) as Promise<ScanResult>,
     getPatientTree: () => ipcRenderer.invoke('library:getPatientTree') as Promise<PatientTreeNode[]>,
+    getPatientNames: () => ipcRenderer.invoke('library:getPatientNames') as Promise<{ id: string; name: string }[]>,
+    checkMissing: (openIds: number[]) => ipcRenderer.invoke('library:checkMissing', openIds) as Promise<MissingCheckResult>,
+    deleteMissing: (ids: MissingIds, openIds: number[]) => ipcRenderer.invoke('library:deleteMissing', ids, openIds) as Promise<MissingDeleteResult>,
+    setOpenRecordings: (openIds: number[]) => ipcRenderer.invoke('library:setOpenRecordings', openIds) as Promise<boolean>,
+    shownRecordingIds: (ids: number[]) => ipcRenderer.invoke('library:shownRecordingIds', ids) as Promise<number[]>,
+    keepMissing: (ids: MissingIds) => ipcRenderer.invoke('library:keepMissing', ids) as Promise<void>,
     setStudyType: (recordingId: number, studyType: StudyType) =>
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,
     getRecording: (recordingId: number) => ipcRenderer.invoke('library:getRecording', recordingId) as Promise<Recording | null>,
@@ -172,7 +181,7 @@ const api: PreloadApi = {
   },
   playlists: {
     list: () => ipcRenderer.invoke('playlists:list') as Promise<PlaylistSummary[]>,
-    getTree: (playlistId) => ipcRenderer.invoke('playlists:getTree', playlistId) as Promise<PlaylistDetail>,
+    getTree: (playlistId, options) => ipcRenderer.invoke('playlists:getTree', playlistId, options) as Promise<PlaylistDetail>,
     create: (name) => ipcRenderer.invoke('playlists:create', name) as Promise<PlaylistSummary>,
     rename: (playlistId, name) => ipcRenderer.invoke('playlists:rename', playlistId, name) as Promise<void>,
     remove: (playlistId) => ipcRenderer.invoke('playlists:remove', playlistId) as Promise<void>,
@@ -184,6 +193,8 @@ const api: PreloadApi = {
       ipcRenderer.invoke('playlists:addGroup', playlistId, parentGroupId, name) as Promise<PlaylistItemNode>,
     renameItem: (itemId, name) => ipcRenderer.invoke('playlists:renameItem', itemId, name) as Promise<void>,
     removeItem: (itemId) => ipcRenderer.invoke('playlists:removeItem', itemId) as Promise<void>,
+    restoreItems: (playlistId, parentGroupId, items) =>
+      ipcRenderer.invoke('playlists:restoreItems', playlistId, parentGroupId, items) as Promise<string[]>,
     moveItem: (itemId, direction) => ipcRenderer.invoke('playlists:moveItem', itemId, direction) as Promise<void>,
     moveItemToGroup: (itemId, newParentGroupId) =>
       ipcRenderer.invoke('playlists:moveItemToGroup', itemId, newParentGroupId) as Promise<void>,

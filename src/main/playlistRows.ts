@@ -1,3 +1,4 @@
+import type { PlaylistItemNode } from '@shared/types'
 import type { Db } from './dbWrap'
 import { rewritePathPrefix } from './playlistTree'
 
@@ -100,6 +101,105 @@ export function relinkFolderRows(db: Db, itemId: number, newFolderPath: string):
       }
     }
   })
+}
+
+/** Every playlist with its count and running time, both without the hidden recordings (missingFiles.ts). */
+export function playlistSummaryRows(db: Db, hidden: ReadonlySet<number>): { id: number; name: string; created_at: string; item_count: number; total_duration: number }[] {
+  return db
+    .prepare(
+      `SELECT pl.id, pl.name, pl.created_at,
+              COUNT(r.id) AS item_count,
+              COALESCE(SUM(r.duration), 0) AS total_duration
+       FROM playlists pl
+       LEFT JOIN playlist_items pi ON pi.playlist_id = pl.id AND pi.kind = 'recording'
+       LEFT JOIN recordings r ON r.id = pi.recording_id AND r.id NOT IN (${[...hidden].map(Number).join(',')})
+       GROUP BY pl.id
+       ORDER BY pl.created_at`
+    )
+    .all() as { id: number; name: string; created_at: string; item_count: number; total_duration: number }[]
+}
+
+/** A playlist's rows without those of hidden recordings; with `includeHidden`, all of them (an Undo snapshot). */
+export function playlistItemRows<T extends { recording_id: number | null }>(db: Db, playlistId: number, hidden: ReadonlySet<number>, includeHidden = false): T[] {
+  const rows = db.prepare('SELECT * FROM playlist_items WHERE playlist_id = ?').all(playlistId) as T[]
+  return includeHidden ? rows : rows.filter((row) => row.recording_id === null || !hidden.has(row.recording_id))
+}
+
+/** Swaps an item with the next one up or down that shows; the hidden rows between them keep their places. */
+export function moveItemRow(db: Db, itemId: number, direction: 'up' | 'down', hidden: ReadonlySet<number>): void {
+  const item = itemById(db, itemId)
+  if (!item) return
+  const siblings = (
+    db
+      .prepare('SELECT id, position, recording_id FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ? ORDER BY position')
+      .all(item.playlist_id, item.parent_group_id) as { id: number; position: number; recording_id: number | null }[]
+  ).filter((s) => s.id === itemId || s.recording_id === null || !hidden.has(s.recording_id))
+  const index = siblings.findIndex((s) => s.id === itemId)
+  const a = siblings[index]
+  const b = siblings[direction === 'up' ? index - 1 : index + 1]
+  if (!a || !b) return
+  const update = db.prepare('UPDATE playlist_items SET position = ? WHERE id = ?')
+  db.transaction(() => {
+    update.run(b.position, a.id)
+    update.run(a.position, b.id)
+  })
+}
+
+const ITEM_KINDS: readonly unknown[] = ['recording', 'group', 'linked_folder']
+
+function isSnapshotItem(value: unknown): value is PlaylistItemNode {
+  if (!value || typeof value !== 'object') return false
+  const { kind, position, recording, name, folderPath, linkedAt, addedAt, children } = value as Record<string, unknown>
+  if (!ITEM_KINDS.includes(kind) || !Number.isInteger(position)) return false
+  if (![name, folderPath, linkedAt, addedAt].every((text) => text === null || typeof text === 'string')) return false
+  if (recording !== null) {
+    if (!recording || typeof recording !== 'object') return false
+    const { id, fileName } = recording as Record<string, unknown>
+    if (!Number.isInteger(id) || typeof fileName !== 'string') return false
+  }
+  return Array.isArray(children) && children.every(isSnapshotItem)
+}
+
+/** Throws unless `items` is what a playlist snapshot holds: it comes back from the renderer. */
+export function assertSnapshotItems(items: unknown): asserts items is PlaylistItemNode[] {
+  if (!Array.isArray(items) || !items.every(isSnapshotItem)) throw new Error('Invalid playlist items.')
+}
+
+/**
+ * Undo: writes a snapshot's items back as rows, all or none. The given items go to the end of `parentGroupId`
+ * (top level when null) in snapshot order; everything below them is as it was, positions and dates included.
+ * It never looks on disk, so a linked folder that is gone and its missing recordings return too. Returns a
+ * line for each recording that is no longer in the library; those are left out.
+ */
+export function restoreItemRows(db: Db, playlistId: number, parentGroupId: number | null, items: readonly PlaylistItemNode[]): string[] {
+  if (!db.prepare('SELECT 1 FROM playlists WHERE id = ?').get(playlistId)) throw new Error('That playlist no longer exists.')
+  if (parentGroupId !== null) {
+    const parent = itemById(db, parentGroupId)
+    if (!parent || parent.playlist_id !== playlistId || parent.kind === 'recording') throw new Error('The group it was in is no longer in the playlist.')
+  }
+  const failures: string[] = []
+  const inLibrary = db.prepare('SELECT 1 FROM recordings WHERE id = ?')
+  const insert = db.prepare(
+    'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, name, folder_path, linked_at, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)'
+  )
+  const byPosition = (nodes: readonly PlaylistItemNode[]): PlaylistItemNode[] => [...nodes].sort((a, b) => a.position - b.position)
+  const write = (node: PlaylistItemNode, parentId: number | null, position: number): void => {
+    if (node.kind === 'recording') {
+      if (!node.recording || !inLibrary.get(node.recording.id)) {
+        failures.push(node.recording ? `${node.recording.fileName}: no longer in the library` : 'a recording that is no longer in the library')
+        return
+      }
+      insert.run(playlistId, parentId, position, node.kind, node.recording.id, null, null, null, node.addedAt)
+      return
+    }
+    const id = Number(insert.run(playlistId, parentId, position, node.kind, null, node.name, node.folderPath, node.linkedAt, node.addedAt).lastInsertRowid)
+    for (const child of byPosition(node.children)) write(child, id, child.position)
+  }
+  db.transaction(() => {
+    const end = nextPosition(db, playlistId, parentGroupId)
+    byPosition(items).forEach((node, i) => write(node, parentGroupId, end + i))
+  })
+  return failures
 }
 
 /** Groups rows by parent once (F13: the tree builder used to re-filter the whole list for every node). */
