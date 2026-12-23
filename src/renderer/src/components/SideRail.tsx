@@ -5,6 +5,7 @@ import { SETTINGS_MODAL_ID } from './SettingsModal'
 
 const ITEMS: { id: SideTab; label: string; d: string }[] = [
   { id: 'search', label: 'Search', d: 'M11 4a7 7 0 1 0 0 14a7 7 0 1 0 0-14M16 16l5 5' },
+  { id: 'sources', label: 'Sources', d: 'M3 6h6l2 2h10v11H3z' },
   { id: 'bookmarks', label: 'Bookmarks', d: 'M6 3h12v18l-6-4.5L6 21z' },
   { id: 'notes', label: 'Video notes', d: 'M4 5h16v12H4zM8 21h8M12 17v4' },
   { id: 'lists', label: 'Lists', d: 'M4 6h12M4 12h12M4 18h7M15 15v6l5-3z' }

@@ -28,9 +28,10 @@ import type { KindFilter, StudyFilter } from '../lib/fileStep'
 import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
+import { folderLabel, unreadableSourcesMessage } from '../lib/patientSearch'
 
 export type Tab = 'player' | 'playlists' | 'converter'
-export type SideTab = 'search' | 'bookmarks' | 'notes' | 'lists'
+export type SideTab = 'search' | 'sources' | 'bookmarks' | 'notes' | 'lists'
 export type SettingsSection = 'general' | 'playback' | 'importExport' | 'shortcuts' | 'about'
 
 export type RelinkTarget =
@@ -58,7 +59,7 @@ function saveRecentRecordingIds(ids: number[]): void {
 }
 
 const DEFAULT_SETTINGS: AppSettings = {
-  rootFolder: null,
+  sourceFolders: [],
   lastRecordingId: null,
   lastPositionSeconds: null,
   textSize: 'medium',
@@ -146,7 +147,10 @@ interface AppState {
   setSettingsSection: (section: SettingsSection) => void
   loadSettings: () => Promise<void>
   updateSettings: (partial: AppSettingsUpdate) => Promise<void>
-  chooseRootFolder: () => Promise<void>
+  /** Sources › Add folder…: picks a folder, adds it (or says why not) and scans it (M1, M2). */
+  addSourceFolder: () => Promise<void>
+  /** Sources › ×: takes a source off the list at once, hiding its patients, with Undo (M3). */
+  removeSourceFolder: (path: string) => Promise<void>
 
   searchOpen: boolean
   openSearch: () => void
@@ -183,7 +187,8 @@ interface AppState {
    * pixels) also bumps `thumbVersion` so images at unchanged paths re-load.
    */
   refreshAfterLibrarySave: (opts?: { bustThumbs?: boolean }) => Promise<void>
-  rescan: () => Promise<void>
+  /** Scans every source folder, or only `source` (a just-added one). */
+  rescan: (source?: string) => Promise<void>
 
   query: string
   setQuery: (query: string) => void
@@ -191,6 +196,8 @@ interface AppState {
   panelOpen: boolean
   sideTab: SideTab
   togglePanel: (tab: SideTab) => void
+  /** Opens the side panel on `tab` (never closes it, unlike togglePanel). */
+  showSidePanel: (tab: SideTab) => void
 
   selectedPatientId: string | null
   /** The file list's filters; kept here so the Stage's previous / next arrows walk the same visible list. */
@@ -568,12 +575,45 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Re-derive the displayed tree so toggling Hide patient names applies at once.
     set({ settings, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
   },
-  chooseRootFolder: async () => {
-    const folder = await window.api.settings.selectRootFolder()
-    if (folder) {
-      set((state) => ({ settings: { ...state.settings, rootFolder: folder } }))
-      await get().rescan()
+  addSourceFolder: async () => {
+    let result: Awaited<ReturnType<typeof window.api.settings.addSourceFolder>>
+    try {
+      result = await window.api.settings.addSourceFolder()
+    } catch (err) {
+      get().showToast(cleanIpcError(err) || 'Could not add that folder.', 5000)
+      return
     }
+    set((state) => ({ settings: { ...state.settings, sourceFolders: result.sourceFolders } }))
+    if (result.refused) {
+      get().showToast(result.refused, 5000)
+      return
+    }
+    if (result.added) await get().rescan(result.added)
+  },
+  removeSourceFolder: async (path) => {
+    let removed: Awaited<ReturnType<typeof window.api.settings.removeSourceFolder>>
+    try {
+      removed = await window.api.settings.removeSourceFolder(path)
+    } catch (err) {
+      get().showToast(cleanIpcError(err) || 'Could not remove that source folder.', 5000)
+      return
+    }
+    set((state) => ({ settings: { ...state.settings, sourceFolders: removed.sourceFolders } }))
+    if (removed.index < 0) return
+    // Masked now, while the patient list still holds this source's patients (R4).
+    const label = maskForDisplay(folderLabel(path))
+    await get().loadPatients().catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not reload the patient list.'))
+    get().showUndoToast(`Removed source "${label}". Its files are not deleted.`, () => {
+      void (async () => {
+        try {
+          const sourceFolders = await window.api.settings.restoreSourceFolder(path, removed.index)
+          set((state) => ({ settings: { ...state.settings, sourceFolders } }))
+          await get().loadPatients()
+        } catch (err) {
+          get().showToast(cleanIpcError(err) || 'Could not put the source folder back.', 5000)
+        }
+      })()
+    })
   },
 
   searchOpen: false,
@@ -629,10 +669,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     patientsLoad = load
     return load
   },
-  rescan: async () => {
+  rescan: async (source) => {
     set({ scanning: true, scanError: null })
     try {
-      await window.api.library.scan()
+      const result = await window.api.library.scan(source)
+      // M5: an unplugged drive doesn't stop the other sources; say which could not be read.
+      if (result.unreadableSources.length > 0) set({ scanError: unreadableSourcesMessage(result.unreadableSources) })
       await get().loadPatients()
     } catch (err) {
       set({ scanError: cleanIpcError(err) })
@@ -648,6 +690,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   sideTab: 'search',
   togglePanel: (tab) =>
     set((state) => (state.sideTab === tab && state.panelOpen ? { panelOpen: false } : { panelOpen: true, sideTab: tab })),
+  showSidePanel: (tab) => set({ panelOpen: true, sideTab: tab }),
 
   selectedPatientId: null,
   fileKindFilter: 'all',

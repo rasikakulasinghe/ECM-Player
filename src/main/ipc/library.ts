@@ -9,7 +9,9 @@ import { basename, dirname, extname, join } from 'node:path'
 import { isPathList, partitionDroppedPaths, pathKind } from '../droppedPaths'
 import { copyViaPart, writeFileViaTemp } from '../partFiles'
 import { getDb, getSetting } from '../db'
-import { scanLibrary } from '../scan'
+import { scanSources } from '../scan'
+import { NO_SOURCES_MESSAGE } from '../scanSources'
+import { firstExistingSource, readSourceFolders, samePath, sourceOf, visibleAssessment } from '../sourceFolders'
 import { mapLimit } from '../mapLimit'
 import { createSingleFlight } from '../singleFlight'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
@@ -71,7 +73,8 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
   const candidates = pictureFolderCandidates({
     besideVideo,
     visitFolder,
-    rootFolder: getSetting('root_folder'),
+    // The source holding the recording, else the first one that exists (guide §5 fallbacks).
+    rootFolder: pictureSourceFolder(recording.filePath),
     appDataFolder: app.getPath('userData'),
     preferImagesFolder: getSetting('save_captures_to_images_folder') === '1'
   })
@@ -84,6 +87,11 @@ async function writeNewPicture(recording: Recording, suffix: string, data: Array
   })
   if (saved.elsewhere) savedElsewhere.add(saved.path)
   return saved.path
+}
+
+function pictureSourceFolder(filePath: string): string | null {
+  const sources = readSourceFolders(getSetting)
+  return sourceOf(filePath, sources) ?? firstExistingSource(sources, existsSync)
 }
 
 // The tree is rebuilt often: re-list a visit folder only when its modified time changed (A-38).
@@ -134,6 +142,9 @@ function isKeepList(value: unknown): value is KeepRequest[] {
   )
 }
 
+/** The single-flight key of a scan of every source (a real path never contains a NUL). */
+const ALL_SOURCES = '\u0000all'
+
 const DEFAULT_SEARCH_FOLDERS = ['desktop', 'documents', 'downloads', 'videos', 'pictures'] as const
 
 function parseFolderList(raw: string | null): string[] {
@@ -147,15 +158,18 @@ function parseFolderList(raw: string | null): string[] {
 }
 
 export function registerLibraryHandlers(): void {
-  // Listing folders is asynchronous, so a second Rescan could otherwise run through the first.
-  const scanOnce = createSingleFlight(scanLibrary)
+  // Listing folders is asynchronous, so a second Rescan could otherwise run through the first: one
+  // scan at a time, and a Rescan while one runs joins it. The list is read when the scan starts.
+  const scanOnce = createSingleFlight((key: string): Promise<ScanResult> => scanSources(key === ALL_SOURCES ? readSourceFolders(getSetting) : [key]))
 
-  ipcMain.handle('library:scan', async (): Promise<ScanResult> => {
-    const root = getSetting('root_folder')
-    if (!root) {
-      throw new Error('No root folder set. Open Settings and choose your data folder first.')
-    }
-    return scanOnce(root)
+  ipcMain.handle('library:scan', async (_event, sourcePath?: unknown): Promise<ScanResult> => {
+    const sources = readSourceFolders(getSetting)
+    if (sources.length === 0) throw new Error(NO_SOURCES_MESSAGE)
+    if (sourcePath === undefined || sourcePath === null) return scanOnce(ALL_SOURCES)
+    // Sources › Add folder… scans just the new source; only a listed one, under its listed spelling.
+    const source = typeof sourcePath === 'string' ? sources.find((s) => samePath(s, sourcePath)) : undefined
+    if (!source) throw new Error('That folder is not one of your source folders.')
+    return scanOnce(source)
   })
 
   ipcMain.handle('library:getPatientTree', async (): Promise<PatientTreeNode[]> => {
@@ -166,9 +180,13 @@ export function registerLibraryHandlers(): void {
     }[]
     // Three queries for the whole tree, grouped here, instead of two per patient and per visit (A-38).
     type AssessmentRow = TreeAssessmentRow
-    const assessmentRows = db
-      .prepare('SELECT id, patient_id, folder_path, raw_folder_name, date FROM assessments ORDER BY date')
+    const allAssessmentRows = db
+      .prepare('SELECT id, patient_id, folder_path, raw_folder_name, date, source_folder FROM assessments ORDER BY date')
       .all() as AssessmentRow[]
+    // A removed source's visits are left out here, never deleted (M3); untagged visits always show (M6).
+    const sources = readSourceFolders(getSetting)
+    const isVisible = (row: TreeAssessmentRow): boolean => visibleAssessment(row, sources)
+    const assessmentRows = allAssessmentRows.filter(isVisible)
     const recordingRows = db.prepare('SELECT * FROM recordings WHERE assessment_id IS NOT NULL ORDER BY captured_at').all() as RecordingRow[]
     const bookmarked = new Set(
       (db.prepare("SELECT ref_id FROM marks WHERE kind = 'patient'").all() as { ref_id: string }[]).map((m) => m.ref_id)
@@ -180,10 +198,11 @@ export function registerLibraryHandlers(): void {
 
     return assemblePatientTree(
       patients,
-      assessmentRows,
+      allAssessmentRows,
       recordingRows.map((row) => ({ assessmentId: Number(row.assessment_id), recording: toRecording(row) })),
       otherFiles,
-      bookmarked
+      bookmarked,
+      isVisible
     )
   })
 

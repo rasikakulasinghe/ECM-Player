@@ -4,7 +4,8 @@ import { useAppStore } from '../../state/store'
 import { badgeFor } from '../../lib/badge'
 import Masked from '../Masked'
 import { activateOnKey } from '../../lib/activateOnKey'
-import { maskForDisplay } from '../../lib/usePatientMask'
+import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
+import { effectiveSourceFilter, filterPatients, folderLabel } from '../../lib/patientSearch'
 
 /** Guide §9: the small ribbon next to a patient or recording. Module-level so a toggle doesn't remount it (keeps focus). */
 function Ribbon({ on, label, onToggle }: { on: boolean; label: string; onToggle: (e: React.MouseEvent) => void }): JSX.Element {
@@ -75,11 +76,15 @@ export default function Search(): JSX.Element {
   const [expandedPatients, setExpandedPatients] = useState<Set<string>>(new Set())
   const [expandedAssessments, setExpandedAssessments] = useState<Set<number>>(new Set())
 
-  const filtered = useMemo(() => {
-    const q = query.trim().toLowerCase()
-    if (!q) return patients
-    return patients.filter((p) => p.name.toLowerCase().includes(q) || p.id.toLowerCase().includes(q))
-  }, [patients, query])
+  const sourceFolders = useAppStore((s) => s.settings.sourceFolders)
+  const showSidePanel = useAppStore((s) => s.showSidePanel)
+  const mask = usePatientMask()
+  // M8: the source filter, offered only with two or more sources.
+  const [chosenSource, setChosenSource] = useState<string | null>(null)
+  const sourceFilter = effectiveSourceFilter(chosenSource, sourceFolders)
+
+  // M7: name, ID, visit date or visit folder name (as shown, so a hidden name can't be searched for).
+  const filtered = useMemo(() => filterPatients(patients, query, sourceFilter, mask), [patients, query, sourceFilter, mask])
 
   function togglePatient(id: string): void {
     setExpandedPatients((prev) => {
@@ -129,12 +134,33 @@ export default function Search(): JSX.Element {
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Name or patient ID…"
+            placeholder="Name, ID, date or folder…"
             aria-label="Search patients"
             style={{ flex: 1, background: 'transparent', border: 'none', color: 'var(--text)', fontSize: 14.5, outline: 'none' }}
           />
         </div>
       </div>
+
+      {sourceFolders.length >= 2 ? (
+        <div style={{ padding: '0 14px 10px 16px', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <label htmlFor="search-source-filter" style={{ fontSize: 13, color: 'var(--text-muted)' }}>
+            Source
+          </label>
+          <select
+            id="search-source-filter"
+            value={sourceFilter ?? ''}
+            onChange={(e) => setChosenSource(e.target.value || null)}
+            style={{ flex: 1, minWidth: 0, height: 32, padding: '0 8px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 13.5 }}
+          >
+            <option value="">All sources</option>
+            {sourceFolders.map((source) => (
+              <option key={source} value={source} title={mask(source)}>
+                {mask(folderLabel(source))}
+              </option>
+            ))}
+          </select>
+        </div>
+      ) : null}
 
       {scanError ? (
         <div style={{ margin: '0 14px 10px', padding: 10, borderRadius: 8, background: 'var(--danger-bg)', color: 'var(--danger-text)', fontSize: 13 }}>
@@ -145,11 +171,25 @@ export default function Search(): JSX.Element {
       <div style={{ flex: 1, overflow: 'auto', padding: '0 10px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>
         {filtered.length === 0 ? (
           <div style={{ padding: '24px 8px', fontSize: 15, color: 'var(--text-muted)' }}>
-            {patients.length === 0
-              ? scanning
-                ? 'Scanning your library…'
-                : 'No patients yet. Open Settings and choose your data folder, then Rescan.'
-              : `No patient matches "${query}".`}
+            {patients.length === 0 ? (
+              scanning ? (
+                'Scanning your library…'
+              ) : sourceFolders.length > 0 ? (
+                'No patients found in your source folders. Rescan, or add another folder in Sources.'
+              ) : (
+                <>
+                  Add a source folder in{' '}
+                  <button type="button" onClick={() => showSidePanel('sources')} style={{ padding: 0, border: 'none', background: 'transparent', color: 'var(--accent-light)', fontSize: 'inherit', cursor: 'pointer', textDecoration: 'underline' }}>
+                    Sources
+                  </button>
+                  , then Rescan.
+                </>
+              )
+            ) : query.trim() ? (
+              `No patient matches "${query}".`
+            ) : (
+              'No patients from this source.'
+            )}
           </div>
         ) : (
           filtered.map((patient) => {

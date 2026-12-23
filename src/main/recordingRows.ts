@@ -57,23 +57,24 @@ export function storedScanPath(db: Db, filePath: string, platform: string = proc
 export function writeScannedFolder(
   db: Db,
   patient: { id: string; name: string; alreadyWritten: boolean },
-  visit: { folderPath: string; folderName: string; date: string | null },
+  visit: { folderPath: string; folderName: string; date: string | null; /** The source folder the scan found it in. */ sourceFolder: string | null },
   files: readonly ScannedFile[]
 ): void {
   const upsertPatient = db.prepare('INSERT INTO patients (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name')
   const upsertAssessment = db.prepare(`
-    INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)
-    VALUES (?, ?, ?, ?)
+    INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date, source_folder)
+    VALUES (?, ?, ?, ?, ?)
     ON CONFLICT(folder_path) DO UPDATE SET
       patient_id = excluded.patient_id,
       raw_folder_name = excluded.raw_folder_name,
-      date = COALESCE(excluded.date, assessments.date)
+      date = COALESCE(excluded.date, assessments.date),
+      source_folder = COALESCE(excluded.source_folder, assessments.source_folder)
   `)
   const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
   const upsertRecording = db.prepare(UPSERT_SCANNED_RECORDING)
   db.transaction(() => {
     if (!patient.alreadyWritten) upsertPatient.run(patient.id, patient.name)
-    upsertAssessment.run(patient.id, visit.folderPath, visit.folderName, visit.date)
+    upsertAssessment.run(patient.id, visit.folderPath, visit.folderName, visit.date, visit.sourceFolder)
     const assessmentRow = getAssessmentId.get(visit.folderPath) as { id: number }
     for (const r of files) {
       upsertRecording.run(assessmentRow.id, r.filePath, r.fileName, r.kind, r.capturedAt, r.fps, r.frameCount, r.duration, r.codec, r.thumbPath)

@@ -151,3 +151,50 @@ describe('annotations view_json (D9)', () => {
     expect(rows(raw, 'SELECT recording_id, view_json FROM annotations')).toEqual([{ recording_id: 2, view_json: null }])
   })
 })
+
+describe('assessments source_folder (M4)', () => {
+  /** A library from before source folders: one data folder and visits in it, in its _Imported folder, and elsewhere. */
+  function oldLibrary(root: string | null): SqlJsDatabase {
+    const raw = phase1()
+    createTables(raw)
+    if (root) raw.run('INSERT INTO settings (key, value) VALUES (?, ?)', ['root_folder', root])
+    raw.run(`
+      INSERT INTO assessments (patient_id, folder_path, raw_folder_name) VALUES ('p1', '/data/09-12-2026/1_2_A_20261209', 'a');
+      INSERT INTO assessments (patient_id, folder_path, raw_folder_name) VALUES ('p1', '/data/_Imported/x/1_2_A_20261210', 'b');
+      INSERT INTO assessments (patient_id, folder_path, raw_folder_name) VALUES ('p1', '/elsewhere/1_2_A_20261211', 'c');
+    `)
+    return raw
+  }
+
+  it('is added, tagging only the visits a scan of the old data folder finds', () => {
+    const raw = oldLibrary('/data')
+    migrate(raw, wrap(raw, () => {}))
+    expect(rows(raw, 'SELECT raw_folder_name, source_folder FROM assessments ORDER BY id')).toEqual([
+      { raw_folder_name: 'v1', source_folder: null },
+      { raw_folder_name: 'a', source_folder: '/data' },
+      { raw_folder_name: 'b', source_folder: null },
+      { raw_folder_name: 'c', source_folder: null }
+    ])
+  })
+
+  it('leaves every visit untagged when there was no data folder', () => {
+    const raw = oldLibrary(null)
+    migrate(raw, wrap(raw, () => {}))
+    expect(rows(raw, 'SELECT count(*) AS n FROM assessments WHERE source_folder IS NOT NULL')[0].n).toBe(0)
+  })
+
+  it('tags only once: a later migration keeps what a scan wrote', () => {
+    const raw = oldLibrary('/data')
+    const db = wrap(raw, () => {})
+    migrate(raw, db)
+    raw.run("UPDATE assessments SET source_folder = NULL WHERE raw_folder_name = 'a'")
+    migrate(raw, db)
+    expect(rows(raw, "SELECT source_folder FROM assessments WHERE raw_folder_name = 'a'")[0].source_folder).toBeNull()
+  })
+
+  it('is part of a fresh library', () => {
+    const raw = new SQL.Database()
+    createTables(raw)
+    expect(rows(raw, 'PRAGMA table_info(assessments)').map((c) => c.name)).toContain('source_folder')
+  })
+})

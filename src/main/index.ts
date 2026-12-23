@@ -180,7 +180,7 @@ function showRecoveryNotice(recovery: DbRecovery): void {
   const detail =
     recovery.kind === 'backup'
       ? `The library file was damaged or missing, so the previous saved copy was loaded. Recent changes may be lost.${kept}`
-      : `Neither the library file nor its backup could be read, so ECM Player started with an empty library. Rescanning your data folder brings back patients and recordings, but notes, bookmarks, playlists, drawings and settings can't be rebuilt that way. Damaged copies are kept next to the library file, named ecm-player.sqlite.corrupt-<date>.${kept}`
+      : `Neither the library file nor its backup could be read, so ECM Player started with an empty library. Rescanning your source folders brings back patients and recordings, but notes, bookmarks, playlists, drawings and settings can't be rebuilt that way. Damaged copies are kept next to the library file, named ecm-player.sqlite.corrupt-<date>.${kept}`
   const win = mainWindow
   const show = (): void => {
     const options = { type: 'warning' as const, title: 'ECM Player', message, detail, buttons: ['OK'] }

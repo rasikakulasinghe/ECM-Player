@@ -9,6 +9,7 @@ import { thumbCachePath } from './ffmpeg'
 import { getRecordingByPath, probeAndThumbnail } from './recordings'
 import { unchangedSinceScanned } from './scanSkip'
 import { storedScanPath, writeScannedFolder, type ScannedFile } from './recordingRows'
+import { mergeSourceScans } from './scanSources'
 import type { ScanResult } from '@shared/types'
 
 // Folder and file names follow the convention parsed by `nameParse.ts`.
@@ -30,6 +31,7 @@ async function readdirFollowingLinks(path: string): Promise<FolderEntry[]> {
   )
 }
 
+/** Scans one source folder; every visit found is recorded as coming from it. Throws when the folder can't be read. */
 export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   const db = getDb()
   let patientCount = 0
@@ -41,7 +43,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   try {
     found = await findPatientFolders(rootFolder, readdirFollowingLinks)
   } catch (err) {
-    throw new Error(`Could not read root folder "${rootFolder}": ${(err as Error).message}`)
+    throw new Error(`Could not read the source folder "${rootFolder}": ${(err as Error).message}`)
   }
 
   const { skipped } = found
@@ -114,7 +116,7 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
     const date = visitDate(folder, probed.map((r) => r.fileName))
 
-    writeScannedFolder(db, { id: parsed.patientId, name: parsed.name, alreadyWritten: seenPatients.has(parsed.patientId) }, { folderPath, folderName, date }, probed)
+    writeScannedFolder(db, { id: parsed.patientId, name: parsed.name, alreadyWritten: seenPatients.has(parsed.patientId) }, { folderPath, folderName, date, sourceFolder: rootFolder }, probed)
 
     if (!seenPatients.has(parsed.patientId)) {
       seenPatients.add(parsed.patientId)
@@ -124,6 +126,14 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
     recordingCount += probed.length
   }
 
-  return { patients: patientCount, assessments: assessmentCount, recordings: recordingCount, skipped }
+  return { patients: patientCount, assessments: assessmentCount, recordings: recordingCount, skipped, unreadableSources: [] }
+}
+
+/**
+ * Scans each source in turn, one at a time (M5): a source that can't be read (an unplugged drive)
+ * becomes a line in the skipped list and the others still scan. Throws only for an empty list.
+ */
+export async function scanSources(sources: readonly string[]): Promise<ScanResult> {
+  return mergeSourceScans(sources, scanLibrary)
 }
 

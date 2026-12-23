@@ -59,7 +59,8 @@ export default function App(): JSX.Element {
         ['bookmarks', loadMarks],
         ['playlists', loadPlaylists]
       ])
-      if (!useAppStore.getState().settings.rootFolder) openSettings()
+      // No source folder yet: open the Sources panel, which says how to add one.
+      if (useAppStore.getState().settings.sourceFolders.length === 0) useAppStore.getState().showSidePanel('sources')
       else checkResumePrompt()
       if (failures.length) useAppStore.getState().showToast(`Some data could not be loaded (${failures.join('; ')}).`, 8000)
       // Subscribed only now: the reload must not run before the settings (Hide patient names) are in.
@@ -185,7 +186,7 @@ export default function App(): JSX.Element {
     return () => window.removeEventListener('keydown', onKeyDown)
   }, [openSettings, openSearch])
 
-  // The folder of the recording on screen (masked where names are hidden), else the data folder.
+  // The folder of the recording on screen (masked where names are hidden), else the first source folder.
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const libraryReadFailed = useAppStore((s) => s.libraryReadFailed)
   const allPatients = useAppStore((s) => s.patients)
@@ -196,8 +197,10 @@ export default function App(): JSX.Element {
         if (visit) return visit.folderPath
       }
     }
-    return settings.rootFolder
-  }, [selectedRecording, allPatients, settings.rootFolder])
+    return settings.sourceFolders[0] ?? null
+  }, [selectedRecording, allPatients, settings.sourceFolders])
+
+  const hasSources = settings.sourceFolders.length > 0
 
   const statusHint = useMemo(() => {
     if (tab === 'playlists') return 'F2 rename · Delete remove · drag to reorder/group · ? shortcuts'
@@ -272,9 +275,9 @@ export default function App(): JSX.Element {
       >
         <span
           role="img"
-          aria-label={libraryReadFailed ? 'The library could not be read' : settings.rootFolder ? 'Library loaded' : 'No folder selected'}
-          style={{ width: 8, height: 8, borderRadius: '50%', background: libraryReadFailed ? 'var(--danger)' : settings.rootFolder ? 'var(--success)' : 'var(--text-muted)' }}
-          title={libraryReadFailed ? 'The library could not be read' : settings.rootFolder ? 'Library loaded' : 'No folder selected'}
+          aria-label={libraryReadFailed ? 'The library could not be read' : hasSources ? 'Library loaded' : 'No folder selected'}
+          style={{ width: 8, height: 8, borderRadius: '50%', background: libraryReadFailed ? 'var(--danger)' : hasSources ? 'var(--success)' : 'var(--text-muted)' }}
+          title={libraryReadFailed ? 'The library could not be read' : hasSources ? 'Library loaded' : 'No folder selected'}
         />
         <span>
           Folder: {statusFolder ? <Masked text={statusFolder} /> : '—'}

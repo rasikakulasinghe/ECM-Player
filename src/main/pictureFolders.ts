@@ -5,7 +5,7 @@ import { join } from 'node:path'
  * folder -- beside the video, or the visit's `images` folder when Settings ›
  * "Save pictures in the images folder" is on -- then the fallbacks for when
  * that can't be written (a CD, no permission, a full drive): the visit's
- * `images` folder, the data folder's `images` folder, and finally the app's
+ * `images` folder, the source folder's `images` folder, and finally the app's
  * own data folder. Duplicates are dropped.
  */
 export function pictureFolderCandidates(opts: {

@@ -31,7 +31,8 @@ The app has three main tabs along the top: **Video Player**, **Playlists Manager
 
 | Group | What you can do | Where to find it | Section |
 | --- | --- | --- | --- |
-| Find and watch | Search patients by name or ID; filter the file list by Echo or Cath, and by Images or Videos | Video Player › Search | 2 |
+| Find and watch | Search patients by name, ID, visit date or folder name, across all your source folders; filter the file list by Echo or Cath, and by Images or Videos | Video Player › Search | 2 |
+| Find and watch | Read patients from several folders; add or remove a folder in one click | Side menu › Sources | 1 |
 | Find and watch | Find anything from any screen: patients, files, video notes, bookmarks, playlists | Search everything box, or Ctrl + K | 2 |
 | Find and watch | Play, pause, move one frame at a time, repeat | Play bar under the video | 3 |
 | Find and watch | Pick up where you left off last time | Message when the app opens | 1 |
@@ -82,13 +83,19 @@ ECM Player needs Windows 10 or Windows 11 (64-bit).
 
 ### Tell the app where your recordings are
 
-The first time you open the app, the list on the left says **"No patients yet. Open Settings and choose your data folder, then Rescan."**
+The app reads patients from your **source folders**. You can have as many as you like, for example one on the computer and one on a USB drive. The first time you open the app, the **Sources** panel opens on the left and says **"No source folders yet."**
 
-1. Click the **gear** at the top right (or **Setup** at the bottom of the side menu).
-2. On **General**, click **Change…** beside **Data folder** and choose the folder that holds your patients.
-3. Click **Rescan folders**. The patients appear in the list.
+1. Click **Sources** in the side menu (it is open the first time).
+2. Click **Add folder…** and choose a folder that holds your patient folders. The app looks through it straight away, and its patients appear under **Search**.
+3. To add another place, click **Add folder…** again. Patients from every source are listed together.
 
-**How your folders should be named.** The app finds patients by folder name, in the form `ID_code_NAME_YYYYMMDD`, for example `204817_26_ALVAREZ MARIA_20261209`. Such a folder can sit directly in your data folder, or inside day folders named like `09-12-2026`. Videos (`.mp4`, `.avi`, `.mov`, `.mkv`, `.webm`) and pictures (`.jpg`, `.png`, `.bmp`, `.tif`) inside it are added. A sub-folder called `images` is read too. Your files are never moved or changed. After adding files, click the **refresh** button next to "Find a patient" to look again.
+Each source shows its folder name and, under it, its full path (hidden like a patient name while **Hide patient names** is on). A folder that is already a source, a folder inside one, or a folder that holds one can't be added; a short message says why.
+
+**Removing a source.** Click **✕** on its row. Its patients leave the list at once (a patient who also has visits in another source stays, with just those visits). Nothing is deleted: not your files, and not your notes, bookmarks or drawings. Click **Undo** on the message straight away, or add the same folder again later, and its patients come back. Recordings you imported (section 15) or added from the computer never depend on a source, so they always stay.
+
+**If a source can't be read** (for example its USB drive is unplugged), a rescan still looks through the other sources and a message names the one it could not read.
+
+**How your folders should be named.** The app finds patients by folder name, in the form `ID_code_NAME_YYYYMMDD`, for example `204817_26_ALVAREZ MARIA_20261209`. Such a folder can sit directly in a source folder, or inside day folders named like `09-12-2026`. Videos (`.mp4`, `.avi`, `.mov`, `.mkv`, `.webm`) and pictures (`.jpg`, `.png`, `.bmp`, `.tif`) inside it are added. A sub-folder called `images` is read too. Your files are never moved or changed. After adding files, click the **refresh** button next to "Find a patient" (or in the Sources panel) to look through every source again.
 
 ### The main screen
 
@@ -98,7 +105,7 @@ The first time you open the app, the list on the left says **"No patients yet. O
 
 1. **Main tabs** (top left): Video Player (watch), Playlists Manager (organise), Converter (make copies).
 2. **Search everything, projector, Import, Export and Settings** (top).
-3. **Side menu** (far left): Search, Bookmarks, Video notes and Lists. The small number shows how many you have. **Setup** at the bottom opens Settings.
+3. **Side menu** (far left): Search, Sources, Bookmarks, Video notes and Lists. The small number shows how many you have. **Setup** at the bottom opens Settings.
 4. **Side panel:** shows what you picked in the side menu. Click the side-menu item again to hide it and give the video more room.
 5. **Header:** the kind of recording, the patient's name and the file name.
 6. **Video:** the recording itself. The green text shows the patient ID, frame number, frame rate and zoom. When you move the mouse over the video, its buttons appear in the bottom-right corner.
@@ -120,16 +127,20 @@ The first time you open the app, the list on the left says **"No patients yet. O
 
 ## 2. Finding a patient
 
-Type part of a name or patient ID in the search box, then click the recording you want.
+Type part of a name, a patient ID, a visit date or a folder name in the search box, then click the recording you want. Patients from all your source folders are searched together.
 
 1. Click **Search** in the side menu (it is open when the app starts).
-2. Type part of the patient's name or ID, for example `chen` or `2109`. The list shrinks as you type. (While names are hidden, search by ID.)
+2. Type part of the patient's name or ID, for example `chen` or `2109`. You can also type a visit date, such as `2026-12-09`, or part of a visit folder's name. The list shrinks as you type. (While names are hidden, search by ID, date or the rest of the folder name.)
 3. Click a patient to open their visits. Click a visit date (for example *2026-12-09 · 3 files*) to see its recordings.
 4. Click a recording. It starts in the player, and the patient's folder appears in the file list on the right.
 
 <img src="../docs/screenshots/04-search-chen.png" alt="Searching for the ID 2109" width="100%">
 
 *Picture 4 — Searching for "2109". The list shows only matching patients.*
+
+**Only one source.** With two or more source folders, a **Source** box appears under the search box. Choose a source to list only the visits found in it (and only the patients who have such visits); choose **All sources** to see everyone again.
+
+If the list says **"Add a source folder in Sources, then Rescan."**, no patients have been found yet: see section 1.
 
 **Labels.** Each recording has a coloured label: teal **ECHO**, purple **CATH**, gold **IMG** (still picture), a grey-blue **VIDEO** for a video that has no type yet, a gold **CAPTURE** (a frame you saved) and a green **CONVERTED** (a copy made by the Converter).
 
@@ -651,8 +662,8 @@ Click the **gear** at the top right (or **Setup** in the side menu). Changes tak
 
 | Setting | What it does |
 | --- | --- |
-| Data folder | Where your recordings are kept. **Change…** points the app to another folder |
-| Database | Shows that the app's index is connected. **Rescan folders** looks again for new files |
+| Source folders | How many folders the app reads patients from. **Manage…** opens the **Sources** panel, where you add and remove them (section 1) |
+| Database | How many patients and recordings the library holds. **Rescan folders** looks through every source folder again for new files |
 | Text size | Makes everything on screen bigger (Small, Medium, Large) |
 | File list panel position | Put the file list to the right or left of the player |
 | Hide patient names by default | For teaching or screen sharing (section 13). Also pre-ticks the hide and de-identify options in Export and the Converter |
@@ -747,7 +758,8 @@ You never need these, but they save time. The playing and picture keys work on t
 | Question | Answer |
 | --- | --- |
 | Windows says "Windows protected your PC" when I install | The installer is not signed by a commercial certificate authority. Click **More info**, then **Run anyway** |
-| The list says "No patients yet" | Open Settings, choose your data folder under **General**, then click **Rescan folders**. Folders must be named like `204817_26_ALVAREZ MARIA_20261209` (section 1) |
+| The list says "Add a source folder in Sources, then Rescan." | Click **Sources** in the side menu, then **Add folder…**. Folders must be named like `204817_26_ALVAREZ MARIA_20261209` (section 1) |
+| Some patients disappeared | Their source folder was probably removed. Click **Sources**, then **Add folder…** and choose it again. Nothing was deleted |
 | New files I added are not in the list | Click the refresh button beside "Find a patient", or **Rescan folders** in Settings |
 | Will zoom, brightness or drawing change my recording? | No. They change only what you see. The Converter makes new copies and never touches the original |
 | I can't see the play buttons on the video | Move the mouse over the video. The buttons appear in its bottom-right corner |

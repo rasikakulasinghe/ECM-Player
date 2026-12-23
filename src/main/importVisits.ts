@@ -3,6 +3,7 @@ import type { Db } from './dbWrap'
 import { parseFolderDate, parsePatientFolder } from './nameParse'
 import { pathMatchSql } from './pathKey'
 import { recordingRowByPath } from './recordingRows'
+import { visibleAssessment } from './sourceFolders'
 
 // Electron-free visit bookkeeping for `diskImport.ts` (guide §11 Browse, guide §7
 // compare picks): which visit a picked file joins, and -- for compare's borrow --
@@ -96,6 +97,17 @@ export interface ImportFilesDeps {
   classify: (ext: string) => 'video' | 'image' | 'other'
   parse?: ParseFolderName
   platform?: string
+  /** The listed source folders. Given, a picked file's visit that belongs to a removed source is un-hidden (M9). */
+  sources?: readonly string[]
+}
+
+/**
+ * M9: an explicit add (Add from disk, a compare pick) into a visit of a removed source clears that
+ * visit's source, so it shows again -- like any added-from-disk visit. A visit of a listed source keeps it.
+ */
+export function unhideVisit(db: Db, assessmentId: number, sources: readonly string[], platform: string = process.platform): void {
+  const row = db.prepare('SELECT source_folder FROM assessments WHERE id = ?').get(assessmentId) as { source_folder: string | null } | undefined
+  if (row && !visibleAssessment(row, sources, platform)) db.prepare('UPDATE assessments SET source_folder = NULL WHERE id = ?').run(assessmentId)
 }
 
 const message = (err: unknown): string => (err instanceof Error ? err.message : String(err))
@@ -116,6 +128,9 @@ export async function importFilesCore(
   const recordingIds: number[] = []
   const skipped: string[] = []
   const added = createImportedRows()
+  const unhide = (assessmentId: number): void => {
+    if (deps.sources) unhideVisit(db, assessmentId, deps.sources, platform)
+  }
   for (const filePath of paths) {
     const name = basename(filePath)
     const existing = recordingRowByPath(db, filePath, platform) as { id: number; assessment_id: number | null } | undefined
@@ -125,7 +140,10 @@ export async function importFilesCore(
           db.transaction(() => {
             const visit = visitForFolder(db, dirname(filePath), parse, platform)
             db.prepare('UPDATE recordings SET assessment_id = ? WHERE id = ? AND assessment_id IS NULL').run(visit.id, existing.id)
+            unhide(visit.id)
           })
+        } else {
+          db.transaction(() => unhide(Number(existing.assessment_id)))
         }
         recordingIds.push(Number(existing.id))
       } catch (err) {
@@ -153,6 +171,7 @@ export async function importFilesCore(
     try {
       const { visit, recordingId } = db.transaction(() => {
         const visit = visitForFolder(db, dirname(filePath), parse, platform)
+        unhide(visit.id)
         db.prepare(
           `INSERT INTO recordings (assessment_id, file_path, file_name, kind, source, captured_at, fps, frame_count, duration, codec, thumb_path)
            VALUES (?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?)`

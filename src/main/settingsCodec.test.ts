@@ -14,7 +14,7 @@ function store(initial: Record<string, string> = {}) {
 describe('readSettings', () => {
   it('gives the defaults for an empty table', () => {
     expect(readSettings(store().get)).toEqual({
-      rootFolder: null,
+      sourceFolders: [],
       lastRecordingId: null,
       lastPositionSeconds: null,
       textSize: 'medium',

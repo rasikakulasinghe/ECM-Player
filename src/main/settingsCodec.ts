@@ -1,5 +1,6 @@
 import type { AfterVideoEndsMode, AppSettings, AppSettingsUpdate, FileListPosition, TextSize } from '@shared/types'
 import { parseImportedPackages } from './importDedupe'
+import { readSourceFolders } from './sourceFolders'
 
 // Electron-free translation between the `settings` table's text values and `AppSettings` (CR-27, CR-64).
 
@@ -49,7 +50,7 @@ export function readSettings(get: GetSetting): AppSettings {
     return Number.isFinite(n) ? n : null
   }
   return {
-    rootFolder: get('root_folder'),
+    sourceFolders: readSourceFolders(get),
     lastRecordingId: optionalNumber('last_recording_id'),
     lastPositionSeconds: optionalNumber('last_position_seconds'),
 

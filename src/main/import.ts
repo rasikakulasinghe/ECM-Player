@@ -1,3 +1,4 @@
+import { firstExistingSource, readSourceFolders, samePath } from './sourceFolders'
 import { app } from 'electron'
 import {
   accessSync,
@@ -280,7 +281,7 @@ export function detectConflicts(folderPath: string): ImportConflicts {
   return { patientConflicts, playlistConflicts, alreadyImportedAt }
 }
 
-/** Where an import's files are kept: the chosen "Copy files to" folder, else `<data folder>/_Imported`; one subfolder per export. */
+/** Where an import's files are kept: the chosen "Copy files to" folder, else `<first source folder>/_Imported`; one subfolder per export. */
 function importDestRoot(exportId: string, copyTo: string | null | undefined, packageFolder: string): string {
   if (copyTo) {
     if (!existsSync(copyTo)) throw new Error('The "Copy files to" folder no longer exists.')
@@ -293,15 +294,12 @@ function importDestRoot(exportId: string, copyTo: string | null | undefined, pac
     }
     return join(copyTo, exportId)
   }
-  const root = getSetting('root_folder')
-  const base = root && existsSync(root) ? root : app.getPath('userData')
-  return join(base, '_Imported', exportId)
+  return join(firstExistingSource(readSourceFolders(getSetting), existsSync) ?? app.getPath('userData'), '_Imported', exportId)
 }
 
 /** The default "Copy files to" folder shown in Import (guide §15). */
 export function defaultImportCopyTo(): string {
-  const root = getSetting('root_folder')
-  return join(root && existsSync(root) ? root : app.getPath('userData'), '_Imported')
+  return join(firstExistingSource(readSourceFolders(getSetting), existsSync) ?? app.getPath('userData'), '_Imported')
 }
 
 function uniquePlaylistName(desiredName: string): string {
@@ -617,13 +615,11 @@ export function relinkImportedPackage(packageId: string, newFolderPath: string):
   setSetting('imported_packages', JSON.stringify(next))
 }
 
-/** Best-effort search for a folder that may have replaced `deadPath` -- same name, in its old parent or the library root. */
+/** Best-effort search for a folder that may have replaced `deadPath` -- same name, in its old parent or any source folder. */
 export async function findRelinkCandidates(deadPath: string): Promise<RelinkResult> {
   const targetName = basename(deadPath).toLowerCase()
   const parent = dirname(deadPath)
-  const searchDirs = [parent]
-  const root = getSetting('root_folder')
-  if (root) searchDirs.push(root)
+  const searchDirs = [parent, ...readSourceFolders(getSetting).filter((source) => !samePath(source, parent))]
 
   const candidates = new Set<string>()
   for (const dir of searchDirs) {

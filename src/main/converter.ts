@@ -1,3 +1,4 @@
+import { firstExistingSource, readSourceFolders } from './sourceFolders'
 import { randomUUID } from 'node:crypto'
 import { basename as basenameOf, dirname, join } from 'node:path'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
@@ -190,7 +191,7 @@ async function materializeSource(
  * Where this job's copy goes. With the default `PATIENT_FOLDER_DESTINATION`
  * (guide §17: "By default they go into the patient's own folder"), that's the
  * source's visit folder, else the folder beside the source file; a DICOM disc
- * or other unwritable place falls back to `<data folder>/Converted`.
+ * or other unwritable place falls back to `<first source folder>/Converted`.
  */
 function destinationForJob(item: ConverterSourceItem, chosen: string): { dir: string; usedFallback: boolean } {
   if (chosen !== PATIENT_FOLDER_DESTINATION) return { dir: chosen, usedFallback: false }
@@ -200,9 +201,8 @@ function destinationForJob(item: ConverterSourceItem, chosen: string): { dir: st
     if (row) candidates.push(row.folder_path)
   }
   if (!item.isDicom && item.filePath) candidates.push(dirname(item.filePath))
-  const root = getSetting('root_folder')
-  // A data folder on a drive that is gone must not make the conversion fail (E-58).
-  return chooseDestination(candidates, canWriteIn, root && existsSync(root) ? root : app.getPath('userData'))
+  // A source folder on a drive that is gone must not make the conversion fail (E-58).
+  return chooseDestination(candidates, canWriteIn, firstExistingSource(readSourceFolders(getSetting), existsSync) ?? app.getPath('userData'))
 }
 
 /**

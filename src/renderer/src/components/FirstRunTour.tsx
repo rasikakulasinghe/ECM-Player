@@ -21,7 +21,7 @@ const STEPS: Step[] = [
   {
     target: 'side-menu',
     title: 'Side menu',
-    body: 'Search, Bookmarks, Video notes and Lists. The small number shows how many you have; click again to hide the panel.'
+    body: 'Search, Sources, Bookmarks, Video notes and Lists. The small number shows how many you have; click again to hide the panel.'
   },
   {
     target: 'import-export',
@@ -38,7 +38,7 @@ const STEPS: Step[] = [
  */
 export default function FirstRunTour(): JSX.Element | null {
   const firstRunTips = useAppStore((s) => s.settings.firstRunTips)
-  const rootFolder = useAppStore((s) => s.settings.rootFolder)
+  const hasSources = useAppStore((s) => s.settings.sourceFolders.length > 0)
   const tab = useAppStore((s) => s.tab)
   const tipsReplay = useAppStore((s) => s.tipsReplay)
   const updateSettings = useAppStore((s) => s.updateSettings)
@@ -51,7 +51,7 @@ export default function FirstRunTour(): JSX.Element | null {
   const titleId = useId()
   const bodyId = useId()
 
-  const active = firstRunTips && !!rootFolder && tab === 'player'
+  const active = firstRunTips && hasSources && tab === 'player'
   const step = STEPS[Math.min(index, STEPS.length - 1)]
 
   // Start from the first tip whenever tips are switched on or replayed.

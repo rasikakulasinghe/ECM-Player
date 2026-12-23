@@ -110,6 +110,22 @@ describe('importFilesCore (F4, T5)', () => {
     expect(count(d, 'assessments')).toBe(1)
   })
 
+  it('un-hides a visit of a removed source when a file is added into it, and keeps a listed source (M9)', async () => {
+    const d = await full()
+    d.prepare("INSERT INTO patients (id, name) VALUES ('P1', 'Name')").run()
+    d.prepare("INSERT INTO assessments (patient_id, folder_path, raw_folder_name, source_folder) VALUES ('P1', 'B:\\P1_x', 'P1_x', 'B:\\')").run()
+    d.prepare("INSERT INTO assessments (patient_id, folder_path, raw_folder_name, source_folder) VALUES ('P1', 'A:\\P1_y', 'P1_y', 'A:\\')").run()
+    d.prepare("INSERT INTO assessments (patient_id, folder_path, raw_folder_name, source_folder) VALUES ('P1', 'B:\\P1_z', 'P1_z', 'B:\\')").run()
+    d.prepare("INSERT INTO recordings (assessment_id, file_path, file_name, kind) VALUES (3, 'B:\\P1_z\\known.mp4', 'known.mp4', 'video')").run()
+    const deps = { probe: async () => probed, classify, parse, platform: 'win32', sources: ['a:\\'] }
+    await importFilesCore(d, ['B:\\P1_x\\new.mp4', 'A:\\P1_y\\new.mp4', 'B:\\P1_z\\known.mp4'], deps)
+    expect(d.prepare('SELECT raw_folder_name, source_folder FROM assessments ORDER BY id').all()).toEqual([
+      { raw_folder_name: 'P1_x', source_folder: null },
+      { raw_folder_name: 'P1_y', source_folder: 'A:\\' },
+      { raw_folder_name: 'P1_z', source_folder: null }
+    ])
+  })
+
   it('skips DICOM and unknown files with a pointer to the Converter', async () => {
     const d = await full()
     const res = await importFilesCore(d, ['C:\\pc\\x\\a.dcm', 'C:\\pc\\x\\b.xyz'], { probe: async () => probed, classify, parse, platform: 'win32' })

@@ -44,7 +44,7 @@ describe('rescanning a known file', () => {
 
 describe('writeScannedFolder (T4)', () => {
   const file = (filePath: string): ScannedFile => ({ filePath, fileName: 'a.mp4', kind: 'video', capturedAt: null, fps: 25, frameCount: 50, duration: 2, codec: 'h264', thumbPath: null })
-  const visit = { folderPath: 'C:/v', folderName: 'v', date: null }
+  const visit = { folderPath: 'C:/v', folderName: 'v', date: null, sourceFolder: 'C:/' }
 
   it('writes the patient, the visit and its files', () => {
     const db = library()
@@ -61,6 +61,14 @@ describe('writeScannedFolder (T4)', () => {
     writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: true }, visit, [file(stored)])
     expect(all(db)).toHaveLength(1)
     expect(storedScanPath(db, 'C:/V/A.MP4', 'linux')).toBe('C:/V/A.MP4')
+  })
+
+  it('records the source the visit was found in, also on a visit added before (M1)', () => {
+    const db = library()
+    db.prepare("INSERT INTO patients (id, name) VALUES ('p1', 'Jane')").run()
+    db.prepare("INSERT INTO assessments (patient_id, folder_path, raw_folder_name) VALUES ('p1', 'C:/v', 'v')").run()
+    writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: false }, visit, [])
+    expect(db.prepare('SELECT source_folder FROM assessments').all()).toEqual([{ source_folder: 'C:/' }])
   })
 
   it('leaves the patient alone when this scan already wrote it', () => {

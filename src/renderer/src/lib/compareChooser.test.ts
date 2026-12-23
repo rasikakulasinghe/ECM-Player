@@ -26,15 +26,15 @@ const patients: PatientTreeNode[] = [
     name: 'Ann Lee',
     bookmarked: false,
     assessments: [
-      { id: 10, patientId: 'P1', folderPath: 'a', rawFolderName: '2024-01-01 echo', date: '2024-01-01', recordings: [rec(1, 10), rec(2, 10)], otherFiles: [] },
-      { id: 11, patientId: 'P1', folderPath: 'b', rawFolderName: '2025-03-02 cath', date: '2025-03-02', recordings: [rec(3, 11, { studyType: 'CATH', fps: 15 })], otherFiles: [] }
+      { id: 10, patientId: 'P1', folderPath: 'a', rawFolderName: '2024-01-01 echo', date: '2024-01-01', recordings: [rec(1, 10), rec(2, 10)], otherFiles: [], sourceFolder: null },
+      { id: 11, patientId: 'P1', folderPath: 'b', rawFolderName: '2025-03-02 cath', date: '2025-03-02', recordings: [rec(3, 11, { studyType: 'CATH', fps: 15 })], otherFiles: [], sourceFolder: null }
     ]
   },
   {
     id: 'P2',
     name: 'Bo Chan',
     bookmarked: false,
-    assessments: [{ id: 20, patientId: 'P2', folderPath: 'c', rawFolderName: '2023-05-05', date: '2023-05-05', recordings: [rec(4, 20, { kind: 'image', fps: null })], otherFiles: [] }]
+    assessments: [{ id: 20, patientId: 'P2', folderPath: 'c', rawFolderName: '2023-05-05', date: '2023-05-05', recordings: [rec(4, 20, { kind: 'image', fps: null })], otherFiles: [], sourceFolder: null }]
   }
 ]
 
@@ -70,7 +70,8 @@ describe('compare chooser', () => {
             rawFolderName: '05996_26_BONAKA_20261031',
             date: '2026-10-31',
             recordings: [rec(9, 30, { fileName: '05996_26_BONAKA_20261031120551887.mp4' })],
-            otherFiles: []
+            otherFiles: [],
+            sourceFolder: null
           }
         ]
       }

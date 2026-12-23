@@ -8,19 +8,33 @@ export interface TreeAssessmentRow {
   folder_path: string
   raw_folder_name: string
   date: string | null
+  source_folder: string | null
 }
 
 /**
  * The patient tree from three flat reads (A-38): patients in their order, each with its visits in
  * theirs, each visit with its recordings (in theirs) and its other files.
+ *
+ * `visible` leaves out the visits of a removed source folder (M3). A patient who had visits but has
+ * none left is left out too; a patient who never had a visit is still listed, as before.
  */
 export function assemblePatientTree(
   patients: readonly { id: string; name: string }[],
-  assessments: readonly TreeAssessmentRow[],
+  allAssessments: readonly TreeAssessmentRow[],
   recordings: readonly { assessmentId: number; recording: Recording }[],
   otherFiles: ReadonlyMap<string, OtherFile[]>,
-  bookmarked: ReadonlySet<string>
+  bookmarked: ReadonlySet<string>,
+  visible: (row: TreeAssessmentRow) => boolean = () => true
 ): PatientTreeNode[] {
+  const hiddenOnly = new Set<string>()
+  const withVisible = new Set<string>()
+  const assessments = allAssessments.filter((row) => {
+    const shown = visible(row)
+    if (shown) withVisible.add(row.patient_id)
+    else hiddenOnly.add(row.patient_id)
+    return shown
+  })
+  for (const id of withVisible) hiddenOnly.delete(id)
   const recordingsByAssessment = new Map<number, Recording[]>()
   for (const { assessmentId, recording } of recordings) {
     const list = recordingsByAssessment.get(assessmentId)
@@ -33,7 +47,7 @@ export function assemblePatientTree(
     if (list) list.push(row)
     else assessmentsByPatient.set(row.patient_id, [row])
   }
-  return patients.map((patient) => ({
+  return patients.filter((patient) => !hiddenOnly.has(patient.id)).map((patient) => ({
     id: patient.id,
     name: patient.name,
     assessments: (assessmentsByPatient.get(patient.id) ?? []).map((assessment) => ({
@@ -42,6 +56,7 @@ export function assemblePatientTree(
       folderPath: assessment.folder_path,
       rawFolderName: assessment.raw_folder_name,
       date: assessment.date,
+      sourceFolder: assessment.source_folder,
       recordings: recordingsByAssessment.get(assessment.id) ?? [],
       otherFiles: otherFiles.get(assessment.folder_path) ?? []
     })),

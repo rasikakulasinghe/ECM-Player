@@ -1,5 +1,6 @@
 import type { Database as SqlJsDatabase } from 'sql.js'
 import { rowsFromExec, type Db } from './dbWrap'
+import { scannableUnder } from './sourceFolders'
 
 // The library's tables and the migrations that bring an older file up to date. Electron-free, so a
 // migration can be tested on an in-memory sql.js database (BUG-REVIEW V-1).
@@ -70,7 +71,8 @@ export function createTables(rawDb: SqlJsDatabase): void {
       patient_id      TEXT NOT NULL REFERENCES patients(id) ON DELETE CASCADE,
       folder_path     TEXT NOT NULL UNIQUE,
       raw_folder_name TEXT NOT NULL,
-      date            TEXT
+      date            TEXT,
+      source_folder   TEXT
     );
 
     CREATE TABLE IF NOT EXISTS marks (
@@ -149,6 +151,18 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
     }
   }
 
+  // Additive migration: nullable `source_folder` on assessments, the source folder a scan found the
+  // visit in (guide §1: several source folders). Added once: the visits a scan of the old single data
+  // folder (`root_folder`) would find are tagged with it there and then, so they stay visible with no
+  // rescan (M4). Imported and added-from-disk visits stay untagged, and so always shown (M6).
+  if (tableExists(rawDb, 'assessments')) {
+    const assessmentColumns = rowsFromExec(rawDb.exec('PRAGMA table_info(assessments)')) as { name: string }[]
+    if (!assessmentColumns.some((c) => c.name === 'source_folder')) {
+      rawDb.run('ALTER TABLE assessments ADD COLUMN source_folder TEXT;')
+      tagVisitsOfOldDataFolder(rawDb)
+    }
+  }
+
   // Additive migration: nullable `added_at` on playlist_items, backing the
   // "NEW" badge for items inserted by a rescan of an already-linked folder.
   // A plain ADD COLUMN (nullable, no default) is enough -- no rebuild -- but
@@ -209,6 +223,22 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
 
   // Last: a rebuild above drops the table's indexes with the old table.
   createIndexes(rawDb)
+}
+
+/** M4: tags each visit a scan of the old data folder would find with that folder. */
+function tagVisitsOfOldDataFolder(rawDb: SqlJsDatabase, platform: string = process.platform): void {
+  if (!tableExists(rawDb, 'settings')) return
+  const root = (rowsFromExec(rawDb.exec("SELECT value FROM settings WHERE key = 'root_folder'")) as { value: string | null }[])[0]?.value
+  if (!root) return
+  const visits = rowsFromExec(rawDb.exec('SELECT id, folder_path FROM assessments')) as { id: number; folder_path: string }[]
+  const tag = rawDb.prepare('UPDATE assessments SET source_folder = ? WHERE id = ?')
+  try {
+    for (const visit of visits) {
+      if (scannableUnder(root, visit.folder_path, platform)) tag.run([root, visit.id])
+    }
+  } finally {
+    tag.free()
+  }
 }
 
 // Foreign keys and lookup columns (CR-49). `file_path COLLATE NOCASE` serves the case-insensitive

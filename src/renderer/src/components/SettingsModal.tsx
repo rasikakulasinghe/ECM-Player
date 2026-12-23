@@ -92,7 +92,7 @@ export default function SettingsModal(): JSX.Element | null {
   const section = useAppStore((s) => s.settingsSection)
   const setSection = useAppStore((s) => s.setSettingsSection)
   const settings = useAppStore((s) => s.settings)
-  const chooseRootFolder = useAppStore((s) => s.chooseRootFolder)
+  const showSidePanel = useAppStore((s) => s.showSidePanel)
   const rescan = useAppStore((s) => s.rescan)
   const scanning = useAppStore((s) => s.scanning)
   const updateSettings = useAppStore((s) => s.updateSettings)
@@ -188,13 +188,25 @@ export default function SettingsModal(): JSX.Element | null {
           {section === 'general' ? (
             <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
               <div>
-                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Data folder</div>
+                <div style={{ fontSize: 13, color: 'var(--text-muted)', marginBottom: 8 }}>Source folders</div>
                 <div style={{ display: 'flex', gap: 8 }}>
-                  <div style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                    {settings.rootFolder ? mask(settings.rootFolder) : 'No folder selected'}
+                  <div
+                    style={{ flex: 1, padding: '10px 12px', borderRadius: 8, border: '1px solid var(--border)', background: 'var(--bg-input)', fontSize: 14, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}
+                  >
+                    {settings.sourceFolders.length === 0
+                      ? 'No source folders'
+                      : `${settings.sourceFolders.length} source folder${settings.sourceFolders.length === 1 ? '' : 's'}`}
                   </div>
-                  <button type="button" className="btn" onClick={() => void chooseRootFolder()}>
-                    Change&hellip;
+                  <button
+                    type="button"
+                    className="btn"
+                    onClick={() => {
+                      // The list is managed in the Sources side panel only.
+                      closeSettings()
+                      showSidePanel('sources')
+                    }}
+                  >
+                    Manage&hellip;
                   </button>
                 </div>
               </div>
@@ -206,7 +218,7 @@ export default function SettingsModal(): JSX.Element | null {
                   <div style={{ flex: 1, fontSize: 13.5 }}>
                     {libraryCounts.patients} patient{libraryCounts.patients === 1 ? '' : 's'}, {libraryCounts.recordings} recording{libraryCounts.recordings === 1 ? '' : 's'} in the library.
                   </div>
-                  <button type="button" className="btn" disabled={!settings.rootFolder || scanning} onClick={() => void rescan()}>
+                  <button type="button" className="btn" disabled={settings.sourceFolders.length === 0 || scanning} onClick={() => void rescan()}>
                     {scanning ? 'Scanning…' : 'Rescan folders'}
                   </button>
                 </div>
@@ -280,7 +292,7 @@ export default function SettingsModal(): JSX.Element | null {
                 </label>
                 <button type="button"
                   className="btn"
-                  disabled={!settings.rootFolder}
+                  disabled={settings.sourceFolders.length === 0}
                   onClick={() => {
                     // Close Settings so the tips (on the Player screen) can be seen.
                     useAppStore.getState().replayTips()

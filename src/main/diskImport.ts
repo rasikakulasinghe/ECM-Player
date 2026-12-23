@@ -1,4 +1,5 @@
-import { getDb } from './db'
+import { getDb, getSetting } from './db'
+import { readSourceFolders } from './sourceFolders'
 import { importFilesCore, type ImportedRow } from './importVisits'
 import { classify } from './mediaTypes'
 import { getRecordingById, probeAndThumbnail } from './recordings'
@@ -18,7 +19,7 @@ export { UNASSIGNED_PATIENT_ID, type ImportedRow } from './importVisits'
 export async function importFilesIntoLibrary(
   paths: readonly string[]
 ): Promise<{ recordings: Recording[]; skipped: string[]; added: ImportedRow[] }> {
-  const { recordingIds, skipped, added } = await importFilesCore(getDb(), paths, { probe: probeAndThumbnail, classify })
+  const { recordingIds, skipped, added } = await importFilesCore(getDb(), paths, { probe: probeAndThumbnail, classify, sources: readSourceFolders(getSetting) })
   const recordings = recordingIds.map((id) => getRecordingById(id)).filter((r): r is Recording => r !== null)
   return { recordings, skipped, added }
 }

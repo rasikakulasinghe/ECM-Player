@@ -14,6 +14,8 @@ export interface Assessment {
   folderPath: string
   rawFolderName: string
   date: string | null
+  /** The source folder a scan found this visit in; null for an imported or added-from-disk visit (always shown). */
+  sourceFolder: string | null
 }
 
 export interface Recording {
@@ -102,6 +104,21 @@ export interface ScanResult {
   assessments: number
   recordings: number
   skipped: string[]
+  /** Source folders that could not be read (an unplugged drive, say); also named in `skipped`. */
+  unreadableSources: string[]
+}
+
+/** Sources › Add folder…: the list afterwards, the folder added (null when cancelled or refused), and why it was refused. */
+export interface AddSourceFolderResult {
+  sourceFolders: string[]
+  added: string | null
+  refused: string | null
+}
+
+/** Sources › ×: the list afterwards, and the place the folder had (-1 when it was not listed), for Undo. */
+export interface RemoveSourceFolderResult {
+  sourceFolders: string[]
+  index: number
 }
 
 export type TextSize = 'small' | 'medium' | 'large'
@@ -117,7 +134,8 @@ export interface ImportedPackageStatus {
 }
 
 export interface AppSettings {
-  rootFolder: string | null
+  /** The folders whose patients are listed, in order (guide §1). Changed only through Sources › Add folder… / ×. */
+  sourceFolders: string[]
   lastRecordingId: number | null
   lastPositionSeconds: number | null
 
@@ -175,7 +193,7 @@ export interface LibraryAddResult {
 
 /** `importedPackages` is written only by the main process (Import, relink): a renderer update could race it (E-68). */
 export type AppSettingsUpdate = Partial<
-  Omit<AppSettings, 'rootFolder' | 'lastRecordingId' | 'lastPositionSeconds' | 'importedPackages'>
+  Omit<AppSettings, 'sourceFolders' | 'lastRecordingId' | 'lastPositionSeconds' | 'importedPackages'>
 >
 
 // Converter -----------------------------------------------------------------
@@ -448,7 +466,7 @@ export type PlaylistConflictResolution = 'merge' | 'keep-separate'
 export interface ImportResolutions {
   patients: Record<string, PatientConflictResolution>
   playlists: Record<string, PlaylistConflictResolution>
-  /** Guide §15 "Copy files to": the folder to keep the imported videos in (default: `<data folder>/_Imported`). */
+  /** Guide §15 "Copy files to": the folder to keep the imported videos in (default: `<first source folder>/_Imported`). */
   copyTo?: string | null
 }
 
@@ -630,7 +648,12 @@ export interface PreloadApi {
   settings: {
     get: () => Promise<AppSettings>
     update: (partial: AppSettingsUpdate) => Promise<AppSettings>
-    selectRootFolder: () => Promise<string | null>
+    /** Sources › Add folder…: picks a folder and adds it unless it is already a source, inside one, or holds one. */
+    addSourceFolder: () => Promise<AddSourceFolderResult>
+    /** Sources › ×: takes the folder off the list. Its visits are hidden; no file or row is deleted. */
+    removeSourceFolder: (path: string) => Promise<RemoveSourceFolderResult>
+    /** Undo of a removal: puts the folder back at `index`. Returns the list afterwards. */
+    restoreSourceFolder: (path: string, index: number) => Promise<string[]>
     setResume: (recordingId: number | null, positionSeconds: number) => Promise<void>
     /** Generic native folder picker, used for the Import & export tab's default-folder fields. */
     pickFolder: (title: string) => Promise<string | null>
@@ -638,7 +661,8 @@ export interface PreloadApi {
   library: {
     /** Called once missing thumbnails were rebuilt after startup, also when that happened before subscribing. */
     onThumbnailsRepaired: (cb: () => void) => () => void
-    scan: () => Promise<ScanResult>
+    /** Scans every source folder in turn, or only `sourcePath` when given (it must be listed). */
+    scan: (sourcePath?: string) => Promise<ScanResult>
     getPatientTree: () => Promise<PatientTreeNode[]>
     setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
     getRecording: (recordingId: number) => Promise<Recording | null>

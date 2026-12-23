@@ -1,9 +1,11 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
+  AddSourceFolderResult,
   Annotation,
   AppSettings,
   AppSettingsUpdate,
   ConverterEncoderSupport,
+  RemoveSourceFolderResult,
   ConverterJobOptions,
   ConverterJobState,
   ConverterQueueState,
@@ -88,7 +90,9 @@ const api: PreloadApi = {
   settings: {
     get: () => ipcRenderer.invoke('settings:get') as Promise<AppSettings>,
     update: (partial: AppSettingsUpdate) => ipcRenderer.invoke('settings:update', partial) as Promise<AppSettings>,
-    selectRootFolder: () => ipcRenderer.invoke('settings:selectRootFolder') as Promise<string | null>,
+    addSourceFolder: () => ipcRenderer.invoke('settings:addSourceFolder') as Promise<AddSourceFolderResult>,
+    removeSourceFolder: (path: string) => ipcRenderer.invoke('settings:removeSourceFolder', path) as Promise<RemoveSourceFolderResult>,
+    restoreSourceFolder: (path: string, index: number) => ipcRenderer.invoke('settings:restoreSourceFolder', path, index) as Promise<string[]>,
     setResume: (recordingId, positionSeconds) =>
       ipcRenderer.invoke('settings:setResume', recordingId, positionSeconds) as Promise<void>,
     pickFolder: (title: string) => ipcRenderer.invoke('settings:pickFolder', title) as Promise<string | null>
@@ -101,7 +105,7 @@ const api: PreloadApi = {
         thumbsListeners.delete(cb)
       }
     },
-    scan: () => ipcRenderer.invoke('library:scan') as Promise<ScanResult>,
+    scan: (sourcePath?: string) => ipcRenderer.invoke('library:scan', sourcePath) as Promise<ScanResult>,
     getPatientTree: () => ipcRenderer.invoke('library:getPatientTree') as Promise<PatientTreeNode[]>,
     setStudyType: (recordingId: number, studyType: StudyType) =>
       ipcRenderer.invoke('library:setStudyType', recordingId, studyType) as Promise<void>,

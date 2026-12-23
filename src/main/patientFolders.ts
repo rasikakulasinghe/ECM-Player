@@ -7,7 +7,7 @@ import { parseFolderDate, parseName, parsePatientFolder, type ParsedName } from 
 /** How many folder levels below the root a patient folder may sit. */
 const MAX_DEPTH = 3
 /** The app's own folders: never searched for patients (the scan still reads a patient's `images`). */
-const APP_FOLDERS = new Set(['images', 'converted', '_imported'])
+export const APP_FOLDERS: ReadonlySet<string> = new Set(['images', 'converted', '_imported'])
 
 export interface FolderEntry {
   name: string
