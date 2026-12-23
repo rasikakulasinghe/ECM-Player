@@ -7,7 +7,7 @@ import {
   mkdirSync,
   readFileSync,
 } from 'node:fs'
-import { access, readdir } from 'node:fs/promises'
+import { access, readdir, stat } from 'node:fs/promises'
 import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
@@ -96,6 +96,21 @@ interface ExportedBookmark {
 /** Streamed SHA-1 (A-15); '' when unreadable. */
 async function sha1File(filePath: string): Promise<string> {
   return sha1Stream(filePath).catch(() => '')
+}
+
+/**
+ * Guide §15: whether a dropped folder is an export set (holds `export.json`, or the legacy
+ * `manifest.json`). Existence only -- the package is read and checked when Import opens on it.
+ */
+export async function isExportFolder(folderPath: string): Promise<boolean> {
+  for (const name of ['export.json', 'manifest.json']) {
+    try {
+      if ((await stat(join(folderPath, name))).isFile()) return true
+    } catch {
+      // Not there (or unreadable): try the other name.
+    }
+  }
+  return false
 }
 
 function readManifest(folderPath: string): ExportManifest {

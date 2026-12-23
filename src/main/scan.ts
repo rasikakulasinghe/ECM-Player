@@ -17,7 +17,7 @@ import type { ScanResult } from '@shared/types'
  * A folder listing in which a junction or symbolic link to a folder counts as a folder (F17): a
  * patient folder linked into the data folder is scanned like any other.
  */
-async function readdirFollowingLinks(path: string): Promise<FolderEntry[]> {
+export async function readdirFollowingLinks(path: string): Promise<FolderEntry[]> {
   const entries = await readdir(path, { withFileTypes: true })
   return Promise.all(
     entries.map(async (entry): Promise<FolderEntry> => {

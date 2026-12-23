@@ -491,6 +491,16 @@ From then on, anything saved into that folder appears in the playlist automatica
 - Clicking any other recording, or opening Compare, stops Play all.
 - Files that are not available (for example on an unplugged USB drive) are skipped, and the app tells you how many.
 
+**Dropping files to play them.** Drag recordings or folders from Windows Explorer onto the ECM Player window:
+
+- **One file** opens straight away and loops (Repeat is turned on).
+- **Several files** play one after another in the order you dropped them, with the same bar: "Playing: Dropped files · 1 of 3", with previous, next and Stop.
+- **A folder of recordings** (a visit folder, or any folder of videos and pictures) plays its files in name order, and the bar shows the folder's name. Its files join your library, but the folder is not added to Sources.
+- **A folder that holds patient folders** is not played: it is added to Sources and searched, its patients appear in the list, and a message says "Added to Sources". If it is already a source, lies inside one, or holds one, a message says so and nothing changes.
+- **An export folder** (one with `export.json`) opens Import instead (section 15).
+- Files that are new to the app join the library for good, as **Browse files on disk…** does; files already in it are simply opened. Anything that can't be played (for example a text file or an empty folder) is named in one message, and the rest still play.
+- If you have unsaved drawings on screen, you are asked first (Save, Discard or Cancel); Cancel starts nothing.
+
 ## 13. Projector and hiding patient names
 
 **Showing on a projector**
@@ -561,7 +571,7 @@ Export saves the playlists you choose into **one folder** that you can copy to a
 
 Import opens an export folder made on another computer and adds everything in it to your app, arranged exactly as it was.
 
-1. Click **Import…** at the top right, or drag the export folder from Windows Explorer onto the ECM Player window.
+1. Click **Import…** at the top right, or drag the export folder from Windows Explorer onto the ECM Player window. (Dropped recordings and other folders are played instead; see section 12.)
 2. Click **Browse…** and pick the export folder (the one that contains `export.json`).
 3. The app checks every file in the export. You see "All files verified" and what the export holds. If a file is damaged, a yellow message names it; the rest still import. Click **Continue**.
 

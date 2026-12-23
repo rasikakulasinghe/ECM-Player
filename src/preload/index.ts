@@ -1,6 +1,7 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import type {
   AddSourceFolderResult,
+  DropToPlayResult,
   Annotation,
   AppSettings,
   AppSettingsUpdate,
@@ -113,6 +114,7 @@ const api: PreloadApi = {
     deleteCapture: (recordingId: number) => ipcRenderer.invoke('library:deleteCapture', recordingId) as Promise<void>,
     importFiles: (options?: { borrow?: boolean }) => ipcRenderer.invoke('library:importFiles', options) as Promise<LibraryAddResult>,
     addPaths: (paths: string[], options?: { borrow?: boolean }) => ipcRenderer.invoke('library:addPaths', paths, options) as Promise<LibraryAddResult>,
+    dropToPlay: (paths: string[]) => ipcRenderer.invoke('library:dropToPlay', paths) as Promise<DropToPlayResult>,
     releaseBorrowed: (recordingIds: number[]) =>
       ipcRenderer.invoke('library:releaseBorrowed', recordingIds) as Promise<{ removed: number[]; kept: { recordingId: number; fileName: string }[] }>,
     keepBorrowed: (requests: { recordingId: number; patientId?: string | null }[]) =>

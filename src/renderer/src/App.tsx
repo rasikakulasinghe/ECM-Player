@@ -26,6 +26,8 @@ import ResumeDialog from './components/ResumeDialog'
 import { isTypingTarget } from './lib/isTypingTarget'
 import { opensShortcuts } from './lib/shortcutsKey'
 import { cleanIpcError } from './lib/ipcError'
+import { dropMessage } from './lib/dropMessage'
+import type { DropToPlayResult } from '@shared/types'
 import ConfirmDeletePlaylistDialog from './components/Playlists/ConfirmDeletePlaylistDialog'
 
 const TEXT_SIZE_PX: Record<string, number> = { small: 13, medium: 14.5, large: 16.5 }
@@ -209,21 +211,60 @@ export default function App(): JSX.Element {
   }, [tab])
 
   function onDrop(e: React.DragEvent): void {
-    // A drop a panel already handled (a thumbnail onto a playlist) is not an import.
+    // A drop a panel already handled (a thumbnail onto a playlist) is not for the window.
     if (e.defaultPrevented) return
     e.preventDefault()
     const files = e.dataTransfer.files
     if (files.length === 0) return
     // F94: not behind another dialog.
     if (document.querySelector('[aria-modal="true"]')) {
-      useAppStore.getState().showToast('Close the open dialog first, then drop the export folder again.')
+      useAppStore.getState().showToast('Close the open dialog first, then drop again.')
       return
     }
-    // Guide §15: drag the export folder onto the window. `File.path` is gone in Electron 33+; ask preload.
-    const path = window.api.getPathForFile(files[0])
-    if (!path) return
-    if (files.length > 1) useAppStore.getState().showToast('Only the first dropped item is imported. Drop one export folder at a time.')
-    openImport(path)
+    // `File.path` is gone in Electron 33+; ask preload. Read now: the drop's file list is gone after this event.
+    const all = Array.from(files, (file) => window.api.getPathForFile(file))
+    const paths = all.filter((p): p is string => !!p)
+    void playDropped(paths, all.length - paths.length)
+  }
+
+  /** Guide §12 / §15: an export set opens Import; anything else plays, and folders of patient folders join Sources. */
+  async function playDropped(paths: string[], pathless: number): Promise<void> {
+    const store = useAppStore.getState()
+    if (paths.length === 0) {
+      store.showToast(dropMessage({ playing: 0, skipped: [], sourcesAdded: [], sourceRefusals: [], pathless }) ?? '', 5000)
+      return
+    }
+    // A big folder is read, probed and thumbnailed before the answer comes; the result's toast replaces this.
+    const reading = 'Reading what was dropped…'
+    store.showToast(reading, 60000)
+    let result: DropToPlayResult
+    try {
+      result = await window.api.library.dropToPlay(paths)
+      // Gone once the answer is in, even when there is nothing more to say.
+      if (useAppStore.getState().toast === reading) useAppStore.setState({ toast: null })
+    } catch (err) {
+      store.showToast(cleanIpcError(err) || 'Could not open what was dropped.', 5000)
+      return
+    }
+    if ('import' in result) {
+      if (result.others > 0) store.showToast('Only the export folder is imported. Drop one export folder at a time.')
+      openImport(result.import)
+      return
+    }
+    // The Sources panel shows a new source at once (no restart); new sources and newly added files
+    // show in the patient list, and the queue's files are found under their patients.
+    if (result.sourcesAdded.length) {
+      await useAppStore.getState().loadSettings().catch(() => undefined)
+      // Scanned as Sources › Add folder… does, so scanning progress and errors show as usual.
+      for (const folder of result.sourcesAdded) await useAppStore.getState().rescan(folder)
+    }
+    // (A rescan above reloads the patient list itself.)
+    if (result.recordings.length) {
+      await useAppStore.getState().loadPatients().catch((err: unknown) => useAppStore.getState().showToast(cleanIpcError(err) || 'Could not reload the patient list.'))
+    }
+    const message = dropMessage({ playing: result.recordings.length, skipped: result.skipped, sourcesAdded: result.sourcesAdded, sourceRefusals: result.sourceRefusals, pathless })
+    if (message) useAppStore.getState().showToast(message, 8000)
+    if (result.recordings.length) useAppStore.getState().startDropPlay(result.recordings, result.label)
   }
 
   return (

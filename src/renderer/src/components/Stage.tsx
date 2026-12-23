@@ -850,7 +850,8 @@ export default function Stage(): JSX.Element {
     const { path, warnings = [], recordingId } = res
     const q = useAppStore.getState().playQueue
     let playlistNote = ''
-    if (recordingId !== undefined && q && q.items.some((r) => r.id === sourceRecordingId)) {
+    // A drop's queue (no playlist) is left as it is.
+    if (recordingId !== undefined && q && q.playlistId !== null && q.items.some((r) => r.id === sourceRecordingId)) {
       try {
         await window.api.playlists.insertRecordingAfter(q.playlistId, sourceRecordingId, recordingId)
         // Re-read from the saved playlist so the queue and the next Play all agree on the order.

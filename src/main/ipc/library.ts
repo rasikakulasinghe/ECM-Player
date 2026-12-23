@@ -6,12 +6,16 @@ import { existsSync, type Dirent } from 'node:fs'
 import { mkdir, readdir, stat, unlink } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
-import { isPathList, partitionDroppedPaths, pathKind } from '../droppedPaths'
+import { isPathList, partitionDroppedPaths, pathKind, planDrop } from '../droppedPaths'
+import { isExportFolder } from '../import'
+import { readdirFollowingLinks } from '../scan'
+import { findPatientFolders } from '../patientFolders'
+import { walkFiles } from '../folderWalk'
 import { copyViaPart, writeFileViaTemp } from '../partFiles'
-import { getDb, getSetting } from '../db'
+import { getDb, getSetting, setSetting } from '../db'
 import { scanSources } from '../scan'
 import { NO_SOURCES_MESSAGE } from '../scanSources'
-import { firstExistingSource, readSourceFolders, samePath, sourceOf, visibleAssessment } from '../sourceFolders'
+import { addSource, firstExistingSource, readSourceFolders, samePath, SOURCE_FOLDERS_KEY, sourceOf, visibleAssessment } from '../sourceFolders'
 import { mapLimit } from '../mapLimit'
 import { createSingleFlight } from '../singleFlight'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
@@ -34,6 +38,7 @@ import { ANNOTATION_STALE_PREFIX } from '@shared/types'
 import type {
   Annotation,
   AnnotationView,
+  DropToPlayResult,
   FolderHit,
   LibraryAddResult,
   OtherFile,
@@ -319,6 +324,46 @@ export function registerLibraryHandlers(): void {
     const { files, skipped: notFiles } = await partitionDroppedPaths(paths, pathKind)
     const result = files.length ? await importFilesIntoLibrary(files) : { recordings: [], skipped: [], added: [] }
     return withBorrow({ ...result, skipped: [...notFiles, ...result.skipped] }, options)
+  })
+
+  // Guide §12 / §15 drop on the main window: an export set opens Import; a folder of patient folders
+  // joins Sources (never played; the renderer then scans it, as after Sources › Add folder…); every other file, and each other folder's videos and
+  // pictures, join the library as Browse picks do and come back in drop order to play.
+  ipcMain.handle('library:dropToPlay', async (_event, paths: unknown): Promise<DropToPlayResult> => {
+    if (!isPathList(paths)) throw new Error('Expected a list of file paths.')
+    const plan = await planDrop(paths, {
+      kindOf: pathKind,
+      isExportFolder,
+      holdsPatients: async (folder) => {
+        try {
+          return (await findPatientFolders(folder, readdirFollowingLinks)).folders.length > 0
+        } catch {
+          return false
+        }
+      },
+      listMedia: async (folder) => {
+        const files: string[] = []
+        const { truncated } = await walkFiles(folder, ({ path, name }) => {
+          if (classify(extname(name)) !== 'other') files.push(path)
+        })
+        return { files, truncated }
+      }
+    })
+    if ('import' in plan) return plan
+    const sourcesAdded: string[] = []
+    const sourceRefusals: string[] = []
+    for (const folder of plan.sources) {
+      // The same rules as Sources › Add folder… (M2), without the picker.
+      const { list, refused } = addSource(readSourceFolders(getSetting), folder)
+      if (refused) {
+        sourceRefusals.push(`${basename(folder) || folder}: ${refused}`)
+        continue
+      }
+      setSetting(SOURCE_FOLDERS_KEY, JSON.stringify(list))
+      sourcesAdded.push(folder)
+    }
+    const imported = plan.files.length ? await importFilesIntoLibrary(plan.files) : { recordings: [], skipped: [] }
+    return { recordings: imported.recordings, skipped: [...plan.skipped, ...imported.skipped], label: plan.label, sourcesAdded, sourceRefusals }
   })
 
   // Guide §7: closing compare -- "Don't add" (or a borrowed file never shown on the right).

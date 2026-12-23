@@ -15,6 +15,7 @@ import type {
 } from '@shared/types'
 import { annotationAfterLoad } from '../lib/annotationAfterLoad'
 import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from '../lib/playQueueIndex'
+import { dropPlayStart } from '../lib/dropPlay'
 import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll } from '../lib/storeRules'
 import { restorePlaylistItems, restoreSummary, type RestoreActions } from './restorePlaylist'
 import { maskText } from '@shared/patientMask'
@@ -121,7 +122,10 @@ export interface SelectOptions {
 }
 
 interface PlayQueue {
-  playlistId: number
+  /** Null for a drop's queue (guide §12 "Dropped files"): no playlist to re-read, delete or add captures to. */
+  playlistId: number | null
+  /** Tells two drop queues apart (their `playlistId` is null alike). */
+  dropId?: number
   playlistName: string
   items: Recording[]
   index: number
@@ -132,6 +136,7 @@ interface PlayQueue {
 // 6s window) can't dismiss each other's timer early via string equality.
 let undoToastSeq = 0
 let toastSeq = 0
+let dropQueueSeq = 0
 /** The resume point last sent to main, so an unchanged one (e.g. while paused) isn't re-written every 5 s. */
 let lastSavedResume: ResumePoint | null = null
 
@@ -309,6 +314,11 @@ interface AppState {
    * recording, at the same occurrence count if it appears more than once.
    */
   reloadPlayQueue: () => Promise<void>
+  /**
+   * Guide §12 drop to play: one recording opens and loops (Repeat on); several play in order with the
+   * Play-all bar named `label`. Starts only if the switch happens (a Cancel on the leave prompt starts nothing).
+   */
+  startDropPlay: (recordings: Recording[], label: string) => void
   removeFromPlayQueue: (recordingId: number) => void
   /** `onSelected` runs only if the switch happens (unsaved drawings may hold it for a choice). */
   playQueueNext: (onSelected?: () => void) => void
@@ -528,7 +538,7 @@ function stepPlayQueue(q: PlayQueue, index: number, onSelected?: () => void): vo
     () => {
       onSelected?.()
       const latest = get().playQueue
-      if (!latest || latest.playlistId !== q.playlistId) return
+      if (!latest || latest.playlistId !== q.playlistId || latest.dropId !== q.dropId) return
       const at = queueIndexAfterSelect(q.items, index, latest.items)
       if (at !== null) set({ playQueue: { ...latest, index: at } })
     },
@@ -915,7 +925,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     await window.api.playlists.remove(playlistId)
     await get().loadPlaylists()
     if (get().activePlaylistId === playlistId) set({ activePlaylistId: null, playlistDetail: null })
-    if (get().playQueue?.playlistId === playlistId) get().stopPlayAll()
+    const q = get().playQueue
+    if (q && q.playlistId !== null && q.playlistId === playlistId) get().stopPlayAll()
   },
   tipsReplay: 0,
   replayTips: () => {
@@ -1082,9 +1093,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     )
   },
   stopPlayAll: () => set({ playQueue: null }),
+  startDropPlay: (recordings, label) => {
+    const start = dropPlayStart(recordings, label, dropQueueSeq + 1)
+    if (start.kind === 'none') return
+    set({ tab: 'player' })
+    const { first } = start
+    if (start.kind === 'loop') {
+      // D1: one file opens and loops, with no bar -- even when it is the recording already on screen.
+      get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ repeat: true, playQueue: null }))
+      return
+    }
+    dropQueueSeq++
+    get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ playQueue: start.queue, repeat: false }), { playAllStep: true })
+  },
   reloadPlayQueue: async () => {
     const q = get().playQueue
-    if (!q) return
+    // A drop's queue has no playlist to re-read.
+    if (!q || q.playlistId === null) return
     const detail = await window.api.playlists.getTree(q.playlistId)
     const latest = get().playQueue
     if (!latest || latest.playlistId !== q.playlistId) return

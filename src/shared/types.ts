@@ -191,6 +191,25 @@ export interface LibraryAddResult {
   borrowed?: BorrowedRecording[]
 }
 
+/**
+ * Guide §12 / §15 drop on the main window: an export set opens Import (`others`: other dropped items
+ * left alone); anything else plays, in drop order, and folders of patient folders join Sources.
+ */
+export type DropToPlayResult =
+  | { import: string; others: number }
+  | {
+      /** Playable recordings, in drop order (already in the library, or just added to it). */
+      recordings: Recording[]
+      /** One line per item that adds nothing to play (unreadable, not a video or picture, empty folder). */
+      skipped: string[]
+      /** The Play-all bar's name: a dropped folder's name, or "Dropped files". */
+      label: string
+      /** Folders added to Sources (the renderer then scans each, as after Sources › Add folder…). */
+      sourcesAdded: string[]
+      /** "<folder>: <why>" for folders of patient folders that could not be added (or scanned). */
+      sourceRefusals: string[]
+    }
+
 /** `importedPackages` is written only by the main process (Import, relink): a renderer update could race it (E-68). */
 export type AppSettingsUpdate = Partial<
   Omit<AppSettings, 'sourceFolders' | 'lastRecordingId' | 'lastPositionSeconds' | 'importedPackages'>
@@ -676,6 +695,8 @@ export interface PreloadApi {
      * With `borrow`, newly added rows are registered as borrowed (guide §7: asked about when compare closes).
      */
     addPaths: (paths: string[], options?: { borrow?: boolean }) => Promise<LibraryAddResult>
+    /** Guide §12 / §15: everything dropped on the main window (absolute paths, in drop order). */
+    dropToPlay: (paths: string[]) => Promise<DropToPlayResult>
     /** Guide §7 "Don't add": removes borrowed rows (files on disk untouched); rows with notes, bookmarks, drawings or playlist rows are kept and listed. */
     releaseBorrowed: (recordingIds: number[]) => Promise<{ removed: number[]; kept: { recordingId: number; fileName: string }[] }>
     /** Guide §7 "Add": keeps borrowed rows, filing each under `patientId` when its visit was borrow-created; `stayed` lists those that couldn't move. */
