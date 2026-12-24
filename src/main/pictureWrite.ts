@@ -4,8 +4,8 @@ import { pathKey } from './pathKey'
 const MAX_UNIQUE_SUFFIX_ATTEMPTS = 1000
 
 // Write failures that mean "this place can't take files" (read-only media such
-// as a CD, no permission, full or busy drive, folder gone) -- try the next folder.
-const UNWRITABLE_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOSPC', 'EBUSY'])
+// as a CD, no permission, full, busy, failing or disconnected drive, folder gone, name too long there) -- try the next folder.
+const UNWRITABLE_CODES = new Set(['EACCES', 'EPERM', 'EROFS', 'ENOENT', 'ENOSPC', 'EBUSY', 'EIO', 'UNKNOWN', 'ENAMETOOLONG', 'ENOTDIR', 'EMFILE'])
 
 export class NoFreeNameError extends Error {
   constructor(name: string) {

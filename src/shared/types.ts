@@ -467,6 +467,8 @@ export interface ExportRequest {
 
 /** Checked before Export (guide §14): free space at the destination and how many patients the chosen playlists include. */
 export interface ExportPreflight {
+  /** Bytes of the drawings' original pictures, copied too when drawings are included (N53). */
+  drawingBytes: number
   /** Null when it couldn't be measured. */
   freeBytes: number | null
   patientCount: number

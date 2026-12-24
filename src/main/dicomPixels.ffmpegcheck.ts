@@ -1,12 +1,13 @@
 import { execFileSync } from 'node:child_process'
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import ffmpegPathRaw from 'ffmpeg-static'
 import ffprobe from 'ffprobe-static'
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { planRawPixels, type PixelPlan, type PixelTags } from './dicomPixels'
-import { convertArgs, jpegSequenceArgs, quiet, rawEncodeArgs } from './ffmpegExec'
+import { markRgbJpeg } from './dicomCodecs'
+import { planRawPixels, windowFilter, type PixelPlan, type PixelTags } from './dicomPixels'
+import { convertArgs, framePattern, jpegSequenceArgs, quiet, rawEncodeArgs } from './ffmpegExec'
 
 // Known DICOM pixel values through the bundled ffmpeg, with the arguments the app uses: the
 // intermediate made from a series, then the Converter's output made from that intermediate.
@@ -193,6 +194,17 @@ const CASES: Case[] = [
     shownFormat: 'gray'
   },
   {
+    // Only the values the file's window names are spread over black to white (N38).
+    name: '12-bit gray with a narrow window',
+    tags: { samplesPerPixel: 1, bitsAllocated: 16, bitsStored: 12, photometric: 'MONOCHROME2', window: { black: 100, white: 200 } },
+    source: [[50], [150], [4000]],
+    bytesPerSample: 2,
+    stored: [[0], [32768], [65535]],
+    storedFormat: 'gray16le',
+    shown: [[0], [128], [255]],
+    shownFormat: 'gray'
+  },
+  {
     name: 'RGB',
     tags: { samplesPerPixel: 3, bitsAllocated: 8, photometric: 'RGB' },
     source: colours,
@@ -260,5 +272,42 @@ describe.each(['gray', 'yuvj420p', 'yuvj444p'])('odd-sized JPEG series (%s)', (j
     const archive = join(dir, `jpeg-${jpegFormat}.mkv`)
     run(jpegSequenceArgs(pattern, 10, archive, true))
     expect(size(archive)).toEqual({ width: WIDTH, height: HEIGHT })
+  })
+})
+
+describe('JPEG series', () => {
+  const frames = (name: string, format: string, plane: number[][]): string[] => {
+    const raw = join(dir, `${name}.raw`)
+    writeFileSync(raw, Buffer.concat(plane.flatMap((values) => values.map((v) => Buffer.alloc(WIDTH * HEIGHT, v)))))
+    run(quiet(['-y', '-f', 'rawvideo', '-pix_fmt', format, '-s', `${WIDTH}x${HEIGHT}`, '-i', raw, '-q:v', '1', join(dir, `${name}-%05d.jpg`)]))
+    return plane.map((_, i) => join(dir, `${name}-${String(i + 1).padStart(5, '0')}.jpg`))
+  }
+
+  it('of RGB pictures without a colour marker keeps its colours (N40)', () => {
+    // Planes R, G and B, written as if they were Y, Cb and Cr; ffmpeg's own markers taken out.
+    for (const path of frames('rgb', 'yuvj444p', colours)) {
+      const jpeg = readFileSync(path)
+      let start = 2
+      while (jpeg[start + 1] === 0xe0 || jpeg[start + 1] === 0xfe) start += 2 + jpeg.readUInt16BE(start + 2)
+      const bare = Buffer.concat([jpeg.subarray(0, 2), jpeg.subarray(start)])
+      writeFileSync(path, markRgbJpeg(bare))
+    }
+    const video = join(dir, 'rgb-jpeg.mp4')
+    run(jpegSequenceArgs(framePattern(dir, 'rgb-%05d.jpg'), 10, video))
+    expectPixels(decode(video, 'rgb24'), WIDTH + 1, HEIGHT + 1, colours, COLOUR_TOLERANCE)
+  })
+
+  it('of grey pictures shows the window of the file (N38)', () => {
+    frames('grey', 'gray', [[50], [150], [250]])
+    const video = join(dir, 'grey-jpeg.mp4')
+    run(jpegSequenceArgs(framePattern(dir, 'grey-%05d.jpg'), 10, video, false, false, windowFilter({ black: 100, white: 200 }, 8, 8)))
+    expectPixels(decode(video, 'gray'), WIDTH + 1, HEIGHT + 1, [[0], [128], [255]], TOLERANCE)
+  })
+
+  it('a PNG sequence works in a folder with percent signs (N47)', () => {
+    const folder = join(dir, '50% off %d')
+    mkdirSync(folder)
+    run(convertArgs(join(dir, 'grey-jpeg.mp4'), folder, { format: 'png-sequence' }).args)
+    expect(readdirSync(folder)).toEqual(['frame_00001.png', 'frame_00002.png', 'frame_00003.png'])
   })
 })

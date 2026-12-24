@@ -112,6 +112,38 @@ export function jpegPrecision(data: Uint8Array): number {
   }
 }
 
+/** An Adobe marker that says the three components are R, G and B. */
+const ADOBE_RGB = Uint8Array.from([0xff, 0xee, 0, 14, 0x41, 0x64, 0x6f, 0x62, 0x65, 0, 100, 0, 0, 0, 0, 0])
+
+/**
+ * A baseline JPEG that its DICOM file calls RGB, with that said in the JPEG too: without it ffmpeg takes
+ * the components for YCbCr and the colours come out wrong (N40). Left alone when the JPEG itself says what
+ * it holds (a JFIF or Adobe marker), or stores some components smaller, which only YCbCr does.
+ */
+export function markRgbJpeg(jpeg: Uint8Array): Uint8Array {
+  let pos = 2
+  while (pos + 4 < jpeg.length) {
+    if (jpeg[pos] !== 0xff) return jpeg
+    const marker = jpeg[pos + 1]
+    if (marker === 0xff) {
+      pos++
+      continue
+    }
+    if (marker === 0xe0 || marker === 0xee || marker === 0xda || marker === 0xd9) return jpeg
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      const sampling = [0, 1, 2].map((i) => jpeg[pos + 11 + i * 3])
+      if (jpeg[pos + 9] !== 3 || sampling.some((s) => s !== sampling[0])) return jpeg
+      const out = new Uint8Array(jpeg.length + ADOBE_RGB.length)
+      out.set(jpeg.subarray(0, 2))
+      out.set(ADOBE_RGB, 2)
+      out.set(jpeg.subarray(2), 2 + ADOBE_RGB.length)
+      return out
+    }
+    pos += 2 + ((jpeg[pos + 2] << 8) | jpeg[pos + 3])
+  }
+  return jpeg
+}
+
 /**
  * JPEG Lossless, Huffman coded (ITU T.81 process 14, as DICOM uses it): one frame, 1 to 4 components
  * sampled 1x1, any of the seven predictors, restart intervals and a point transform.

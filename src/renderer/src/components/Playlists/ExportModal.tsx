@@ -143,7 +143,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
       .catch(() => {
         // Couldn't measure: no free-space figure; the safety rule is still enforced when exporting.
         if (cancelled) return
-        setPreflight({ freeBytes: null, patientCount: 0, neededBytes: null })
+        setPreflight({ freeBytes: null, patientCount: 0, neededBytes: null, drawingBytes: 0 })
         setPreflightFailed(true)
       })
     return () => {
@@ -157,7 +157,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   // is shown anyway, since main still requires it for three or more patients (F81).
   const needsSafety = exportNeedsSafety(hidePatientNames, preflightFailed ? Infinity : preflight?.patientCount ?? 0, false)
   // Main's exact figure once preflight answers (E-37), a scaled guess until then; ~5% headroom.
-  const size = exportSize({ measuredBytes: preflight?.neededBytes ?? null, totalBytes, anyExcluded: fileCount.anyExcluded })
+  const size = exportSize({ measuredBytes: preflight?.neededBytes ?? null, drawingBytes: includeAnnotations ? preflight?.drawingBytes : 0, totalBytes, anyExcluded: fileCount.anyExcluded })
   const neededBytes = size.neededBytes
   const nameProblem = folderNameProblem(folderName)
   // The export masks a typed folder name too (names hidden); say so when that changes it.

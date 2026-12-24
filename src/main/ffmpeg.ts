@@ -3,7 +3,8 @@ import { execFile } from 'node:child_process'
 import { existsSync, mkdirSync, rmSync, statSync } from 'node:fs'
 import { join } from 'node:path'
 import { promisify } from 'node:util'
-import { cacheKeyFor, createCachedWriter, evictCacheIn, sweepPartsIn } from './cacheWrite'
+import { cacheKeyFor, createCachedWriter, evictCacheIn, notMoreOftenThan, sweepPartsIn } from './cacheWrite'
+import { untilAborted } from './discCopy'
 import { playsAsIs, type VideoFormat } from './playableSource'
 import type { HevcSupport } from '@shared/types'
 import { PROGRESS_ARGS, progressFraction } from './ffmpegProgress'
@@ -14,6 +15,7 @@ import {
   cleanVideoArgs,
   convertArgs,
   execOptions,
+  framePattern,
   imageThumbnailArgs,
   jpegSequenceArgs,
   quiet,
@@ -69,13 +71,16 @@ export function sweepCacheParts(referencedThumbPaths: readonly string[] = []): v
   evictCacheIn(cacheDir(), Date.now(), referenced)
 }
 
+/** The size limit also holds while the app stays open for days (N49). Thumbnails are left to the startup sweep. */
+const evictHourly = notMoreOftenThan(60 * 60_000, () => evictCacheIn(cacheDir()))
+
 // Cache writes in flight: a second caller for the same file shares the first
 // one's ffmpeg run instead of starting another (see `createCachedWriter`).
 const cachedWrite = createCachedWriter()
 
 export type { ProbeResult } from './probeParse'
 
-export async function probe(filePath: string): Promise<ProbeResult> {
+export async function probe(filePath: string, signal?: AbortSignal): Promise<ProbeResult> {
   const { stdout } = await execFileAsync(ffprobePath, [
     '-v',
     'error',
@@ -84,7 +89,7 @@ export async function probe(filePath: string): Promise<ProbeResult> {
     '-show_format',
     '-show_streams',
     filePath
-  ], execOptions('probe'))
+  ], execOptions('probe', signal))
   return parseProbe(stdout)
 }
 
@@ -136,6 +141,7 @@ export async function ensurePlayable(
     signal
   )
 
+  evictHourly()
   return { path: outPath, transcoded: true }
 }
 
@@ -164,7 +170,8 @@ async function probeEncoders(): Promise<Set<string>> {
       .catch(() => {
         // A failed probe must not be remembered for the whole session (E-71): the next call tries again.
         encoderProbe = null
-        return new Set<string>()
+        // Nor taken for an ffmpeg without the encoder (N48).
+        throw new Error('Could not check the available encoders. Try again.')
       })
   }
   return encoderProbe
@@ -213,7 +220,7 @@ export interface ConvertResult {
  * getting anywhere for `STALL_MS` (CR-53).
  */
 async function runEncode(args: string[], inputPath: string, options: ConvertOptions): Promise<void> {
-  const total = options.onProgress ? await probe(inputPath).catch(() => null) : null
+  const total = options.onProgress ? await probe(inputPath, options.signal).catch(() => null) : null
   await runWatched(
     (signal) => {
       const pending = execFileAsync(ffmpegPath, [...PROGRESS_ARGS, ...args], execOptions('encode', signal))
@@ -237,8 +244,10 @@ async function runEncode(args: string[], inputPath: string, options: ConvertOpti
  * caller); the container is then given explicitly.
  */
 export async function convert(inputPath: string, outputPath: string, options: ConvertOptions): Promise<ConvertResult> {
-  if (options.format === 'h265' && !(await listEncoders()).h265) throw new Error('This ffmpeg build does not include an H.265/HEVC encoder.')
-  if (options.format === 'lossless-mkv' && !(await listEncoders()).ffv1) throw new Error('This ffmpeg build does not include the FFV1 encoder.')
+  // The check itself can take a while: a cancel doesn't wait for it (N48).
+  const encoders = (): Promise<EncoderSupport> => (options.signal ? untilAborted(listEncoders(), options.signal) : listEncoders())
+  if (options.format === 'h265' && !(await encoders()).h265) throw new Error('This ffmpeg build does not include an H.265/HEVC encoder.')
+  if (options.format === 'lossless-mkv' && !(await encoders()).ffv1) throw new Error('This ffmpeg build does not include the FFV1 encoder.')
   if (options.format === 'png-sequence') mkdirSync(outputPath, { recursive: true })
   const { args, finalOutput } = convertArgs(inputPath, outputPath, options)
   await runEncode(args, inputPath, options)
@@ -296,9 +305,10 @@ export async function encodeJpegSequence(
   signal?: AbortSignal,
   lossless?: boolean,
   watch?: DicomEncodeWatch,
-  negate = false
+  negate = false,
+  window: string | null = null
 ): Promise<void> {
-  await runDicomEncode(jpegSequenceArgs(join(frameDir, 'frame_%05d.jpg'), fps, outPath, lossless, negate), signal, watch)
+  await runDicomEncode(jpegSequenceArgs(framePattern(frameDir, 'frame_%05d.jpg'), fps, outPath, lossless, negate, window), signal, watch)
 }
 
 /** How a DICOM encode reports progress: `fraction` is frames written over `totalFrames`. */

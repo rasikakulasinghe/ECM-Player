@@ -683,6 +683,8 @@ You can switch to another tab while you prepare or run a batch: the files you ch
 
 The Converter reads series stored uncompressed, as RLE, as lossless JPEG or as ordinary JPEG. A series stored another way (for example JPEG 2000 or JPEG-LS) fails with a message that names its format; ask for the study in one of these, or open it in a DICOM viewer.
 
+Many DICOM pictures hold more shades of grey than a screen shows, and say which of them to show (the window). Videos and PNG pictures use the window of the series' first file. The lossless archive keeps every shade, so it can look darker or flatter.
+
 If the clips of a series were recorded at different speeds, a video format gives one copy per clip, each at its own speed. When the series starts, its line in the queue is replaced by one line per clip, such as "(clip 1 of 3)". A series recorded at one speed gives one copy, as do the PNG formats.
 
 Keep the disc in the drive until its series are done. Before a series is converted, the app checks that all its files are there and belong to the same series and patient. If the disc was changed or files are missing, that line fails and nothing is saved; put the right disc back and click **Retry**.

@@ -241,3 +241,17 @@ export function partContainerArgs(finalOutput: string, format: string): string[]
   if (format === 'png-still') return ['-f', 'image2', '-update', '1']
   return ['-f', format === 'lossless-mkv' ? 'matroska' : 'mp4']
 }
+
+/** Runs `work` when at least `everyMs` have passed since it last ran; its failure is left for the next time. */
+export function notMoreOftenThan(everyMs: number, work: () => unknown, now: () => number = Date.now): () => void {
+  let last = -Infinity
+  return () => {
+    if (now() - last < everyMs) return
+    last = now()
+    try {
+      work()
+    } catch {
+      // Tried again after `everyMs`.
+    }
+  }
+}

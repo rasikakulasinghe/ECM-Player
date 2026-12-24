@@ -26,6 +26,7 @@ describe('splitClips (N33)', () => {
 
 const header = (path: string, over: Partial<DicomInstanceHeader> = {}): DicomInstanceHeader => ({
   path,
+  window: null,
   seriesUid: '1.1',
   sopUid: '',
   seriesDescription: '',

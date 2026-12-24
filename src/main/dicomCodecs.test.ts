@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeJpegLosslessFrame, decodeRleFrame, jpegPrecision, unsupportedSyntaxMessage } from './dicomCodecs'
+import { decodeJpegLosslessFrame, decodeRleFrame, jpegPrecision, unsupportedSyntaxMessage, markRgbJpeg } from './dicomCodecs'
 
 /** PackBits with literal runs only, plus one replicate run where three bytes repeat. */
 function packBits(bytes: number[]): number[] {
@@ -207,5 +207,22 @@ describe('unsupportedSyntaxMessage (D10)', () => {
   it('names the syntax', () => {
     expect(unsupportedSyntaxMessage('1.2.840.10008.1.2.4.90')).toMatch(/JPEG 2000 Lossless \(1\.2\.840\.10008\.1\.2\.4\.90\)/)
     expect(unsupportedSyntaxMessage('1.2.3')).toMatch(/transfer syntax 1\.2\.3/)
+  })
+})
+
+describe('markRgbJpeg (N40)', () => {
+  const sof = (sampling: number[]): number[] => [0xff, 0xc0, 0, 8 + sampling.length * 3, 8, 0, 16, 0, 16, sampling.length, ...sampling.flatMap((s, i) => [i + 1, s, 0])]
+  const jpeg = (...segments: number[][]): Uint8Array => Uint8Array.from([0xff, 0xd8, ...segments.flat(), 0xff, 0xda, 0, 2, 1, 2, 3, 0xff, 0xd9])
+  const app = (marker: number): number[] => [0xff, marker, 0, 4, 1, 2]
+  it('says RGB where the JPEG says nothing', () => {
+    const plain = jpeg(app(0xfe), sof([0x11, 0x11, 0x11]))
+    const marked = markRgbJpeg(plain)
+    expect([...marked.subarray(0, 9)]).toEqual([0xff, 0xd8, 0xff, 0xee, 0, 14, 0x41, 0x64, 0x6f])
+    expect([...marked.subarray(18)]).toEqual([...plain.subarray(2)])
+  })
+  it('leaves one that says what it holds, has smaller colour parts, is grey, or is cut off', () => {
+    for (const bytes of [jpeg(app(0xe0), sof([0x11, 0x11, 0x11])), jpeg(app(0xee), sof([0x11, 0x11, 0x11])), jpeg(sof([0x22, 0x11, 0x11])), jpeg(sof([0x11])), jpeg(), Uint8Array.from([0xff, 0xd8, 0xff])]) {
+      expect(markRgbJpeg(bytes)).toBe(bytes)
+    }
   })
 })

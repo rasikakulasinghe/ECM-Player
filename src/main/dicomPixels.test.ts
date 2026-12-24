@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels } from './dicomPixels'
+import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, frameRateFor, greyRangeOf, planRawPixels } from './dicomPixels'
 
 describe('planRawPixels', () => {
   it('plain 8-bit gray and RGB need no filter', () => {
@@ -65,5 +65,30 @@ describe('fragmentsForFrame', () => {
     expect(fragmentsForFrame(0, 1, 3)).toEqual({ start: 0, count: 3 })
     expect(fragmentsForFrame(2, 4, 4)).toEqual({ start: 2, count: 1 })
     expect(fragmentsForFrame(1, 4, 9)).toBeNull()
+  })
+})
+
+describe('the window of a DICOM picture (N38)', () => {
+  const gray = { samplesPerPixel: 1, bitsAllocated: 16, bitsStored: 12, photometric: 'MONOCHROME2' }
+  it('gives the stored values shown as black and white', () => {
+    expect(greyRangeOf({ center: 150, width: 101 })).toEqual({ black: 99.5, white: 199.5 })
+    expect(greyRangeOf({ center: 40, width: 401, slope: 2, intercept: -1000 })).toEqual({ black: 419.75, white: 619.75 })
+    expect(greyRangeOf({ center: 100, width: 50, shape: 'LINEAR_EXACT' })).toEqual({ black: 75, white: 125 })
+  })
+  it('ignores one that is missing or makes no sense', () => {
+    for (const tags of [{}, { center: 5 }, { center: 5, width: 1 }, { center: 5, width: -3 }, { center: NaN, width: 9 }, { center: 5, width: 9, slope: 0 }, { center: 5, width: 9, shape: 'SIGMOID' }]) {
+      expect(greyRangeOf(tags), JSON.stringify(tags)).toBeNull()
+    }
+    // Outside everything 12 bits can hold: a blank picture.
+    const plain = planRawPixels(gray)
+    expect(planRawPixels({ ...gray, window: { black: 5000, white: 6000 } })).toEqual(plain)
+    expect(planRawPixels({ ...gray, window: { black: -90, white: 0 } })).toEqual(plain)
+  })
+  it('takes the place of the plain scaling, before MONOCHROME1 is inverted, and leaves colour alone', () => {
+    const filter = 'geq=lum=clip(round((bitand(lum(X\\,Y)\\,4095)-(99.5))/(100)*65535)\\,0\\,65535):interpolation=nearest'
+    const window = { black: 99.5, white: 199.5 }
+    expect(planRawPixels({ ...gray, window })).toMatchObject({ filter })
+    expect(planRawPixels({ ...gray, photometric: 'MONOCHROME1', window })).toMatchObject({ filter: `${filter},negate` })
+    expect(planRawPixels({ samplesPerPixel: 3, bitsAllocated: 8, photometric: 'RGB', window })).toMatchObject({ filter: null })
   })
 })

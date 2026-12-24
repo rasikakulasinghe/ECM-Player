@@ -8,7 +8,7 @@ import type { ExportRequest } from '@shared/types'
 import { exportHidesNames } from '@shared/exportSafety'
 import { createTables, migrate } from './dbSchema'
 import { wrap, type Db } from './dbWrap'
-import { runExport } from './export'
+import { exportPreflight, runExport } from './export'
 import { configurePartials } from './partials'
 
 // The real export over a real folder: only a whole package shows that no name is left in it (NT10). The two
@@ -115,4 +115,8 @@ describe('a package with names hidden (NT9, NT10)', () => {
     const { destinationPath } = await runExport(request())
     expect(leaks(destinationPath).length).toBeGreaterThan(5)
   })
+})
+
+it("measures the drawings' original pictures too (N53)", () => {
+  expect(exportPreflight(null, [1]).drawingBytes).toBe(png().length)
 })

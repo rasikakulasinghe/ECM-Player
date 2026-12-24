@@ -1,10 +1,11 @@
 import { createHash } from 'node:crypto'
-import { existsSync } from 'node:fs'
+import { access } from 'node:fs/promises'
 import { basename, dirname, extname, join } from 'node:path'
 import { seriesKeyOf } from './converterPlan'
 import { byInstanceNumber, isDicomFile, readInstanceHeader, type DicomInstanceHeader } from './dicomHeader'
 import { isUnder } from './discCopies'
 import { walkFiles } from './folderWalk'
+import { mapLimit } from './mapLimit'
 import { IMAGE_EXT } from './mediaTypes'
 import { pathKey } from './pathKey'
 import type { ConverterSourceItem, ConverterSourceScan, DicomDirResult, DicomSeriesSummary } from '@shared/types'
@@ -132,6 +133,8 @@ export async function scanSources(
 
   const media: ConverterSourceItem[] = []
   const headers: DicomInstanceHeader[] = []
+  /** Of a series the disc lists, but not in its list. */
+  const unlisted: DicomInstanceHeader[] = []
   let skipped = 0
   for (const path of files) {
     if (isDicomDirName(path) || covered.has(pathKey(path))) continue
@@ -155,7 +158,16 @@ export async function scanSources(
     }
     const header = await readInstanceHeader(path)
     if (!header) skipped++
-    else if (!coveredSeries.has(header.seriesUid)) headers.push(header)
+    else if (coveredSeries.has(header.seriesUid)) unlisted.push(header)
+    else headers.push(header)
+  }
+
+  // Such a file can't be converted with its series, so it counts as skipped, unless it is only a second copy
+  // of a listed picture (N39). The listed files are read for that only when there is something to compare.
+  for (const seriesUid of new Set(unlisted.map((h) => h.seriesUid))) {
+    const listed = await mapLimit(disc.seriesFiles(seriesUid), 4, readInstanceHeader)
+    const pictures = new Set(listed.map((h) => h?.sopUid).filter(Boolean))
+    skipped += unlisted.filter((h) => h.seriesUid === seriesUid && !pictures.has(h.sopUid)).length
   }
 
   return { media, series: [...discSeries, ...groupSeries(headers)], discRoot, dicomErrors, skipped, truncated }
@@ -172,12 +184,14 @@ const MISSING_HINT = 'Check that the right disc or folder is there, then retry.'
  * own errors cover the whole disc, so they only decide for an item saved without a count, whose DICOMDIR
  * is read every time: the list in memory may come from a read that had errors.
  *
+ * `deps.signal` ends it between files: a slow disc can take long (N42).
+ *
  * A clip gets its own files only (N33). It names them by position, so the series must be the one it was
  * split from, file for file.
  */
 export async function restoreSeries(
   item: ConverterSourceItem,
-  deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void }
+  deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void; signal?: AbortSignal }
 ): Promise<readonly string[]> {
   const files = await wholeSeries(item, deps)
   const clip = item.dicomClip
@@ -186,13 +200,22 @@ export async function restoreSeries(
   return files.slice(clip.start, clip.start + clip.count)
 }
 
+/** How many of `files` are there. Without blocking: a slow disc can take seconds (N42). */
+async function countThere(files: readonly string[], signal: AbortSignal | undefined): Promise<number> {
+  const there = await mapLimit(files, 4, async (file) => {
+    if (signal?.aborted) throw new Error('Aborted')
+    return access(file).then(() => true, () => false)
+  })
+  return there.filter(Boolean).length
+}
+
 async function wholeSeries(
   item: ConverterSourceItem,
-  deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void }
+  deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void; signal?: AbortSignal }
 ): Promise<readonly string[]> {
   const key = seriesKeyOf(item)
   if (item.dicomFiles) {
-    const missing = item.dicomFiles.filter((f) => !existsSync(f)).length
+    const missing = item.dicomFiles.length - (await countThere(item.dicomFiles, deps.signal))
     // A count only: file paths may carry the patient's name.
     if (missing > 0) throw new Error(`${missing} of this series' ${item.dicomFiles.length} files can't be found -- add the source again.`)
     if (deps.seriesFiles(key).length === 0) deps.register(key, item.dicomFiles)
@@ -200,21 +223,22 @@ async function wholeSeries(
   }
   const listed = (): readonly string[] => deps.seriesFiles(key)
   const wanted = item.dicomFileCount
-  const complete = (): boolean => wanted !== undefined && listed().length >= wanted && listed().every((f) => existsSync(f))
+  const complete = async (): Promise<boolean> => wanted !== undefined && listed().length >= wanted && (await countThere(listed(), deps.signal)) === listed().length
 
   // The list may point at the disc (it was read again) although the copy is there.
   const copy = item.dicomFallbackRoot ? item.dicomRoot : undefined
-  if (complete() && (!copy || listed().every((f) => isUnder(copy, f)))) return listed()
+  if ((!copy || listed().every((f) => isUnder(copy, f))) && (await complete())) return listed()
 
   const roots = [item.dicomRoot, item.dicomFallbackRoot].filter((r): r is string => !!r)
   for (const root of roots) {
+    if (deps.signal?.aborted) throw new Error('Aborted')
     // A disc that isn't there changes nothing: the files last found stay listed.
     const { errors } = await deps.readDicomDir(root)
-    if (wanted === undefined ? errors.length === 0 && listed().length > 0 : complete()) return listed()
+    if (wanted === undefined ? errors.length === 0 && listed().length > 0 : await complete()) return listed()
   }
   if (wanted === undefined) {
     throw new Error(`This series can't be found, or some of the files its disc lists are missing. ${MISSING_HINT}`)
   }
-  const found = listed().filter((f) => existsSync(f)).length
+  const found = await countThere(listed(), deps.signal)
   throw new Error(`${Math.max(1, wanted - found)} of this series' ${wanted} files can't be found. ${MISSING_HINT}`)
 }

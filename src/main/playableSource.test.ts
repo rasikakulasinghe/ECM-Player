@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { hevcSupportFrom, needsTranscode, pictureShortcut, playsAsIs } from './playableSource'
+import { parseProbe } from './probeParse'
 
 const none = { main: false, main10: false }
 const mainOnly = { main: true, main10: false }
@@ -85,4 +86,14 @@ describe('needsTranscode: H.264 Chromium cannot decode (F29)', () => {
     expect(needsTranscode('h264', 'Main', none, 'yuvj420p')).toBe(false)
     expect(needsTranscode('h264', null, none, null)).toBe(false)
   })
+})
+
+it('playsAsIs decides by the pixel format and profile the probe gives (NT15)', async () => {
+  const hevc = { main: true, main10: false }
+  const stream = (over: object): string => JSON.stringify({ streams: [{ codec_type: 'video', codec_name: 'h264', ...over }] })
+  const plays = (over: object): Promise<boolean> => playsAsIs('a.mp4', async () => parseProbe(stream(over)), hevc)
+  expect(parseProbe(stream({ profile: 'High 10' })).profile).toBe('High 10')
+  expect(await plays({ profile: 'High', pix_fmt: 'yuv420p' })).toBe(true)
+  expect(await plays({ profile: 'High', pix_fmt: 'yuv420p10le' })).toBe(false)
+  expect(await plays({ codec_name: 'hevc', profile: 'Main 10' })).toBe(false)
 })

@@ -1,39 +1,33 @@
 import { join } from 'node:path'
-import { describe, expect, it } from 'vitest'
-import { resolveReferencedFile, type RefFs } from './dicomRefs'
+import { describe, expect, it, vi } from 'vitest'
+import { createRefResolver } from './dicomRefs'
 
 const root = join('D:', 'disc')
-const disc = (files: string[], exists = (path: string) => files.includes(path)): RefFs => ({
-  existsSync: exists,
-  readdirSync: (dir) => files.filter((f) => f.startsWith(dir)).map((f) => f.slice(dir.length + 1))
-})
+const listing = (files: string[]) => async (dir: string): Promise<string[]> => files.filter((f) => f.startsWith(dir)).map((f) => f.slice(dir.length + 1))
 
-describe('resolveReferencedFile (V-12)', () => {
-  it('resolves a backslash-joined reference inside the disc', () => {
-    const file = join(root, 'DICOM', 'IM1')
-    expect(resolveReferencedFile(root, 'DICOM\\IM1', disc([file]))).toBe(file)
-  })
-
-  it('refuses a reference that climbs out or is absolute, even when the target exists', () => {
-    const anything = disc([], () => true)
-    for (const raw of ['..\\..\\outside', 'DICOM/../../outside', 'C:\\Windows\\win.ini', '\\Windows\\win.ini', '/etc/passwd', '\\\\server\\share\\f', '.. \\x', '', undefined]) {
-      expect(resolveReferencedFile(root, raw, anything)).toBeNull()
-    }
-  })
-
-  it('falls back to a name that differs only in case', () => {
+describe('createRefResolver (V-12, N42)', () => {
+  it('resolves a backslash-joined reference inside the disc, in either letter case', async () => {
     const file = join(root, 'DICOM', 'im1')
-    expect(resolveReferencedFile(root, 'DICOM\\IM1', disc([file]))).toBe(file)
-    expect(resolveReferencedFile(root, 'DICOM\\IM2', disc([file]))).toBeNull()
+    const resolve = createRefResolver(root, listing([file]))
+    expect(await resolve('DICOM\\im1')).toBe(file)
+    expect(await resolve('DICOM\\IM1')).toBe(file)
+    expect(await resolve('DICOM\\IM2')).toBeNull()
   })
 
-  it('is null when the folder cannot be listed', () => {
-    const broken: RefFs = {
-      existsSync: () => false,
-      readdirSync: () => {
-        throw new Error('ENOENT')
-      }
+  it('refuses a reference that climbs out or is absolute, without looking', async () => {
+    const list = vi.fn(async () => ['outside', 'win.ini', 'passwd', 'x', 'f'])
+    const resolve = createRefResolver(root, list)
+    for (const raw of ['..\\..\\outside', 'DICOM/../../outside', 'C:\\Windows\\win.ini', '\\Windows\\win.ini', '/etc/passwd', '\\\\server\\share\\f', '.. \\x', '', undefined]) {
+      expect(await resolve(raw)).toBeNull()
     }
-    expect(resolveReferencedFile(root, 'DICOM\\IM1', broken)).toBeNull()
+    expect(list).not.toHaveBeenCalled()
+  })
+
+  it('lists each folder once, and finds nothing in one that cannot be listed', async () => {
+    const list = vi.fn(async () => ['a', 'b'])
+    const resolve = createRefResolver(root, list)
+    await Promise.all(['D\\a', 'D\\b', 'D\\c'].map(resolve))
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(await createRefResolver(root, () => Promise.reject(new Error('EIO')))('D\\a')).toBeNull()
   })
 })

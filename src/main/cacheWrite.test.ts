@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { existsSync, mkdtempSync, readFileSync, readdirSync, utimesSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { cacheKeyFor, createCachedWriter, partContainerArgs, pathHash, selectCacheEvictions, sweepPartsIn } from './cacheWrite'
+import { cacheKeyFor, createCachedWriter, partContainerArgs, pathHash, selectCacheEvictions, sweepPartsIn, notMoreOftenThan } from './cacheWrite'
 
 const tmp = (): string => mkdtempSync(join(tmpdir(), 'ecm-cache-'))
 
@@ -262,4 +262,24 @@ describe('selectCacheEvictions', () => {
   it('treats a future mtime as now (F12)', () => {
     expect(selectCacheEvictions([{ name: 'a.mp4', size: 1, mtimeMs: now + 365 * day }], now)).toEqual([])
   })
+})
+
+it('notMoreOftenThan runs at first and then once per period, whatever the work does (N49)', () => {
+  let at = 5
+  let runs = 0
+  const tick = notMoreOftenThan(
+    100,
+    () => {
+      runs++
+      throw new Error('locked')
+    },
+    () => at
+  )
+  tick()
+  at = 104
+  tick()
+  expect(runs).toBe(1)
+  at = 105
+  tick()
+  expect(runs).toBe(2)
 })

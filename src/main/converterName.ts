@@ -1,5 +1,7 @@
+import { promises as fsp } from 'node:fs'
 import { extname } from 'node:path'
 import { fileSlug } from '@shared/converterNames'
+import { renameWithRetry } from './renameRetry'
 
 /**
  * The name a finished copy is renamed to: the one the job reserved, unless a file has appeared there,
@@ -28,4 +30,37 @@ export function outputStem(label: string, jobId: string, deIdentify: boolean, is
   if (deIdentify) return `converted_${jobId.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) || 'file'}`
   // Only a file name has an extension to drop, and only at its end: "LV 2.5" is a series description (CR-35).
   return fileSlug(isDicom ? label : label.slice(0, label.length - extname(label).length))
+}
+
+/**
+ * Gives the finished copy at `from` its name: `pick()` names a free one. The name is looked at again before
+ * every try, as `renameWithRetry` can wait half a second for a scanner, and on Windows a rename replaces a
+ * file that another program put there meanwhile. Returns the name it got.
+ */
+export async function renameToFreeName(
+  from: string,
+  pick: () => string,
+  exists: (path: string) => boolean,
+  rename: (from: string, to: string) => void | Promise<void> = fsp.rename,
+  sleep?: (ms: number) => Promise<void>
+): Promise<string> {
+  for (;;) {
+    const to = pick()
+    let taken = false
+    try {
+      await renameWithRetry(
+        from,
+        to,
+        (a, b) => {
+          taken = exists(b)
+          if (taken) throw Object.assign(new Error('The name is taken.'), { code: 'EEXIST' })
+          return rename(a, b)
+        },
+        sleep
+      )
+      return to
+    } catch (err) {
+      if (!taken) throw err
+    }
+  }
 }

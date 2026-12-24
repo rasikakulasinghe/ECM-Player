@@ -20,6 +20,52 @@ export interface PixelTags extends BitLayout {
   planarConfiguration?: number
   /** (0028,0103): 0 unsigned, 1 two's complement. */
   pixelRepresentation?: number
+  /** Shows only this range of grey values (N38). Left out for the lossless archive, which keeps them all. */
+  window?: GreyRange | null
+}
+
+/** The tags that say which values a viewer shows, from black to white (N38). */
+export interface WindowTags {
+  /** (0028,1050) and (0028,1051). */
+  center?: number
+  width?: number
+  /** (0028,1056): LINEAR when absent. */
+  shape?: string
+  /** (0028,1053) and (0028,1052): the window counts in rescaled values. */
+  slope?: number
+  intercept?: number
+}
+
+/** Stored values shown as black and as white. */
+export interface GreyRange {
+  black: number
+  white: number
+}
+
+/** The range of stored values a DICOM window shows, or null when there is none that makes sense. */
+export function greyRangeOf({ center, width, shape = 'LINEAR', slope = 1, intercept = 0 }: WindowTags): GreyRange | null {
+  if (center === undefined || width === undefined || ![center, width, slope, intercept].every(Number.isFinite) || slope === 0) return null
+  const exact = shape.trim().toUpperCase() === 'LINEAR_EXACT'
+  // LINEAR is defined over width - 1 steps around center - 0.5 (PS3.3 C.11.2.1.2).
+  const half = exact ? width / 2 : (width - 1) / 2
+  const middle = exact ? center : center - 0.5
+  if (shape.trim().toUpperCase() === 'SIGMOID' || half <= 0) return null
+  return { black: (middle - half - intercept) / slope, white: (middle + half - intercept) / slope }
+}
+
+/** A number as an ffmpeg expression reads it: no exponent, and a sign that can follow another one. */
+const term = (n: number): string => `(${Number(n.toFixed(6))})`
+
+/**
+ * The filter that spreads a range of stored grey over black to white, on gray8 or gray16. Null when the
+ * range misses every value the samples can have, which would leave a blank picture.
+ */
+export function windowFilter({ black, white }: GreyRange, bitsAllocated: number, bitsStored: number): string | null {
+  const top = 2 ** bitsStored - 1
+  if (Math.max(black, white) <= 0 || Math.min(black, white) >= top) return null
+  const full = 2 ** bitsAllocated - 1
+  const value = `(bitand(lum(X\\,Y)\\,${top})-${term(black)})/${term(white - black)}*${full}`
+  return `geq=lum=clip(round(${value})\\,0\\,${full}):interpolation=nearest`
 }
 
 export type PixelPlan = { ok: true; format: RawPixelFormat; filter: string | null } | { ok: false; error: string }
@@ -55,7 +101,9 @@ export function planRawPixels(tags: PixelTags): PixelPlan {
   }
   if (samplesPerPixel === 1 && (bitsAllocated === 8 || bitsAllocated === 16)) {
     const filters: string[] = []
-    if (bitsStored < bitsAllocated) {
+    const windowed = tags.window ? windowFilter(tags.window, bitsAllocated, bitsStored) : null
+    if (windowed) filters.push(windowed)
+    else if (bitsStored < bitsAllocated) {
       // 12-bit data in a 16-bit word would look nearly black: scale it to the full 16-bit range.
       // `geq` works on gray16 itself and is exact. `lutyuv` converted to YUV first (frames came out
       // white) and `lut` clips at 65280. Without nearest interpolation the last column is wrong.

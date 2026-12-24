@@ -83,6 +83,22 @@ export function prepareFolders(folders: readonly string[], make: (dir: string) =
   if (usable === 0 && failure !== undefined) throw new Error(folderErrorMessage(failure))
 }
 
+/**
+ * Whether a job keeps its source from being started again: its run is in flight and will go on. A canceled
+ * run that is still stopping doesn't, or the new start would be dropped without a word (N46).
+ */
+export function holdsSource<J extends Pick<ConverterJobState, 'status'>>(job: J, inFlight: (job: J) => boolean): boolean {
+  return job.status !== 'canceled' && inFlight(job)
+}
+
+/** Why a copy went to the `Converted` folder, or null when it didn't. */
+export function fallbackNote(usedFallback: boolean, hadFolder: boolean): string | null {
+  if (!usedFallback) return null
+  return hadFolder
+    ? 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
+    : 'This source has no patient folder on this PC, so the copy was saved in the Converted folder.'
+}
+
 /** The key a DICOM item's files are listed under: a clip's are its series' (N33). */
 export function seriesKeyOf(item: Pick<ConverterSourceItem, 'key' | 'dicomClip'>): string {
   return item.dicomClip?.seriesKey ?? item.key
@@ -116,11 +132,11 @@ export function replaceWithClips<J extends Pick<ConverterJobState, 'sourceKey'>>
 }
 
 /**
- * The files a job reads (T10): a DICOM series' instance files plus its DICOMDIR (the series map may since
+ * The files a job reads (T10): a DICOM series' instance files, those saved with it (the only list after a restart, N46), plus its DICOMDIR (the series map may since
  * point elsewhere while the job still reads its own root, CR-13), or the source file.
  */
-export function jobReadPaths(item: Pick<ConverterSourceItem, 'key' | 'isDicom' | 'dicomRoot' | 'filePath' | 'dicomClip'> | undefined, seriesFiles: (key: string) => readonly string[]): string[] {
+export function jobReadPaths(item: Pick<ConverterSourceItem, 'key' | 'isDicom' | 'dicomRoot' | 'filePath' | 'dicomClip' | 'dicomFiles'> | undefined, seriesFiles: (key: string) => readonly string[]): string[] {
   if (!item) return []
-  if (item.isDicom) return [...seriesFiles(seriesKeyOf(item)), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])]
+  if (item.isDicom) return [...seriesFiles(seriesKeyOf(item)), ...(item.dicomFiles ?? []), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])]
   return item.filePath ? [item.filePath] : []
 }

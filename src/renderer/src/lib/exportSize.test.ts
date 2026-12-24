@@ -25,3 +25,7 @@ describe('exportSize', () => {
     })
   })
 })
+
+it("counts the drawings' original pictures (N53)", () => {
+  expect(exportSize({ measuredBytes: 100, drawingBytes: 100, totalBytes: 1, anyExcluded: false })).toEqual({ neededBytes: 210, footerBytes: 200, upTo: false })
+})

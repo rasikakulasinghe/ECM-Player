@@ -1,11 +1,11 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { readdir } from 'node:fs/promises'
+import { access, readdir, readFile } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import * as dicomParser from 'dicom-parser'
 import { byInstanceNumber, instanceNumberOf } from './dicomHeader'
 import { identityOf } from './dicomIdentity'
-import { resolveReferencedFile } from './dicomRefs'
+import { createRefResolver } from './dicomRefs'
+import { personName, textOf } from './dicomText'
 import { pathKey } from './pathKey'
 import type { DicomDirResult, DicomIdentity, DicomSeriesSummary } from '@shared/types'
 
@@ -70,10 +70,12 @@ export function mergeSeries(list: readonly SeriesAccumulator[]): { key: string; 
   })
 }
 
+const isThere = (path: string): Promise<boolean> => access(path).then(() => true, () => false)
+
 /** The DICOMDIR at `rootPath`, or one folder down (some media nest everything under a vendor folder); null if none. */
 export async function findDicomDir(rootPath: string): Promise<string | null> {
   const direct = join(rootPath, 'DICOMDIR')
-  if (existsSync(direct)) return direct
+  if (await isThere(direct)) return direct
 
   try {
     const entries = await readdir(rootPath, { withFileTypes: true })
@@ -84,7 +86,7 @@ export async function findDicomDir(rootPath: string): Promise<string | null> {
     for (const entry of entries) {
       if (!entry.isDirectory()) continue
       const nested = join(rootPath, entry.name, 'DICOMDIR')
-      if (existsSync(nested)) return nested
+      if (await isThere(nested)) return nested
     }
   } catch {
     return null
@@ -117,7 +119,7 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
   let missingFiles = 0
   let dataSet: dicomParser.DataSet
   try {
-    dataSet = dicomParser.parseDicom(new Uint8Array(readFileSync(dicomDirPath)))
+    dataSet = dicomParser.parseDicom(new Uint8Array(await readFile(dicomDirPath)))
   } catch {
     return { series: [], files: new Map(), errors: ['Could not read or parse the DICOMDIR.'] }
   }
@@ -127,6 +129,7 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
     return { series: [], files: new Map(), errors: ['DICOMDIR has no directory record sequence.'] }
   }
 
+  const resolveReferencedFile = createRefResolver(folder)
   const seriesList: SeriesAccumulator[] = []
   let currentPatientName = ''
   // As the record says it, blank when it doesn't.
@@ -141,9 +144,9 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
     const recordType = rec.string('x00041430') ?? ''
 
     if (recordType === 'PATIENT') {
-      currentPatientName = (rec.string('x00100010') ?? 'Unknown patient').replace(/\^/g, ' ').trim()
+      currentPatientName = personName(rec) ?? 'Unknown patient'
       currentIdentity = identityOf(rec)
-      currentPatientId = rec.string('x00100020') ?? ''
+      currentPatientId = textOf(rec, 'x00100020') ?? ''
       // A study date belongs to its own patient's studies (F23).
       currentStudyDate = null
     } else if (recordType === 'STUDY') {
@@ -152,7 +155,7 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
       if (current && current.instances.length > 0) seriesList.push(current)
       current = {
         seriesUid: rec.string('x0020000e') ?? '',
-        seriesDescription: rec.string('x0008103e') ?? 'Series',
+        seriesDescription: textOf(rec, 'x0008103e') ?? 'Series',
         patientName: currentPatientName,
         patientId: currentPatientId,
         studyDate: currentStudyDate,
@@ -163,7 +166,7 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
     } else if (recordType === 'IMAGE' || recordType === 'PRIVATE') {
       if (!current) continue
       const ref = rec.string('x00041500')
-      const filePath = resolveReferencedFile(folder, ref)
+      const filePath = await resolveReferencedFile(ref)
       if (filePath) {
         current.instances.push({ path: filePath, instanceNumber: instanceNumberOf(rec) })
         current.refs.push(ref ?? '')

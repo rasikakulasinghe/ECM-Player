@@ -219,8 +219,8 @@ Import aliases: `@shared` is `src/shared`, `@renderer` is `src/renderer/src`.
 | Playlists | `playlists.ts`, `playlistRows.ts`, `playlistTree.ts` |
 | Export | `export.ts`, `exportNaming.ts`, `exportMarks.ts`, `exportClean.ts`, `pictureClean.ts` |
 | Import | `import.ts`, `importShape.ts`, `importDedupe.ts`, `importIds.ts`, `importPatients.ts`, `importPlaylists.ts`, `importAnnotations.ts`, `packagePaths.ts` |
-| Converter | `converter.ts`, `converterPlan.ts`, `converterFinish.ts`, `converterStop.ts`, `converterSchedule.ts`, `converterIdle.ts`, `converterName.ts`, `converterOutput.ts`, `converterRetention.ts`, `converterFormat.ts`, `converterSources.ts` |
-| DICOM | `dicom.ts`, `dicomDir.ts`, `dicomRefs.ts`, `dicomHeader.ts`, `dicomPixels.ts`, `dicomCodecs.ts`, `dicomClips.ts`, `dicomIdentity.ts`, `discCopy.ts`, `discCopies.ts` |
+| Converter | `converter.ts`, `converterPlan.ts`, `converterFinish.ts`, `converterStop.ts`, `converterSchedule.ts`, `converterIdle.ts`, `converterName.ts`, `converterError.ts`, `writeProbe.ts`, `converterOutput.ts`, `converterRetention.ts`, `converterFormat.ts`, `converterSources.ts` |
+| DICOM | `dicom.ts`, `dicomDir.ts`, `dicomRefs.ts`, `dicomHeader.ts`, `dicomPixels.ts`, `dicomCodecs.ts`, `dicomClips.ts`, `dicomIdentity.ts`, `dicomText.ts`, `discCopy.ts`, `discCopies.ts` |
 | Projector | `ipc/projector.ts`, `projectorRelay.ts`, `projectorHeader.ts` |
 | Shared helpers | `partFiles.ts`, `partials.ts`, `renameRetry.ts`, `writeAll.ts`, `pathKey.ts`, `singleFlight.ts`, `mapLimit.ts` |
 
@@ -1047,7 +1047,7 @@ Comments cite these codes. **Not built yet** means the choice is made but the wo
 | ND1 | With names hidden, strip tags inside media without re-encoding |
 | ND2 | Import old packages without checksums, and say they could not be verified |
 | ND3 | One copy per clip when a series has clips of different speeds |
-| ND4 | Use a DICOM file's own window for viewing formats, and the full range for the lossless archive. **Not built yet** |
+| ND4 | Use a DICOM file's own window for viewing formats, and the full range for the lossless archive |
 | ND5 | Upgrade Electron as its own task, then check playback, the projector, the installer and `check:ffmpeg`. **Not built yet** |
 | ND6 | While names are hidden, edit boxes show masked text until clicked, and note searches match the masked text |
 | ND7 | Build dragging to reorder a playlist. **Not built yet** |
@@ -1078,9 +1078,6 @@ Comments cite short codes. The surrounding comment explains the point, so the so
 | --- | --- |
 | **Electron 33 is out of support** (N58) | No security fixes. The upgrade is decided but not done |
 | Every write saves the whole library | Slower as the library grows |
-| Some DICOM work blocks the main process (N42, N43) | Windows can freeze with a slow disc |
-| Window and rescale values in DICOM are ignored (N38) | Contrast may differ from other viewers |
-| The cache limit applies only at startup (N49) | It can grow past 10 GB in one session |
 | `Stage.tsx` has about 3,000 lines and `store.ts` about 1,500 | Harder to change safely; keep moving rules into `lib/` |
 | No tests of components or windows | Manual checks are needed |
 | Windows x64 only; the installer is self-signed | Windows shows an "Unknown publisher" warning |
@@ -1143,22 +1140,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
-| N38 | Window and rescale values are ignored, so some images are flat and dark | `dicomPixels.ts` | ND4 |
-| N39 | Files a DICOMDIR doesn't list are dropped without being counted | `converterSources.ts` | Add them to the series, or count them |
-| N40 | JPEG series tagged RGB may convert with wrong colours (*unverified*: needs a sample file) | `dicom.ts` | Tell ffmpeg the colour model, or refuse |
-| N41 | Patient names in UTF-8 and other character sets are garbled, so hiding can't match them | `dicomHeader.ts`, `dicomDir.ts` | Decode by Specific Character Set (0008,0005) |
-| N42 | Reading from a slow disc freezes every window | `dicom.ts`, `dicomDir.ts`, `dicomRefs.ts` | Read asynchronously; list each folder once |
-| N43 | DICOM progress saves the whole library at every percent, and a failed save fails the job | `converter.ts` | Use the send-only progress call |
-| N44 | The "can I write here" test passes on a full drive, and can leave a hidden test file | `converter.ts` | Write some data; handle a failed delete separately |
-| N45 | A failed job shows ffmpeg's command line, which can include patient folder names | `converter.ts` | Make a short message without paths |
-| N46 | Three timing faults in the queue: work dropped, Pause all ignored, a needed disc copy deleted | `converterPlan.ts`, `converter.ts` | Handle stopping jobs and saved DICOM file lists |
-| N47 | PNG sequences probably fail in a folder with `%` in its name | `ffmpegExec.ts` | Write `%%` |
-| N48 | Cancel can wait a minute, and a failed encoder check blames the build | `ffmpeg.ts` | Pass the signal; report the failed check |
-| N49 | The cache limit applies only at startup | `ffmpeg.ts` | Also run it after making a playback copy, at most hourly |
-| N50 | A capture on a failing drive is lost instead of using the next folder | `pictureWrite.ts` | Add `EIO`, `UNKNOWN`, `ENAMETOOLONG`, `ENOTDIR`, `EMFILE` |
-| N53 | The export's free-space check leaves out drawing base pictures | `export.ts` | Add their sizes |
-| N54 (Low) | Small message errors in the converter | `converter.ts`, `dicom.ts`, `ipc/converter.ts` | Correct the wording and order of checks |
-| — | The final name is checked once, but the rename is retried for about 0.5 s, so a file created meanwhile is overwritten | `converter.ts`, `renameRetry.ts` | Check the name on every try |
 
 ### App start, quit and communication
 
@@ -1247,11 +1228,6 @@ The code looked right when reviewed, but nothing would fail if it broke.
 
 | Id | Needs a test |
 | --- | --- |
-| NT11 | `decodeSeries` refuses mixed sizes, colour models and encodings, and short data |
-| NT12 | Multi-frame data is cut into the right frames, with and without an offset table |
-| NT14 | A cut-off RLE frame and an out-of-range offset are refused |
-| NT15 | `playsAsIs` receives the pixel format; `parseProbe` returns the profile |
-| NT16 | `proxy` and `dicomEncode` runs have a time limit |
 | NT17 | Quitting during a transfer stops it, lets "done" through and refuses new work |
 | NT18 | The close guard's states (move them to a pure module) |
 | NT19 | The order of quit cleanup |

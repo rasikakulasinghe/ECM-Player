@@ -1,7 +1,7 @@
 import { firstExistingSource, readSourceFolders } from './sourceFolders'
 import { randomUUID } from 'node:crypto'
 import { basename as basenameOf, dirname, join } from 'node:path'
-import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync } from 'node:fs'
 import { app, type BrowserWindow } from 'electron'
 import { convert } from './ffmpeg'
 import { decodeSeries, readDicomDir, registerSeries, seriesFiles } from './dicom'
@@ -14,16 +14,17 @@ import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import type { ConverterBatch, ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
-import { finalOutputName, outputStem } from './converterName'
+import { finalOutputName, outputStem, renameToFreeName } from './converterName'
+import { converterErrorMessage } from './converterError'
+import { canWriteIn } from './writeProbe'
 import { formatPlan } from './converterFormat'
-import { renameWithRetry } from './renameRetry'
 import { finishConversion, takeBackCopy } from './converterFinish'
 import { createSettleWaiters, isBusy } from './converterIdle'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseRestoredOptions, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
 import { safeSend } from './safeSend'
-import { chooseDestination, encodeOptions, folderErrorMessage, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, replaceWithClips, resolveFormat, seriesKeyOf, skipReason } from './converterPlan'
+import { chooseDestination, encodeOptions, fallbackNote, folderErrorMessage, holdsSource, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, replaceWithClips, resolveFormat, seriesKeyOf, skipReason } from './converterPlan'
 
 // In-memory batch queue -- processed in the main process (up to the AD-11
 // concurrency limit, see processQueue) so a long transcode never blocks the UI thread (the renderer polls/subscribes
@@ -164,9 +165,14 @@ function sendProgress(): void {
   safeSend(getWindowRef?.(), 'converter:progress', queue)
 }
 
+/** Shows the queue and saves it. A save that fails is retried by the database itself, and is no reason to fail a job (N43). */
 function emitProgress(): void {
   sendProgress()
-  persistQueueState()
+  try {
+    persistQueueState()
+  } catch (err) {
+    console.warn('[converter] the queue could not be saved:', (err as Error)?.message)
+  }
 }
 
 /** The file `convert()` reads: the source itself, or -- for a DICOM series -- the decode of `dicomFiles` into `intermediatePath`. */
@@ -183,7 +189,7 @@ async function materializeSource(
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
-  const result = await decodeSeries({ key: item.key, files: dicomFiles, identity: item.dicomIdentity }, intermediatePath, signal, lossless, onProgress)
+  const result = await decodeSeries({ key: item.key, files: dicomFiles, identity: item.dicomIdentity, windowFile: seriesFiles(seriesKeyOf(item))[0] }, intermediatePath, signal, lossless, onProgress)
   if ('error' in result) throw new Error(result.error)
   return result.path
 }
@@ -210,7 +216,7 @@ function newJob(source: ConverterSourceItem, destination: string, options: Conve
  */
 function splitJob(job: ConverterJobState, clips: ConverterSourceItem[], destination: string, options: ConverterJobOptions): void {
   for (const clip of clips) sourcesByKey.set(clip.key, clip)
-  queue = replaceWithClips(queue, job, clips.map((clip) => newJob(clip, destination, options)), runInFlight)
+  queue = replaceWithClips(queue, job, clips.map((clip) => newJob(clip, destination, options)), (other) => holdsSource(other, runInFlight))
   pruneSourcesNotInQueue()
 }
 
@@ -220,8 +226,8 @@ function splitJob(job: ConverterJobState, clips: ConverterSourceItem[], destinat
  * source's visit folder, else the folder beside the source file; a DICOM disc
  * or other unwritable place falls back to `<first source folder>/Converted`.
  */
-function destinationForJob(item: ConverterSourceItem, chosen: string): { dir: string; usedFallback: boolean } {
-  if (chosen !== PATIENT_FOLDER_DESTINATION) return { dir: chosen, usedFallback: false }
+function destinationForJob(item: ConverterSourceItem, chosen: string): { dir: string; note: string | null } {
+  if (chosen !== PATIENT_FOLDER_DESTINATION) return { dir: chosen, note: null }
   const candidates: string[] = []
   if (item.assessmentId !== null) {
     const row = getDb().prepare('SELECT folder_path FROM assessments WHERE id = ?').get(item.assessmentId) as { folder_path: string } | undefined
@@ -229,22 +235,8 @@ function destinationForJob(item: ConverterSourceItem, chosen: string): { dir: st
   }
   if (!item.isDicom && item.filePath) candidates.push(dirname(item.filePath))
   // A source folder on a drive that is gone must not make the conversion fail (E-58).
-  return chooseDestination(candidates, canWriteIn, firstExistingSource(readSourceFolders(getSetting), existsSync) ?? app.getPath('userData'))
-}
-
-/**
- * Whether a file can really be created in `dir` (F30): on Windows `access(W_OK)` only checks the
- * read-only attribute, so a CD, a share without write rights or a full drive passed it.
- */
-function canWriteIn(dir: string): boolean {
-  const probe = join(dir, `.ecm-write-test-${randomUUID()}`)
-  try {
-    writeFileSync(probe, '')
-    rmSync(probe, { force: true })
-    return true
-  } catch {
-    return false
-  }
+  const { dir, usedFallback } = chooseDestination(candidates, canWriteIn, firstExistingSource(readSourceFolders(getSetting), existsSync) ?? app.getPath('userData'))
+  return { dir, note: fallbackNote(usedFallback, candidates.length > 0) }
 }
 
 /** Converter scratch space (DICOM intermediates) -- never inside a patient folder a scan could pick up. */
@@ -276,7 +268,7 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
     await convertJob(item, job, requested, files)
   } catch (err) {
     job.status = 'error'
-    job.message = (err as Error)?.message ?? 'Conversion failed.'
+    job.message = converterErrorMessage(err)
   } finally {
     runningAborts.delete(job.id)
     detachedRuns.delete(job.id)
@@ -309,7 +301,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   job.progressPct = 5
   // Captured now: a later batch may change the module-level destination while this job runs.
   const chosenDestination = job.destination ?? destinationFolder
-  const { dir: destination, usedFallback } = destinationForJob(item, chosenDestination)
+  const { dir: destination, note } = destinationForJob(item, chosenDestination)
   try {
     mkdirSync(destination, { recursive: true })
   } catch (err) {
@@ -330,7 +322,8 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   runningAborts.set(job.id, abort)
   let dicomFiles: readonly string[] = []
   if (item.isDicom) {
-    dicomFiles = await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
+    dicomFiles = await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries, signal: abort.signal })
+    if (stopRequested()) return
     // A video has one speed: clips recorded at different ones become a copy each (N33).
     if (plan.video && !item.dicomClip && dicomFiles.length > 0) {
       const split = await findClips(dicomFiles, item.dicomIdentity, abort.signal)
@@ -346,7 +339,8 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
     const pct = 5 + Math.round(fraction * 35)
     if (pct === job.progressPct || stopRequested()) return
     job.progressPct = pct
-    emitProgress()
+    // Not saved: that would write the whole library at every percent (N43).
+    sendProgress()
   })
   // Paused or canceled while the source was being prepared.
   if (stopRequested()) return
@@ -394,23 +388,25 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
       // A file may have appeared under this name while ffmpeg ran (another program, another instance):
       // renaming over it would destroy it, so take the next free name instead (E-72).
       // Nor a name another running job has reserved: its Cancel would delete this copy (CR-36).
-      const own = outputPath.toLowerCase()
       const nextName = (): string => {
         const stem = `${baseName}_${n}`
         n++
         return opts.format === 'png-sequence' ? join(destination, stem) : join(destination, `${stem}${ext}`)
       }
-      const candidate = finalOutputName(outputPath, nextName, existsSync, outputsInUse)
-      if (candidate !== outputPath) {
-        outputsInUse.delete(own)
-        outputPath = candidate
-        outputsInUse.add(outputPath.toLowerCase())
-        files.outputPath = outputPath
+      const pick = (): string => {
+        const candidate = finalOutputName(outputPath, nextName, existsSync, outputsInUse)
+        if (candidate !== outputPath) {
+          outputsInUse.delete(outputPath.toLowerCase())
+          outputPath = candidate
+          outputsInUse.add(outputPath.toLowerCase())
+          files.outputPath = outputPath
+        }
+        return outputPath
       }
       try {
-        await renameWithRetry(partialPath, outputPath)
+        await renameToFreeName(partialPath, pick, existsSync)
       } catch (err) {
-        throw new Error(`Could not save the converted copy: ${(err as Error).message}`)
+        throw new Error(`Could not save the converted copy. ${converterErrorMessage(err, 'Its folder could not be used.')}`)
       }
       files.partialPath = null
       unregisterPartial(partialPath)
@@ -423,7 +419,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
       job.status = 'done'
       job.progressPct = 100
       job.outputPath = outputPath
-      if (usedFallback) job.message = 'The patient’s folder couldn’t be written to, so the copy was saved in the Converted folder.'
+      if (note) job.message = note
     },
     // Re-link the converted copy into the library next to its source, when the source came from a known
     // patient (already in the library) and the format produced one playable file -- a PNG sequence is a
@@ -437,7 +433,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
         job.outputRecordingId = recording.id
       } catch (err) {
         // Conversion itself succeeded -- a library-link failure shouldn't flip the job to 'error'.
-        job.message = `Converted, but could not be linked into the library: ${(err as Error).message}`
+        job.message = `Converted, but could not be linked into the library. ${converterErrorMessage(err, 'The library could not be changed.')}`
       }
     }
   })
@@ -473,7 +469,7 @@ function processQueue(): void {
         // runJob settles the job itself; this is its final progress emit failing (job already settled).
         if (next.status === 'running') {
           next.status = 'error'
-          next.message = (err as Error)?.message ?? 'Conversion failed.'
+          next.message = converterErrorMessage(err)
         }
         try {
           emitProgress()
@@ -512,7 +508,7 @@ export function enqueue(getWindow: () => BrowserWindow | null, batches: Converte
   // A source whose job is still running is left alone (not re-queued) --
   // replacing it would start a second concurrent copy and orphan the first.
   // That includes a run that was paused or canceled but has not exited yet.
-  const merged = mergeEnqueued(queue, newJobs, runInFlight, (job) => {
+  const merged = mergeEnqueued(queue, newJobs, (job) => holdsSource(job, runInFlight), (job) => {
     const source = sourcesByKey.get(job.sourceKey)
     return source ? seriesKeyOf(source) : job.sourceKey
   })
@@ -521,7 +517,7 @@ export function enqueue(getWindow: () => BrowserWindow | null, batches: Converte
 
   trimFinishedJobs()
   pruneSourcesNotInQueue()
-  persistQueueState()
+  emitProgress()
 
   processQueue()
   return queue
@@ -553,6 +549,10 @@ export function pauseJob(jobId: string): void {
     job.status = 'paused'
     job.message = STOPPING
     runningAborts.get(jobId)?.abort()
+    emitProgress()
+  } else if (resumeWhenStopped.delete(jobId)) {
+    // Paused again before the old run had stopped: it must not start by itself (N46).
+    job.message = STOPPING
     emitProgress()
   }
 }
@@ -586,7 +586,7 @@ export function removeJob(jobId: string): void {
 }
 
 export function pauseAll(): void {
-  for (const job of [...queue]) if (job.status === 'queued' || job.status === 'running') pauseJob(job.id)
+  for (const job of [...queue]) if (job.status === 'queued' || job.status === 'running' || resumeWhenStopped.has(job.id)) pauseJob(job.id)
 }
 
 /** Set by `stopForQuit`: no job starts any more. */

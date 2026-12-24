@@ -1,6 +1,7 @@
 import { open } from 'node:fs/promises'
 import * as dicomParser from 'dicom-parser'
-import { frameRateFor } from './dicomPixels'
+import { frameRateFor, greyRangeOf, type GreyRange } from './dicomPixels'
+import { personName, textOf } from './dicomText'
 
 // Electron-free reading of one loose DICOM file's header (no DICOMDIR). Only the part before the
 // pixel data is read, so a long cine loop is not pulled into memory just to list it.
@@ -24,6 +25,19 @@ export interface DicomInstanceHeader {
   /** Playback speed, and how many frames the file holds. */
   fps: number
   frames: number
+  /** The grey values it asks to be shown (N38). */
+  window: GreyRange | null
+}
+
+/** The grey values a file asks to be shown, or null (N38). */
+export function windowOf(ds: dicomParser.DataSet): GreyRange | null {
+  return greyRangeOf({
+    center: ds.floatString('x00281050'),
+    width: ds.floatString('x00281051'),
+    shape: ds.string('x00281056'),
+    slope: ds.floatString('x00281053'),
+    intercept: ds.floatString('x00281052')
+  })
 }
 
 /** Playback speed of a file, in frames per second. */
@@ -95,14 +109,15 @@ export async function readInstanceHeader(path: string): Promise<DicomInstanceHea
         path,
         seriesUid: ds.string('x0020000e') ?? '',
         sopUid: ds.string('x00080018') ?? '',
-        seriesDescription: ds.string('x0008103e') ?? '',
+        seriesDescription: textOf(ds, 'x0008103e') ?? '',
         seriesNumber: ds.string('x00200011') ?? '',
         instanceNumber: instanceNumberOf(ds),
-        patientName: (ds.string('x00100010') ?? '').replace(/\^/g, ' ').trim(),
-        patientId: ds.string('x00100020') ?? '',
+        patientName: personName(ds) ?? '',
+        patientId: textOf(ds, 'x00100020') ?? '',
         studyDate: ds.string('x00080020') ?? null,
         fps: timingOf(ds),
-        frames: Number(ds.intString('x00280008')) || 1
+        frames: Number(ds.intString('x00280008')) || 1,
+        window: windowOf(ds)
       }
     }
     return null

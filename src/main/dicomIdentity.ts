@@ -1,4 +1,5 @@
 import type { DataSet } from 'dicom-parser'
+import { personName, textOf } from './dicomText'
 import type { DicomIdentity } from '@shared/types'
 
 // Whether a DICOM file belongs to the series a job was queued for (N35): discs often use the same file
@@ -8,11 +9,11 @@ import type { DicomIdentity } from '@shared/types'
 export const WRONG_SERIES_MESSAGE = "A file here belongs to another series or patient, so nothing was converted. Check that the right disc or folder is there, then retry."
 
 /** What a file (or a DICOMDIR record) says about its series and patient. */
-export function identityOf(ds: Pick<DataSet, 'string'>): DicomIdentity {
+export function identityOf(ds: Pick<DataSet, 'string'> & Partial<Pick<DataSet, 'elements' | 'byteArray'>>): DicomIdentity {
   return {
     seriesUid: (ds.string('x0020000e') ?? '').trim(),
-    patientId: (ds.string('x00100020') ?? '').trim(),
-    patientName: (ds.string('x00100010') ?? '').replace(/\^/g, ' ').trim()
+    patientId: (textOf(ds, 'x00100020') ?? '').trim(),
+    patientName: personName(ds) ?? ''
   }
 }
 

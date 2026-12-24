@@ -1,12 +1,13 @@
-import { closeSync, mkdirSync, openSync, readFileSync, writeFileSync, writeSync } from 'node:fs'
+import { closeSync, mkdirSync, openSync, writeSync } from 'node:fs'
+import { readFile, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequence, encodeRawVideo } from './ffmpeg'
 import { writeAll } from './writeAll'
 import { parseDicomDir } from './dicomDir'
-import { timingOf } from './dicomHeader'
-import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
-import { TS_JPEG_LOSSLESS_SV1, TS_RLE_LOSSLESS, decodeJpegLosslessFrame, decodeRleFrame, jpegPrecision, unsupportedSyntaxMessage } from './dicomCodecs'
+import { readInstanceHeader, timingOf, windowOf } from './dicomHeader'
+import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, planRawPixels, windowFilter, type GreyRange, type PixelPlan } from './dicomPixels'
+import { TS_JPEG_LOSSLESS_SV1, TS_RLE_LOSSLESS, decodeJpegLosslessFrame, decodeRleFrame, jpegPrecision, markRgbJpeg, unsupportedSyntaxMessage } from './dicomCodecs'
 import { WRONG_SERIES_MESSAGE, createIdentityCheck, identityOf } from './dicomIdentity'
 import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomIdentity } from '@shared/types'
@@ -56,6 +57,9 @@ interface DecodeErr {
   error: string
 }
 
+/** `dicom-parser` throws plain strings too. */
+const reasonOf = (err: unknown): string => (err instanceof Error ? err.message : String(err))
+
 // The frame loops are synchronous: they give the event loop a turn so Pause and Cancel can arrive (CR-53).
 async function checkpoint(signal: AbortSignal | undefined): Promise<void> {
   await new Promise<void>((resolve) => setImmediate(resolve))
@@ -67,10 +71,11 @@ async function checkpoint(signal: AbortSignal | undefined): Promise<void> {
  * `lossless`, a Matroska file holding the source pixels (CR-14) -- written to `destPath`. Uncompressed, RLE Lossless, JPEG Lossless (process 14, SV1)
  * and JPEG baseline/extended transfer syntaxes are supported (D10) -- anything else returns a typed
  * per-series error naming the syntax instead of throwing, per the spec's DICOM-import decision.
- * `onProgress` gets the share of the encode done (0-1).
+ * `windowFile` is the file whose window the pictures are shown with, when `files` is only a clip of a
+ * series: its clips then look alike (N38). `onProgress` gets the share of the encode done (0-1).
  */
 export async function decodeSeries(
-  series: { key: string; files: readonly string[]; identity?: DicomIdentity },
+  series: { key: string; files: readonly string[]; identity?: DicomIdentity; windowFile?: string },
   destPath: string,
   signal?: AbortSignal,
   lossless = false,
@@ -92,35 +97,48 @@ export async function decodeSeries(
     let columns = 0
     let photometric = ''
     let fps = DEFAULT_DICOM_FPS
+    // The first file's, for the whole series: one that changed between frames would make the video flicker.
+    let window: GreyRange | null = null
+    // Not read a second time when its turn comes: the disc may be slow (N42).
+    let first: { path: string; ds: dicomParser.DataSet } | null = null
+    const parse = async (filePath: string): Promise<dicomParser.DataSet | null> => {
+      if (first?.path === filePath) {
+        const { ds } = first
+        first = null
+        return ds
+      }
+      try {
+        return dicomParser.parseDicom(new Uint8Array(await readFile(filePath, { signal })))
+      } catch {
+        return null
+      }
+    }
     // Every file is checked as it is decoded: the disc may have been changed at any time (N35).
     const identity = createIdentityCheck(series.identity)
 
     // Decide the decode path from the first readable instance; every other instance must match it.
     for (const filePath of files) {
-      try {
-        const ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
-        if (!identity.accepts(identityOf(ds))) return { error: WRONG_SERIES_MESSAGE }
-        transferSyntax = ds.string('x00020010')?.trim() ?? null
-        rows = ds.uint16('x00280010') ?? 0
-        columns = ds.uint16('x00280011') ?? 0
-        photometric = (ds.string('x00280004') ?? '').trim().toUpperCase()
-        fps = timingOf(ds)
-        break
-      } catch {
-        continue
+      await checkpoint(signal)
+      const ds = await parse(filePath)
+      if (!ds) continue
+      if (!identity.accepts(identityOf(ds))) return { error: WRONG_SERIES_MESSAGE }
+      transferSyntax = ds.string('x00020010')?.trim() ?? null
+      rows = ds.uint16('x00280010') ?? 0
+      columns = ds.uint16('x00280011') ?? 0
+      photometric = (ds.string('x00280004') ?? '').trim().toUpperCase()
+      fps = timingOf(ds)
+      if (!lossless) {
+        const { windowFile } = series
+        const header = windowFile && windowFile !== filePath ? await readInstanceHeader(windowFile) : null
+        window = header ? header.window : windowOf(ds)
       }
+      first = { path: filePath, ds }
+      break
     }
 
     if (!transferSyntax) return { error: 'Could not read any instance in this series.' }
     if (!rows || !columns) return { error: 'This series has no frame size.' }
 
-    const parse = (filePath: string): dicomParser.DataSet | null => {
-      try {
-        return dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
-      } catch {
-        return null
-      }
-    }
     /** The same checks for every instance, whichever path decodes it (F25). */
     const mismatch = (ds: dicomParser.DataSet): string | null => {
       if (!identity.accepts(identityOf(ds))) return WRONG_SERIES_MESSAGE
@@ -143,7 +161,7 @@ export async function decodeSeries(
       try {
         for (const filePath of files) {
           await checkpoint(signal)
-          const ds = parse(filePath)
+          const ds = await parse(filePath)
           if (!ds) return { error: 'Could not parse an instance in this series.' }
           const wrong = mismatch(ds)
           if (wrong) return { error: wrong }
@@ -158,7 +176,8 @@ export async function decodeSeries(
             photometric: ds.string('x00280004'),
             // The decoders below give interleaved samples whatever the tag says.
             planarConfiguration: decoder ? 0 : ds.uint16('x00280006'),
-            pixelRepresentation: ds.uint16('x00280103')
+            pixelRepresentation: ds.uint16('x00280103'),
+            window
           })
           if (!thisPlan.ok) return { error: thisPlan.error }
           if (plan !== null && (thisPlan.format !== plan.format || thisPlan.filter !== plan.filter)) {
@@ -193,7 +212,7 @@ export async function decodeSeries(
                 decoded = frame.samples
               }
             } catch (err) {
-              return { error: `Could not decode a compressed frame in this series: ${(err as Error).message}` }
+              return { error: `Could not decode a compressed frame in this series: ${reasonOf(err)}` }
             }
             if (decoded.length !== frameBytes) return { error: 'A compressed frame in this series does not match its stated size.' }
             writeAll((offset, length) => writeSync(out, decoded, offset, length), 0, decoded.length)
@@ -215,7 +234,7 @@ export async function decodeSeries(
       let frameIndex = 0
       for (const filePath of files) {
         await checkpoint(signal)
-        const ds = parse(filePath)
+        const ds = await parse(filePath)
         if (!ds) return { error: 'Could not parse an instance in this series.' }
         const wrong =
           mismatch(ds) ?? bitLayoutError({ bitsAllocated: ds.uint16('x00280100') ?? 8, bitsStored: ds.uint16('x00280101'), highBit: ds.uint16('x00280102') })
@@ -237,11 +256,11 @@ export async function decodeSeries(
           }
           if (precision > (ds.uint16('x00280100') ?? 8)) return { error: 'A compressed frame in this series has more bits than the file says.' }
           frameIndex++
-          writeFileSync(join(workDir, `frame_${String(frameIndex).padStart(5, '0')}.jpg`), Buffer.from(frameBytes))
+          await writeFile(join(workDir, `frame_${String(frameIndex).padStart(5, '0')}.jpg`), photometric === 'RGB' ? markRgbJpeg(frameBytes) : frameBytes)
         }
       }
       if (frameIndex === 0) return { error: 'This series has no readable frames.' }
-      await encodeJpegSequence(workDir, fps, destPath, signal, lossless, watch(frameIndex), negate)
+      await encodeJpegSequence(workDir, fps, destPath, signal, lossless, watch(frameIndex), negate, window && photometric.startsWith('MONOCHROME') ? windowFilter(window, 8, 8) : null)
       return { path: destPath }
     }
 

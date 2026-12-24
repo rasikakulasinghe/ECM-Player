@@ -62,10 +62,20 @@ describe('writeInFirstFolder', () => {
   })
 
   it('stops on any other error, and reports the last one when no folder works', async () => {
-    const write = vi.fn(failing('EIO'))
-    await expect(writeInFirstFolder([visit, fallback], name, new Set(), io({ write }))).rejects.toThrow('EIO')
+    const write = vi.fn(failing('EINVAL'))
+    await expect(writeInFirstFolder([visit, fallback], name, new Set(), io({ write }))).rejects.toThrow('EINVAL')
     expect(write).toHaveBeenCalledTimes(1)
     await expect(writeInFirstFolder([visit], name, new Set(), io({ write: failing('ENOSPC') }))).rejects.toThrow('ENOSPC')
     await expect(writeInFirstFolder([], name, new Set(), io())).rejects.toThrow('No folder')
   })
+})
+
+it('uses the next folder on a failing or disconnected drive (N50)', async () => {
+  for (const code of ['EIO', 'UNKNOWN', 'ENAMETOOLONG', 'ENOTDIR', 'EMFILE']) {
+    const write = async (path: string): Promise<void> => {
+      if (path.startsWith(visit)) throw fail(code)
+    }
+    const result = await writeInFirstFolder([visit, fallback], name, new Set(), { exists: (p) => p === visit || p === fallback, mkdir: async () => undefined, write })
+    expect(result, code).toEqual({ path: join(fallback, 'loop_f3.png'), elsewhere: true })
+  }
 })

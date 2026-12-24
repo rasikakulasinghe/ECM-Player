@@ -166,10 +166,10 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
   /** Null when stopped. */
   ipcMain.handle('converter:copyDiscToTemp', async (event, rootPath: string, keepRoots: unknown): Promise<string | null> => {
     if (!fromMain(event)) return null
-    // A stopped copy stuck on a bad disc holds one of the few file threads: more of them would stall all file work.
-    if (copies.hasUnsettled()) throw new Error('An earlier copy is still waiting for the disc. Try again in a moment, or restart ECM Player')
     // F40: one copy at a time, so two can't share a folder or remove each other's.
     if (copies.isRunning()) throw new Error('A disc is already being copied. Wait for it to finish, or stop it first.')
+    // A stopped copy stuck on a bad disc holds one of the few file threads: more of them would stall all file work.
+    if (copies.hasUnsettled()) throw new Error('An earlier copy is still waiting for the disc. Try again in a moment, or restart ECM Player')
     return copies.run(async (signal, track) => {
       // Only a DICOM root (a DICOMDIR at the root or one folder down -- as `readDicomDir` accepts), never an arbitrary folder.
       if (!(await untilAborted(findDicomDir(rootPath), signal))) throw new Error('This folder has no DICOMDIR.')

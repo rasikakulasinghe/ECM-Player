@@ -67,6 +67,11 @@ export function videoThumbnailAttempts(filePath: string, partPath: string): stri
 /** Rounds the picture size down to even numbers, as yuv420p H.264/H.265 require. */
 export const EVEN_SIZE_FILTER = 'scale=trunc(iw/2)*2:trunc(ih/2)*2'
 
+/** A numbered-files pattern in `folder`. ffmpeg reads the whole path as the pattern, so a `%` of the folder is doubled (N47). */
+export function framePattern(folder: string, name: string): string {
+  return join(folder.replace(/%/g, '%%'), name)
+}
+
 export type ConvertFormatName = 'h264' | 'h265' | 'lossless-mkv' | 'png-sequence' | 'png-still'
 
 export interface ConvertArgOptions {
@@ -108,7 +113,7 @@ export function convertArgs(inputPath: string, outputPath: string, options: Conv
       args.push('-c:v', 'copy')
       break
     case 'png-sequence':
-      finalOutput = join(outputPath, 'frame_%05d.png')
+      finalOutput = framePattern(outputPath, 'frame_%05d.png')
       break
     case 'png-still':
       args.push('-frames:v', '1')
@@ -179,11 +184,12 @@ export function rawEncodeArgs(o: {
 
 /**
  * The same for a series of JPEG frame files: re-encoded to H.264, or stream-copied for the lossless
- * archive. `negate` shows a MONOCHROME1 series the right way round (F25; not possible with a copy).
+ * archive. `negate` shows a MONOCHROME1 series the right way round (F25), and `window` is a grey series'
+ * `windowFilter` (N38); neither is possible with a copy.
  */
-export function jpegSequenceArgs(framePattern: string, fps: number, output: string, lossless = false, negate = false): string[] {
+export function jpegSequenceArgs(framePattern: string, fps: number, output: string, lossless = false, negate = false, window: string | null = null): string[] {
   // Padding in 4:4:4 keeps the last column and row of a JPEG whose chroma is stored at half size.
-  const codec = lossless ? ['-c:v', 'copy'] : ['-vf', `${negate ? 'negate,' : ''}format=yuvj444p,${EVEN_PAD_FILTER}`, ...H264_INTERMEDIATE]
+  const codec = lossless ? ['-c:v', 'copy'] : ['-vf', `${window ? `format=gray,${window},` : ''}${negate ? 'negate,' : ''}format=yuvj444p,${EVEN_PAD_FILTER}`, ...H264_INTERMEDIATE]
   return quiet(['-y', '-f', 'image2', '-framerate', String(fps), '-i', framePattern, ...codec, '-an', output])
 }
 

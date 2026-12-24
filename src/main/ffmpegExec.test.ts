@@ -6,6 +6,7 @@ import {
   convertArgs,
   execOptions,
   imageThumbnailArgs,
+  framePattern,
   jpegSequenceArgs,
   quiet,
   rawEncodeArgs,
@@ -219,5 +220,21 @@ describe('lossless MKV (CR-14)', () => {
     expect(after(args, '-map_metadata')).toBe('-1')
     expect(args).not.toContain('-vf')
     expect(args).not.toContain('-crf')
+  })
+})
+
+describe('converter runs (N38, N47, NT16)', () => {
+  it('doubles a percent sign in the folder of numbered files', () => {
+    expect(framePattern('E:/50% off', 'frame_%05d.png').replace(/\\/g, '/')).toBe('E:/50%% off/frame_%05d.png')
+    expect(convertArgs('in.avi', '100%d', { format: 'png-sequence' }).finalOutput.replace(/\\/g, '/')).toBe('100%%d/frame_%05d.png')
+  })
+  it('applies the window of a grey JPEG series before inverting it, and never to the archive', () => {
+    const args = jpegSequenceArgs('p', 15, 'o.mp4', false, true, 'WINDOW')
+    expect(args[args.indexOf('-vf') + 1]).toMatch(/^format=gray,WINDOW,negate,format=yuvj444p,/)
+    expect(jpegSequenceArgs('p', 15, 'o.mkv', true, false, 'WINDOW')).not.toContain('-vf')
+  })
+  it('gives playback copies and DICOM encodes a time limit', () => {
+    expect(execOptions('proxy').timeout).toBeGreaterThan(0)
+    expect(execOptions('dicomEncode').timeout).toBeGreaterThan(0)
   })
 })

@@ -83,7 +83,7 @@ describe('readInstanceHeader', () => {
   it('reads an image header, even past the first read', async () => {
     const root = folder({ big: dicom({ instance: 7, padding: 600 * 1024 }) })
     const header = await readInstanceHeader(join(root, 'big'))
-    expect(header).toMatchObject({ seriesUid: '1.2.3', instanceNumber: 7, patientName: 'DOE JANE', patientId: 'ID1', fps: 15, frames: 1 })
+    expect(header).toMatchObject({ seriesUid: '1.2.3', instanceNumber: 7, patientName: 'DOE JANE', patientId: 'ID1', fps: 15, frames: 1, window: null })
   })
   it('reads the speed and the number of frames (N33)', async () => {
     const root = folder({ clip: dicom({ frameTime: 20, frames: 40 }) })
@@ -132,6 +132,13 @@ describe('scanSources', () => {
     expect(scan).toMatchObject({ discRoot: root, dicomErrors: ['A referenced file could not be found.'], skipped: 0, media: [] })
   })
 
+  it('counts a picture of a listed series that the DICOMDIR leaves out (N39)', async () => {
+    const root = folder({ DICOMDIR: 'x', IM1: dicom({ series: '9.9' }), IM2: dicom({ series: '9.9', instance: 2 }) })
+    const scan = await scanSources([root], 'folder', disc(root, [join(root, 'IM1')]))
+    expect(scan.series).toHaveLength(1)
+    expect(scan.skipped).toBe(1)
+  })
+
   it('reads the disc when the DICOMDIR file itself is picked', async () => {
     const root = folder({ DICOMDIR: 'x', IM1: dicom({ series: '9.9' }) })
     const reader = disc(root, [join(root, 'IM1')])
@@ -170,7 +177,8 @@ describe('groupSeries', () => {
     patientId,
     studyDate: null,
     fps: 30,
-    frames: 1
+    frames: 1,
+    window: null
   })
   it('keeps patients apart even when they share a Series UID', () => {
     const series = groupSeries([header('A', 'a10'), header('B', 'b1'), header('A', 'a2')])
@@ -353,4 +361,14 @@ describe('restoreSeries', () => {
       expect(await restoreSeries(old, reader({ [root]: files }))).toEqual(files)
     })
   })
+})
+
+it('restoreSeries stops when the job is canceled (N42)', async () => {
+  const root = folder({ IM1: 'x' })
+  const readDicomDir = vi.fn(async () => ({ series: [], errors: [] }))
+  const item = { key: 's', label: 'S', filePath: null, kind: 'video', isDicom: true, assessmentId: null, dicomRoot: root, dicomFileCount: 1 } as ConverterSourceItem
+  const deps = { readDicomDir, seriesFiles: () => [join(root, 'IM1')], register: () => undefined }
+  expect(await restoreSeries(item, deps)).toHaveLength(1)
+  await expect(restoreSeries(item, { ...deps, signal: AbortSignal.abort() })).rejects.toThrow('Aborted')
+  expect(readDicomDir).not.toHaveBeenCalled()
 })

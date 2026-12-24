@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, replaceWithClips, resolveFormat, skipReason } from './converterPlan'
+import { chooseDestination, encodeOptions, fallbackNote, holdsSource, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, replaceWithClips, resolveFormat, skipReason } from './converterPlan'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { normaliseRestoredJob, RESUME_PENDING } from './converterStop'
 
@@ -98,5 +98,22 @@ describe('jobReadPaths (T10)', () => {
 describe('a batch stopped by a quit (D1, F21)', () => {
   it('a job saved with a pending resume restores as queued at 0 %', () => {
     expect(normaliseRestoredJob({ status: 'paused', message: RESUME_PENDING, progressPct: 70, options: undefined })).toMatchObject({ status: 'queued', progressPct: 0, message: null })
+  })
+})
+
+describe('N46, N54', () => {
+  it('a canceled run still stopping does not keep its source', () => {
+    const stopping = (): boolean => true
+    expect(holdsSource({ status: 'canceled' }, stopping)).toBe(false)
+    expect(holdsSource({ status: 'paused' }, stopping)).toBe(true)
+    expect(holdsSource({ status: 'running' }, () => false)).toBe(false)
+  })
+  it('a saved file list counts as read after a restart', () => {
+    expect(jobReadPaths({ key: 's', isDicom: true, filePath: null, dicomFiles: ['C:\\copy\\IM1'] }, () => [])).toEqual(['C:\\copy\\IM1'])
+  })
+  it('says why a copy is in the Converted folder', () => {
+    expect(fallbackNote(false, true)).toBeNull()
+    expect(fallbackNote(true, true)).toMatch(/couldn’t be written/)
+    expect(fallbackNote(true, false)).toMatch(/no patient folder/)
   })
 })

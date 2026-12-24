@@ -107,7 +107,9 @@ export function exportPreflight(destinationFolder: string | null, playlistIds: n
   }
   // Sized exactly the way runExport copies: each file on disk once per playlist (E-37).
   const needed = neededBytes(exportCopyPlan(trees, (r) => existsSync(r.filePath)), (r) => fileSize(r.filePath))
-  return { freeBytes, patientCount: patientIds.size, neededBytes: needed }
+  const ids = [...new Set(trees.flatMap((items) => flattenRecordings(items).map((r) => r.id)))]
+  const drawingBytes = exportAnnotationRows(getDb(), ids).reduce((sum, row) => sum + fileSize(row.base_path), 0)
+  return { freeBytes, patientCount: patientIds.size, neededBytes: needed, drawingBytes }
 }
 
 /**
