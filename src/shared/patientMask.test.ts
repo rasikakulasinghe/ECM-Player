@@ -117,6 +117,37 @@ describe('exportMasker', () => {
     expect(short('01_3_ALPHA_20260501.mp4')).toBe('Patient_20260501.mp4')
   })
 
+  it('masks an id that only touches another number (N56)', () => {
+    const m = exportMasker([
+      { id: '05996', name: 'BONAKA' },
+      { id: '05001', name: 'ALPHA' }
+    ])
+    expect(m('05996-2 echo')).toBe('Patient-2 echo')
+    expect(m('ID 05996.1')).toBe('ID Patient.1')
+    expect(m('05001-20260501.mp4')).toBe('Patient-20260501.mp4')
+    expect(m('20260501-05001')).toBe('20260501-Patient')
+    expect(m('2026-05-01/05996')).toBe('2026-05-01/Patient')
+    expect(m('05996.1.2 and 3:05996 and v05996.1')).toBe('Patient.1.2 and 3:Patient and v05996.1')
+    expect(m('05996/05001')).toBe('Patient/Patient')
+  })
+
+  it('keeps dates, times and versions whole (F42, N56)', () => {
+    const m = exportMasker([
+      { id: '2026', name: 'ALPHA' },
+      { id: '120', name: 'BETA' },
+      { id: '1042', name: 'GAMMA' }
+    ])
+    for (const kept of ['2026-05-01', '2026.5.1', '01/05/2026', '12/31/2026', '12:30:05', '12:30:05.120', '2026-05-01T12:30:05.120Z', 'v1.2.120', '1.2.120', 'clip_2026-05-01_a.mp4']) {
+      expect(m(kept), kept).toBe(kept)
+    }
+    // Only the shape of a real date counts.
+    expect(m('1042-05-01')).toBe('Patient-05-01')
+    expect(m('2026-13-01')).toBe('Patient-13-01')
+    expect(m('2026-5')).toBe('Patient-5')
+    expect(m('120:30')).toBe('Patient:30')
+    expect(m('v1042.2 1042.2')).toBe('v1042.2 Patient.2')
+  })
+
   it('never leaves an id, even of a conventional name of an unknown patient', () => {
     expect(mask('09999_26_SOMEONE_20260101')).toBe('Patient_20260101')
     expect(mask('case 1042b')).toBe('case 1042b')

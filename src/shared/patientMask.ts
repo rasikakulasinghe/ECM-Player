@@ -129,13 +129,34 @@ export function maskText(text: string, patients: readonly NamedPatient[]): strin
  */
 const MIN_FREE_TEXT_ID_LENGTH = 3
 
+const YEAR = '(?:19|20)\\d\\d'
+const MONTH = '(?:0?[1-9]|1[0-2])'
+const DAY = '(?:0?[1-9]|[12]\\d|3[01])'
+const DATE = `(?:${YEAR}([-./])${MONTH}\\1${DAY}|${DAY}([-./])${MONTH}\\2${YEAR}|${MONTH}([-./])${DAY}\\3${YEAR})`
+const TIME = '[0-5]?\\d:[0-5]\\d(?::[0-5]\\d)?(?:\\.\\d{1,6})?(?:am|pm|z)?'
+/** "v1.2.120", or "1.2.120" without the v; the first number is short, so "05996.1.2" is not one. */
+const VERSION = '(?:v\\d{1,2}(?:\\.(?:0|[1-9]\\d{0,3})){1,3}|[1-9]?\\d(?:\\.(?:0|[1-9]\\d{0,3})){2,3})'
+const DATE_TIME_OR_VERSION = new RegExp(`^(?:${DATE}(?:t${TIME})?|${TIME}|${VERSION})$`, 'iu')
+
+/**
+ * True when the ID found at `start` is only a part of a date, time or version. Judged on the whole
+ * token -- the run of numbers joined by `-` `.` `:` or `/` around it -- so an ID that merely touches
+ * another number ("05996-2", "05001-20260501") is still hidden (N56).
+ */
+function insideDateTimeOrVersion(text: string, start: number, length: number): boolean {
+  const before = /(?:[\p{L}\p{N}]*\d[-.:/])*$/u.exec(text.slice(0, start))?.[0] ?? ''
+  const after = /^(?:[-.:/]\d[\p{L}\p{N}]*)*/u.exec(text.slice(start + length))?.[0] ?? ''
+  if (!before && !after) return false
+  return DATE_TIME_OR_VERSION.test(before + text.slice(start, start + length) + after)
+}
+
 /** The label exports use in place of any patient detail (never an id). */
 const EXPORT_PATIENT_LABEL = 'Patient'
 
 /**
  * The masker for exports with "Hide patient names" on: returns `text` with
- * every library patient's name, every library patient ID of 3+ characters (as a whole token, never
- * inside a date, time or version)
+ * every library patient's name, every library patient ID of 3+ characters (never inside a longer
+ * word or number, a date, a time or a version)
  * and the `id_code_NAME` part of conventional `id_code_NAME_date` and dateless
  * `id_code_NAME` names replaced by "Patient". Stricter than the in-app rule:
  * every word of a name with 2+ letters is hidden on its own too ("YU follow-up"
@@ -149,9 +170,8 @@ export function exportMasker(patients: readonly NamedPatient[]): (text: string) 
   const ids = [...new Set(patients.map((p) => p.id.trim()).filter((id) => id.length >= MIN_FREE_TEXT_ID_LENGTH))]
     // Longest first, so "05996" wins over a shorter id inside the same token run.
     .sort((a, b) => b.length - a.length)
-  // F42: never part of a date, time or version ("2026-05-01", "12:30", "1.2.3").
   const idPattern = ids.length
-    ? new RegExp(`(?<![\\p{L}\\p{N}])(?<!\\d[-.:/])(?:${ids.map(escapeRe).join('|')})(?![-.:/]\\d)(?![\\p{L}\\p{N}])`, 'giu')
+    ? new RegExp(`(?<![\\p{L}\\p{N}])(?:${ids.map(escapeRe).join('|')})(?![\\p{L}\\p{N}])`, 'giu')
     : null
   return (text: string): string => {
     if (!text) return text
@@ -164,7 +184,9 @@ export function exportMasker(patients: readonly NamedPatient[]): (text: string) 
           : maskSegment(maskConventional(part, () => `${EXPORT_PATIENT_LABEL}_`, () => EXPORT_PATIENT_LABEL), compiled)
       )
       .join('')
-    if (idPattern) out = out.replace(idPattern, EXPORT_PATIENT_LABEL)
+    // F42: a date, time or version ("2026-05-01", "12:30:05", "v1.2.3") keeps its numbers. Over the whole
+    // text, not per path segment: "01/05/2026" is one date.
+    if (idPattern) out = out.replace(idPattern, (id: string, at: number, whole: string) => (insideDateTimeOrVersion(whole, at, id.length) ? id : EXPORT_PATIENT_LABEL))
     return out
   }
 }
