@@ -21,14 +21,14 @@
   <img src="docs/screenshots/01-main-screen.png" alt="The ECM Player main screen: patient search on the left, the video in the middle, the patient's file list on the right" width="900">
 </p>
 
-<p align="center"><b>Release 1</b> · first public version · Windows installer <code>ECM.Player.0.1.0.exe</code></p>
+<p align="center"><b>Version 0.2.0</b> · Windows installer <code>ECM.Player.0.2.0.exe</code></p>
 
 ---
 
 ## Contents
 
 - [What is ECM Player?](#what-is-ecm-player)
-- [Release 1 (first version)](#release-1-first-version)
+- [What's new in version 0.2.0](#whats-new-in-version-020)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [Download and install](#download-and-install)
@@ -56,18 +56,15 @@ It is made for cardiologists, other doctors, trainers, trainees, physiologists, 
 
 > **Important — for teaching and review only.** ECM Player is not a diagnostic tool and must not be used to make a diagnosis. Zoom, brightness, drawings and the Converter never change your original recordings.
 
-## Release 1 (first version)
+## What's new in version 0.2.0
 
-Release 1 is the first complete version of ECM Player, built for Windows. It includes:
+- **Several source folders:** add and remove patient folders in the new **Sources** panel, and search them together or one at a time.
+- **Drop to play:** files and folders dropped on the window play straight away.
+- **The patient list follows your files:** recordings deleted from a source folder leave the list, and the app asks whether to keep their notes, bookmarks and drawings.
+- **More DICOM files open:** RLE and lossless JPEG pictures are now read.
+- **Many fixes** to privacy, saving, playlists, compare, the projector, export, import and the Converter.
 
-- Patient and file browsing, search across everything (`Ctrl+K`), and playback with frame-by-frame stepping at each recording's true frame rate.
-- Bookmarks, notes, drawings (arrows and circles), zoom and brightness, all kept separate from your original recordings.
-- Playlists, side-by-side comparison, and a projector window with patient names hidden.
-- Export and import of teaching sets for carrying on a USB stick.
-- Converter for smaller copies of recordings, including from a DICOM CD.
-- Fully offline: no telemetry and no network calls, and all data stays in a local SQLite file.
-
-The installer for this release is `ECM.Player.0.1.0.exe` (app version `0.1.0` in `package.json`). The `release/v1.0` branch holds the source for this release.
+The installer is `ECM.Player.0.2.0.exe`. To upgrade, run it over the old version; your notes, bookmarks and playlists are kept. The full list is in the [release notes](https://github.com/rasikakulasinghe/ECM-Player/releases). The first version, 0.1.0, is on the same page, and its source is in the `release/v1.0` branch.
 
 ## Features
 
@@ -139,7 +136,7 @@ Open the page, then under **Assets** of the newest release download the installe
 Each release lists a SHA-256 checksum. To check yours, open PowerShell and run:
 
 ```powershell
-Get-FileHash "$env:USERPROFILE\Downloads\ECM.Player.0.1.0.exe" -Algorithm SHA256
+Get-FileHash "$env:USERPROFILE\Downloads\ECM.Player.0.2.0.exe" -Algorithm SHA256
 ```
 
 The value printed must match the one in the release notes. If it does not, delete the file and download it again.
@@ -155,8 +152,8 @@ The value printed must match the one in the release notes. If it does not, delet
 ### Silent install (IT departments)
 
 ```powershell
-.\ECM.Player.0.1.0.exe /S                    # silent, per user
-.\ECM.Player.0.1.0.exe /S /D=C:\ECMPlayer    # custom folder (must be the last argument)
+.\ECM.Player.0.2.0.exe /S                    # silent, per user
+.\ECM.Player.0.2.0.exe /S /D=C:\ECMPlayer    # custom folder (must be the last argument)
 ```
 
 ## Getting started

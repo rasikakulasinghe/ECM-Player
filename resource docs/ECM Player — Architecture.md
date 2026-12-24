@@ -1,6 +1,6 @@
 # ECM Player — Architecture
 
-How ECM Player is built, and why. Written from the code of version 0.1.0 (`develop` at `cfdf258`, 24 December 2026).
+How ECM Player is built, and why. Written from the code of version 0.2.0 (`main` at `25bdcf7`, 24 December 2026).
 
 - **Who it is for:** developers changing the app.
 - **What the app should do** is in the [User Introduction](<ECM Player — User Introduction.md>). Code comments and commits cite it as "guide §N".
@@ -1024,7 +1024,7 @@ Three settings in `package.json` must stay:
 - `signAndEditExecutable: false`. The installer build fails without it.
 - The `afterPack` hook, `build/afterPack.cjs`. Because of the setting above, only this puts the icon and product details into the program.
 
-The installer is per user. Release 1 is self-signed, which Windows does not trust, so it shows a warning. Uninstalling keeps the library. See the [Build and Deploy Guide](<ECM Player — Build and Deploy Guide.md>).
+The installer is per user. It is self-signed, which Windows does not trust, so it shows a warning. Uninstalling keeps the library. See the [Build and Deploy Guide](<ECM Player — Build and Deploy Guide.md>).
 
 ## 27. Design decisions
 

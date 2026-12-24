@@ -30,7 +30,7 @@ Use a Windows 10/11 PC with internet access (needed once, to download tools).
 4. Get the code and install dependencies:
    ```powershell
    cd "D:\Projects\Current Projects\ECM Player"
-   git status          # should be clean on the branch you intend to release (Release 1: release/v1.0)
+   git status          # should be clean on the branch you intend to release (version 0.2.0: main)
    npm ci
    ```
    `npm ci` also downloads Electron (through the `postinstall` script, because Electron no longer does it by itself) and the bundled `ffmpeg.exe` (via `ffmpeg-static`). If it fails behind a proxy, fix the proxy first — the installer is useless without ffmpeg.
@@ -143,7 +143,7 @@ Test on a **clean PC or a Windows VM that has never had Node or this source code
 
 ## Part 5 — Signing and the SmartScreen warning
 
-Release 1 is signed with a **self-signed** certificate ("Dr Rasika Kulasinghe"). Windows does not trust it, so it still shows **"Windows protected your PC — Unknown publisher"**, as an unsigned installer would. Users click **More info → Run anyway**. For internal or clinical deployment you probably want to remove that warning:
+Versions 0.1.0 and 0.2.0 are signed with a **self-signed** certificate ("Dr Rasika Kulasinghe"). Windows does not trust it, so it still shows **"Windows protected your PC — Unknown publisher"**, as an unsigned installer would. Users click **More info → Run anyway**. For internal or clinical deployment you probably want to remove that warning:
 
 - **Code-signing certificate** (OV or EV, from a certificate authority; EV removes SmartScreen reputation delay immediately). Then set, before `npm run dist`:
   ```powershell
@@ -209,7 +209,7 @@ If the legacy build proves too fragile, the supported alternative is upgrading t
 - [ ] SHA-256 recorded; file shared with version number.
 - [ ] Release tagged in git (`git tag v0.2.0`).
 - [ ] GitHub release created with the installer and its SHA-256. Leave **Set as a pre-release** unticked, otherwise `…/releases/latest` returns "Not Found".
-- [ ] README and user guide mention the file name actually uploaded (Release 1 was uploaded as `ECM.Player.0.1.0.exe`; GitHub turns spaces into dots).
+- [ ] README and user guide mention the file name actually uploaded (version 0.2.0 was uploaded as `ECM.Player.0.2.0.exe`; GitHub turns spaces into dots).
 
 ## Part 9 — Refreshing the documentation screenshots
 

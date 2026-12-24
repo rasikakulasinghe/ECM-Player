@@ -4,7 +4,7 @@
 
 *Every loop, every frame, every detail.*
 
-Guide for version 0.1.0 · December 2026 · Dr Rasika Kulasinghe
+Guide for version 0.2.0 · December 2026 · Dr Rasika Kulasinghe
 
 ECM Player (Echo Cath Media Player) helps doctors and teaching staff find, study, mark up and present heart videos (echo and cath), and carry them to another hospital on a USB stick. This guide explains every screen in plain language, with a picture of each one.
 
@@ -74,7 +74,7 @@ The app has three main tabs along the top: **Video Player**, **Playlists Manager
 
 ### Install
 
-1. Download the **ECM Player** installer (a file such as `ECM.Player.0.1.0.exe`) from the **Releases** page of the project on GitHub.
+1. Download the **ECM Player** installer (a file such as `ECM.Player.0.2.0.exe`) from the **Releases** page of the project on GitHub.
 2. Double-click it. Windows may show **"Windows protected your PC — Unknown publisher"** because the installer is not yet signed by a commercial certificate authority. Click **More info**, then **Run anyway**.
 3. Choose the install folder if you wish, keep the desktop and Start menu shortcuts ticked, and click **Install**.
 4. To update later, run the newer installer over the old one. It keeps all your notes, bookmarks and playlists. Uninstalling also keeps them.
