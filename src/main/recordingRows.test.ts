@@ -1,5 +1,6 @@
 import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { beforeAll, describe, expect, it } from 'vitest'
+import { keepBorrowed, registerBorrowed } from './borrowed'
 import { createTables, migrate } from './dbSchema'
 import { wrap, type Db } from './dbWrap'
 import { recordingRowByPath, storedScanPath, UPSERT_SCANNED_RECORDING, writeScannedFolder, type ScannedFile } from './recordingRows'
@@ -76,5 +77,29 @@ describe('writeScannedFolder (T4)', () => {
     writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: false }, visit, [])
     writeScannedFolder(db, { id: 'p1', name: 'Other', alreadyWritten: true }, { ...visit, folderPath: 'C:/w' }, [])
     expect(db.prepare('SELECT name FROM patients').all()).toEqual([{ name: 'Jane' }])
+  })
+
+  it('a visit kept under another patient in compare stays there after a rescan, and its folder patient is not created (N5)', () => {
+    const db = library()
+    db.prepare("INSERT INTO patients (id, name) VALUES ('A', 'Ann'), ('B', 'Bo')").run()
+    const visitId = db.prepare("INSERT INTO assessments (patient_id, folder_path, raw_folder_name) VALUES ('A', 'C:/v', 'v')").run().lastInsertRowid
+    const recordingId = db.prepare("INSERT INTO recordings (assessment_id, file_path, file_name, kind) VALUES (?, 'C:/v/a.mp4', 'a.mp4', 'video')").run(visitId).lastInsertRowid
+    registerBorrowed(db, [{ recordingId, createdVisitId: visitId, createdPatientId: 'A' }])
+    expect(keepBorrowed(db, [{ recordingId, patientId: 'B' }]).moved).toEqual([recordingId])
+
+    const scan = { id: 'A', name: 'Ann', alreadyWritten: false }
+    expect(writeScannedFolder(db, scan, visit, [file('C:/v/a.mp4')])).toEqual({ patientId: 'B', patientWritten: false })
+    expect(db.prepare('SELECT patient_id, source_folder FROM assessments').all()).toEqual([{ patient_id: 'B', source_folder: 'C:/' }])
+    expect(db.prepare('SELECT id FROM patients').all()).toEqual([{ id: 'B' }])
+    // Another folder of patient A in the same scan still creates them.
+    expect(writeScannedFolder(db, scan, { ...visit, folderPath: 'C:/w' }, [])).toEqual({ patientId: 'A', patientWritten: true })
+    expect(db.prepare('SELECT id FROM patients ORDER BY id').all()).toEqual([{ id: 'A' }, { id: 'B' }])
+  })
+
+  it('a visit nobody moved still follows its folder name', () => {
+    const db = library()
+    writeScannedFolder(db, { id: 'p1', name: 'Jane', alreadyWritten: false }, visit, [])
+    writeScannedFolder(db, { id: 'p2', name: 'June', alreadyWritten: false }, visit, [])
+    expect(db.prepare('SELECT patient_id FROM assessments').all()).toEqual([{ patient_id: 'p2' }])
   })
 })

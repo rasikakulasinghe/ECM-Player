@@ -212,3 +212,16 @@ describe('assessments source_folder (M4)', () => {
     expect(rows(raw, 'PRAGMA table_info(assessments)').map((c) => c.name)).toContain('source_folder')
   })
 })
+
+describe('assessments patient_by_user (N5)', () => {
+  it('is added to an older library with every visit unmarked, and is part of a fresh one', () => {
+    const old = phase1()
+    createTables(old)
+    migrate(old, wrap(old, () => {}))
+    migrate(old, wrap(old, () => {}))
+    expect(rows(old, 'SELECT patient_id, patient_by_user FROM assessments')).toEqual([{ patient_id: 'p1', patient_by_user: null }])
+    const fresh = new SQL.Database()
+    createTables(fresh)
+    expect(rows(fresh, 'PRAGMA table_info(assessments)').map((c) => c.name)).toContain('patient_by_user')
+  })
+})

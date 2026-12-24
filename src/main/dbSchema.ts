@@ -74,7 +74,8 @@ export function createTables(rawDb: SqlJsDatabase): void {
       raw_folder_name TEXT NOT NULL,
       date            TEXT,
       source_folder   TEXT,
-      missing         TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL)
+      missing         TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL),
+      patient_by_user INTEGER
     );
 
     CREATE TABLE IF NOT EXISTS marks (
@@ -174,6 +175,14 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
     if (!cols.some((c) => c.name === 'missing')) {
       rawDb.run(`ALTER TABLE ${table} ADD COLUMN missing TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL);`)
     }
+  }
+
+  // Additive migration (N5): `patient_by_user` on assessments, 1 once the user filed the visit under a
+  // patient of their choice (compare's "Add"), so a scan doesn't move it back to its folder's patient.
+  // Visits moved before this column existed carry no mark and can't be told apart.
+  if (tableExists(rawDb, 'assessments')) {
+    const cols = rowsFromExec(rawDb.exec('PRAGMA table_info(assessments)')) as { name: string }[]
+    if (!cols.some((c) => c.name === 'patient_by_user')) rawDb.run('ALTER TABLE assessments ADD COLUMN patient_by_user INTEGER;')
   }
 
   // Additive migration: nullable `added_at` on playlist_items, backing the

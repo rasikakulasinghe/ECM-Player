@@ -189,7 +189,8 @@ export interface KeepResult {
  * it to another patient rewrites its folder visit's patient, so that is only
  * done when the borrow created the visit and every recording in it is
  * borrowed; otherwise it stays with the patient its folder already belongs to.
- * A borrow-created patient left empty by a move is removed.
+ * A borrow-created patient left empty by a move is removed. A moved visit is marked as filed by the user,
+ * so the next scan of its folder leaves it there (N5).
  */
 export function keepBorrowed(db: Db, requests: readonly KeepRequest[]): KeepResult {
   return db.transaction(() => {
@@ -216,7 +217,7 @@ export function keepBorrowed(db: Db, requests: readonly KeepRequest[]): KeepResu
           const inVisit = db.prepare('SELECT id FROM recordings WHERE assessment_id = ?').all(visit) as { id: number }[]
           const patientExists = !!db.prepare('SELECT 1 FROM patients WHERE id = ?').get(req.patientId)
           if (patientExists && entry.createdVisitId === visit && inVisit.every((r) => borrowedIds.has(Number(r.id)))) {
-            db.prepare('UPDATE assessments SET patient_id = ? WHERE id = ?').run(req.patientId, visit)
+            db.prepare('UPDATE assessments SET patient_id = ?, patient_by_user = 1 WHERE id = ?').run(req.patientId, visit)
             moved.push(entry.recordingId)
             settledVisits.set(visit, req.patientId)
             movedVisits.add(visit)

@@ -34,7 +34,6 @@ export async function readdirFollowingLinks(path: string): Promise<FolderEntry[]
 /** Scans one source folder; every visit found is recorded as coming from it. Throws when the folder can't be read. */
 export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   const db = getDb()
-  let patientCount = 0
   let assessmentCount = 0
   let recordingCount = 0
 
@@ -47,7 +46,10 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
   }
 
   const { skipped } = found
-  const seenPatients = new Set<string>()
+  /** Folder patients already written by this scan. */
+  const writtenPatients = new Set<string>()
+  /** Patients the scanned visits are under (a visit can be filed under another one, N5). */
+  const visitPatients = new Set<string>()
 
   for (const folder of found.folders) {
     const { path: folderPath, folderName, parsed } = folder
@@ -116,17 +118,20 @@ export async function scanLibrary(rootFolder: string): Promise<ScanResult> {
 
     const date = visitDate(folder, probed.map((r) => r.fileName))
 
-    writeScannedFolder(db, { id: parsed.patientId, name: parsed.name, alreadyWritten: seenPatients.has(parsed.patientId) }, { folderPath, folderName, date, sourceFolder: rootFolder }, probed)
-
-    if (!seenPatients.has(parsed.patientId)) {
-      seenPatients.add(parsed.patientId)
-      patientCount++
-    }
+    const { patientId, patientWritten } = writeScannedFolder(
+      db,
+      { id: parsed.patientId, name: parsed.name, alreadyWritten: writtenPatients.has(parsed.patientId) },
+      { folderPath, folderName, date, sourceFolder: rootFolder },
+      probed
+    )
+    // Only when it really was written: a later folder of the same patient still needs its row.
+    if (patientWritten) writtenPatients.add(parsed.patientId)
+    visitPatients.add(patientId)
     assessmentCount++
     recordingCount += probed.length
   }
 
-  return { patients: patientCount, assessments: assessmentCount, recordings: recordingCount, skipped, unreadableSources: [] }
+  return { patients: visitPatients.size, assessments: assessmentCount, recordings: recordingCount, skipped, unreadableSources: [] }
 }
 
 /**
