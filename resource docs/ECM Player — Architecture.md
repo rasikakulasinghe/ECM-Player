@@ -1,6 +1,6 @@
 # ECM Player — Architecture
 
-How ECM Player is built, and why. Written from the code of version 0.1.0 (`develop` at `5f9e8de`, 24 December 2026).
+How ECM Player is built, and why. Written from the code of version 0.1.0 (`develop` at `cfdf258`, 24 December 2026).
 
 - **Who it is for:** developers changing the app.
 - **What the app should do** is in the [User Introduction](<ECM Player — User Introduction.md>). Code comments and commits cite it as "guide §N".
@@ -93,7 +93,7 @@ These rules shape most of the code. The rest of the document refers back to them
 | Shell | Electron 45 | Electron supports only its latest three major versions, so upgrade regularly (§28) |
 | Bundling | electron-vite 2, Vite 5 | Three bundles: main, preload, renderer |
 | Interface | React 18, zustand 4 | One store; CSS variables plus inline styles |
-| Language | TypeScript 5.7 | Separate projects for Node and web code |
+| Language | TypeScript 5.9 | Separate projects for Node and web code |
 | Database | sql.js (SQLite as WebAssembly) | In memory, saved to one file. No native build tools needed |
 | Media | `ffmpeg-static`, `ffprobe-static` | Bundled programs, run as child processes |
 | DICOM | `dicom-parser` plus own decoders | RLE and lossless JPEG are decoded in TypeScript |
@@ -104,9 +104,9 @@ Approximate size, without tests and styles:
 
 | Folder | Files | Lines |
 | --- | --- | --- |
-| `src/main` | 103 | 13,200 |
-| `src/renderer` | 108 | 19,200 |
-| `src/shared` | 9 | 1,500 |
+| `src/main` | 118 | 14,400 |
+| `src/renderer` | 129 | 20,700 |
+| `src/shared` | 10 | 1,600 |
 | `src/preload` | 3 | 400 |
 
 ## 4. Processes and windows
@@ -171,6 +171,7 @@ sequenceDiagram
   R->>M: window:closeAck
   Note over M: Without an answer in 5 s,<br/>the window closes anyway
   R->>R: Unsaved drawings? Save, Discard or Cancel
+  R->>R: Files borrowed for compare? Add or not (§12)
   R->>M: window:confirmClose
   M->>M: Converter, transfer or disc copy running?<br/>Ask "Work is still running"
   M->>M: Quit cleanup
@@ -214,11 +215,12 @@ Import aliases: `@shared` is `src/shared`, `@renderer` is `src/renderer/src`.
 | --- | --- |
 | App shell | `index.ts`, `navGuard.ts`, `permissions.ts`, `safeSend.ts`, `is-dev.ts` |
 | Database | `db.ts`, `dbWrap.ts`, `dbFile.ts`, `dbSchema.ts`, `persistRetry.ts`, `settingsCodec.ts` |
-| Library | `scan.ts`, `scanSources.ts`, `scanSkip.ts`, `patientFolders.ts`, `nameParse.ts`, `recordingRows.ts`, `recordings.ts`, `sourceFolders.ts`, `patientTree.ts`, `missingFiles.ts` |
+| Library | `scan.ts`, `scanSources.ts`, `scanSkip.ts`, `patientFolders.ts`, `nameParse.ts`, `recordingRows.ts`, `recordings.ts`, `sourceFolders.ts`, `patientTree.ts`, `patientNames.ts`, `missingFiles.ts` |
 | Adding files | `diskImport.ts`, `importVisits.ts`, `droppedPaths.ts`, `folderWalk.ts`, `hiddenFolders.ts`, `folderSearch.ts`, `borrowed.ts` |
 | Media | `ffmpeg.ts`, `ffmpegExec.ts`, `ffmpegProgress.ts`, `watchedRun.ts`, `probeParse.ts`, `playableSource.ts`, `cacheWrite.ts`, `thumbRepair.ts`, `failureMemo.ts`, `mediaTypes.ts`, `previewRegistry.ts` |
-| Captures and drawings | `annotations.ts`, `annotationBases.ts`, `annotationConflict.ts`, `annotationThumb.ts`, `captureInput.ts`, `captureDelete.ts`, `pictureFolders.ts`, `pictureWrite.ts`, `saveOutcome.ts` |
+| Captures and drawings | `annotations.ts`, `annotationRows.ts`, `annotationBases.ts`, `annotationConflict.ts`, `annotationThumb.ts`, `captureInput.ts`, `captureDelete.ts`, `pictureFolders.ts`, `pictureWrite.ts`, `saveOutcome.ts` |
 | Playlists | `playlists.ts`, `playlistRows.ts`, `playlistTree.ts` |
+| Notes and bookmarks | `noteEdits.ts` (the rest is in `ipc/videoNotes.ts` and `ipc/marks.ts`) |
 | Export | `export.ts`, `exportNaming.ts`, `exportMarks.ts`, `exportClean.ts`, `pictureClean.ts` |
 | Import | `import.ts`, `importShape.ts`, `importDedupe.ts`, `importIds.ts`, `importPatients.ts`, `importPlaylists.ts`, `importAnnotations.ts`, `packagePaths.ts` |
 | Converter | `converter.ts`, `converterPlan.ts`, `converterFinish.ts`, `converterStop.ts`, `converterSchedule.ts`, `converterIdle.ts`, `converterName.ts`, `converterError.ts`, `writeProbe.ts`, `converterOutput.ts`, `converterRetention.ts`, `converterFormat.ts`, `converterSources.ts` |
@@ -255,7 +257,7 @@ A call has four parts: the type, the preload binding, the handler, and its use. 
 | `import` | selectPackageFolder, verify, resolveConflicts, defaultCopyTo, selectCopyTo, run, relink | progress |
 | `converter` | listEncoders, readDicomDir, selectSources, sourceDetails, selectDestination, enqueue, pauseJob, resumeJob, cancelJob, removeJob, pauseAll, cancelAll, clearFinished, openOutput, showOutputInFolder, copyDiscToTemp, cancelDiscCopy, getJobs, getQueueState, clearQueueState | progress, discCopyProgress |
 | `settings` | get, update, setResume, addSourceFolder, removeSourceFolder, restoreSourceFolder, pickFolder | |
-| `projector` | open, close, isOpen, setBlank, sync, headerFor, settings | closed |
+| `projector` | open, close, isOpen, setBlank, sync, headerFor, settings | closed; sync (to the projector window) |
 | `window` | minimize, maximize, isMaximized, close, closeGuardReady, closeAck, confirmClose | closeRequested, maximizedChanged |
 
 The `import` handlers are in `ipc/export.ts`. The `window` handlers are in `index.ts`.
@@ -284,7 +286,7 @@ App data is in `%APPDATA%\ecm-player\`:
 | `ecm-player.sqlite.unread-<time>` | A save that couldn't be read, kept for recovery |
 | `images\` | Captures, only when no patient or source folder can be written to |
 | `annotation-bases\<uuid>.png` | Clean pictures under saved drawings |
-| `ecm-media-cache\` | Playback copies (`.mp4`) and thumbnails (`.thumb.jpg`). Can be rebuilt |
+| `ecm-media-cache\` | Playback copies (`.mp4`) and thumbnails (`.thumb.jpg`). Can be rebuilt. Also `dicom-…` folders with a series' frames while it is decoded |
 | `partial-outputs.json` | Unfinished outputs to remove after a crash |
 
 Elsewhere:
@@ -294,9 +296,11 @@ Elsewhere:
 | Visit folder, its `images` folder, or the source's `images` folder | Captures and annotated pictures |
 | Patient's folder, or `<first source>\Converted` | Converted copies |
 | `<first source>\_Imported\<export id>\` | Imported files, unless another folder is chosen |
-| `%TEMP%\ecm-player-converter\` | Intermediate files while converting DICOM |
+| `%TEMP%\ecm-player-converter\` | The decoded video a DICOM conversion reads |
 | `%TEMP%\ecm-player-dicom-disc\` | Temporary copies of discs |
-| Browser storage | Recently opened recordings and the Files panel's layout only |
+| Browser storage | Recently opened recordings, the Files panel's layout and the sort order of Lists only |
+
+"First source" here means the first source folder that is there now. With none, `Converted` and `_Imported` go in the app data folder.
 
 The cache folder is not called `cache` because Chromium owns `Cache` in the same place and empties it at startup.
 
@@ -372,6 +376,7 @@ erDiagram
     text source_folder
     text missing
     int patient_by_user
+    text volume
   }
   recordings {
     int id PK
@@ -388,6 +393,7 @@ erDiagram
     text thumb_path
     text source
     text missing
+    text volume
   }
   video_notes {
     int id PK
@@ -452,11 +458,11 @@ erDiagram
 
 ### Migrations
 
-There is no version number. At each start, `createTables` runs first. Then each migration looks at the actual tables and changes only what is missing. All of it runs in one transaction. Every step must be safe to run again.
+There is no version number. At each start, `createTables` runs first. Then each migration looks at the actual tables and changes only what is missing. The migrations run in one transaction, and the library is saved only if one of them changed something. Every step must be safe to run again.
 
 ### Settings
 
-Settings are rows of text in `settings`. `settingsCodec.ts` turns them into `AppSettings`, checking every value and falling back to a default. A few keys are for the main process only: `imported_packages`, `borrowed_recordings`, `converter_queue_state` and `last_picked_folder` (where the last file or folder window was used: Electron no longer remembers it). The old single-folder key `root_folder` is still read when `source_folders` has never been saved.
+Settings are rows of text in `settings`. `settingsCodec.ts` turns them into `AppSettings`, checking every value and falling back to a default. Some keys are not part of `AppSettings`: `borrowed_recordings`, `converter_queue_state` and `last_picked_folder` (where the last file or folder window was used: Electron no longer remembers it). The window can read the `imported_packages` list, but only the main process writes it. The old single-folder key `root_folder` is still read when `source_folders` has never been saved.
 
 ## 9. Library: sources, scanning and missing files
 
@@ -481,7 +487,7 @@ flowchart TB
   p --> w
 ```
 
-- **Folder names** follow `<id>_<code>_<NAME>_<YYYYMMDD>`. The date may instead come from a parent folder named `DD-MM-YYYY`. `nameParse.ts` and `patientFolders.ts` hold these rules. A source may itself be such a folder; patient folders inside it come first.
+- **Folder names** follow `<id>_<code>_<NAME>_<YYYYMMDD>`. The date may instead come from a parent folder named `DD-MM-YYYY`. `nameParse.ts` and `patientFolders.ts` hold these rules. Patient folders are looked for up to three levels below the source. A source may itself be such a folder; patient folders inside it come first.
 - **File names** ending in `_YYYYMMDDHHMMSSfff` give the capture time.
 - **The app's own folders** (`images`, `converted`, `_imported`) are not searched for patients.
 - **An unreadable source** is reported and the others still scan.
@@ -496,7 +502,7 @@ flowchart TB
 
 ### Missing files
 
-`missingFiles.ts` runs at startup, when the window regains focus and after each rescan. Each recording and visit keeps the id of the drive it was last seen on (`volume`), and counts as gone only from that drive: another stick under the same letter proves nothing.
+`missingFiles.ts` runs at startup, when the window regains focus and after each rescan. Each recording and visit keeps the id of the drive it was last seen on (`volume`), and counts as gone only from that drive: another stick under the same letter proves nothing. One that no check has seen yet is left alone.
 
 A file is **gone** only when its source can be listed and the nearest readable parent folder doesn't contain the next part of the path. Any other error means **unknown**, and nothing changes.
 
@@ -535,7 +541,7 @@ flowchart TB
 
 ### Cache limits
 
-At startup, playback copies unused for 30 days are removed. Then the least recently used go until the rest fit in 10 GB. Files less than a day old are kept. Thumbnails don't count toward the limit and are removed once no recording uses them.
+At startup, playback copies unused for 30 days are removed. Then the least recently used go until the rest fit in 10 GB. Files used in the last day are kept. Thumbnails don't count toward the limit and are removed once no recording uses them.
 
 ### Running ffmpeg
 
@@ -736,6 +742,7 @@ A failure can therefore leave copied files, which a retry reuses, but never half
 - **Playlist answers** are kept by the playlist's place in the package, as two may share a name. The `imported_packages` setting records where each one went, so importing again offers the same ones. Each local playlist is merged into once.
 - **Shape checks** also refuse unknown item kinds, repeated patient ids, invalid note frames and nesting deeper than 64 levels.
 - **Relinking** a package accepts only a folder whose `export.json` has the same export id.
+- **A package from a newer version** of the app is refused, with a message to update.
 - **Older packages** still work: `manifest.json` instead of `export.json`, and packages without checksums, which are shown as not verified.
 
 ## 17. Converter
@@ -760,7 +767,7 @@ stateDiagram-v2
 
 ### Scheduling
 
-Up to two jobs run at once: `min(2, half the processors)`, and at least one. While the projector is open the limit is one, so teaching stays smooth. The limit is read before each start; running jobs are never interrupted. The last 50 finished jobs are kept.
+Up to two jobs run at once: `min(2, half the processors)`, and at least one. While the projector is open the limit is one, so teaching stays smooth. The limit is read before each start; running jobs are never interrupted. The last 50 finished jobs are kept; failed ones stay until the user acts on them.
 
 ### One job
 
@@ -960,13 +967,14 @@ JavaScript runs one step at a time, but files and rows can change at every `awai
 | `createCachedWriter` | One ffmpeg run per cached file |
 | `mapLimit` | At most eight folder reads at once |
 | `createLatestRequest` | Ignore answers that are out of date |
+| `createNewestLoad` | Overlapping reads of the patient list: the newest one decides, for every caller |
 | `AbortController` | Cancel conversions, previews and disc copies |
 | Synchronous transactions | Nothing else runs between a read and its write |
 | `updated_at` token | Detect a picture saved from the other side |
 
 The usual pattern is: do slow work first, read the rows again, then write in one transaction.
 
-DICOM reading and database exports run on the main process thread. A slow disc or a very large library can briefly block the windows (§28).
+Files on discs are read without blocking. Decoding DICOM frames and exporting the database do run on the main process thread, so a large frame or a very large library can briefly block the windows. Long decodes pause regularly, so that Pause and Cancel get through.
 
 ## 24. Error handling and recovery
 
@@ -993,7 +1001,7 @@ DICOM reading and database exports run on the main process thread. A slow disc o
 | `npm test` | Unit tests |
 | `npm run check:ffmpeg` | Real ffmpeg runs: DICOM pixels and export cleaning (`*.ffmpegcheck.ts`) |
 
-At the time of writing there are 1,305 unit tests in 144 files.
+At the time of writing there are 1,538 unit tests in 173 files, and 38 ffmpeg checks in 2.
 
 Tests run in plain Node, without Electron, a browser or React. To test behaviour, move the decision into a pure module and test that. Modules that need the disk or database take them as arguments, or use a temporary folder or an in-memory sql.js database.
 
@@ -1008,7 +1016,7 @@ flowchart LR
   a[typecheck] --> b[test] --> c[check:ffmpeg] --> d[electron-vite build] --> e[electron-builder] --> f[Windows installer]
 ```
 
-`npm run dist` runs all of it. Node.js 22 LTS is required.
+`npm run dist` runs all of it. Node.js 22 LTS is required. Electron no longer downloads itself on install, so the `postinstall`, `predev` and `prepreview` scripts do it (`install-electron`).
 
 Three settings in `package.json` must stay:
 
@@ -1042,7 +1050,7 @@ The installer is per user. Release 1 is self-signed, which Windows does not trus
 
 ### Decisions by the product owner
 
-Comments cite these codes. **Not built yet** means the choice is made but the work is open (§30).
+Comments cite these codes. All of them are built.
 
 | Code | Decision |
 | --- | --- |
@@ -1076,10 +1084,10 @@ Comments cite short codes. The surrounding comment explains the point, so the so
 | --- | --- |
 | `guide §N` | User Introduction, section N |
 | `D`, `ND` + number | The decisions above |
-| `N`, `NT` + number | The review of 23 December 2026. Open ones are in §30; fixed ones are in the git history as `CODE-REVIEW-FINDINGS-2026-12-23.md` |
+| `N`, `NT` + number | The review of 23 December 2026, all fixed. In the git history as `CODE-REVIEW-FINDINGS-2026-12-23.md` |
 | `F`, `T` + number | The review of 17 December 2026, all closed. In the git history as `CODE-REVIEW-FINDINGS.md` |
 | `A-`, `E-`, `V-`, `CR-` + number | Earlier reviews, now only in the git history (such as `BUG-REVIEW.md`) or gone |
-| `M` + number | The plan for source folders, no longer kept: M1–M3 add and remove, M4 upgrade, M5 unreadable source, M6 untagged visits, M7–M8 search, M9 adding to a removed source's visit. In `missingFiles.test.ts`, M11 and M13 mean kept work is hidden everywhere and returns with its file |
+| `M` + number | The plan for source folders, no longer kept: M1–M3 add and remove, M4 upgrade, M5 unreadable source, M6 untagged visits, M7–M8 search, M9 adding to a removed source's visit. In tests, M11 and M13 mean kept work is hidden everywhere and returns with its file; M12, that hidden playlist rows keep their places and return with Undo |
 | `D6`, `D8` in the drop files | The plan for drop to play, no longer kept: nothing playable; a folder of patient folders joins Sources |
 | `AD-8` | A capture is a library recording from the moment it is saved |
 | `AD-10` | Annotated pictures keep a clean base and editable shapes |
@@ -1091,12 +1099,12 @@ Comments cite short codes. The surrounding comment explains the point, so the so
 | --- | --- |
 | **Electron versions age quickly** | A new major version comes about every eight weeks and only the latest three get security fixes. Upgrade before 45 drops out, then run `npx install-electron` |
 | Every write saves the whole library | Slower as the library grows |
-| `Stage.tsx` has about 3,000 lines and `store.ts` about 1,500 | Harder to change safely; keep moving rules into `lib/` |
+| `Stage.tsx` has about 3,000 lines and `store.ts` about 1,600 | Harder to change safely; keep moving rules into `lib/` |
 | No tests of components or windows | Manual checks are needed |
 | Windows x64 only; the installer is self-signed | Windows shows an "Unknown publisher" warning |
 | The user guide's PDF is made by hand | It may be behind the text |
 
-The known faults and missing tests are listed in §30.
+No known faults are open (§30).
 
 ## 29. How to make common changes
 
@@ -1139,12 +1147,9 @@ Run `npm run typecheck` and `npm test`. Add `npm run check:ffmpeg` for media cha
 
 These come from a review of the whole codebase on 23 December 2026, at `32a8e48`. That document has been removed; its full text is in the git history as `CODE-REVIEW-FINDINGS-2026-12-23.md`.
 
-- The claims were checked by reading the code, not by running the app. Where the text says *unverified* or *reported*, confirm it first.
-- They have not been checked again since, and nearby fixes may have changed the code. Find code by function name.
-- When you fix one, put the rule in a pure module with a test that fails before the fix, update the user guide if behaviour changes, and delete the line here.
-- All are Medium unless marked High or Low.
+**None are open:** all of them are fixed.
 
-None: all of them are fixed.
+When a new one is found, list it here with an id. When you fix it, put the rule in a pure module with a test that fails before the fix, update the user guide if behaviour changes, and delete the line here.
 
 ### Checked and rejected
 
