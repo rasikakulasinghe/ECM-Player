@@ -19,7 +19,8 @@ import {
 import { LASER_FADE_MS } from './drawingShapes'
 import { expireLaser } from './compareRules'
 import { captureSnapshot, restoreFromHandoff, shapesWithDraft, takeHandoff, textCommitAction, type DrawingSnapshot } from './drawingHandoff'
-import { mergeSavedShapes } from './annotationDiff'
+import { mergeSavedShapes, snapshotSaved, type SavedSnapshot } from './annotationDiff'
+import type { AnnotationToken } from './annotationToken'
 
 /** The toolbar choices the main stage owns and shares with the compare pane. */
 export interface SideDrawingSettings {
@@ -65,7 +66,7 @@ interface SideTextDrag {
  * laser strokes and a label draft (new, or editing an existing label; a
  * label can also be dragged). Cleared whenever `resetKey` changes (a
  * different recording) -- unless Swap handed that recording's layer over, which
- * is restored instead. `savedIds` marks shapes already saved into a new file.
+ * is restored instead, version token included (`tokenRef`). `saved` is what a save as a new file wrote.
  * `getView` gives this side's current magnifier (zoom, and pan in CSS px from
  * the surface centre), which pointer positions and the label editor map through.
  */
@@ -83,7 +84,10 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   const [redoStack, setRedoStack] = useState<HistoryAction[]>([])
   const [inProgress, setInProgress] = useState<Shape | null>(null)
   const [textDraft, setTextDraft] = useState<SideTextDraft | null>(null)
-  const [savedIds, setSavedIds] = useState<Set<string>>(new Set())
+  const [saved, setSaved] = useState<SavedSnapshot | null>(null)
+  // `updatedAt` of the saved annotation this layer is based on: handed over by Swap, or from the first read
+  // per recording, then only a save result or an adopt (a re-read must not advance it).
+  const tokenRef = useRef<AnnotationToken | null>(null)
   const drawingRef = useRef<InProgressDraw | null>(null)
   const textDragRef = useRef<SideTextDrag | null>(null)
   // Id of the draft last cancelled (Esc, leaving draw mode): its unmount blur must not commit it.
@@ -102,7 +106,8 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     // A draft still open belongs to the previous recording: its unmount blur must not commit it here.
     if (textDraft) cancelledTextIdRef.current = textDraft.id
     setTextDraft(null)
-    setSavedIds(new Set(restored.savedIds))
+    setSaved(restored.saved)
+    tokenRef.current = restored.token
     drawingRef.current = null
     textDragRef.current = null
     // Already merged on the other side: don't bring back saved shapes the user erased.
@@ -368,7 +373,8 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
       undoStack,
       redoStack,
       seeded: resetKey !== null && seededKeyRef.current === resetKey,
-      savedIds,
+      saved,
+      token: tokenRef.current,
       draft: textDraft && cancelledTextIdRef.current !== textDraft.id ? textDraft : null,
       dragOrigin: drag?.moved ? drag.shape : null,
       erasing: d?.tool === 'eraser' ? d.erased : null
@@ -385,7 +391,8 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     setTextDraft,
     canUndo: undoStack.length > 0,
     canRedo: redoStack.length > 0,
-    savedIds,
+    saved,
+    tokenRef,
     begin,
     move,
     end,
@@ -398,7 +405,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     cancelInProgress,
     seed,
     replaceWithSaved,
-    markSaved: (ids: string[]) => setSavedIds((prev) => new Set([...prev, ...ids])),
+    markSaved: (written: readonly Shape[]) => setSaved(snapshotSaved(written)),
     isDrawing: () => drawingRef.current !== null || textDragRef.current !== null
   }
 }

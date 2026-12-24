@@ -9,8 +9,8 @@ import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer } from '../lib/drawingShapes'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 import { registerDrawingSide } from '../lib/drawingHandoff'
-import { countPendingSavedEdits, parseSavedShapes, unsavedDrawingCount } from '../lib/annotationDiff'
-import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
+import { parseSavedShapes, unsavedDrawingCount } from '../lib/annotationDiff'
+import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor } from '../lib/annotationToken'
 import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { ComparePaneHeader } from './CompareToolbar'
@@ -60,7 +60,8 @@ export interface ComparePanelHandle {
   redo(): void
   /** False when there was nothing to clear. */
   clear(): boolean
-  markSaved(ids: string[]): void
+  /** These drawings were saved as a new file: unsaved again only once they change. */
+  markSaved(shapes: readonly Shape[]): void
   /** Esc: cancels a label being typed on this side; true when there was one. */
   cancelText(): boolean
   /** A label is being typed or edited on this side (not cancelled). */
@@ -154,12 +155,10 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         if (req === annotationReqRef.current) setAnnotation(a && a.recordingId === rec.id ? a : null)
       })
   }, [])
-  // `updatedAt` of the saved annotation this side's layer is based on: from the first read per
-  // recording, then only a save result or an adopt (a re-read must not advance it).
-  const tokenRef = useRef<AnnotationToken | null>(null)
+  // Reset with the layer by `useSideDrawing`, which takes the one Swap handed over (N87).
+  const tokenRef = drawing.tokenRef
   useEffect(() => {
     setAnnotation(null)
-    tokenRef.current = null
     viewSeededRef.current = null
     loadAnnotation(compareRecording)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -186,8 +185,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   const showingBase = drawMode && activePane === 1 && !!annotation
   const shownShapes = showingBase ? drawing.shapes : drawing.shapes.filter((sh) => !savedById.has(sh.id))
   const unsavedCount = useMemo(
-    () => drawing.shapes.filter((sh) => !drawing.savedIds.has(sh.id) && !savedById.has(sh.id)).length + countPendingSavedEdits(savedById, drawing.shapes),
-    [drawing.shapes, drawing.savedIds, savedById]
+    () => unsavedDrawingCount(drawing.shapes, drawing.saved, savedById, null),
+    [drawing.shapes, drawing.saved, savedById]
   )
 
   // Swap hands this side a start time (guide §7: each side stays where it was).
@@ -213,7 +212,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [drawing.canUndo, drawing.canRedo, unsavedCount])
   // What the Discard prompt counts: unsaved shapes plus a label being typed (T39).
-  const rightUnsaved = unsavedDrawingCount(drawing.shapes, drawing.savedIds, savedById, drawing.textDraft)
+  const rightUnsaved = unsavedDrawingCount(drawing.shapes, drawing.saved, savedById, drawing.textDraft)
   useEffect(() => {
     useAppStore.setState({ compareRightUnsaved: rightUnsaved })
   }, [rightUnsaved])

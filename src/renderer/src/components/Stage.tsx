@@ -254,8 +254,10 @@ export default function Stage(): JSX.Element {
   // carry the old token (and be refused as stale), so it's ignored instead.
   const leftInPlaceSavingRef = useRef(false)
   const rightInPlaceSavingRef = useRef(false)
-  // Saved-to-new-file ids the right side handed over with this recording (Swap), passed back on the next Swap.
-  const handedSavedIdsRef = useRef<string[]>([])
+
+  // A save that does not replace the picture on screen (one made on a video, or "Save as new picture")
+  // leaves the shapes drawn over it: they are no longer unsaved (A-62). Swap hands it over too (N94).
+  const [savedCopy, setSavedCopy] = useState<{ recordingId: number; snapshot: SavedSnapshot } | null>(null)
 
   // The compare pane's own drawing state (guide §7 "Each side keeps its own drawings").
   const [compareSide, setCompareSide] = useState<CompareSideState | null>(null)
@@ -311,7 +313,7 @@ export default function Stage(): JSX.Element {
     setShapes(restored.shapes)
     setUndoStack(restored.undoStack)
     setRedoStack(restored.redoStack)
-    handedSavedIdsRef.current = restored.savedIds
+    setSavedCopy(restored.saved && key !== null ? { recordingId: key, snapshot: restored.saved } : null)
     setLaserStrokes([])
     setInProgress(null)
     // The selection can change while focus stays in an open label editor
@@ -327,7 +329,8 @@ export default function Stage(): JSX.Element {
     textDragRef.current = null
     // Already merged on the right side: don't bring back saved shapes the user erased there.
     seededForRecordingRef.current = restored.seededKey
-    leftTokenRef.current = null
+    // N87: the version the handed-over drawings started from, not the newest one.
+    leftTokenRef.current = restored.token
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedRecording?.id])
 
@@ -363,9 +366,7 @@ export default function Stage(): JSX.Element {
 
   // Swap snapshots this side's layer to hand it to the right (guide §7). The
   // ref is refreshed every render, so the registered getter always sees current state.
-  // The left has no saved-to-new-file set of its own: ids the right side handed over are kept
-  // only to pass back on the next Swap (they don't change the left's unsaved count).
-  const leftSnapshotRef = useRef<() => DrawingSnapshot>(() => ({ shapes: [], undoStack: [], redoStack: [], seeded: false, savedIds: [] }))
+  const leftSnapshotRef = useRef<() => DrawingSnapshot>(() => ({ shapes: [], undoStack: [], redoStack: [], seeded: false, saved: null, token: null }))
   leftSnapshotRef.current = () => {
     const d = drawingRef.current
     const drag = textDragRef.current
@@ -374,7 +375,8 @@ export default function Stage(): JSX.Element {
       undoStack,
       redoStack,
       seeded: !!selectedRecording && seededForRecordingRef.current === selectedRecording.id,
-      savedIds: handedSavedIdsRef.current,
+      saved: savedCopy && savedCopy.recordingId === selectedRecording?.id ? savedCopy.snapshot : null,
+      token: leftTokenRef.current,
       draft: textEditor && cancelledTextIdRef.current !== textEditor.id ? textEditor : null,
       dragOrigin: drag?.moved ? drag.shape : null,
       erasing: d?.tool === 'eraser' ? d.erased : null
@@ -396,9 +398,6 @@ export default function Stage(): JSX.Element {
   // Those changes only reach the annotated file -- and so the stage outside
   // draw mode and the projector -- on the next Ctrl+S.
   const pendingSavedEdits = useMemo(() => countPendingSavedEdits(savedShapesById, shapes), [shapes, savedShapesById])
-  // A save that does not replace the picture on screen (one made on a video, or "Save as new picture")
-  // leaves the shapes drawn over it: they are no longer unsaved (A-62).
-  const [savedCopy, setSavedCopy] = useState<{ recordingId: number; snapshot: SavedSnapshot } | null>(null)
   const promptShapes = useMemo(
     () => shapesNotInSnapshot(savedCopy && savedCopy.recordingId === selectedRecording?.id ? savedCopy.snapshot : null, unsavedShapes),
     [savedCopy, selectedRecording?.id, unsavedShapes]
@@ -1060,7 +1059,7 @@ export default function Stage(): JSX.Element {
       void Promise.all([png, basePromise])
         .then(([composite, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, composite, shapesJson, base, false, { expectedUpdatedAt: null, view }))
         .then(({ path, warnings = [] }) => {
-          if (stillShown()) comparePanelRef.current?.markSaved(shapesSnapshot.map((s) => s.id))
+          if (stillShown()) comparePanelRef.current?.markSaved(shapesSnapshot)
           onLibrarySaved(`Saved right side to ${path}`, false, warnings)
         })
         .catch((err) => showToast(`Could not save the right side: ${cleanIpcError(err)}`))

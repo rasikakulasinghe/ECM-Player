@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest'
 import type { Shape } from '@shared/types'
 import { projectorShapes } from './projectorMirror'
-import { unsavedDrawingCount } from './annotationDiff'
+import { snapshotSaved, unsavedDrawingCount } from './annotationDiff'
 import { appEscapeAction, type EscapeState } from './escapeLayer'
 import { runStartupLoads } from './startupLoads'
 import { nextComparePick } from './fileStep'
@@ -24,11 +24,18 @@ describe('projectorShapes (T39)', () => {
 describe('unsavedDrawingCount (T39)', () => {
   it('counts new shapes, changed saved ones and a label being typed', () => {
     const saved = new Map([['s', sh('s')]])
-    expect(unsavedDrawingCount([sh('s'), sh('n'), sh('k')], new Set(['k']), saved, null)).toBe(1)
-    expect(unsavedDrawingCount([sh('n')], new Set(), saved, null)).toBe(2) // 'n' new, 's' removed
-    expect(unsavedDrawingCount([sh('s')], new Set(), saved, { value: 'hi', editing: null })).toBe(1)
-    expect(unsavedDrawingCount([sh('s')], new Set(), saved, { value: '  ', editing: null })).toBe(0)
-    expect(unsavedDrawingCount([sh('s')], new Set(), saved, { value: 'same', editing: { text: 'same' } })).toBe(0)
+    expect(unsavedDrawingCount([sh('s'), sh('n'), sh('k')], snapshotSaved([sh('k')]), saved, null)).toBe(1)
+    expect(unsavedDrawingCount([sh('n')], null, saved, null)).toBe(2) // 'n' new, 's' removed
+    expect(unsavedDrawingCount([sh('s')], null, saved, { value: 'hi', editing: null })).toBe(1)
+    expect(unsavedDrawingCount([sh('s')], null, saved, { value: '  ', editing: null })).toBe(0)
+    expect(unsavedDrawingCount([sh('s')], null, saved, { value: 'same', editing: { text: 'same' } })).toBe(0)
+  })
+  it('counts a shape saved to a new file, then moved; moved back it is saved again (N86)', () => {
+    const moved = { ...sh('k'), to: { x: 9, y: 9 } } as Shape
+    const saved = snapshotSaved([sh('k')])
+    expect(unsavedDrawingCount([sh('k')], saved, new Map(), null)).toBe(0)
+    expect(unsavedDrawingCount([moved], saved, new Map(), null)).toBe(1)
+    expect(unsavedDrawingCount([{ ...moved, to: { x: 1, y: 1 } } as Shape], saved, new Map(), null)).toBe(0)
   })
 })
 

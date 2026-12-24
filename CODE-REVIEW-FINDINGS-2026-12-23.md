@@ -299,8 +299,10 @@ The product owner chose option (a), the recommended one, for every question. Bui
   - `Stage.tsx:927`, `944-957` and `ComparePanel.tsx:405`: a side that takes over the other's save gets the shapes but not the brightness, and its next save reverts it. Pass `view` along.
 
   *(blind-hunter, edge-case, verification-gap)*
-- [ ] **N86 · High · Verified · Fix. On the right side, changes to drawings that were saved once are lost without a question.** `unsavedDrawingCount` (`lib/annotationDiff.ts:80`), `ComparePanel.tsx:189` and `markSaved` (`useSideDrawing.ts:401`) remember saved shapes by id only. Move or reword a saved label, close Compare, and it is gone. Fix: keep a content snapshot, as the left side does with `snapshotSaved`. Test: saved, then moved → counts as 1. *(blind-hunter, edge-case, verification-gap)*
-- [ ] **N87 · High · Verified · Fix. After a Swap, an outdated drawing layer can overwrite newer saved drawings without the conflict question.** `DrawingSnapshot` (`lib/drawingHandoff.ts:10-18`) carries no version. The receiving side starts with no token and takes the newest one (`tokenAfterRead`), so main accepts its save. Fix: hand the token over with the snapshot, in both directions. *(edge-case)*
+- [x] **N86 · High · Verified · Fix. On the right side, changes to drawings that were saved once are lost without a question.** `unsavedDrawingCount` (`lib/annotationDiff.ts:80`), `ComparePanel.tsx:189` and `markSaved` (`useSideDrawing.ts:401`) remember saved shapes by id only. Move or reword a saved label, close Compare, and it is gone. Fix: keep a content snapshot, as the left side does with `snapshotSaved`. Test: saved, then moved → counts as 1. *(blind-hunter, edge-case, verification-gap)*
+  **Resolution:** Fixed. Both sides remember what a save wrote by content (`snapshotSaved`), so a saved shape that was moved or reworded counts as unsaved, and moved back it doesn't.
+- [x] **N87 · High · Verified · Fix. After a Swap, an outdated drawing layer can overwrite newer saved drawings without the conflict question.** `DrawingSnapshot` (`lib/drawingHandoff.ts:10-18`) carries no version. The receiving side starts with no token and takes the newest one (`tokenAfterRead`), so main accepts its save. Fix: hand the token over with the snapshot, in both directions. *(edge-case)*
+  **Resolution:** Fixed. Swap hands the version token over with the layer, in both directions; the receiving side keeps it, so an outdated layer's save is refused and the conflict question appears.
 - [ ] **N88 · Medium · Verified · Fix. With the Text tool, clicking elsewhere throws away the label being typed.** `Stage.tsx:1218-1242`: the press prevents the blur that would have saved the label, and `setTextEditor` then replaces it. The right side saves it first (`useSideDrawing.ts:156`). Fix: call `commitText()` at the start of the Text branch. *(blind-hunter, edge-case, verification-gap)*
 - [ ] **N89 · Medium · Verified · Fix. Save in the "unsaved drawings" prompt moves on in two cases where it should not.**
 
@@ -325,7 +327,8 @@ The product owner chose option (a), the recommended one, for every question. Bui
   Main refuses the save in this state, so nothing is damaged. Fix: remember the failure, show it, and offer a retry. Use `annotationAfterLoad` on both sides.
 
   *(edge-case, blind-hunter, verification-gap)*
-- [ ] **N94 · Medium · Verified · Fix. Swap forgets that the left side's drawings were saved.** `Stage.tsx:366-377` doesn't hand over `savedCopy`, so the right side asks about drawings that are already saved. Ids handed the other way are never used. Fix this together with N86. *(blind-hunter, verification-gap)*
+- [x] **N94 · Medium · Verified · Fix. Swap forgets that the left side's drawings were saved.** `Stage.tsx:366-377` doesn't hand over `savedCopy`, so the right side asks about drawings that are already saved. Ids handed the other way are never used. Fix this together with N86. *(blind-hunter, verification-gap)*
+  **Resolution:** Fixed with N86: the hand-over (`DrawingSnapshot.saved`) carries what was saved, in both directions.
 - [ ] **N95 · Medium · Verified · Fix. Labels with line breaks are drawn on one line.** Shift+Enter is accepted, but neither the screen nor the saved picture splits the text (`lib/drawingShapes.tsx:138-147`, `217-227`; `textBox` at 23-30). Fix: draw one line per break and size the box to match, or refuse line breaks. *(blind-hunter, edge-case)*
 - [ ] **N96 · Medium · Verified · Fix. The eraser misses fast pen strokes, and undoing an erase changes the stacking order.**
 

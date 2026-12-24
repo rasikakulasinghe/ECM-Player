@@ -1,4 +1,6 @@
 import type { Point, Shape } from '@shared/types'
+import type { SavedSnapshot } from './annotationDiff'
+import { tokenFor, type AnnotationToken } from './annotationToken'
 import { applyRedo, type HistoryAction } from './drawingEngine'
 
 // Guide §7 "Swap … Each side keeps its own drawings": Swap hands each side's
@@ -13,8 +15,10 @@ export interface DrawingSnapshot {
   redoStack: HistoryAction[]
   /** The saved annotation was already merged in: the receiving side must not seed it again. */
   seeded: boolean
-  /** Ids already saved into a new file (right side only; the left side ignores them). */
-  savedIds: string[]
+  /** What a save as a new file wrote, so those drawings stay saved on the other side (N94); null when none was made. */
+  saved: SavedSnapshot | null
+  /** The version of the saved annotation the layer is based on: an older one must still be refused after Swap (N87). */
+  token: AnnotationToken | null
 }
 
 /** A label being typed (new) or edited -- the fields both sides' editors share. */
@@ -68,7 +72,8 @@ export interface SideLayerState {
   undoStack: HistoryAction[]
   redoStack: HistoryAction[]
   seeded: boolean
-  savedIds?: Iterable<string>
+  saved?: SavedSnapshot | null
+  token?: AnnotationToken | null
   /** The label being typed or edited (null when none, or when it was cancelled). */
   draft: LabelDraft | null
   /** A label drag in progress: the label as it was before the drag. */
@@ -88,7 +93,8 @@ export function captureSnapshot(side: SideLayerState): DrawingSnapshot {
     undoStack: side.undoStack,
     redoStack: side.redoStack,
     seeded: side.seeded,
-    savedIds: side.savedIds ? [...side.savedIds] : []
+    saved: side.saved ?? null,
+    token: side.token ?? null
   }
   return commitLabelDraft(base, side.draft)
 }
@@ -137,12 +143,13 @@ export function swapHandoffEntries(
 export function restoreFromHandoff(
   handed: DrawingSnapshot | null,
   key: number | null
-): { shapes: Shape[]; undoStack: HistoryAction[]; redoStack: HistoryAction[]; savedIds: string[]; seededKey: number | null } {
+): { shapes: Shape[]; undoStack: HistoryAction[]; redoStack: HistoryAction[]; saved: SavedSnapshot | null; token: AnnotationToken | null; seededKey: number | null } {
   return {
     shapes: handed?.shapes ?? [],
     undoStack: handed?.undoStack ?? [],
     redoStack: handed?.redoStack ?? [],
-    savedIds: handed?.savedIds ?? [],
+    saved: handed?.saved ?? null,
+    token: handed && key !== null && tokenFor(handed.token, key) !== null ? handed.token : null,
     seededKey: handed?.seeded && key !== null ? key : null
   }
 }

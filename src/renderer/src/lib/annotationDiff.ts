@@ -67,17 +67,17 @@ export function mergeSavedShapes(saved: readonly Shape[], prev: readonly Shape[]
 }
 
 /**
- * The right compare side's unsaved drawings, as the Discard prompt counts them (T39): new shapes not saved
- * this session nor part of the saved annotation, changed or removed saved shapes, plus a label being typed
- * (new with text, or an edit that changes or empties it).
+ * The right compare side's unsaved drawings, as the Discard prompt counts them (T39): shapes that are not part
+ * of the saved annotation and not in `saved` as they are now (N86: moved or reworded since counts), changed or
+ * removed saved shapes, plus a label being typed (new with text, or an edit that changes or empties it).
  */
 export function unsavedDrawingCount(
   shapes: readonly Shape[],
-  savedThisSession: ReadonlySet<string>,
+  saved: SavedSnapshot | null,
   savedById: ReadonlyMap<string, Shape>,
   draft: { value: string; editing?: { text: string } | null } | null
 ): number {
-  const fresh = shapes.filter((sh) => !savedThisSession.has(sh.id) && !savedById.has(sh.id)).length
+  const fresh = shapesNotInSnapshot(saved, shapes.filter((sh) => !savedById.has(sh.id))).length
   const pendingLabel = draft && (draft.editing ? draft.value.trim() !== draft.editing.text : !!draft.value.trim()) ? 1 : 0
   return fresh + countPendingSavedEdits(savedById, shapes) + pendingLabel
 }

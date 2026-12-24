@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
+import { snapshotSaved, unsavedDrawingCount } from './annotationDiff'
+import { tokenAfterRead, tokenFor } from './annotationToken'
 import { applyUndo, type HistoryAction } from './drawingEngine'
 import {
   captureSnapshot,
@@ -26,7 +28,8 @@ const snap = (shapes: Shape[], undoStack: HistoryAction[] = shapes.map((shape) =
   undoStack,
   redoStack,
   seeded: false,
-  savedIds: []
+  saved: null,
+  token: null
 })
 
 const newDraft = (value: string): LabelDraft => ({ id: 'L', mediaPoint: { x: 3, y: 4 }, value, fontSizeNative: 20, color: '#fff', bg: null, editing: null })
@@ -74,9 +77,11 @@ describe('commitLabelDraft', () => {
 })
 
 describe('captureSnapshot', () => {
-  it('keeps shapes, history, seeded and saved ids', () => {
-    const out = captureSnapshot({ shapes: [line('a')], undoStack: [], redoStack: [{ type: 'add', shape: line('b') }], seeded: true, savedIds: new Set(['a']), draft: null })
-    expect(out).toEqual({ shapes: [line('a')], undoStack: [], redoStack: [{ type: 'add', shape: line('b') }], seeded: true, savedIds: ['a'] })
+  it('keeps shapes, history, seeded, what was saved and the version token', () => {
+    const saved = snapshotSaved([line('a')])
+    const token = { recordingId: 5, updatedAt: 'v1' }
+    const out = captureSnapshot({ shapes: [line('a')], undoStack: [], redoStack: [{ type: 'add', shape: line('b') }], seeded: true, saved, token, draft: null })
+    expect(out).toEqual({ shapes: [line('a')], undoStack: [], redoStack: [{ type: 'add', shape: line('b') }], seeded: true, saved, token })
   })
 
   it('does not carry a label drag or eraser stroke in progress', () => {
@@ -108,14 +113,35 @@ describe('swapHandoffEntries', () => {
   })
 })
 
+describe('a layer after Swap', () => {
+  const savedById = new Map<string, Shape>()
+  const swapped = (layer: DrawingSnapshot): ReturnType<typeof restoreFromHandoff> => {
+    setHandoff(swapHandoffEntries(5, 6, layer, null))
+    return restoreFromHandoff(takeHandoff(5), 5)
+  }
+  it('still knows which drawings were saved, and notices one moved since (N86, N94)', () => {
+    const to = swapped({ ...snap([line('a')]), saved: snapshotSaved([line('a')]) })
+    expect(unsavedDrawingCount(to.shapes, to.saved, savedById, null)).toBe(0)
+    const moved = { ...line('a'), to: { x: 9, y: 9 } } as Shape
+    expect(unsavedDrawingCount([moved], to.saved, savedById, null)).toBe(1)
+  })
+  it('keeps its older version token over a newer read, so its save is refused (N87)', () => {
+    const { token } = swapped({ ...snap([line('a')]), seeded: true, token: { recordingId: 5, updatedAt: 'old' } })
+    expect(tokenFor(tokenAfterRead(token, { recordingId: 5, updatedAt: 'new' }), 5)).toBe('old')
+  })
+  it('takes no token that is about another recording', () => {
+    expect(swapped({ ...snap([]), token: { recordingId: 9, updatedAt: 'x' } }).token).toBeNull()
+  })
+})
+
 describe('restoreFromHandoff', () => {
   it('resets to empty with no snapshot', () => {
-    expect(restoreFromHandoff(null, 5)).toEqual({ shapes: [], undoStack: [], redoStack: [], savedIds: [], seededKey: null })
+    expect(restoreFromHandoff(null, 5)).toEqual({ shapes: [], undoStack: [], redoStack: [], saved: null, token: null, seededKey: null })
   })
 
-  it('restores the layer and keeps saved ids', () => {
-    const s = { ...snap([line('a')], undefined, [{ type: 'add', shape: line('b') }]), savedIds: ['a'] }
-    expect(restoreFromHandoff(s, 5)).toEqual({ shapes: s.shapes, undoStack: s.undoStack, redoStack: s.redoStack, savedIds: ['a'], seededKey: null })
+  it('restores the layer and what was saved', () => {
+    const s = { ...snap([line('a')], undefined, [{ type: 'add', shape: line('b') }]), saved: snapshotSaved([line('a')]) }
+    expect(restoreFromHandoff(s, 5)).toEqual({ shapes: s.shapes, undoStack: s.undoStack, redoStack: s.redoStack, saved: s.saved, token: null, seededKey: null })
   })
 
   it('a seeded snapshot is not re-seeded on the receiving side', () => {
