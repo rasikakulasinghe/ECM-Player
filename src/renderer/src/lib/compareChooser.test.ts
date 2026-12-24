@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { PatientTreeNode, Recording } from '@shared/types'
 import { maskText, maskedPatientName } from '@shared/patientMask'
-import { buildCandidates, differenceWarnings, filterCandidates, isFileDrag, mergePcIds, suggestedCandidates } from './compareChooser'
+import { buildCandidates, differenceWarnings, filterCandidates, isFileDrag, mergePcIds, suggestedCandidates, emptyListText, pickAdded } from './compareChooser'
 
 const rec = (id: number, assessmentId: number, over: Partial<Recording> = {}): Recording => ({
   id,
@@ -138,5 +138,22 @@ describe('isFileDrag', () => {
     expect(isFileDrag([])).toBe(false)
     expect(isFileDrag(null)).toBe(false)
     expect(isFileDrag(undefined)).toBe(false)
+  })
+})
+
+describe('added files and empty lists (N105)', () => {
+  it('picks the first added file that is not on the left, and says when one is', () => {
+    expect(pickAdded([{ id: 1 }, { id: 2 }], 1)).toEqual({ pick: { id: 2 }, note: 'That file is already open on the left side.' })
+    expect(pickAdded([{ id: 1 }], 1).pick).toBeNull()
+    expect(pickAdded([{ id: 2 }], 1)).toEqual({ pick: { id: 2 }, note: null })
+  })
+  it('gives the real reason for an empty list', () => {
+    const s = { searching: false, foldersBusy: false, section: 'playlists', loading: false, filteredOut: false }
+    expect(emptyListText({ ...s, searching: true, foldersBusy: true })).toMatch(/Still looking/)
+    expect(emptyListText({ ...s, searching: true })).toBe('Nothing matches.')
+    expect(emptyListText({ ...s, loading: true })).toBe('Loading…')
+    expect(emptyListText({ ...s, filteredOut: true })).toMatch(/hide/)
+    expect(emptyListText({ ...s, section: 'pc' })).toBeNull()
+    expect(emptyListText(s)).toBe('Nothing here.')
   })
 })

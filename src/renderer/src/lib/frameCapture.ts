@@ -26,6 +26,36 @@ export function composeFrame(layer: FrameLayer): HTMLCanvasElement {
   return canvas
 }
 
+/** The saved drawings C puts back on a side: over the clean base they are missing; the file already has them (NT44). */
+export function savedDrawingsFor(showsBase: boolean, saved: Shape[]): Shape[] | undefined {
+  return showsBase ? saved : undefined
+}
+
+/** Both sides of Compare on one canvas at a shared height, each with its own filter and drawings. */
+export function composeSideBySide(left: FrameLayer, right: FrameLayer): HTMLCanvasElement {
+  const height = Math.round(Math.max(left.height, right.height))
+  const widths = [left, right].map((side) => Math.round(side.width * (height / side.height)))
+  const canvas = document.createElement('canvas')
+  canvas.width = widths[0] + widths[1]
+  canvas.height = height
+  const ctx = canvas.getContext('2d')
+  if (!ctx) throw new Error('Could not prepare the capture.')
+  ;[left, right].forEach((side, i) => {
+    const x = i === 0 ? 0 : widths[0]
+    ctx.filter = side.filter ?? 'none'
+    ctx.drawImage(side.source, x, 0, widths[i], height)
+    ctx.filter = 'none'
+    if (!side.shapes?.length) return
+    // Drawn in the side's own media pixels.
+    ctx.save()
+    ctx.translate(x, 0)
+    ctx.scale(widths[i] / side.width, height / side.height)
+    drawShapesToCanvas(ctx, [...side.shapes])
+    ctx.restore()
+  })
+  return canvas
+}
+
 /** The canvas as PNG bytes. */
 export function canvasToPng(canvas: HTMLCanvasElement): Promise<ArrayBuffer> {
   return new Promise((resolve, reject) =>

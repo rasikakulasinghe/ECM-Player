@@ -328,7 +328,7 @@ Compare shows two recordings next to each other, for example before and after a 
 
 *Picture 15 — Choosing the recording for the right side. The preview warns about a different frame rate.*
 
-**A file that is not in the app yet.** Choose **This PC**, then click **Browse this PC…** for the normal Windows window, or drag a file from Windows Explorer onto the window. When you close compare, the app asks whether to add the file to a patient (and, if you like, to a playlist); the file itself stays where it is. To let the search box look in your own folders too, click **Choose folders…** once and tick the folders. If they hold more than the search looks through, the window says so.
+**A file that is not in the app yet.** Choose **This PC**, then click **Browse this PC…** for the normal Windows window, or drag a file from Windows Explorer onto the window. When you close compare (or the app), the app asks whether to add the file to a patient (and, if you like, to a playlist); the file itself stays where it is. To let the search box look in your own folders too, click **Choose folders…** once and tick the folders. If they hold more than the search looks through, the window says so.
 
 <img src="../docs/screenshots/15-compare-this-pc.png" alt="The This PC page of the compare chooser" width="100%">
 

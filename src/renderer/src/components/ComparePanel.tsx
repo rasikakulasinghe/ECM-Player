@@ -9,6 +9,8 @@ import { maskForDisplay } from '../lib/usePatientMask'
 import { DrawingLayer, TEXT_LINE_HEIGHT, labelEditorShift, textLines } from '../lib/drawingShapes'
 import { computeFitScale } from '../lib/drawingEngine'
 import { annotationAfterLoad } from '../lib/annotationAfterLoad'
+import { registerSidePlace } from '../lib/sidePlaces'
+import { savedDrawingsFor } from '../lib/frameCapture'
 import { frameAt } from '../lib/fileStep'
 import { isPlayFailure } from '../lib/resumeThrottle'
 import DrawingsUnreadNote from './DrawingsUnreadNote'
@@ -111,10 +113,12 @@ interface ComparePanelProps {
   onViewChange: (update: (v: SideView) => SideView) => void
   /** Called when the projector mirror (time or live drawings) needs a refresh; read the values with `getMirror()`. */
   onMirrorChange: () => void
+  /** Try again was clicked after a failed load: the projector tries again too. */
+  onRetry: () => void
 }
 
 const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function ComparePanel(
-  { linked, activePane, mainCurrentTime, mainPlaying, drawMode, drawSettings, onStateChange, view, onViewChange, onMirrorChange },
+  { linked, activePane, mainCurrentTime, mainPlaying, drawMode, drawSettings, onStateChange, view, onViewChange, onMirrorChange, onRetry },
   ref
 ) {
   const compareRecording = useAppStore((s) => s.compareRecording)
@@ -125,6 +129,9 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
 
   const [playbackPath, setPlaybackPath] = useState<string | null>(null)
   const [loadError, setLoadError] = useState(false)
+  useEffect(() => useAppStore.setState({ compareLoadFailed: loadError }), [loadError])
+  /** Counts Try again after a failed load (N101). */
+  const [tries, setTries] = useState(0)
   // F95: the right video's own play state, for its Play / Pause button.
   const [playing, setPlaying] = useState(false)
   const videoRef = useRef<HTMLVideoElement>(null)
@@ -247,7 +254,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   useEffect(() => {
     useAppStore.setState({ compareRightUnsaved: rightUnsaved })
   }, [rightUnsaved])
-  // Time (for Swap) and the projector mirror: no Stage state, just a nudge.
+  // The projector mirror: no Stage state, just a nudge.
   const baseImagePath = picture.wantsBase && annotation ? annotation.basePath : null
   // The recording this side's time, drawings and view belong to: it catches up with a new one in the
   // same update that resets them, so the projector never gets the old file's under the new id.
@@ -260,17 +267,22 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     () => ({ time: currentTime, shapes: live(shapesOver(picture.wantsBase)), viewInFile: picture.viewInFile, baseImagePath, burnedShapeIds: baseImagePath ? [...savedById.keys()] : undefined, view }),
     { time: 0, shapes: [], baseImagePath: null, view: DEFAULT_SIDE_VIEW }
   )
+  // Where this side stands, for Swap (N102).
   useEffect(() => {
-    useAppStore.setState({ compareRightTime: currentTime })
-  }, [currentTime])
+    registerSidePlace('right', () => {
+      const el = videoRef.current
+      return { live: el && el.readyState > 0 ? el.currentTime : null, pending: startTimeRef.current }
+    })
+    return () => registerSidePlace('right', null)
+  }, [])
   useEffect(() => {
     onMirrorChange()
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, picture.viewInFile, editingId, savedById, view, mediaSize, mirrorOwnerId])
-  useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareRightTime: 0 }), [])
+  useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareLoadFailed: false }), [])
   const limitedRef = useRef((v: SideView): SideView => v)
   // The mirrored pan (media px) depends on this surface's size: re-push when it resizes on its own.
-  const hasMirrorSurface = !!playbackPath && !!compareRecording
+  const hasMirrorSurface = !!playbackPath && !!compareRecording && !loadError
   useEffect(() => {
     const el = surfaceRef.current
     if (!el) return
@@ -327,7 +339,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       window.api.playback.cancelPreview(token)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [compareRecording?.id, loadSeq])
+  }, [compareRecording?.id, loadSeq, tries])
 
   /** A time inside the video (F95: never past its end). */
   function clampTime(el: HTMLVideoElement, t: number): number {
@@ -389,7 +401,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             height: el.naturalHeight,
             filter: picture.filter,
             currentTime: 0,
-            burnedShapes: picture.showsBase ? [...savedById.values()] : undefined
+            burnedShapes: savedDrawingsFor(picture.showsBase, [...savedById.values()])
           }
         }
         const el = videoRef.current
@@ -485,7 +497,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   }, [view.zoom, view.pan.x, view.pan.y])
 
   // Ctrl+wheel zooms this side at the pointer (like the main stage).
-  const hasSurface = !!playbackPath && !!compareRecording
+  const hasSurface = !!playbackPath && !!compareRecording && !loadError
   useEffect(() => {
     const el = surfaceRef.current
     if (!el) return
@@ -644,13 +656,23 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           <button type="button" className="btn btn-primary" onClick={() => openCompareChooser('right')}>
             Choose a recording…
           </button>
-        ) : !playbackPath ? (
-          <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>{loadError ? "Couldn't prepare this recording." : 'Preparing…'}</div>
-        ) : loadError ? (
+        ) : !playbackPath && !loadError ? (
+          <div style={{ color: 'var(--text-muted)', fontSize: 13 }}>Preparing…</div>
+        ) : !playbackPath || loadError ? (
           // F95: the file couldn't be shown (moved, unreadable): say so instead of a black pane.
           <div role="alert" style={{ color: 'var(--text-muted)', fontSize: 13, textAlign: 'center', padding: 12 }}>
-            Couldn't show this recording.
-            <div style={{ marginTop: 8 }}>
+            {playbackPath ? "Couldn't show this recording." : "Couldn't prepare this recording."}
+            <div style={{ marginTop: 8, display: 'flex', gap: 8, justifyContent: 'center' }}>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => {
+                  setTries((n) => n + 1)
+                  onRetry()
+                }}
+              >
+                Try again
+              </button>
               <button type="button" className="btn" onClick={() => openCompareChooser('right')}>
                 Choose another…
               </button>
@@ -679,6 +701,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             >
             {compareRecording.kind === 'image' ? (
               <img
+                // Loaded anew with everything that was reset for it (N100): the same file would not report its size again.
+                key={`${loadSeq}|${tries}`}
                 ref={imgRef}
                 src={picture.src ?? undefined}
                 alt={maskForDisplay(compareRecording.fileName)}

@@ -118,3 +118,18 @@ export function mergePcIds(prev: readonly number[], added: readonly number[]): n
 export function isFileDrag(types: ArrayLike<string> | null | undefined): boolean {
   return !!types && Array.from(types).includes('Files')
 }
+
+/** Which of the files just added to pick, and what to say when it can't be all of them (N105). */
+export function pickAdded<T extends { id: number }>(added: readonly T[], leftId: number | null): { pick: T | null; note: string | null } {
+  const pick = added.find((r) => r.id !== leftId) ?? null
+  return { pick, note: added.some((r) => r.id === leftId) ? 'That file is already open on the left side.' : null }
+}
+
+/** Why the list is empty (N105): never "nothing" while it is still being read, or could not be. Null: say nothing. */
+export function emptyListText(s: { searching: boolean; foldersBusy: boolean; section: string; loading: boolean; filteredOut: boolean }): string | null {
+  if (s.searching) return s.foldersBusy ? 'Still looking in your folders…' : 'Nothing matches.'
+  if (s.loading) return 'Loading…'
+  if (s.filteredOut) return 'The buttons above hide the files here. Choose All to see them.'
+  if (s.section === 'pc') return null
+  return s.section === 'suggested' ? 'No suggestions yet — try Patients or the search box.' : 'Nothing here.'
+}

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
+import { keepAnswer } from '../lib/compareBorrow'
 import { usePatientMask } from '../lib/usePatientMask'
 
 /**
@@ -25,7 +26,14 @@ export default function CompareKeepDialog(): JSX.Element | null {
     if (resolvedRef.current) return
     resolvedRef.current = true
     if (answer) setAdding(true)
-    void Promise.resolve(resolve(answer)).finally(() => setAdding(false))
+    void resolve(answer)
+      // Not kept: the question stays, to answer again (N103).
+      // Only ever unlocked here: another question may be on screen by now, and it unlocked itself.
+      .then((answered) => {
+        if (!answered) resolvedRef.current = false
+      })
+      .catch(() => void (resolvedRef.current = false))
+      .finally(() => setAdding(false))
   }
   const dialog = useModalDialog({ onClose: () => settle(null), open, busy: adding, focusPanelOnOpen: false })
 
@@ -47,10 +55,7 @@ export default function CompareKeepDialog(): JSX.Element | null {
 
   function add(): void {
     if (!prompt) return
-    settle({
-      add: prompt.items.filter((i) => ticked.has(i.recording.id)).map((i) => ({ recordingId: i.recording.id, patientId: patientFor.get(i.recording.id) ?? null })),
-      playlistId
-    })
+    settle(keepAnswer(prompt.items.map((i) => i.recording.id), ticked, patientFor, playlistId))
   }
 
   const one = prompt.items.length === 1

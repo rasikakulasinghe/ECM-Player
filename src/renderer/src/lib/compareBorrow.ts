@@ -101,3 +101,72 @@ export function mergeKeepItems<T extends { recording: { id: number } }>(existing
   }
   return out
 }
+
+/** The files to ask about, and the ones that vanished: after a failed read a file only looks gone, so none is released then (F55). */
+export function keepQuestion<T>(ids: readonly number[], loaded: boolean, find: (id: number) => T | null): { items: T[]; release: number[] } {
+  const items: T[] = []
+  const gone: number[] = []
+  for (const id of ids) {
+    const item = find(id)
+    if (item) items.push(item)
+    else gone.push(id)
+  }
+  return { items, release: loaded ? gone : [] }
+}
+
+/** What Add sends: only the ticked files, each with its chosen patient. */
+export function keepAnswer(ids: readonly number[], ticked: ReadonlySet<number>, patientFor: ReadonlyMap<number, string | null>, playlistId: number | null): KeepDecision {
+  return { add: ids.filter((id) => ticked.has(id)).map((id) => ({ recordingId: id, patientId: patientFor.get(id) ?? null })), playlistId }
+}
+
+export interface KeepDeps {
+  keep: (items: { recordingId: number; patientId: string | null }[]) => Promise<{ stayed: readonly unknown[] }>
+  addToPlaylist: (playlistId: number, recordingId: number) => Promise<unknown>
+  /** Resolves to messages about files that stay for their saved data. */
+  release: (recordingIds: number[]) => Promise<string[]>
+  errorText: (err: unknown) => string
+}
+
+/**
+ * Carries out the keep question's answer. `answered` false: the ticked files could not be kept, so the question
+ * stays open and nothing is released (N103) -- otherwise the next start would remove them without a word.
+ */
+export async function carryOutKeepDecision(
+  items: readonly KeepPromptItem[],
+  decision: KeepDecision | null,
+  deps: KeepDeps
+): Promise<{ answered: boolean; messages: string[] }> {
+  const { keep, declined } = partitionKeepDecision(items, decision)
+  const messages: string[] = []
+  if (keep.length) {
+    try {
+      const { stayed } = await deps.keep(keep)
+      messages.push(keep.length === 1 ? 'Added to the library.' : `${keep.length} files added to the library.`)
+      if (stayed.length) messages.push(`${stayed.length === 1 ? 'One file stays' : `${stayed.length} files stay`} with the patient its folder already belongs to.`)
+    } catch (err) {
+      return { answered: false, messages: [deps.errorText(err) || 'Couldn’t add the files to the library.'] }
+    }
+  }
+  if (keep.length && decision?.playlistId != null) {
+    let failed = 0
+    let reason = ''
+    // One at a time, so they keep their order; one failure doesn't stop the rest.
+    for (const k of keep) {
+      try {
+        await deps.addToPlaylist(decision.playlistId, k.recordingId)
+      } catch (err) {
+        failed++
+        reason = deps.errorText(err)
+      }
+    }
+    if (failed) messages.push(`${failed === 1 ? 'One file' : `${failed} files`} couldn’t be added to the playlist${reason ? `: ${reason}` : '.'}`)
+  }
+  if (declined.length) {
+    try {
+      messages.push(...(await deps.release(declined)))
+    } catch (err) {
+      messages.push(deps.errorText(err) || 'Couldn’t remove the files you didn’t add.')
+    }
+  }
+  return { answered: true, messages }
+}

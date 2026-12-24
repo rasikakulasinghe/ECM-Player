@@ -13,6 +13,8 @@ import {
   relinkOffset,
   reopensRightSide,
   swapOffset,
+  guardedTabChange,
+  rightReloads,
   swapPlan,
   tabChangeNeedsRightGuard,
   repeatOnCompareOpen,
@@ -59,15 +61,53 @@ describe('expireLaser (E-52)', () => {
 })
 
 describe('swapPlan (E-48)', () => {
-  it('hands each side its place', () => {
-    expect(swapPlan({ id: 1, fps: 25 }, { id: 2, fps: 30 }, 50, 3)).toEqual({ compareStartTime: 2, seekFrame: 90 })
+  it('hands each side its place in seconds, whatever the frame rates', () => {
+    expect(swapPlan({ live: 2, pending: null }, { live: 3.21, pending: null })).toEqual({ compareStartTime: 2, leftSeek: 3.21 })
   })
-  it('sets no start time when both sides show the same recording', () => {
-    expect(swapPlan({ id: 1, fps: 25 }, { id: 1, fps: 25 }, 50, 2)).toEqual({ seekFrame: 50 })
+  it('passes on places the videos have not reached yet (N102)', () => {
+    expect(swapPlan({ live: 0, pending: 5 }, { live: null, pending: 7 })).toEqual({ compareStartTime: 5, leftSeek: 7 })
   })
-  it('seeks only when the right side has fps and a position', () => {
-    expect(swapPlan({ id: 1, fps: null }, { id: 2, fps: null }, 50, 3)).toEqual({ compareStartTime: 0 })
-    expect(swapPlan({ id: 1, fps: 25 }, { id: 2, fps: 30 }, 0, 0)).toEqual({ compareStartTime: 0 })
+  it('does not seek a left side that starts at the beginning', () => {
+    expect(swapPlan({ live: null, pending: null }, { live: 0, pending: null })).toEqual({ compareStartTime: 0, leftSeek: null })
+  })
+})
+
+it('rightReloads: only another file, or one that failed (N100)', () => {
+  const a = { id: 1, filePath: 'C:/a.png' }
+  expect(rightReloads(a, { ...a }, false)).toBe(false)
+  expect(rightReloads(a, a, true)).toBe(true)
+  expect(rightReloads(a, { id: 1, filePath: 'D:/a.png' }, false)).toBe(true)
+  expect(rightReloads(null, a, false)).toBe(true)
+})
+
+describe('guardedTabChange (NT35)', () => {
+  const run = (s: { from: string; to: string; compareOpen: boolean }, leftAsks: boolean): { log: string[]; answers: (() => void)[] } => {
+    const log: string[] = []
+    const answers: (() => void)[] = []
+    guardedTabChange(s, {
+      askLeft: (proceed) => {
+        log.push('left')
+        if (leftAsks) answers.push(proceed)
+        return leftAsks
+      },
+      askRight: (proceed) => {
+        log.push('right')
+        answers.push(proceed)
+      },
+      go: () => void log.push('go')
+    })
+    return { log, answers }
+  }
+  it('asks about the left, then the right, and switches only after both answers', () => {
+    const { log, answers } = run({ from: 'player', to: 'playlists', compareOpen: true }, true)
+    expect(log).toEqual(['left'])
+    answers[0]()
+    expect(log).toEqual(['left', 'right'])
+    answers[1]()
+    expect(log).toEqual(['left', 'right', 'go'])
+  })
+  it('asks nothing outside the player', () => {
+    expect(run({ from: 'playlists', to: 'player', compareOpen: true }, true).log).toEqual(['go'])
   })
 })
 

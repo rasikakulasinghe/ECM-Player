@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ProjectorSyncPayload, Shape } from '@shared/types'
-import { applyPlaybackSpeed, awayPayload, blankToggle, createSyncMemory, frozenPayload, idlePayload, planMirror, projectorOpenPatch, projectorToggle, shownRecordingId, stillPayload, whenOwned } from './projectorMirror'
+import { applyPlaybackSpeed, awayPayload, blankToggle, createSyncMemory, frozenPayload, idlePayload, mirroredPicture, planMirror, projectorOpenPatch, projectorToggle, shownRecordingId, stillPayload, whenOwned } from './projectorMirror'
 
 describe('planMirror', () => {
   it('plays along and tolerates small drift', () => {
@@ -18,6 +18,13 @@ describe('planMirror', () => {
   })
   it('works without fps by using the sent time', () => {
     expect(planMirror({ playing: false, time: 3, frame: 0, fps: null, elTime: 0, elPaused: true })).toEqual({ seekTo: 3, play: null })
+  })
+  it('leaves a video that just ended alone, but follows a loop or a jump back (N106)', () => {
+    const ended = { playing: true, frame: 0, fps: 25, elTime: 10, elPaused: true, elEnded: true, elDuration: 10 }
+    expect(planMirror({ ...ended, time: 9.9 })).toEqual({ seekTo: null, play: null })
+    expect(planMirror({ ...ended, time: 0.1 })).toEqual({ seekTo: 0.1, play: true })
+    // A clip shorter than the drift allowed still loops.
+    expect(planMirror({ ...ended, elTime: 0.3, elDuration: 0.3, time: 0.05 }).play).toBe(true)
   })
   it('does nothing when there is no target at all', () => {
     expect(planMirror({ playing: false, time: undefined, frame: 10, fps: null, elTime: 0, elPaused: true })).toEqual({ seekTo: null, play: null })
@@ -165,5 +172,21 @@ describe('awayPayload', () => {
   })
   it('is black with nothing selected', () => {
     expect(awayPayload({ ...base, selectedId: null }).idle).toBe(true)
+  })
+})
+
+describe('mirroredPicture (N106)', () => {
+  const s = { fileSrc: 'file', baseSrc: 'base', failedBase: false, loadedSrc: null, failedSrc: null }
+  it('wants the base while there is one, else the file', () => {
+    expect(mirroredPicture(s)).toEqual({ src: 'base', base: true, ready: false, failed: false })
+    expect(mirroredPicture({ ...s, baseSrc: null, loadedSrc: 'file' })).toEqual({ src: 'file', base: false, ready: true, failed: false })
+  })
+  it('keeps the old drawings until the wanted image has loaded', () => {
+    expect(mirroredPicture({ ...s, loadedSrc: 'file' }).ready).toBe(false)
+    expect(mirroredPicture({ ...s, loadedSrc: 'base' }).ready).toBe(true)
+  })
+  it('falls back to the file, and fails only with that', () => {
+    expect(mirroredPicture({ ...s, failedBase: true, failedSrc: 'base' })).toMatchObject({ src: 'file', failed: false })
+    expect(mirroredPicture({ ...s, failedBase: true, failedSrc: 'file' }).failed).toBe(true)
   })
 })

@@ -4,7 +4,7 @@ import { pictureFilterCss } from './lib/sideView'
 import { mediaDisplayScale, panFromMedia } from './lib/projectorPan'
 import { toFileUrl } from './lib/fileUrl'
 import { badgeFor } from './lib/badge'
-import { applyPlaybackSpeed, planMirror, projectorShapes, shownRecordingId } from './lib/projectorMirror'
+import { applyPlaybackSpeed, mirroredPicture, planMirror, projectorShapes, shownRecordingId } from './lib/projectorMirror'
 import { DrawingLayer } from './lib/drawingShapes'
 import UnpreviewablePlaceholder from './components/UnpreviewablePlaceholder'
 import type { ProjectorApi, ProjectorHeader, ProjectorSyncPayload, Recording, Shape } from '@shared/types'
@@ -85,6 +85,47 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
   )
 }
 
+/** One side's picture and the drawings over it, the same way on both sides (N106). */
+function useMirroredPicture(
+  side: { shapes: Shape[]; inProgress?: Shape | null; baseImagePath?: string | null; burnedShapeIds?: string[] } | null,
+  isImage: boolean,
+  path: string | null,
+  imageVersion: number | undefined
+): { src: string | null; paintsBase: boolean; failed: boolean; shapes: Shape[]; onLoad: () => void; onError: () => void; retry: () => void } {
+  // The image painted now.
+  const [loaded, setLoaded] = useState<{ src: string; base: boolean } | null>(null)
+  const [failedBasePath, setFailedBasePath] = useState<string | null>(null)
+  // F92: the file itself (not a base) failed to show.
+  const [failedSrc, setFailedSrc] = useState<string | null>(null)
+  const shownShapesRef = useRef<Shape[]>([])
+  const basePath = side?.baseImagePath ?? null
+  // A failed base image is forgotten when pictures were saved (E-90).
+  useEffect(() => setFailedBasePath(null), [imageVersion])
+  const wanted = mirroredPicture({
+    fileSrc: path ? toFileUrl(path, imageVersion) : null,
+    baseSrc: basePath ? toFileUrl(basePath) : null,
+    failedBase: basePath !== null && failedBasePath === basePath,
+    loadedSrc: loaded?.src ?? null,
+    failedSrc
+  })
+  // While the annotated file stands in for a failed base, its saved shapes are already burned in (E-89).
+  const synced = projectorShapes(side, failedBasePath)
+  // The shapes belong to the image the Stage chose: until that has loaded here, keep the previous set over the
+  // previous image, so toggling draw mode never briefly doubles or drops saved drawings.
+  const ready = !isImage || wanted.ready
+  if (ready) shownShapesRef.current = synced
+  return {
+    src: wanted.src,
+    paintsBase: !!loaded?.base,
+    failed: isImage && wanted.failed,
+    shapes: isImage && wanted.failed ? [] : ready ? synced : shownShapesRef.current,
+    onLoad: () => setLoaded(wanted.src ? { src: wanted.src, base: wanted.base } : null),
+    // A failed base falls back to the file (E-90, E-91); a failed file shows a message, not a broken picture.
+    onError: () => (wanted.base ? setFailedBasePath(basePath) : setFailedSrc(wanted.src)),
+    retry: () => setFailedSrc(null)
+  }
+}
+
 /** Counts the times to load again a file that failed: after Try again in the main window, or when pictures were saved. */
 function useRetries(failed: boolean, sync: { imageVersion?: number; mediaTries?: number } | null): number {
   const [retries, setRetries] = useState(0)
@@ -116,19 +157,15 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   const [hideNamesAtOpen, setHideNamesAtOpen] = useState<boolean | null>(null)
   const [path, setPath] = useState<string | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
-  // The image painted now; `base`: it is an annotated picture's clean base.
-  const [loadedImage, setLoadedImage] = useState<{ src: string; base: boolean } | null>(null)
-  const [failedBaseSrc, setFailedBaseSrc] = useState<string | null>(null)
-  // F92: the file itself (not a base) failed to show -- say so instead of a broken picture.
-  const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null)
-  const attempt = useRetries(loadFailed || failedImageSrc !== null, payload)
-  const shownShapesRef = useRef<Shape[]>([])
+  const isImage = recording?.kind === 'image'
+  const picture = useMirroredPicture(payload, isImage, path, payload?.imageVersion)
+  const attempt = useRetries(loadFailed || picture.failed, payload)
   const videoRef = useRef<HTMLVideoElement>(null)
   const [paneRef, paneSize] = usePaneSize()
 
   useEffect(() => {
     setLoadFailed(false)
-    setFailedImageSrc(null)
+    picture.retry()
     let cancelled = false
     // Abortable: a switch to another recording stops a transcode nobody waits for any more.
     const token = crypto.randomUUID()
@@ -157,6 +194,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
       cancelled = true
       api.playback.cancelPreview(token)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [recordingId, attempt])
 
   // The Stage pushes the live setting with every sync; before the first push, use the value read at open.
@@ -175,8 +213,6 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
     }
   }, [recordingId, hideNames])
 
-  // A failed base image is forgotten when the picture or its version changes (E-90).
-  useEffect(() => setFailedBaseSrc(null), [payload?.imageVersion])
   useLaserFrames(!!payload && (payload.shapes.some((sh) => sh.kind === 'laser') || payload.inProgress?.kind === 'laser'))
 
   useEffect(() => applyPlaybackSpeed(videoRef.current, payload?.speed), [payload?.speed, path])
@@ -186,32 +222,19 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   useEffect(() => {
     const el = videoRef.current
     if (!el || !payload) return
-    const plan = planMirror({ playing: !!payload.playing, time: payload.time, frame: payload.frame, fps: recording?.fps, elTime: el.currentTime, elPaused: el.paused })
+    const plan = planMirror({ playing: !!payload.playing, time: payload.time, frame: payload.frame, fps: recording?.fps, elTime: el.currentTime, elPaused: el.paused, elEnded: el.ended, elDuration: el.duration })
     if (plan.seekTo !== null) el.currentTime = plan.seekTo
     if (plan.play === true) void el.play().catch(() => undefined)
     else if (plan.play === false) el.pause()
   }, [payload?.frame, payload?.time, payload?.playing, recording?.fps, path])
 
-  const isImage = recording?.kind === 'image'
   const headerText = visibleProjectorHeader(header, hideNames)
   // No current ingestion path inserts a `kind: 'other'` recording row, but
   // the type system allows it -- mirror Stage.tsx's placeholder instead of
   // assuming the file is video-playable.
   const isOther = recording?.kind === 'other'
-  const filterCss = payload ? pictureFilterCss(payload, { base: !!loadedImage?.base, viewInFile: isImage && !!payload.viewInFile }) : 'none'
-  // While the base image failed and the annotated file is shown instead, its saved shapes are already burned in:
-  // overlay only the unsaved ones (E-89).
-  const syncedShapes = projectorShapes(payload, failedBaseSrc)
-  // Base image (draw mode on an annotated picture) or the file itself; falls back to the file if the base fails to load.
-  const wantedBasePath = payload?.baseImagePath && failedBaseSrc !== payload.baseImagePath ? payload.baseImagePath : null
-  const wantedImageSrc = path ? (wantedBasePath ? toFileUrl(wantedBasePath) : toFileUrl(path, payload?.imageVersion)) : null
-  // The shape set belongs to the image the Stage chose: until that image has
-  // actually loaded here, keep drawing the previous set over the previous
-  // image, so toggling draw mode never briefly doubles or drops saved drawings.
-  const imageReady = !isImage || wantedImageSrc === (loadedImage?.src ?? null)
-  if (imageReady) shownShapesRef.current = syncedShapes
-  const imageFailed = isImage && wantedImageSrc !== null && failedImageSrc === wantedImageSrc
-  const shapes = imageFailed ? [] : imageReady ? syncedShapes : shownShapesRef.current
+  const filterCss = payload ? pictureFilterCss(payload, { base: picture.paintsBase, viewInFile: isImage && !!payload.viewInFile }) : 'none'
+  const { shapes } = picture
   const badge = recording ? badgeFor(recording) : null
   // The pan arrives in media px: show it at this pane's own scale (media here, as on the Stage, never grows past natural size).
   const displayScale = mediaDisplayScale(paneSize, mediaSize?.w, mediaSize?.h, false)
@@ -245,21 +268,17 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
             transformOrigin: 'center center'
           }}
         >
-          {isImage && imageFailed ? (
+          {picture.failed ? (
             <div style={{ color: 'var(--text-muted)' }}>Couldn&rsquo;t load this recording.</div>
           ) : isImage ? (
             <img
-              src={wantedImageSrc ?? undefined}
-              onError={() => {
-                // A failed base falls back to the file (E-90); a failed file shows a message, not a broken picture.
-                if (payload?.baseImagePath && failedBaseSrc !== payload.baseImagePath) setFailedBaseSrc(payload.baseImagePath)
-                else setFailedImageSrc(wantedImageSrc)
-              }}
+              src={picture.src ?? undefined}
+              onError={picture.onError}
               alt=""
               draggable={false}
               onLoad={(e) => {
                 setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
-                if (wantedImageSrc) setLoadedImage({ src: wantedImageSrc, base: wantedBasePath !== null })
+                picture.onLoad()
               }}
               style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', filter: filterCss }}
             />
@@ -303,12 +322,9 @@ function CompareMirror({ compare, imageVersion, speed, mediaTries }: { compare: 
   const [path, setPath] = useState<string | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   const [failed, setFailed] = useState(false)
-  const attempt = useRetries(failed, { imageVersion, mediaTries })
-  // A pristine base that fails to load falls back to the annotated file (E-91).
-  const [baseFailed, setBaseFailed] = useState(false)
-  /** The image painted now is the base. */
-  const [baseLoaded, setBaseLoaded] = useState(false)
-  useEffect(() => setBaseFailed(false), [compare.baseImagePath, compare.recordingId])
+  const isImage = recording?.kind === 'image'
+  const picture = useMirroredPicture(compare, isImage, path, imageVersion)
+  const attempt = useRetries(failed || picture.failed, { imageVersion, mediaTries })
   const videoRef = useRef<HTMLVideoElement>(null)
   const [paneRef, paneSize] = usePaneSize()
 
@@ -316,6 +332,7 @@ function CompareMirror({ compare, imageVersion, speed, mediaTries }: { compare: 
 
   useEffect(() => {
     setFailed(false)
+    picture.retry()
     let cancelled = false
     const token = crypto.randomUUID()
     // Pictures are shown as they are -- never sent through the video transcode (A-66).
@@ -335,6 +352,7 @@ function CompareMirror({ compare, imageVersion, speed, mediaTries }: { compare: 
       cancelled = true
       api.playback.cancelPreview(token)
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compare.recordingId, attempt])
 
   useEffect(() => applyPlaybackSpeed(videoRef.current, speed), [speed, path])
@@ -343,23 +361,20 @@ function CompareMirror({ compare, imageVersion, speed, mediaTries }: { compare: 
   useEffect(() => {
     const el = videoRef.current
     if (!el || recording?.kind === 'image') return
-    const plan = planMirror({ playing: !!compare.playing, time: compare.time, frame: 0, fps: recording?.fps, elTime: el.currentTime, elPaused: el.paused })
+    const plan = planMirror({ playing: !!compare.playing, time: compare.time, frame: 0, fps: recording?.fps, elTime: el.currentTime, elPaused: el.paused, elEnded: el.ended, elDuration: el.duration })
     if (plan.seekTo !== null) el.currentTime = plan.seekTo
     if (plan.play === true) void el.play().catch(() => undefined)
     else if (plan.play === false) el.pause()
   }, [compare.time, compare.playing, recording?.kind, recording?.fps, path])
 
-  // The annotated file standing in for a base that failed already shows its saved shapes (E-89).
-  const burned = new Set(baseFailed ? compare.burnedShapeIds ?? [] : [])
-  const shapes = compare.shapes.filter((s) => !burned.has(s.id))
+  const { shapes } = picture
   const view = compare.view
-  const showBase = !!compare.baseImagePath && !baseFailed
-  const mediaFilter = view ? pictureFilterCss(view, { base: baseLoaded, viewInFile: recording?.kind === 'image' && !!compare.viewInFile }) : undefined
+  const mediaFilter = view ? pictureFilterCss(view, { base: picture.paintsBase, viewInFile: isImage && !!compare.viewInFile }) : undefined
   // The pan arrives in media px: show it at this pane's own "contain" scale.
   const pan = view ? panFromMedia(view.pan, mediaDisplayScale(paneSize, mediaSize?.w, mediaSize?.h, true)) : null
   return (
     <div ref={paneRef} style={{ flex: 1, minWidth: 0, borderLeft: '2px solid #222', overflow: 'hidden', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-      {path ? (
+      {path && !picture.failed ? (
         // That side's magnifier: media and drawings zoom/pan together; its sun filters the media only.
         <div
           style={{
@@ -372,20 +387,13 @@ function CompareMirror({ compare, imageVersion, speed, mediaTries }: { compare: 
         >
           {recording?.kind === 'image' ? (
             <img
-              src={compare.baseImagePath && showBase ? toFileUrl(compare.baseImagePath) : toFileUrl(path, imageVersion)}
-              onError={() => {
-                if (showBase) {
-                  setBaseFailed(true)
-                  return
-                }
-                setFailed(true)
-                setPath(null)
-              }}
+              src={picture.src ?? undefined}
+              onError={picture.onError}
               alt=""
               draggable={false}
               onLoad={(e) => {
                 setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
-                setBaseLoaded(showBase)
+                picture.onLoad()
               }}
               style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: mediaFilter }}
             />
@@ -410,7 +418,7 @@ function CompareMirror({ compare, imageVersion, speed, mediaTries }: { compare: 
           {mediaSize ? <DrawingLayer shapes={shapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
         </div>
       ) : (
-        <div style={{ color: 'var(--text-muted)' }}>{failed ? "Couldn't load this recording." : 'Loading…'}</div>
+        <div style={{ color: 'var(--text-muted)' }}>{failed || picture.failed ? "Couldn't load this recording." : 'Loading…'}</div>
       )}
     </div>
   )

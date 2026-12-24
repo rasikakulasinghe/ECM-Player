@@ -1,14 +1,14 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Shape } from '@shared/types'
 import { textBox } from './drawingShapes'
-import { composeFrame } from './frameCapture'
+import { composeFrame, composeSideBySide, savedDrawingsFor } from './frameCapture'
 
 /** A canvas that writes down what is drawn on it, each entry with the filter in force. */
 function canvasLog(): string[] {
   const log: string[] = []
   const state: Record<string, unknown> = { filter: 'none' }
   const ctx = new Proxy(state, {
-    get: (target, key: string) => (key in target ? target[key] : (...args: unknown[]) => void log.push(`${key}(${key === 'fillText' ? args.join() : ''}) ${String(target.filter)}`)),
+    get: (target, key: string) => (key in target ? target[key] : (...args: unknown[]) => void log.push(`${key}(${['fillText', 'translate', 'scale'].includes(key) ? args.join() : ''}) ${String(target.filter)}`)),
     set: (target, key: string, value) => {
       target[key] = value
       return true
@@ -55,5 +55,33 @@ describe('composeFrame (NT37)', () => {
     const box = textBox(label)
     expect(box.width).toBe(8 * 12 + 8)
     expect(box.height).toBeCloseTo(52)
+  })
+})
+
+describe('what the right side puts into a capture (NT44)', () => {
+  const label = (text: string): Shape => ({ ...base, id: text, kind: 'text', at: a, text, fontSize: 20, bg: null })
+  it('C: its saved drawings, only over the clean base', () => {
+    const saved = [label('EF')]
+    expect(savedDrawingsFor(true, saved)).toBe(saved)
+    expect(savedDrawingsFor(false, saved)).toBeUndefined()
+  })
+  it('Shift+C: its own filter and drawings, moved and scaled to its half', () => {
+    const log = canvasLog()
+    const source = {} as CanvasImageSource
+    const canvas = composeSideBySide(
+      { source, width: 100, height: 200, filter: 'brightness(120%)', shapes: [label('L')] },
+      { source, width: 100, height: 100, filter: 'contrast(80%)', shapes: [label('R')] }
+    )
+    expect(canvas).toMatchObject({ width: 300, height: 200 })
+    expect(log.filter((l) => /drawImage|translate|scale|fillText/.test(l))).toEqual([
+      'drawImage() brightness(120%)',
+      'translate(0,0) none',
+      'scale(1,1) none',
+      'fillText(L,10,10) none',
+      'drawImage() contrast(80%)',
+      'translate(100,0) none',
+      'scale(2,2) none',
+      'fillText(R,10,10) none'
+    ])
   })
 })

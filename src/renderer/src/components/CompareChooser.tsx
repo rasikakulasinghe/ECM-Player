@@ -12,9 +12,11 @@ import CompareFoldersDialog from './CompareFoldersDialog'
 import {
   buildCandidates,
   differenceWarnings,
+  emptyListText,
   filterCandidates,
   isFileDrag,
   mergePcIds,
+  pickAdded,
   suggestedCandidates,
   type CompareCandidate,
   type MediaFilter,
@@ -84,6 +86,10 @@ export default function CompareChooser(): JSX.Element | null {
   const [folderHits, setFolderHits] = useState<FolderHit[]>([])
   /** The chosen folders hold more than the search looks through (N24). */
   const [folderSearchCut, setFolderSearchCut] = useState(false)
+  const [foldersBusy, setFoldersBusy] = useState(false)
+  /** A read of the playlists, or of the chosen one, failed; `listTry` counts Try again. */
+  const [listError, setListError] = useState<string | null>(null)
+  const [listTry, setListTry] = useState(0)
   const folderSearches = useRef(createLatestRequest())
 
   // Fresh state each time the window opens.
@@ -135,14 +141,16 @@ export default function CompareChooser(): JSX.Element | null {
 
   useEffect(() => {
     if (!open || section !== 'playlists' || playlists) return
+    setListError(null)
     window.api.playlists
       .list()
       .then(setPlaylists)
-      .catch(() => setPlaylists([]))
-  }, [open, section, playlists])
+      .catch((err: unknown) => setListError(cleanIpcError(err) || 'The playlists could not be read.'))
+  }, [open, section, playlists, listTry])
 
   useEffect(() => {
     setPlaylistRecordings(null)
+    setListError(null)
     if (playlistId === null) return
     let cancelled = false
     window.api.playlists
@@ -150,20 +158,22 @@ export default function CompareChooser(): JSX.Element | null {
       .then((d) => {
         if (!cancelled) setPlaylistRecordings(flattenRecordings(d.items))
       })
-      .catch(() => {
-        if (!cancelled) setPlaylistRecordings([])
+      .catch((err: unknown) => {
+        if (!cancelled) setListError(cleanIpcError(err) || 'The playlist could not be read.')
       })
     return () => {
       cancelled = true
     }
-  }, [playlistId, missingVersion])
+  }, [playlistId, missingVersion, listTry])
 
   // Typing also looks in the chosen folders (debounced; a reply to an older query is ignored).
   useEffect(() => {
     const token = folderSearches.current.begin()
     setFolderHits([])
     setFolderSearchCut(false)
-    if (!open || searchFolderCount === 0 || query.trim().length === 0) return
+    const wanted = open && searchFolderCount > 0 && query.trim().length > 0
+    setFoldersBusy(wanted)
+    if (!wanted) return
     const timer = window.setTimeout(() => {
       window.api.library
         .searchFolders(query)
@@ -173,6 +183,9 @@ export default function CompareChooser(): JSX.Element | null {
           setFolderSearchCut(truncated)
         })
         .catch(() => undefined)
+        .finally(() => {
+          if (folderSearches.current.isLatest(token)) setFoldersBusy(false)
+        })
     }, 250)
     return () => window.clearTimeout(timer)
   }, [open, query, searchFolderCount, searchFolderKey])
@@ -228,6 +241,7 @@ export default function CompareChooser(): JSX.Element | null {
     const generation = openGeneration.current
     try {
       const { recordings, skipped, borrowed } = await fetch()
+      const added = pickAdded(recordings, useAppStore.getState().selectedRecording?.id ?? null)
       // Even when the window has closed meanwhile, so the store can release what it never showed.
       addCompareBorrowed(borrowed ?? [])
       if (recordings.length > 0) {
@@ -239,10 +253,13 @@ export default function CompareChooser(): JSX.Element | null {
       if (recordings.length > 0) {
         setPcRecordings((prev) => new Map([...prev, ...recordings.map((r) => [r.id, r] as const)]))
         setPcRecordingIds((prev) => mergePcIds(prev, recordings.map((r) => r.id)))
-        setPicked(recordings[0])
+        // The Echo/Cath and Images/Videos buttons must not hide what was just added.
+        setStudy('all')
+        setMedia('all')
+        setPicked(added.pick)
       }
-      const errors = [skipped.length ? `Couldn’t add: ${skipped.map(mask).join(', ')}` : null, extraError].filter(Boolean)
-      if (errors.length) setPcError(errors.join('. '))
+      const errors = [added.note, skipped.length ? `Couldn’t add: ${skipped.map(mask).join(', ')}.` : null, extraError].filter(Boolean)
+      if (errors.length) setPcError(errors.join(' '))
     } catch (err) {
       if (generation !== openGeneration.current) return
       setPcError(cleanIpcError(err) || 'Couldn’t open the files.')
@@ -297,7 +314,7 @@ export default function CompareChooser(): JSX.Element | null {
       setPcError('Couldn’t add: these items aren’t files on disk')
       return
     }
-    void addPcFiles(() => window.api.library.addPaths(paths, { borrow: true }), pathless ? `${pathless} item(s) aren’t files on disk` : null)
+    void addPcFiles(() => window.api.library.addPaths(paths, { borrow: true }), pathless ? `${pathless} item(s) aren’t files on disk.` : null)
   }
 
   // A folder-search hit: borrow it and show it picked under This PC.
@@ -325,6 +342,15 @@ export default function CompareChooser(): JSX.Element | null {
     const next = visible[Math.max(0, Math.min(visible.length - 1, i + delta))]
     setPicked(next.recording)
   }
+
+  const listProblem = (
+    <div role="alert">
+      <Muted>{mask(listError ?? '')}</Muted>
+      <button type="button" className="btn" style={{ marginLeft: 8 }} onClick={() => setListTry((n) => n + 1)}>
+        Try again
+      </button>
+    </div>
+  )
 
   const segBtn = (active: boolean): CSSProperties => ({
     height: 28,
@@ -434,7 +460,9 @@ export default function CompareChooser(): JSX.Element | null {
 
           <div style={{ flex: 1, minWidth: 0, overflow: 'auto', padding: 8 }}>
             {!searching && section === 'playlists' && playlistId === null ? (
-              playlists === null ? (
+              listError ? (
+                listProblem
+              ) : playlists === null ? (
                 <Muted>Loading playlists…</Muted>
               ) : playlists.length === 0 ? (
                 <Muted>No playlists yet.</Muted>
@@ -484,8 +512,12 @@ export default function CompareChooser(): JSX.Element | null {
                     </div>
                   </div>
                 ) : null}
-                {visible && visible.length === 0 && shownFolderHits.length === 0 ? (
-                  <Muted>{searching ? 'Nothing matches.' : section === 'suggested' ? 'No suggestions yet — try Patients or the search box.' : section === 'pc' ? '' : 'Nothing here.'}</Muted>
+                {!searching && section === 'playlists' && listError ? (
+                  listProblem
+                ) : visible && visible.length === 0 && shownFolderHits.length === 0 ? (
+                  <Muted>
+                    {emptyListText({ searching, foldersBusy, section, loading: section === 'playlists' && playlistRecordings === null, filteredOut: !!sectionList?.some((c) => c.recording.id !== main?.id) })}
+                  </Muted>
                 ) : null}
                 <div id="compare-options" role="listbox" aria-label="Recordings">
                   {visible?.map((c) => {
@@ -622,7 +654,7 @@ function Preview({ recording }: { recording: Recording | null }): JSX.Element {
   return (
     <div style={box}>
       {recording.kind === 'image' ? (
-        <img src={toFileUrl(path)} alt="" onError={() => setFailed(true)} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+        <img src={toFileUrl(path, thumbVersion)} alt="" onError={() => setFailed(true)} style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
       ) : (
         <video src={toFileUrl(path)} autoPlay muted loop onError={() => setFailed(true)} style={{ maxWidth: '100%', maxHeight: '100%' }} />
       )}

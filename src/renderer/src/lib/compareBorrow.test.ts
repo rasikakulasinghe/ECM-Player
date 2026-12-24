@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { FolderHit } from '@shared/types'
-import { filterFolderHits, markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from './compareBorrow'
+import { filterFolderHits, markShown, mergeKeepItems, partitionKeepDecision, planCompareClose, carryOutKeepDecision, keepAnswer, keepQuestion, type KeepDeps } from './compareBorrow'
 
 const asIs = (text: string): string => text
 
@@ -94,5 +94,62 @@ describe('mergeKeepItems', () => {
   it('appends new items to an open prompt, each recording once', () => {
     expect(mergeKeepItems([item(1, 'old')], [item(1, 'new'), item(2)])).toEqual([item(1, 'old'), item(2)])
     expect(mergeKeepItems(null, [item(5)])).toEqual([item(5)])
+  })
+})
+
+it('keepQuestion releases a vanished file only after a successful read (NT26)', () => {
+  const find = (id: number): string | null => (id === 1 ? 'one' : null)
+  expect(keepQuestion([1, 2], true, find)).toEqual({ items: ['one'], release: [2] })
+  expect(keepQuestion([1, 2], false, find)).toEqual({ items: ['one'], release: [] })
+})
+
+it('keepAnswer holds only the ticked files, each with its patient (NT46)', () => {
+  expect(keepAnswer([1, 2, 3], new Set([1, 3]), new Map([[1, 'P1'], [2, 'P2'], [3, null]]), 9)).toEqual({
+    add: [
+      { recordingId: 1, patientId: 'P1' },
+      { recordingId: 3, patientId: null }
+    ],
+    playlistId: 9
+  })
+})
+
+describe('carryOutKeepDecision (N103, NT27)', () => {
+  const items = [1, 2, 3].map((recordingId) => ({ recordingId, visitCreated: true }))
+  const decision = { add: [1, 2].map((recordingId) => ({ recordingId, patientId: 'P' })), playlistId: 9 }
+  const run = async (over: Partial<KeepDeps> = {}): Promise<{ log: string[]; result: { answered: boolean; messages: string[] } }> => {
+    const log: string[] = []
+    const result = await carryOutKeepDecision(items, decision, {
+      keep: async (k) => {
+        log.push(`keep ${k.map((i) => i.recordingId).join()}`)
+        return { stayed: [] }
+      },
+      addToPlaylist: async (_, id) => {
+        log.push(`list ${id}`)
+        if (id === 1) throw new Error('no')
+      },
+      release: async (ids) => {
+        log.push(`release ${ids.join()}`)
+        return []
+      },
+      errorText: (err) => (err as Error).message,
+      ...over
+    })
+    return { log, result }
+  }
+  it('keeps the ticked files, adds the rest after one playlist failure, and releases only the declined', async () => {
+    const { log, result } = await run()
+    expect(log).toEqual(['keep 1,2', 'list 1', 'list 2', 'release 3'])
+    expect(result.answered).toBe(true)
+    expect(result.messages).toContain('One file couldn’t be added to the playlist: no')
+  })
+  it('leaves the question open, releasing nothing, when keeping fails', async () => {
+    const { log, result } = await run({ keep: () => Promise.reject(new Error('locked')) })
+    expect(log).toEqual([])
+    expect(result).toEqual({ answered: false, messages: ['locked'] })
+  })
+  it('a failed release does not undo the keep', async () => {
+    const { result } = await run({ release: () => Promise.reject(new Error('busy')) })
+    expect(result.answered).toBe(true)
+    expect(result.messages).toEqual(expect.arrayContaining(['2 files added to the library.', 'busy']))
   })
 })

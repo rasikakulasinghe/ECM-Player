@@ -27,27 +27,40 @@ export function tabChangeNeedsRightGuard(from: string, to: string, compareOpen: 
   return from === 'player' && to !== 'player' && compareOpen
 }
 
+/** Switches tabs through both questions, the left side's drawings first, then the right's (NT35). */
+export function guardedTabChange(
+  s: { from: string; to: string; compareOpen: boolean },
+  deps: { askLeft: (proceed: () => void) => boolean; askRight: (proceed: () => void) => void; go: () => void }
+): void {
+  const leave = (): void => (tabChangeNeedsRightGuard(s.from, s.to, s.compareOpen) ? deps.askRight(deps.go) : deps.go())
+  if (s.from === 'player' && s.to !== 'player' && deps.askLeft(leave)) return
+  leave()
+}
+
 /** E-52: the laser after a fade tick -- the same array when nothing expired, so consumers keyed on it don't re-render. */
 export function expireLaser(prev: Shape[], now: number, fadeMs: number): Shape[] {
   const next = prev.filter((s) => s.kind === 'laser' && now - s.createdAt < fadeMs)
   return next.length === prev.length ? prev : next
 }
 
+/** Where a side stands, in seconds: `pending` is a place it was given but has not reached yet (its video is still loading). */
+export interface SidePlace {
+  live: number | null
+  pending: number | null
+}
+
 /**
- * E-48 Swap: what to set once the right recording is selected on the left.
- * A start time only when the ids differ (same id: nothing would consume it);
- * a seek only when the right side has a position to keep.
+ * E-48 Swap: where each side's recording continues on the other side. In seconds, so a video of unknown frame
+ * rate keeps its place too, and a place not reached yet is passed on (N102).
  */
-export function swapPlan(
-  left: { id: number; fps: number | null },
-  right: { id: number; fps: number | null },
-  currentFrame: number,
-  rightTime: number
-): { compareStartTime?: number; seekFrame?: number } {
-  const plan: { compareStartTime?: number; seekFrame?: number } = {}
-  if (left.id !== right.id) plan.compareStartTime = left.fps ? currentFrame / left.fps : 0
-  if (right.fps && rightTime > 0) plan.seekFrame = Math.round(rightTime * right.fps)
-  return plan
+export function swapPlan(left: SidePlace, right: SidePlace): { compareStartTime: number; leftSeek: number | null } {
+  const place = (side: SidePlace): number => side.pending ?? side.live ?? 0
+  return { compareStartTime: place(left), leftSeek: place(right) > 0 ? place(right) : null }
+}
+
+/** Whether putting `next` on the right side loads it anew: the same file chosen again just carries on (N100). */
+export function rightReloads(prev: { id: number; filePath: string } | null, next: { id: number; filePath: string }, failed: boolean): boolean {
+  return failed || prev?.id !== next.id || prev.filePath !== next.filePath
 }
 
 /**

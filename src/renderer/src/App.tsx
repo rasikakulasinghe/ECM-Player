@@ -1,3 +1,4 @@
+import { runCloseRequest } from './lib/closeRequest'
 import { reportFailure } from './lib/reportFailure'
 import { runStartupLoads } from './lib/startupLoads'
 import { isFirstRun } from './state/initialSettings'
@@ -140,10 +141,12 @@ export default function App(): JSX.Element {
   // Closing the window runs the same unsaved-drawings guard as switching recordings.
   useEffect(() => {
     return window.api.windowControls.onCloseRequested(() => {
-      const confirm = (): void => window.api.windowControls.confirmClose()
-      const guard = useAppStore.getState().navigationGuard
-      if (guard && guard(confirm, 'close')) return
-      confirm()
+      const { navigationGuard: guard, settleBorrowsBeforeClose } = useAppStore.getState()
+      runCloseRequest({
+        askDrawings: guard ? (proceed) => guard(proceed, 'close') : null,
+        askBorrowed: settleBorrowsBeforeClose,
+        close: () => window.api.windowControls.confirmClose()
+      })
     })
   }, [])
 

@@ -3,7 +3,7 @@ import { patientIdForRecording, projectorMemory, useAppStore } from '../state/st
 import { toFileUrl } from '../lib/fileUrl'
 import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
-import { DrawingLayer, TEXT_LINE_HEIGHT, drawShapesToCanvas, labelEditorShift, textLines } from '../lib/drawingShapes'
+import { DrawingLayer, TEXT_LINE_HEIGHT, labelEditorShift, textLines } from '../lib/drawingShapes'
 import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, limitPan, savedViewToTake, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 import { useShownPicture } from '../lib/useShownPicture'
@@ -45,7 +45,8 @@ import { DRAWINGS_UNREAD } from '../lib/annotationAfterLoad'
 import DrawingsUnreadNote from './DrawingsUnreadNote'
 import { captureSnapshot, registerDrawingSide, rememberOrder, restoreFromHandoff, takeHandoff, textCommitAction, type DrawingSnapshot } from '../lib/drawingHandoff'
 import { keySide, leavePromptAfter, playAllPictureSeconds, stageEscLayer } from '../lib/stageRules'
-import { canvasToPng, composeFrame, framePng, loadImage } from '../lib/frameCapture'
+import { canvasToPng, composeFrame, framePng, loadImage, composeSideBySide, savedDrawingsFor } from '../lib/frameCapture'
+import { registerSidePlace } from '../lib/sidePlaces'
 import { undoCaptureThroughGuard } from '../lib/captureUndo'
 import { isPlayFailure, resumePositionOf, seekRequestExpired } from '../lib/resumeThrottle'
 import { capturePlace } from '../lib/playQueueIndex'
@@ -664,11 +665,21 @@ export default function Stage(): JSX.Element {
       useAppStore.getState().clearSeekRequest()
       return
     }
-    if (!fps || !duration) return
+    const seconds = seekRequest.seconds ?? (fps ? seekRequest.frame / fps : null)
+    if (seconds === null || !duration) return
     if (selectedRecording?.id !== seekRequest.recordingId || !playbackPath || metadataLoadedFor !== playbackPath) return
-    seekTo(seekRequest.frame / fps)
+    seekTo(seconds)
     useAppStore.getState().clearSeekRequest()
   }, [seekRequest, fps, duration, selectedRecording?.id, playbackPath, playbackLoading, metadataLoadedFor])
+
+  // Where this side stands, for Swap (N102).
+  useEffect(() => {
+    registerSidePlace('left', () => {
+      const el = videoRef.current
+      return { live: el && el.readyState > 0 ? el.currentTime : null, pending: null }
+    })
+    return () => registerSidePlace('left', null)
+  }, [])
 
   function seekTo(time: number): void {
     const el = videoRef.current
@@ -857,39 +868,11 @@ export default function Stage(): JSX.Element {
       return
     }
 
-    const targetHeight = Math.round(Math.max(mainHeight, compareCapture.height))
-    const mainDrawWidth = Math.round(mainWidth * (targetHeight / mainHeight))
-    const compareDrawWidth = Math.round(compareCapture.width * (targetHeight / compareCapture.height))
-
-    const canvas = document.createElement('canvas')
-    canvas.width = mainDrawWidth + compareDrawWidth
-    canvas.height = targetHeight
-    const ctx = canvas.getContext('2d')
-    if (!ctx) {
-      showToast('Could not prepare the capture.')
-      return
-    }
-
     try {
-      ctx.filter = picture.filter
-      ctx.drawImage(mainSource, 0, 0, mainDrawWidth, targetHeight)
-      ctx.filter = 'none'
-      // Each side's drawings, scaled from its own media pixels (laser strokes are skipped).
-      ctx.save()
-      ctx.scale(mainDrawWidth / mainWidth, targetHeight / mainHeight)
-      drawShapesToCanvas(ctx, stageShapes)
-      ctx.restore()
-      ctx.filter = compareCapture.filter
-      ctx.drawImage(compareCapture.el, mainDrawWidth, 0, compareDrawWidth, targetHeight)
-      ctx.filter = 'none'
-      const rightShapes = comparePanelRef.current?.peekShapes() ?? []
-      if (rightShapes.length) {
-        ctx.save()
-        ctx.translate(mainDrawWidth, 0)
-        ctx.scale(compareDrawWidth / compareCapture.width, targetHeight / compareCapture.height)
-        drawShapesToCanvas(ctx, rightShapes)
-        ctx.restore()
-      }
+      const canvas = composeSideBySide(
+        { source: mainSource, width: mainWidth, height: mainHeight, filter: picture.filter, shapes: stageShapes },
+        { source: compareCapture.el, width: compareCapture.width, height: compareCapture.height, filter: compareCapture.filter, shapes: comparePanelRef.current?.peekShapes() }
+      )
 
       const frame = fps ? frameAt(mainTime, fps, frameCount) : 0
 
@@ -928,7 +911,7 @@ export default function Stage(): JSX.Element {
     }
     // F67: over an annotated picture's clean base, its saved drawings go back on, so C saves
     // the picture as it is saved in either mode (drawings not yet saved are never part of C).
-    const burned = img && picture.showsBase ? [...savedShapesById.values()] : undefined
+    const burned = img ? savedDrawingsFor(picture.showsBase, [...savedShapesById.values()]) : undefined
     const recordingId = selectedRecording.id
     const place = capturePlace(useAppStore.getState().playQueue, recordingId)
     // The on-screen brightness/contrast is baked in, so the saved PNG matches what's visible.
@@ -3057,6 +3040,7 @@ export default function Stage(): JSX.Element {
             onStateChange={setCompareSide}
             view={rightView}
             onViewChange={setRightView}
+            onRetry={() => setMediaTries((n) => n + 1)}
             onMirrorChange={() => {
               if (projectorOpenRef.current) setCompareMirrorTick((n) => n + 1)
             }}

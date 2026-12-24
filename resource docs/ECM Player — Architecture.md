@@ -605,7 +605,7 @@ The same picture can be open on both sides. Each layer remembers the `updated_at
 The left side is the main `Stage`. The right side is `ComparePanel`, with its own zoom, brightness and drawing layer. The active side, with the blue border, receives the keys and tools.
 
 - **Linked playback:** the left drives the right at a fixed offset, which is kept when linking again and reset by a new file.
-- **Swap:** both sides' drawings, history, saved state and version tokens are handed over in one step (`drawingHandoff.ts`). Each side keeps its position.
+- **Swap:** both sides' drawings, history, saved state and version tokens are handed over in one step (`drawingHandoff.ts`). Each side keeps its position, in seconds (`sidePlaces.ts`), also one its video has not reached yet.
 - **Opening the file already on the right** swaps the sides.
 
 ### Borrowed files
@@ -614,7 +614,7 @@ The chooser can use a file that isn't in the library. It is added as **borrowed*
 
 A recording known only through a linked folder is never registered as borrowed, because releasing it would delete the linked folder's row.
 
-When compare closes, files never shown are released quietly. For the others, the app asks whether to add them to a patient and, optionally, a playlist. A borrowed file that has gained notes, bookmarks or drawings is always kept. Files left by a crash are released at the next start.
+When compare closes, files never shown are released quietly. For the others, the app asks whether to add them to a patient and, optionally, a playlist. A borrowed file that has gained notes, bookmarks or drawings is always kept. If keeping a file fails, the question stays open. Closing the app asks the same question first (`closeRequest.ts`). Files left by a crash are released at the next start.
 
 ## 13. Projector
 
@@ -1062,7 +1062,7 @@ Comments cite these codes. **Not built yet** means the choice is made but the wo
 | ND6 | While names are hidden, edit boxes show masked text until clicked, and note searches match the masked text |
 | ND7 | Build dragging to reorder a playlist. **Not built yet** |
 | ND8 | Don't ask again about a patient settled in an earlier import; say which one is used |
-| ND9 | Closing the app asks the same question about borrowed files as closing compare. **Not built yet** |
+| ND9 | Closing the app asks the same question about borrowed files as closing compare |
 | ND10 | Change guide §10 to match the + button on a group, not the button. **Not built yet** |
 
 ### Reference codes in the code
@@ -1162,18 +1162,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
 
-### Compare and projector
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-| N100 | Choosing the same file again for the right side can break it (loading has changed since; check first) | `ComparePanel.tsx` | Depend on id, kind and path |
-| N101 | One failed picture on the right has lasting effects | `ComparePanel.tsx` | Fall back to the annotated file; allow a retry |
-| N102 | Swap can lose both positions before videos load, or without a frame rate | `store.ts`, `compareRules.ts` | Carry seconds, not frames |
-| N103 | Borrowed files can be removed without the question, or lost after a failure | `store.ts` | Mark as shown on Swap; keep the question until it succeeds |
-| N104 | Closing the app skips the "add to a patient?" question | `App.tsx` | ND9 |
-| N105 | The compare chooser hides added files and shows errors as "empty" | `CompareChooser.tsx` | Reset filters; show errors and loading |
-| N106 | The projector's right side lacks the left side's protections | `ProjectorWindow.tsx` | Share the left side's logic |
-
 ### Playlists
 
 | Id | Problem | Where | Fix |
@@ -1206,18 +1194,12 @@ The code looked right when reviewed, but nothing would fail if it broke.
 
 | Id | Needs a test |
 | --- | --- |
-| NT26 | Closing compare releases a vanished file only after a successful reload |
-| NT27 | The keep question: a failed release doesn't undo the keep; only declined files are released |
 | NT28 | Deleting a playlist includes hidden items in its Undo copy |
 | NT29 | Both sides count as open during the missing check, and a change asks again |
-| NT35 | Leaving the player asks about both sides before switching |
 | NT38 | Undo of a removed group keeps its missing recordings |
 | NT39 | Import stays disabled until every question is answered |
 | NT41 | The export dialog's choices reach the request unchanged |
 | NT42 | New playlist from folder removes the playlist only when linking failed |
-| NT44 | What the right side puts into a capture and a combined capture |
-| NT45 | Closing the app waits for the guard's answer |
-| NT46 | The keep question's answer holds only the ticked files, each with its patient |
 
 ### Checked and rejected
 

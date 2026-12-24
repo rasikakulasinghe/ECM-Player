@@ -27,12 +27,13 @@ import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
 import { hevcSupported } from '../lib/hevcSupport'
 import { playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
-import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import { guardedTabChange, leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, rightReloads, swapOffset, swapPlan } from '../lib/compareRules'
 import { INITIAL_CONVERTER_FORM, formAfterHideChange, type ConverterForm } from '../lib/converterForm'
 import { playOnceLoaded, type KindFilter, type PlayCarry, type StudyFilter } from '../lib/fileStep'
 import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
-import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
+import { carryOutKeepDecision, keepQuestion, markShown, mergeKeepItems, planCompareClose, type KeepDecision } from '../lib/compareBorrow'
+import { sidePlace } from '../lib/sidePlaces'
 import { folderLabel, unreadableSourcesMessage } from '../lib/patientSearch'
 
 export type Tab = 'player' | 'playlists' | 'converter'
@@ -248,7 +249,8 @@ interface AppState {
   setCurrentFrame: (frame: number) => void
   /** Ask the Stage to jump to a frame (note times, time-line marks, search). It clears this once done. */
   /** `recordingId`: the recording the frame belongs to -- applied only once that recording's media has loaded. */
-  seekRequest: { frame: number; recordingId: number; nonce: number; at: number } | null
+  /** A jump asked for as a frame, or as seconds (which needs no frame rate). */
+  seekRequest: { frame: number; seconds?: number; recordingId: number; nonce: number; at: number } | null
   requestSeekToFrame: (frame: number, recordingId?: number) => void
   clearSeekRequest: () => void
   /** Show a patient in the side Search panel (bookmarks, search results). */
@@ -343,6 +345,8 @@ interface AppState {
   compareRecording: Recording | null
   /** Goes up each time a recording is put on the right side, so the panel loads it (not when its details change). */
   compareLoadSeq: number
+  /** The right side's file could not be shown: choosing it again tries again. */
+  compareLoadFailed: boolean
   compareLinked: boolean
   compareActivePane: 0 | 1
   /** Ctrl+D / the compare button: closes compare when open, otherwise opens the chooser. */
@@ -357,9 +361,8 @@ interface AppState {
   chooseCompareRecording: (recording: Recording) => void
   /** Swap: the right recording moves to the left and vice versa, each side's unsaved drawings travelling with its recording (no prompt). */
   swapCompare: () => void
-  /** Right side, reported by ComparePanel: unsaved drawings (incl. a typed label) and its time in seconds. */
+  /** Right side, reported by ComparePanel: unsaved drawings (incl. a typed label). */
   compareRightUnsaved: number
-  compareRightTime: number
   /** Seconds the next right-side recording should start at (Swap keeps each side where it was). */
   compareStartTime: number | null
   /** Linked playback keeps this gap: right time = left time + offset (seconds). A new file on either side resets it. */
@@ -379,7 +382,9 @@ interface AppState {
   /** Guide §7 "add the file to a patient (and, if you like, to a playlist)?" -- asked after compare closes. */
   compareKeepPrompt: { items: CompareKeepItem[] } | null
   /** `null` = "Don't add" for all (also Esc/backdrop). Unticked files are declined too. */
-  resolveCompareKeep: (decision: { add: { recordingId: number; patientId: string | null }[]; playlistId: number | null } | null) => Promise<void>
+  resolveCompareKeep: (decision: KeepDecision | null) => Promise<boolean>
+  /** The app is closing: asks about borrowed files as closing compare does, then runs `close` (ND9). */
+  settleBorrowsBeforeClose: (close: () => void) => void
 
   /** The projector window: toggled from the top toolbar or U; it follows whichever file is opened. */
   projectorOpen: boolean
@@ -423,7 +428,6 @@ function closeCompareNow(): void {
     compareRightUnsaved: 0,
     // F55: the next compare starts fresh, not at a leftover time or with a stale question.
     compareStartTime: null,
-    compareRightTime: 0,
     compareDiscardPrompt: null,
     repeat: get().repeatBeforeCompare
   })
@@ -456,8 +460,13 @@ function swapSides(then?: () => void): void {
   const right = get().compareRecording
   if (!left || !right) return
   setHandoff(swapHandoffEntries(left.id, right.id, snapshotSide('left'), snapshotSide('right')))
-  // Each side keeps its place: the left frame becomes the right start time and vice versa.
-  const plan = swapPlan(left, right, get().currentFrame, get().compareRightTime)
+  // Each side keeps its place. One not reached yet (its video still loads) waits in the store or the right side.
+  const { seekRequest, compareStartTime } = get()
+  const asked = seekRequest?.recordingId === left.id ? (seekRequest.seconds ?? (left.fps ? seekRequest.frame / left.fps : null)) : null
+  const place = sidePlace('right')
+  // Swapped from another tab, there is no left video to read: its last frame then.
+  const leftLive = sidePlace('left').live ?? (left.fps ? get().currentFrame / left.fps : null)
+  const plan = swapPlan({ live: leftLive, pending: asked }, { live: place.live, pending: compareStartTime ?? place.pending })
   const offset = get().compareOffset
   swapping = true
   try {
@@ -466,9 +475,12 @@ function swapSides(then?: () => void): void {
         compareRecording: left,
         compareLoadSeq: get().compareLoadSeq + 1,
         compareOffset: swapOffset(offset),
-        ...(plan.compareStartTime !== undefined ? { compareStartTime: plan.compareStartTime } : {})
+        compareStartTime: plan.compareStartTime,
+        // N103: a borrowed file opened on the left counts as shown there, so closing compare asks about it.
+        compareShownIds: markShown(get().compareShownIds, left.id)
       })
-      if (plan.seekFrame !== undefined) get().requestSeekToFrame(plan.seekFrame, right.id)
+      const seconds = plan.leftSeek
+      if (seconds !== null) set((st) => ({ seekRequest: { frame: 0, seconds, recordingId: right.id, nonce: (st.seekRequest?.nonce ?? 0) + 1, at: Date.now() } }))
       then?.()
     })
   } finally {
@@ -590,21 +602,40 @@ async function releaseQuietly(recordingIds: number[]): Promise<void> {
  * borrowed file now on the left is kept, borrowed files never shown on the
  * right are released silently, and the ones shown there are asked about.
  */
-async function settleCompareBorrows(): Promise<void> {
+function settleCompareBorrows(): Promise<void> {
+  // Started at once: it takes this session's files before another compare can add its own.
+  borrowsSettled = Promise.allSettled([borrowsSettled, askAboutBorrows()]).then(() => undefined)
+  return borrowsSettled
+}
+
+/** The app closes once the keep question is answered. */
+let proceedAfterKeep: (() => void) | null = null
+let borrowsSettled: Promise<void> = Promise.resolve()
+
+function closeAfterKeep(): void {
+  const proceed = proceedAfterKeep
+  proceedAfterKeep = null
+  proceed?.()
+}
+
+async function askAboutBorrows(): Promise<void> {
   const { getState: get, setState: set } = useAppStore
   const { compareBorrowed, compareShownIds, selectedRecording } = get()
   set({ compareShownIds: [] })
   if (compareBorrowed.length === 0) return
   set({ compareBorrowed: [] })
   const plan = planCompareClose({ borrowed: compareBorrowed.map((b) => b.recordingId), shown: compareShownIds, leftId: selectedRecording?.id ?? null })
+  const ask = [...plan.prompt]
   try {
     if (plan.keepSilently.length) await window.api.library.keepBorrowed(plan.keepSilently.map((recordingId) => ({ recordingId })))
   } catch (err) {
+    // The app is closing: nobody would read the message, so ask about it like the others.
+    if (proceedAfterKeep) ask.push(...plan.keepSilently)
     // Left registered, it would be removed at the next startup: say so.
     get().showToast(cleanIpcError(err) || 'Couldn’t keep the file on the left in the library; it may be removed when the app restarts.', 6000)
   }
   if (plan.release.length) await releaseQuietly(plan.release)
-  if (plan.prompt.length === 0) return
+  if (ask.length === 0) return
   // The prompt shows each file as it is filed now.
   const loaded = await get().loadPatients().then(
     () => true,
@@ -612,16 +643,12 @@ async function settleCompareBorrows(): Promise<void> {
   )
   const raw = get().rawPatients
   const visitCreated = new Map(compareBorrowed.map((b) => [b.recordingId, b.visitCreated]))
-  const items: CompareKeepItem[] = []
-  const gone: number[] = []
-  for (const id of plan.prompt) {
+  // A file that only looks gone after a failed load stays registered, so the next startup tidies it up.
+  const { items, release } = keepQuestion<CompareKeepItem>(ask, loaded, (id) => {
     const recording = findRecordingById(raw, id)
-    if (recording) items.push({ recording, patientId: patientIdForRecording(raw, recording), visitCreated: visitCreated.get(id) ?? false })
-    else gone.push(id)
-  }
-  // F55: after a failed load a file only looks gone -- don't release it without asking (it stays
-  // registered as borrowed, so the next startup tidies it up).
-  if (gone.length && loaded) await releaseQuietly(gone)
+    return recording ? { recording, patientId: patientIdForRecording(raw, recording), visitCreated: visitCreated.get(id) ?? false } : null
+  })
+  if (release.length) await releaseQuietly(release)
   // A prompt still open from an earlier close gets these files too.
   if (items.length) set({ compareKeepPrompt: { items: mergeKeepItems(get().compareKeepPrompt?.items ?? null, items) } })
 }
@@ -685,16 +712,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setTab: (tab) => {
     // Leaving the Player unmounts the Stage (and the compare panel): the left side's unsaved drawings
     // get the same Save / Discard / Cancel question as switching recordings (A-61).
-    const leave = (): void => {
-      // Leaving the Player unmounts the compare panel, dropping its right-side drawings.
-      if (tabChangeNeedsRightGuard(get().tab, tab, get().compareOpen)) guardRightDrawings(() => set({ tab }))
-      else set({ tab })
-    }
-    if (get().tab === 'player' && tab !== 'player') {
-      const guard = get().navigationGuard
-      if (guard && guard(leave)) return
-    }
-    leave()
+    guardedTabChange(
+      { from: get().tab, to: tab, compareOpen: get().compareOpen },
+      { askLeft: (proceed) => get().navigationGuard?.(proceed) ?? false, askRight: guardRightDrawings, go: () => set({ tab }) }
+    )
   },
 
   settings: INITIAL_SETTINGS,
@@ -1361,6 +1382,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   compareOpen: false,
   compareRecording: null,
   compareLoadSeq: 0,
+  compareLoadFailed: false,
   compareLinked: true,
   compareActivePane: 0,
   toggleCompare: () => {
@@ -1390,7 +1412,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const apply = (): void =>
       set((state) => ({
         compareRecording: recording,
-        compareLoadSeq: state.compareLoadSeq + 1,
+        compareLoadSeq: state.compareLoadSeq + (rightReloads(state.compareRecording, recording, state.compareLoadFailed) ? 1 : 0),
         compareOffset: offsetAfterRightSelect(state.compareOffset, state.compareRecording?.id ?? null, recording.id),
         compareOpen: true,
         compareChooser: null,
@@ -1404,7 +1426,6 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   swapCompare: () => swapSides(),
   compareRightUnsaved: 0,
-  compareRightTime: 0,
   compareStartTime: null,
   compareOffset: 0,
   compareDiscardPrompt: null,
@@ -1437,41 +1458,44 @@ export const useAppStore = create<AppState>((set, get) => ({
   compareKeepPrompt: null,
   resolveCompareKeep: async (decision) => {
     const prompt = get().compareKeepPrompt
-    if (!prompt) return
-    set({ compareKeepPrompt: null })
-    const { keep, declined } = partitionKeepDecision(
+    if (!prompt) return true
+    const { answered, messages } = await carryOutKeepDecision(
       prompt.items.map((i) => ({ recordingId: i.recording.id, visitCreated: i.visitCreated })),
-      decision
+      decision,
+      {
+        keep: (items) => window.api.library.keepBorrowed(items),
+        addToPlaylist: (playlistId, recordingId) => window.api.playlists.addRecording(playlistId, recordingId, null),
+        release: async (ids) => keptMessages((await window.api.library.releaseBorrowed(ids)).kept),
+        errorText: cleanIpcError
+      }
     )
-    const messages: string[] = []
-    // Keep first, on its own: a failed release must never stop the ticked files being kept.
-    let keptOk = false
-    if (keep.length) {
-      try {
-        const { stayed } = await window.api.library.keepBorrowed(keep)
-        keptOk = true
-        messages.push(keep.length === 1 ? 'Added to the library.' : `${keep.length} files added to the library.`)
-        if (stayed.length) messages.push(`${stayed.length === 1 ? 'One file stays' : `${stayed.length} files stay`} with the patient its folder already belongs to.`)
-      } catch (err) {
-        messages.push(cleanIpcError(err) || 'Couldn’t add the files to the library.')
-      }
-    }
-    if (keptOk && decision?.playlistId != null) {
-      try {
-        for (const k of keep) await window.api.playlists.addRecording(decision.playlistId, k.recordingId, null)
-      } catch (err) {
-        messages.push(cleanIpcError(err) || 'Couldn’t add the files to the playlist.')
-      }
-    }
-    if (declined.length) {
-      try {
-        messages.push(...keptMessages((await window.api.library.releaseBorrowed(declined)).kept))
-      } catch (err) {
-        messages.push(cleanIpcError(err) || 'Couldn’t remove the files you didn’t add.')
-      }
-    }
-    await get().refreshAfterLibrarySave()
     if (messages.length) get().showToast(messages.join(' '), 5000)
+    if (!answered) return false
+    // Files asked about meanwhile keep the question open.
+    const done = new Set(prompt.items.map((i) => i.recording.id))
+    const left = (get().compareKeepPrompt?.items ?? []).filter((i) => !done.has(i.recording.id))
+    set({ compareKeepPrompt: left.length ? { items: left } : null })
+    const refreshed = get().refreshAfterLibrarySave()
+    // Closing doesn't wait for the lists, only for files of a later compare still to be asked about.
+    if (proceedAfterKeep) {
+      await borrowsSettled
+      if (!get().compareKeepPrompt) closeAfterKeep()
+    }
+    await refreshed
+    return true
+  },
+  settleBorrowsBeforeClose: (close) => {
+    proceedAfterKeep = close
+    // Also with a question already open: these files join it, and its answer closes the app.
+    if (get().compareOpen) closeCompareNow()
+    else {
+      // The chooser goes too: closing may still be called off, and its files are released now.
+      set({ compareChooser: null })
+      void settleCompareBorrows()
+    }
+    void borrowsSettled.finally(() => {
+      if (!get().compareKeepPrompt) closeAfterKeep()
+    })
   },
 
   projectorOpen: false,

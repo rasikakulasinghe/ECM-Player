@@ -13,6 +13,9 @@ export interface MirrorInput {
   /** The projector video's position and state. */
   elTime: number
   elPaused: boolean
+  /** It played to its end; `elDuration` is its length. */
+  elEnded?: boolean
+  elDuration?: number
 }
 
 export interface MirrorPlan {
@@ -32,6 +35,10 @@ const PLAYING_DRIFT_SECONDS = 0.4
 export function planMirror(input: MirrorInput): MirrorPlan {
   const target = typeof input.time === 'number' && Number.isFinite(input.time) ? input.time : input.fps ? input.frame / input.fps : null
   if (input.playing) {
+    // It ended a moment before the Stage: playing it again would flash its first frames (N106).
+    // Not when the Stage has looped back, which in a very short clip is near the end too.
+    const length = input.elDuration ?? 0
+    if (input.elEnded && (target === null || (length - target <= PLAYING_DRIFT_SECONDS && target >= length / 2))) return { seekTo: null, play: null }
     const drifted = target !== null && Math.abs(input.elTime - target) > PLAYING_DRIFT_SECONDS
     return { seekTo: drifted ? target : null, play: input.elPaused ? true : null }
   }
@@ -183,10 +190,25 @@ export function awayPayload(input: {
  * While the pristine base failed and the annotated file stands in for it, its saved shapes are already
  * burned in, so only the unsaved ones are drawn (E-89).
  */
-export function projectorShapes(payload: Pick<ProjectorSyncPayload, 'shapes' | 'inProgress' | 'baseImagePath' | 'burnedShapeIds'> | null, failedBaseSrc: string | null): Shape[] {
+export function projectorShapes(payload: (Pick<ProjectorSyncPayload, 'shapes' | 'baseImagePath' | 'burnedShapeIds'> & Partial<Pick<ProjectorSyncPayload, 'inProgress'>>) | null, failedBaseSrc: string | null): Shape[] {
   if (!payload) return []
   const usingFallback = !!payload.baseImagePath && failedBaseSrc === payload.baseImagePath
   const burned = new Set(payload.burnedShapeIds ?? [])
   const base = usingFallback ? payload.shapes.filter((s) => !burned.has(s.id)) : payload.shapes
   return payload.inProgress ? [...base, payload.inProgress] : base
+}
+
+/** Which image of a picture one side of the projector loads, and whether it is there yet. */
+export function mirroredPicture(s: { fileSrc: string | null; baseSrc: string | null; failedBase: boolean; loadedSrc: string | null; failedSrc: string | null }): {
+  src: string | null
+  /** `src` is the clean base; once `ready`, it is what is painted. */
+  base: boolean
+  /** The image on screen is the wanted one: until then the drawings stay the ones that go with it. */
+  ready: boolean
+  /** Nothing to show: say so instead of a broken picture. */
+  failed: boolean
+} {
+  const base = s.fileSrc !== null && s.baseSrc !== null && !s.failedBase
+  const src = base ? s.baseSrc : s.fileSrc
+  return { src, base, ready: src !== null && src === s.loadedSrc, failed: src !== null && src === s.failedSrc }
 }
