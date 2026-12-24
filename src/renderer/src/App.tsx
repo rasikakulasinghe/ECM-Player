@@ -1,3 +1,4 @@
+import { openModals } from './lib/openModals'
 import { runCloseRequest } from './lib/closeRequest'
 import { reportFailure } from './lib/reportFailure'
 import { runStartupLoads } from './lib/startupLoads'
@@ -37,7 +38,6 @@ import ConfirmDeletePlaylistDialog from './components/Playlists/ConfirmDeletePla
 const TEXT_SIZE_PX: Record<string, number> = { small: 13, medium: 14.5, large: 16.5 }
 
 /** How many modal dialogs are on screen. */
-const openModals = (): number => document.querySelectorAll('[aria-modal="true"]').length
 
 export default function App(): JSX.Element {
   const tab = useAppStore((s) => s.tab)

@@ -3,7 +3,9 @@ import { useAppStore } from '../../state/store'
 import PlaylistTree from '../Playlists/PlaylistTree'
 import AddVideosModal from '../Playlists/AddVideosModal'
 import NewFromFolderDialog from '../Playlists/NewFromFolderDialog'
-import { RECORDING_DRAG_TYPE } from '../../lib/dragTypes'
+import { RECORDING_DRAG_TYPE, draggedRecordingId } from '../../lib/dragTypes'
+import { addDroppedRecording } from '../../lib/dropRecording'
+import { openModals } from '../../lib/openModals'
 import { cleanIpcError } from '../../lib/ipcError'
 import { reportFailure } from '../../lib/reportFailure'
 import { maskForDisplay } from '../../lib/usePatientMask'
@@ -61,24 +63,12 @@ export default function Lists(): JSX.Element {
       // Per-viewer convenience only.
     }
   }
-  async function dropRecording(e: React.DragEvent, playlistId: number, playlistName: string): Promise<void> {
+  function dropRecording(e: React.DragEvent, playlistId: number, playlistName: string): void {
     setDropTargetId(null)
-    const id = Number(e.dataTransfer.getData(RECORDING_DRAG_TYPE))
-    if (!id) return
+    const id = draggedRecordingId((type) => e.dataTransfer.getData(type))
+    if (id === null) return
     e.preventDefault()
-    const name = maskForDisplay(playlistName)
-    try {
-      // Dropping the same thumbnail twice shouldn't quietly add a second copy.
-      const detail = await window.api.playlists.getTree(playlistId)
-      if (flattenRecordings(detail.items).some((r) => r.id === id)) {
-        showToast(`Already in "${name}".`)
-        return
-      }
-      await addRecordingToPlaylist(playlistId, id, null)
-      showToast(`Added to "${name}".`)
-    } catch (err) {
-      showToast(`Could not add it: ${cleanIpcError(err) || 'unknown error'}`)
-    }
+    void addDroppedRecording(id, playlistId, null, playlistName)
   }
   // A drag that ends anywhere (dropped elsewhere, Esc) clears the highlight.
   useEffect(() => {
@@ -112,7 +102,7 @@ export default function Lists(): JSX.Element {
       style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
       onKeyDown={(e) => {
         // F88: Delete deletes the selected playlist here too (guide §11), unless typing or a tree item has it.
-        if (e.key !== 'Delete' || e.defaultPrevented || !playlistDetail || isTypingTarget(e.target, e.key)) return
+        if (e.key !== 'Delete' || e.defaultPrevented || !playlistDetail || isTypingTarget(e.target, e.key) || openModals() > 0 || e.repeat) return
         e.preventDefault()
         requestDeletePlaylist(playlistDetail.id)
       }}
@@ -148,7 +138,7 @@ export default function Lists(): JSX.Element {
               if (e.currentTarget.contains(e.relatedTarget as Node)) return
               setDropTargetId((cur) => (cur === p.id ? null : cur))
             }}
-            onDrop={(e) => void dropRecording(e, p.id, p.name)}
+            onDrop={(e) => dropRecording(e, p.id, p.name)}
             title={`${maskForDisplay(p.name)} — drag a thumbnail here to add it`}
             style={{
               outline: dropTargetId === p.id ? '2px dashed var(--accent)' : 'none',

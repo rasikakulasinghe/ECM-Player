@@ -449,9 +449,9 @@ Before deleting, the app asks you to confirm. The recordings themselves are alwa
 
 **Arranging items**
 
-- The **↑ ↓** arrows move an item up or down. You can also drag items to reorder them or drop them into a group.
+- The **↑ ↓** arrows move an item up or down. You can also drag an item: drop it between two others to move it there (a green line shows the place), or on the name of a group to put it inside.
 - **✕** takes it out of the playlist, with **Undo** on the message that follows. The recording itself is not deleted.
-- **⇤** moves an item out of its group, to the end of the playlist. Dropping it on the playlist outside any group does the same.
+- **⇤** moves an item out of its group, to the end of the playlist. Dropping it on the empty space below the last item does the same.
 - A file no longer in the library shows as **Missing file**, so you can remove it.
 - Click the small arrow in front of a group or folder to open or close it.
 - Files inside a linked folder follow the folder, so they have no arrows of their own.
@@ -469,7 +469,7 @@ Before deleting, the app asks you to confirm. The recordings themselves are alwa
 
 **Files that are not in the app yet.** Click **Browse files on disk…** at the bottom of the same window. In the Windows window, hold <kbd>Ctrl</kbd> to pick several files (or <kbd>Shift</kbd> for a run of files), then click **Add**. The files join the library and are added to the playlist. They stay where they are on the computer.
 
-**Making a group.** Click **+ Group** and type a name, for example "Before and after". Use the **+** on the group to add the video on screen, or drag recordings onto it.
+**Making a group.** Click **+ Group** and type a name, for example "Before and after". Use the **+** on the group to choose recordings for it, or drag recordings onto it.
 
 **Linking a whole folder**
 

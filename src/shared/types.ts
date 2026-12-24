@@ -474,6 +474,8 @@ export interface ExportPreflight {
   patientCount: number
   /** Bytes the export will copy (each file on disk once per playlist, as it copies them; no headroom). Null when it couldn't be measured. */
   neededBytes: number | null
+  /** Ticked files not found on this computer: the export leaves them out. */
+  missingIds: number[]
 }
 
 export interface ExportResult {
@@ -882,8 +884,8 @@ export interface PreloadApi {
      */
     restoreItems: (playlistId: number, parentGroupId: number | null, items: PlaylistItemNode[]) => Promise<string[]>
     moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
-    /** `null` moves the item back to the playlist's top level. */
-    moveItemToGroup: (itemId: number, newParentGroupId: number | null) => Promise<void>
+    /** `null` moves the item to the playlist's top level. Goes in front of `beforeItemId`; null or without it, to the end. */
+    moveItemToGroup: (itemId: number, newParentGroupId: number | null, beforeItemId?: number | null) => Promise<void>
     addLinkedFolder: (
       playlistId: number,
       parentGroupId: number | null,

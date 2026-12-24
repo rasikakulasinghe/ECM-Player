@@ -28,6 +28,7 @@ import { hiddenWork } from './missingFiles'
 import {
   childrenByParent,
   insertRecordingAfterRows,
+  keepIfLinked,
   moveItemRow,
   moveItemToGroupRow,
   linkedFolderPlace,
@@ -235,9 +236,9 @@ export function moveItem(itemId: number, direction: 'up' | 'down'): void {
   moveItemRow(getDb(), itemId, direction, hiddenWork(getDb()).recordingIds)
 }
 
-/** Moves an item into a group, or (null) back to the playlist's top level (F87). */
-export function moveItemToGroup(itemId: number, newParentGroupId: number | null): void {
-  moveItemToGroupRow(getDb(), itemId, newParentGroupId)
+/** Moves an item into a group or to the top level (null), to the end or in front of `beforeItemId`; see `moveItemToGroupRow`. */
+export function moveItemToGroup(itemId: number, newParentGroupId: number | null, beforeItemId?: number | null): void {
+  moveItemToGroupRow(getDb(), itemId, newParentGroupId, beforeItemId)
 }
 
 /**
@@ -348,7 +349,7 @@ export async function addLinkedFolder(
 
   // Never a rescan -- the initial link never marks its (possibly nested)
   // discoveries as "NEW".
-  const result = await syncFolderChildren(playlistId, itemId, path, false)
+  const result = await keepIfLinked(getDb(), itemId, () => syncFolderChildren(playlistId, itemId, path, false))
   markLinkedFolderScanned(getDb(), itemId, path, new Date().toISOString())
   return result
 }

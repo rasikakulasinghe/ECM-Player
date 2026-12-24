@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { cleanIpcError } from '../../lib/ipcError'
 import { createLatestRequest } from '../../lib/latestRequest'
 import { refreshAfterMissing, useAppStore } from '../../state/store'
@@ -15,7 +15,7 @@ import type {
 import { usePatientMask } from '../../lib/usePatientMask'
 import { maskedPatientName } from '@shared/patientMask'
 import { errorWithoutPaths } from '../../lib/ipcError'
-import { filesLeftOutGroups, leftOutMessage, verifyHeading } from '../../lib/importCheck'
+import { everyConflictAnswered, filesLeftOutGroups, leftOutMessage, verifyHeading } from '../../lib/importCheck'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
 /** What the step bar shows for each step (F82: not the raw ids). */
@@ -150,12 +150,7 @@ export default function ImportModal(): JSX.Element | null {
     }
   }
 
-  const allResolved = useMemo(() => {
-    if (!conflicts) return true
-    const patientsOk = conflicts.patientConflicts.every((c) => !!patientChoices[c.importedId])
-    const playlistsOk = conflicts.playlistConflicts.every((c) => !!playlistChoices[c.index])
-    return patientsOk && playlistsOk
-  }, [conflicts, patientChoices, playlistChoices])
+  const allResolved = everyConflictAnswered(conflicts, patientChoices, playlistChoices)
 
   async function runImport(): Promise<void> {
     if (!folder) return

@@ -5,7 +5,7 @@ import { useModalDialog } from '../../lib/useModalDialog'
 import Masked from '../Masked'
 import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
 import { videoSearch, type PatientVideos } from '../../lib/videoSearch'
-import { afterPartialAdd, idsToAdd } from '../../lib/playlistAdd'
+import { addMissing, afterPartialAdd, type AddOutcome } from '../../lib/playlistAdd'
 
 interface Props {
   playlistId: number
@@ -102,44 +102,36 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
     }
   }
 
+  const deps = { present: loadPlaylistContents, add: (id: number) => window.api.playlists.addRecording(playlistId, id, parentGroupId) }
+
+  /** What got in is unticked and greyed out, so a retry only tries the rest. */
+  function untick({ added, already }: AddOutcome): void {
+    const done = [...added, ...already]
+    setSelected((prev) => afterPartialAdd(prev, new Set(), done).selected)
+    setInPlaylist((prev) => new Set([...prev, ...done]))
+  }
+
   async function handleAdd(): Promise<void> {
     setAdding(true)
     setError(null)
-    // F85: what's in the playlist right now -- rows ticked before its contents loaded (or after
-    // they failed to) must not go in twice. Without that answer nothing is added.
-    const present = await loadPlaylistContents().catch(() => null)
-    if (!present) {
+    const outcome = await addMissing(selected, deps)
+    if (!outcome) {
       setAdding(false)
       setContentsError(true)
       setError('Could not check what is already in this playlist, so nothing was added. Try again.')
       return
     }
-    // Insert every ticked video (one failure doesn't stop the rest), then refresh once.
-    // Only rows that actually inserted get unticked, so a retry can't duplicate them.
-    const { add, already } = idsToAdd(selected, present)
-    const added = new Set<number>(already)
-    const failures: string[] = []
-    for (const id of add) {
-      try {
-        await window.api.playlists.addRecording(playlistId, id, parentGroupId)
-        added.add(id)
-      } catch (err) {
-        const name = maskForDisplay(allById.get(id)?.fileName ?? `Video ${id}`)
-        failures.push(`${name}: ${cleanIpcError(err) || 'unknown error'}`)
-      }
-    }
     await refreshAfterAdd()
     setAdding(false)
-    if (failures.length === 0) {
+    if (outcome.failed.length === 0) {
       onClose()
       return
     }
-    const next = afterPartialAdd(selected, inPlaylist, added)
-    setSelected(next.selected)
-    setInPlaylist(next.inPlaylist)
-    const inserted = added.size - already.length
-    const head = inserted > 0 ? `Added ${inserted} of ${inserted + failures.length}. ` : ''
-    setError(`${head}Could not add ${failures.length === 1 ? 'this video' : `these ${failures.length} videos`} — ${failures.join('; ')}`)
+    untick(outcome)
+    const { added, failed } = outcome
+    const head = added.length > 0 ? `Added ${added.length} of ${added.length + failed.length}. ` : ''
+    const names = failed.map(({ id, err }) => `${maskForDisplay(allById.get(id)?.fileName ?? `Video ${id}`)}: ${cleanIpcError(err) || 'unknown error'}`)
+    setError(`${head}Could not add ${failed.length === 1 ? 'this video' : `these ${failed.length} videos`} — ${names.join('; ')}`)
   }
 
   /** "Browse files on disk…": pick files (Ctrl/Shift for several); they join the library and this playlist. */
@@ -149,33 +141,34 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
     try {
       const { recordings, skipped } = await window.api.library.importFiles()
       if (recordings.length === 0 && skipped.length === 0) return // dialog cancelled
-      // Fresh: what's in the playlist right now (an earlier partial attempt may have added some).
-      const present = await loadPlaylistContents().catch(() => inPlaylist)
-      let addedCount = 0
-      let alreadyCount = 0
-      const failures: string[] = [...skipped]
-      for (const r of recordings) {
-        if (present.has(r.id)) {
-          alreadyCount++
-          continue
-        }
-        try {
-          await window.api.playlists.addRecording(playlistId, r.id, parentGroupId)
-          addedCount++
-        } catch (err) {
-          failures.push(`${maskForDisplay(r.fileName)}: ${cleanIpcError(err) || 'unknown error'}`)
-        }
-      }
-      await Promise.allSettled([refreshAfterAdd(), loadPatients(), loadPlaylistContents()])
+      const ids = recordings.map((r) => r.id)
+      // Nothing got into the library: nothing to add, so the playlist need not be read.
+      const outcome = ids.length > 0 ? await addMissing(ids, deps) : { added: [], already: [], failed: [] }
+      await Promise.allSettled([refreshAfterAdd(), loadPatients()])
       // An added file may be one that was missing: its bookmark and notes show again.
       void refreshAfterMissing()
-      const already = alreadyCount ? `${alreadyCount} already in this playlist` : ''
-      if (failures.length === 0 && addedCount > 0) {
-        showToast(`Added ${addedCount} file${addedCount === 1 ? '' : 's'} from disk${already ? ` (${already})` : ''}.`)
-        onClose()
+      if (!outcome) {
+        // They are in the library now: ticked, so Add videos adds them.
+        setSelected((prev) => new Set([...prev, ...ids]))
+        setContentsError(true)
+        setError(
+          `The files are in the library now, but what is already in this playlist could not be checked, so they were not added to it. They are ticked: click Add videos to try again.${skipped.length ? ` Not added to the library — ${skipped.join('; ')}` : ''}`
+        )
         return
       }
-      setError([addedCount ? `Added ${addedCount}.` : '', already ? `${already[0].toUpperCase()}${already.slice(1)}.` : '', failures.length ? `Not added — ${failures.join('; ')}` : ''].filter(Boolean).join(' '))
+      untick(outcome)
+      const names = new Map(recordings.map((r) => [r.id, r.fileName]))
+      const failures = [...skipped, ...outcome.failed.map(({ id, err }) => `${maskForDisplay(names.get(id) ?? '')}: ${cleanIpcError(err) || 'unknown error'}`)]
+      const added = outcome.added.length
+      const already = outcome.already.length ? `${outcome.already.length} already in this playlist` : ''
+      if (failures.length === 0 && added > 0) {
+        showToast(`Added ${added} file${added === 1 ? '' : 's'} from disk${already ? ` (${already})` : ''}.`)
+        // Videos still ticked wait to be added: the window stays for them (N112).
+        const done = new Set([...outcome.added, ...outcome.already])
+        if (![...selected].some((id) => !done.has(id))) onClose()
+        return
+      }
+      setError([added ? `Added ${added}.` : '', already ? `${already[0].toUpperCase()}${already.slice(1)}.` : '', failures.length ? `Not added — ${failures.join('; ')}` : ''].filter(Boolean).join(' '))
     } catch (err) {
       setError(`Could not add files: ${cleanIpcError(err) || 'unknown error'}`)
     } finally {

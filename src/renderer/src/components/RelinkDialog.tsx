@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { cleanIpcError } from '../lib/ipcError'
+import { describeRescan } from '../lib/playlistAdd'
 import { useModalDialog } from '../lib/useModalDialog'
 import { useAppStore } from '../state/store'
 import type { RelinkCandidate } from '@shared/types'
@@ -59,7 +60,7 @@ export default function RelinkDialog(): JSX.Element | null {
       if (activeTarget.kind === 'linked_folder') {
         const result = await window.api.playlists.relinkFolder(activeTarget.itemId, newPath)
         await refreshActivePlaylist()
-        showToast(result.added > 0 ? `Relinked -- found ${result.added} item${result.added === 1 ? '' : 's'}.` : 'Relinked.')
+        showToast(result.added > 0 || result.skipped.length > 0 ? `Relinked. ${describeRescan(result)}` : 'Relinked.')
       } else {
         await window.api.import.relink(activeTarget.packageId, newPath)
         await loadSettings()

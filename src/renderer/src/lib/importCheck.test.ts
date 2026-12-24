@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { filesLeftOutGroups, leftOutMessage, verifyHeading } from './importCheck'
+import { everyConflictAnswered, filesLeftOutGroups, leftOutMessage, verifyHeading } from './importCheck'
 
 describe('filesLeftOutGroups (N128)', () => {
   it('says nothing when every file was imported', () => {
@@ -43,4 +43,12 @@ describe('leftOutMessage (N2)', () => {
     expect(leftOutMessage({ notesLeftOut: 2, bookmarksLeftOut: 1 })).toMatch(/^2 notes and 1 bookmark were left out:/)
     expect(leftOutMessage({ notesLeftOut: 0, bookmarksLeftOut: 1 })).toMatch(/^1 bookmark was left out:/)
   })
+})
+
+it('everyConflictAnswered waits for each patient and playlist (NT39)', () => {
+  const conflicts = { patientConflicts: [{ importedId: 'P1' }, { importedId: 'P2' }], playlistConflicts: [{ index: 0 }] }
+  expect(everyConflictAnswered(null, {}, {})).toBe(true)
+  expect(everyConflictAnswered(conflicts, { P1: 'merge' }, { 0: 'merge' })).toBe(false)
+  expect(everyConflictAnswered(conflicts, { P1: 'merge', P2: 'keep-separate' }, {})).toBe(false)
+  expect(everyConflictAnswered(conflicts, { P1: 'merge', P2: 'keep-separate' }, { 0: 'merge' })).toBe(true)
 })

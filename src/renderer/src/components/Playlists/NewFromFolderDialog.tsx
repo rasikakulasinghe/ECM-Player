@@ -2,7 +2,7 @@ import { useEffect, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useModalDialog } from '../../lib/useModalDialog'
-import { describeLink, linkFailed } from '../../lib/playlistAdd'
+import { createLinkedPlaylist, describeLink, linkFailed, unreadable } from '../../lib/playlistAdd'
 import type { FolderPreviewResult } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
 
@@ -24,6 +24,9 @@ interface Props {
 export default function NewFromFolderDialog({ initialFolderPath, onClose }: Props): JSX.Element {
   const [folderPath, setFolderPath] = useState(initialFolderPath)
   const [name, setName] = useState(() => maskForDisplay(basenameOf(initialFolderPath)))
+  /** The user typed a name: another folder doesn't replace it (N113). */
+  const [nameEdited, setNameEdited] = useState(false)
+  const [checks, setChecks] = useState(0)
   const [preview, setPreview] = useState<FolderPreviewResult | null>(null)
   const [loading, setLoading] = useState(true)
   const [previewError, setPreviewError] = useState<string | null>(null)
@@ -62,14 +65,16 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     return () => {
       cancelled = true
     }
-  }, [folderPath])
+  }, [folderPath, checks])
 
   async function handleChangeFolder(): Promise<void> {
     try {
       const folder = await window.api.playlists.selectFolder()
       if (!folder) return
       setFolderPath(folder)
-      setName(maskForDisplay(basenameOf(folder)))
+      // The same folder is checked again too: it may have been put right.
+      setChecks((n) => n + 1)
+      if (!nameEdited) setName(maskForDisplay(basenameOf(folder)))
     } catch (err) {
       showToast(`Could not open the folder picker: ${cleanIpcError(err) || 'unknown error'}`)
     }
@@ -78,49 +83,28 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
 
   async function handleCreateNew(): Promise<void> {
     setBusyAction('create')
-    // Set while the new playlist exists but its folder isn't linked yet -- rolled back on failure.
-    let rollbackId: number | null = null
-    try {
-      // F85: created is created -- a failed list refresh must not read as "not created" (a retry would duplicate it).
-      const playlist = await window.api.playlists.create(name.trim() || 'New playlist')
-      rollbackId = playlist.id
-      void loadPlaylists().catch(() => undefined)
-      // Link via IPC directly (not the store action, which also refreshes): a
-      // refresh failure after a successful link must not delete a good playlist.
-      const result = await window.api.playlists.addLinkedFolder(playlist.id, null, folderPath)
-      if (linkFailed(result)) throw new Error(`the folder could not be read (${result.skipped.length} item${result.skipped.length === 1 ? '' : 's'} skipped)`)
-      rollbackId = null // linked -- from here on the playlist is complete
+    const title = name.trim() || 'New playlist'
+    // Through IPC directly, not the store's actions, which also refresh: a failed refresh is no failed link.
+    const made = await createLinkedPlaylist({
+      create: () => window.api.playlists.create(title),
+      link: (id) => window.api.playlists.addLinkedFolder(id, null, folderPath),
+      remove: (id) => window.api.playlists.remove(id)
+    })
+    void loadPlaylists().catch(() => undefined)
+    if (made.ok) {
       try {
-        await selectPlaylist(playlist.id)
-        showToast(describeLink(result))
+        await selectPlaylist(made.id)
+        showToast(describeLink(made.result))
       } catch (err) {
-        void loadPlaylists().catch(() => undefined)
-        showToast(`${describeLink(result)} The playlist could not be opened: ${cleanIpcError(err) || 'unknown error'}`)
+        showToast(`${describeLink(made.result)} The playlist could not be opened: ${cleanIpcError(err) || 'unknown error'}`)
       }
-      onClose()
-    } catch (err) {
-      const reason = cleanIpcError(err) || 'unknown error'
-      if (rollbackId === null) {
-        showToast(`Could not create the playlist: ${reason}`)
-      } else {
-        // Remove the empty playlist so a retry doesn't leave a same-named duplicate behind.
-        let removed = false
-        try {
-          await window.api.playlists.remove(rollbackId)
-          removed = true
-        } catch {
-          removed = false
-        }
-        void loadPlaylists().catch(() => undefined)
-        showToast(
-          removed
-            ? `Could not link the folder, so the new playlist was not kept: ${reason}`
-            : `The playlist "${name.trim() || 'New playlist'}" was created, but the folder could not be linked: ${reason}`
-        )
-      }
-    } finally {
       setBusyAction(null)
+      onClose()
+      return
     }
+    const reason = cleanIpcError(made.err) || 'unknown error'
+    showToast(made.kept ? `The playlist "${title}" was created, but the folder could not be linked: ${reason}` : `Could not create the playlist: ${reason}`)
+    setBusyAction(null)
   }
 
   // F85: the button names the open playlist, and links into that one -- not one switched to meanwhile.
@@ -131,7 +115,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
     setBusyAction('add')
     try {
       const result = await window.api.playlists.addLinkedFolder(target.id, null, folderPath)
-      if (linkFailed(result)) throw new Error(`the folder could not be read (${result.skipped.length} item${result.skipped.length === 1 ? '' : 's'} skipped)`)
+      if (linkFailed(result)) throw new Error(unreadable(result))
       // Linked: a refresh failure from here on must not read as a failed link (a retry would link it twice).
       await refreshActivePlaylist().catch(() => undefined)
       showToast(describeLink(result))
@@ -206,7 +190,10 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
           <input
             autoFocus
             value={name}
-            onChange={(e) => setName(e.target.value)}
+            onChange={(e) => {
+              setName(e.target.value)
+              setNameEdited(e.target.value.trim() !== '')
+            }}
             disabled={busy}
             style={{ height: 36, padding: '0 10px', borderRadius: 6, border: '1px solid var(--accent)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 14 }}
           />

@@ -11,6 +11,7 @@ import AddVideosModal from './AddVideosModal'
 import ExportModal from './ExportModal'
 import NewFromFolderDialog from './NewFromFolderDialog'
 import { cleanIpcError } from '../../lib/ipcError'
+import { openModals } from '../../lib/openModals'
 import { formatDuration } from '../../lib/formatDuration'
 
 const CTX_MENU_WIDTH = 180
@@ -96,7 +97,7 @@ export default function Playlists(): JSX.Element {
 
   useEffect(() => {
     function onKeyDown(e: KeyboardEvent): void {
-      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target, e.key) || addVideosTarget !== 'none' || exportOpen || ctxMenu || useAppStore.getState().deleteConfirm) return
+      if (tab !== 'playlists' || !playlistDetail || isTypingTarget(e.target, e.key) || addVideosTarget !== 'none' || exportOpen || ctxMenu || openModals() > 0 || e.repeat) return
       if (e.key === 'F2') {
         e.preventDefault()
         startRename(playlistDetail.id, playlistDetail.name)

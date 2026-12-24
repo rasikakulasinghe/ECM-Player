@@ -63,10 +63,11 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
     playlists.moveItem(itemId, direction)
   )
 
-  ipcMain.handle('playlists:moveItemToGroup', (_event, itemId: unknown, newParentGroupId: unknown): void => {
+  ipcMain.handle('playlists:moveItemToGroup', (_event, itemId: unknown, newParentGroupId: unknown, beforeItemId?: unknown): void => {
     if (typeof itemId !== 'number' || !Number.isInteger(itemId)) throw new Error('Invalid playlist item.')
     if (newParentGroupId !== null && (typeof newParentGroupId !== 'number' || !Number.isInteger(newParentGroupId))) throw new Error('Invalid group.')
-    playlists.moveItemToGroup(itemId, newParentGroupId)
+    if (beforeItemId != null && (typeof beforeItemId !== 'number' || !Number.isInteger(beforeItemId))) throw new Error('Invalid playlist item.')
+    playlists.moveItemToGroup(itemId, newParentGroupId, beforeItemId)
   })
 
   ipcMain.handle(

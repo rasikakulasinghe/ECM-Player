@@ -207,8 +207,8 @@ const api: PreloadApi = {
     restoreItems: (playlistId, parentGroupId, items) =>
       ipcRenderer.invoke('playlists:restoreItems', playlistId, parentGroupId, items) as Promise<string[]>,
     moveItem: (itemId, direction) => ipcRenderer.invoke('playlists:moveItem', itemId, direction) as Promise<void>,
-    moveItemToGroup: (itemId, newParentGroupId) =>
-      ipcRenderer.invoke('playlists:moveItemToGroup', itemId, newParentGroupId) as Promise<void>,
+    moveItemToGroup: (itemId, newParentGroupId, beforeItemId) =>
+      ipcRenderer.invoke('playlists:moveItemToGroup', itemId, newParentGroupId, beforeItemId) as Promise<void>,
     addLinkedFolder: (playlistId, parentGroupId, folderPath) =>
       ipcRenderer.invoke(
         'playlists:addLinkedFolder',

@@ -1,5 +1,6 @@
 import { posix, win32 } from 'node:path'
 import type { PlaylistItemNode } from '@shared/types'
+import { linkFailed, type LinkResult } from '@shared/linkResult'
 import type { Db } from './dbWrap'
 import { rewritePathPrefix, wouldCreateCycle } from './playlistTree'
 
@@ -158,20 +159,46 @@ export function moveItemRow(db: Db, itemId: number, direction: 'up' | 'down', hi
 }
 
 /**
- * Moves an item to the end of a group, or (null) back to the playlist's top level (F87). Does nothing for a file
+ * Moves an item into a group, or (null) to the playlist's top level (F87): to the end, or with `beforeId` in front
+ * of that item (null: behind all of them), also within its own group (N109). Does nothing for a file
  * inside a linked folder, which follows the folder (guide §11), for a target that is not a group of the same
  * playlist, and for a group into itself or one inside it (A-19, E-23).
  */
-export function moveItemToGroupRow(db: Db, itemId: number, groupId: number | null): void {
+export function moveItemToGroupRow(db: Db, itemId: number, groupId: number | null, beforeId?: number | null): void {
   const item = itemById(db, itemId)
-  if (!item || groupId === item.parent_group_id) return
+  if (!item || (beforeId === undefined && groupId === item.parent_group_id)) return
   if (item.parent_group_id !== null && itemById(db, item.parent_group_id)?.kind === 'linked_folder') return
   if (groupId !== null) {
     const group = itemById(db, groupId)
     if (!group || group.kind !== 'group' || group.playlist_id !== item.playlist_id) return
     if (wouldCreateCycle((id) => itemById(db, id)?.parent_group_id ?? null, itemId, groupId)) return
   }
-  db.prepare('UPDATE playlist_items SET parent_group_id = ?, position = ? WHERE id = ?').run(groupId, nextPosition(db, item.playlist_id, groupId), itemId)
+  // All rows, hidden ones too: they keep their places among the others.
+  const siblings = db
+    .prepare('SELECT id, position FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ? AND id <> ? ORDER BY position, id')
+    .all(item.playlist_id, groupId, itemId) as { id: number; position: number }[]
+  const before = siblings.findIndex((s) => s.id === beforeId)
+  const at = before === -1 ? siblings.length : before
+  const place = db.prepare('UPDATE playlist_items SET position = ? WHERE id = ?')
+  db.transaction(() => {
+    siblings.forEach((s, i) => {
+      const position = i < at ? i : i + 1
+      if (s.position !== position) place.run(position, s.id)
+    })
+    db.prepare('UPDATE playlist_items SET parent_group_id = ?, position = ? WHERE id = ?').run(groupId, at, itemId)
+  })
+}
+
+/** Runs the first scan of a folder just linked as `itemId`. One that failed leaves no row behind, or a retry would link it twice (N113). */
+export async function keepIfLinked<T extends LinkResult>(db: Db, itemId: number, scan: () => Promise<T>): Promise<T> {
+  let linked = false
+  try {
+    const result = await scan()
+    linked = !linkFailed(result)
+    return result
+  } finally {
+    if (!linked) db.prepare('DELETE FROM playlist_items WHERE id = ?').run(itemId)
+  }
 }
 
 const ITEM_KINDS: readonly unknown[] = ['recording', 'group', 'linked_folder']

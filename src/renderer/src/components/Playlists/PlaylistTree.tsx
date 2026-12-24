@@ -1,6 +1,9 @@
 import { reportFailure } from '../../lib/reportFailure'
 import { useEffect, useRef, useState } from 'react'
-import { PLAYLIST_ITEM_DRAG_TYPE, draggedPlaylistItemId } from '../../lib/dragTypes'
+import { PLAYLIST_ITEM_DRAG_TYPE, RECORDING_DRAG_TYPE, draggedPlaylistItemId, draggedRecordingId } from '../../lib/dragTypes'
+import { addDroppedRecording } from '../../lib/dropRecording'
+import { dropMove, dropZone, focusAfterRemove, type DropZone } from '../../lib/playlistDrop'
+import { itemCopy } from '../../lib/playlistUndo'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useAppStore } from '../../state/store'
 import { toFileUrl } from '../../lib/fileUrl'
@@ -53,30 +56,31 @@ function ReorderButtons(props: RowButtonsProps): JSX.Element {
   )
 }
 
-function findNode(items: readonly PlaylistItemNode[], id: number): PlaylistItemNode | null {
-  for (const item of items) {
-    const found = item.id === id ? item : findNode(item.children, id)
-    if (found) return found
-  }
-  return null
-}
-
 /**
  * ✕ on a playlist item (F87): takes it out, then offers Undo, which puts it (and a group's contents)
  * back at the end of the same group. The recordings themselves are never touched.
  */
+const removing = new Set<number>()
+
 async function removeWithUndo(node: PlaylistItemNode, parentGroupId: number | null, label: string): Promise<void> {
+  // Asked twice: the second would find it gone and offer an Undo without its hidden rows.
+  if (removing.has(node.id)) return
+  removing.add(node.id)
+  try {
+    await removeOnce(node, parentGroupId, label)
+  } finally {
+    removing.delete(node.id)
+  }
+}
+
+async function removeOnce(node: PlaylistItemNode, parentGroupId: number | null, label: string): Promise<void> {
   const store = useAppStore.getState()
   const playlistId = store.activePlaylistId
-  // A group or linked folder may hold hidden rows (missing recordings, guide §1): Undo brings those back too.
-  let snapshot = node
-  if (playlistId !== null && node.kind !== 'recording') {
-    const detail = await window.api.playlists.getTree(playlistId, { includeHidden: true }).catch(() => null)
-    snapshot = (detail && findNode(detail.items, node.id)) ?? node
-  }
+  // Hidden rows (missing recordings, guide §1) come back too.
+  const { node: snapshot, complete } = playlistId === null ? { node, complete: true } : await itemCopy(window.api.playlists.getTree, playlistId, node)
   await store.removeItem(node.id)
   if (playlistId === null) return
-  store.showUndoToast(`Removed ${label} from the playlist.`, () => {
+  store.showUndoToast(`Removed ${label} from the playlist.${complete ? '' : ' Undo brings back only the files that were shown.'}`, () => {
     void window.api.playlists
       .restoreItems(playlistId, parentGroupId, [snapshot])
       // Also after a failure: one to save on disk still put the rows back in memory.
@@ -114,7 +118,21 @@ function TreeNode({
     setRenameValue(node.name ?? '')
     setRenaming(true)
   }
-  const [dragOver, setDragOver] = useState(false)
+  const row = useRef<HTMLDivElement>(null)
+  /** Keeps the focus in the tree when `action` takes it from this row: Delete would then reach the whole playlist (N111). */
+  async function keepFocus(action: Promise<unknown>, nextId: number | null): Promise<void> {
+    const tree = row.current?.closest('[data-playlist-tree]')
+    const hadFocus = !!row.current?.contains(document.activeElement)
+    await action
+    if (!tree || !hadFocus || nextId === null) return
+    // Once the new list is drawn; not if the focus went somewhere on purpose.
+    requestAnimationFrame(() => {
+      const now = document.activeElement
+      if (!now || now === document.body || now.matches(':disabled')) tree.querySelector<HTMLElement>(`[data-tree-item="${nextId}"]`)?.focus()
+    })
+  }
+  // Where a dragged item would land on this row.
+  const [zone, setZone] = useState<DropZone | null>(null)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const thumbVersion = useAppStore((s) => s.thumbVersion)
   const mask = usePatientMask()
@@ -128,36 +146,90 @@ function TreeNode({
   const openRelink = useAppStore((s) => s.openRelink)
 
   useEffect(() => {
-    if (node.kind !== 'group') return
-    const clear = (): void => setDragOver(false)
+    const clear = (): void => setZone(null)
     window.addEventListener('dragend', clear)
     window.addEventListener('drop', clear)
     return () => {
       window.removeEventListener('dragend', clear)
       window.removeEventListener('drop', clear)
     }
-  }, [node.kind])
+  }, [])
 
   const itemLabel =
     node.kind === 'recording' ? (node.recording ? `"${maskForDisplay(node.recording.fileName)}"` : 'the missing file') : `"${maskForDisplay(node.name ?? '')}"`
   const reorderProps: RowButtonsProps = {
     canMoveUp: index > 0,
     canMoveDown: index < siblings.length - 1,
-    onMoveUp: () => reportFailure(moveItem(node.id, 'up')),
-    onMoveDown: () => reportFailure(moveItem(node.id, 'down')),
-    onRemove: () => reportFailure(removeWithUndo(node, parentGroupId, itemLabel)),
-    onMoveOut: parentGroupId !== null && !insideLinkedFolder ? () => reportFailure(moveItemToGroup(node.id, null)) : undefined
+    onMoveUp: () => reportFailure(keepFocus(moveItem(node.id, 'up'), node.id)),
+    onMoveDown: () => reportFailure(keepFocus(moveItem(node.id, 'down'), node.id)),
+    onRemove: () => reportFailure(keepFocus(removeWithUndo(node, parentGroupId, itemLabel), focusAfterRemove(useAppStore.getState().playlistDetail?.items ?? [], node.id))),
+    onMoveOut: parentGroupId !== null && !insideLinkedFolder ? () => reportFailure(keepFocus(moveItemToGroup(node.id, null), node.id)) : undefined
   }
 
-  /** F88 (guide §11 shortcuts): F2 renames and Delete removes the focused item. */
-  function onRowKeyDown(e: React.KeyboardEvent, canRename: boolean, canRemove: boolean): void {
-    if (e.target !== e.currentTarget && isTypingTarget(e.target, e.key)) return
-    if (e.key === 'F2' && canRename) startRename()
-    else if (e.key === 'Delete' && canRemove) reorderProps.onRemove()
-    else return
+  /**
+   * F88 (guide §11 shortcuts): F2 renames and Delete removes the item with the focus on its row or buttons. Where
+   * it can't, the key stops here all the same: the whole playlist would take it (N111).
+   */
+  function onRowKeyDown(e: React.KeyboardEvent): void {
+    if ((e.key !== 'F2' && e.key !== 'Delete') || isTypingTarget(e.target, e.key)) return
+    // A held key must not go on to the next item.
+    if (e.repeat) {
+      // Nothing more to do.
+    } else if (e.key === 'F2' && node.kind !== 'recording' && !insideLinkedFolder) startRename()
+    else if (e.key === 'Delete' && !insideLinkedFolder) reorderProps.onRemove()
     e.preventDefault()
     e.stopPropagation()
   }
+
+  /** What a drag over this row would do; null when it is nothing for this row (a file from Explorer goes to the window). */
+  function zoneAt(e: React.DragEvent): DropZone | null {
+    if (e.dataTransfer.types.includes(RECORDING_DRAG_TYPE)) return node.kind === 'group' ? 'into' : null
+    if (!e.dataTransfer.types.includes(PLAYLIST_ITEM_DRAG_TYPE)) return null
+    const box = e.currentTarget.getBoundingClientRect()
+    return dropZone(node.kind === 'group', e.clientY - box.top, box.height, open)
+  }
+  function dropAt(e: React.DragEvent, at: DropZone): void {
+    const { playlistDetail } = useAppStore.getState()
+    // Handled: neither the list nor the window acts on it as well (N108).
+    e.preventDefault()
+    if (!playlistDetail) return
+    const read = (type: string): string => e.dataTransfer.getData(type)
+    const recordingId = draggedRecordingId(read)
+    const itemId = draggedPlaylistItemId(read)
+    if (recordingId !== null) void addDroppedRecording(recordingId, playlistDetail.id, node.id, node.name ?? '')
+    else if (itemId !== null) {
+      const move = dropMove(playlistDetail.items, itemId, node.id, at)
+      if (move) reportFailure(moveItemToGroup(itemId, move.parentId, move.beforeId))
+    }
+  }
+  function acceptDrag(e: React.DragEvent): void {
+    e.preventDefault()
+    e.dataTransfer.dropEffect = e.dataTransfer.types.includes(RECORDING_DRAG_TYPE) ? 'copy' : 'move'
+  }
+  // Files inside a linked folder follow the folder: they can't be moved, nor anything put between them.
+  const dragProps: React.HTMLAttributes<HTMLDivElement> = insideLinkedFolder
+    ? {}
+    : {
+        draggable: !renaming,
+        onDragStart: (e) => {
+          e.dataTransfer.setData(PLAYLIST_ITEM_DRAG_TYPE, String(node.id))
+          e.dataTransfer.effectAllowed = 'move'
+        },
+        onDragOver: (e) => {
+          const at = zoneAt(e)
+          setZone(at)
+          if (at) acceptDrag(e)
+        },
+        onDragLeave: (e) => {
+          if (!e.currentTarget.contains(e.relatedTarget as Node)) setZone(null)
+        },
+        onDrop: (e) => {
+          const at = zoneAt(e)
+          setZone(null)
+          if (at) dropAt(e, at)
+        }
+      }
+  const dropLine = zone === 'before' ? 'inset 0 2px var(--mark-green)' : zone === 'after' ? 'inset 0 -2px var(--mark-green)' : undefined
 
   if (node.kind === 'recording') {
     const rec = node.recording
@@ -165,10 +237,13 @@ function TreeNode({
       // F79: its file is no longer in the library, but the item still counts: show it so it can be removed.
       return (
         <div
+          ref={row}
+          data-tree-item={node.id}
           tabIndex={0}
           aria-label="Missing file"
-          onKeyDown={(e) => onRowKeyDown(e, false, !insideLinkedFolder)}
-          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6 }}
+          onKeyDown={onRowKeyDown}
+          {...dragProps}
+          style={{ display: 'flex', alignItems: 'center', gap: 8, padding: '6px 8px', borderRadius: 6, boxShadow: dropLine }}
         >
           <div style={{ flex: 1, minWidth: 0, fontSize: 13, color: 'var(--danger-text)' }}>Missing file — no longer in the library</div>
           {!insideLinkedFolder ? <ReorderButtons {...reorderProps} /> : null}
@@ -183,12 +258,11 @@ function TreeNode({
     }
     return (
       <div
-        draggable={!insideLinkedFolder}
-        onDragStart={(e) => {
-          e.dataTransfer.setData(PLAYLIST_ITEM_DRAG_TYPE, String(node.id))
-          e.dataTransfer.effectAllowed = 'move'
-        }}
+        ref={row}
+        onKeyDown={onRowKeyDown}
+        {...dragProps}
         style={{
+          boxShadow: dropLine,
           display: 'flex',
           alignItems: 'center',
           gap: 8,
@@ -199,16 +273,14 @@ function TreeNode({
       >
         <div
           role="button"
+          data-tree-item={node.id}
           tabIndex={0}
           onClick={openInPlayer}
-          onKeyDown={(e) => {
-            onRowKeyDown(e, false, !insideLinkedFolder)
-            if (!e.defaultPrevented) activateOnKey(e, openInPlayer)
-          }}
+          onKeyDown={(e) => activateOnKey(e, openInPlayer)}
           style={{ display: 'flex', alignItems: 'center', gap: 8, flex: 1, minWidth: 0, cursor: 'pointer' }}
         >
           <div style={{ width: 40, height: 28, borderRadius: 4, overflow: 'hidden', background: '#000', flex: 'none', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-            {rec.thumbPath ? <img src={toFileUrl(rec.thumbPath, thumbVersion)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
+            {rec.thumbPath ? <img src={toFileUrl(rec.thumbPath, thumbVersion)} alt="" draggable={false} style={{ width: '100%', height: '100%', objectFit: 'cover' }} /> : null}
           </div>
           <div style={{ minWidth: 0, flex: 1 }}>
             <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}><Masked text={rec.fileName} /></div>
@@ -230,41 +302,12 @@ function TreeNode({
   const meta = isLinked ? maskForDisplay(node.folderPath ?? '') : `Group · ${node.children.length} item${node.children.length === 1 ? '' : 's'}`
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 4 }}>
+    // Behind an open linked folder is below its files: the line goes there.
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 4, boxShadow: open && zone === 'after' ? dropLine : undefined }}>
       <div
-        onDragOver={
-          !isLinked
-            ? (e) => {
-                e.preventDefault()
-                e.dataTransfer.dropEffect = 'move'
-              }
-            : undefined
-        }
-        onDragEnter={
-          !isLinked
-            ? (e) => {
-                e.preventDefault()
-                setDragOver(true)
-              }
-            : undefined
-        }
-        onDragLeave={
-          !isLinked
-            ? (e) => {
-                if (!e.currentTarget.contains(e.relatedTarget as Node)) setDragOver(false)
-              }
-            : undefined
-        }
-        onDrop={
-          !isLinked
-            ? (e) => {
-                e.preventDefault()
-                setDragOver(false)
-                const itemId = draggedPlaylistItemId((type) => e.dataTransfer.getData(type))
-                if (itemId !== null && itemId !== node.id) reportFailure(moveItemToGroup(itemId, node.id))
-              }
-            : undefined
-        }
+        ref={row}
+        onKeyDown={onRowKeyDown}
+        {...dragProps}
         style={{
           display: 'flex',
           alignItems: 'center',
@@ -272,7 +315,8 @@ function TreeNode({
           padding: '6px 8px',
           borderRadius: 8,
           background: isLinked ? 'var(--linked-bg)' : 'var(--group-bg)',
-          border: isLinked ? '1px solid var(--linked-border)' : dragOver ? '1px dashed var(--mark-green)' : '1px solid var(--group-border)'
+          border: isLinked ? '1px solid var(--linked-border)' : zone === 'into' ? '1px dashed var(--mark-green)' : '1px solid var(--group-border)',
+          boxShadow: open && zone === 'after' ? undefined : dropLine
         }}
       >
         <button
@@ -318,9 +362,9 @@ function TreeNode({
           />
         ) : (
           <div
+            data-tree-item={node.id}
             tabIndex={readOnly ? undefined : 0}
             onDoubleClick={readOnly ? undefined : startRename}
-            onKeyDown={readOnly ? undefined : (e) => onRowKeyDown(e, true, true)}
             style={{ flex: 1, minWidth: 0 }}
             title={readOnly ? undefined : 'Double-click or press F2 to rename; Delete removes it'}
           >
@@ -373,7 +417,16 @@ function TreeNode({
         {!readOnly ? <ReorderButtons {...reorderProps} /> : null}
       </div>
       {open ? (
-        <div style={{ marginLeft: 20, borderLeft: '2px solid var(--border)', paddingLeft: 8, display: 'flex', flexDirection: 'column', gap: 4 }}>
+        <div
+          style={{ marginLeft: 20, borderLeft: '2px solid var(--border)', paddingLeft: 8, display: 'flex', flexDirection: 'column', gap: 4 }}
+          // Beside its items, or in an empty group: into the group too.
+          onDragOver={(e) => {
+            if (node.kind === 'group' && !e.defaultPrevented && zoneAt(e)) acceptDrag(e)
+          }}
+          onDrop={(e) => {
+            if (node.kind === 'group' && !e.defaultPrevented && zoneAt(e)) dropAt(e, 'into')
+          }}
+        >
           {node.children.length === 0 ? <div style={{ fontSize: 12, color: 'var(--text-muted)', padding: '4px 0' }}>Empty.</div> : null}
           {node.children.map((child, i) => (
             <TreeNode
@@ -399,16 +452,19 @@ export default function PlaylistTree({ items, onAddVideos }: { items: PlaylistIt
   }
   return (
     <div
-      style={{ display: 'flex', flexDirection: 'column', gap: 4 }}
-      // F87: an item dropped on the list itself (not on a group) goes back to the top level.
+      data-playlist-tree=""
+      // Room below the last item to drop on.
+      style={{ display: 'flex', flexDirection: 'column', gap: 4, boxSizing: 'border-box', minHeight: '100%', paddingBottom: 40 }}
+      // F87: an item dropped on the list itself (not on an item) goes to the end of the top level.
       onDragOver={(e) => {
         if (e.dataTransfer.types.includes(PLAYLIST_ITEM_DRAG_TYPE)) e.preventDefault()
       }}
       onDrop={(e) => {
+        if (e.defaultPrevented) return
         const itemId = draggedPlaylistItemId((type) => e.dataTransfer.getData(type))
         if (itemId === null) return
         e.preventDefault()
-        if (!items.some((i) => i.id === itemId)) reportFailure(moveItemToGroup(itemId, null))
+        if (items[items.length - 1]?.id !== itemId) reportFailure(moveItemToGroup(itemId, null, null))
       }}
     >
       {items.map((item, i) => (

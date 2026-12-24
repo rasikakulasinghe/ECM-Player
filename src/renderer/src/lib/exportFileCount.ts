@@ -18,8 +18,11 @@ export interface ExportFileCount {
 export function exportFileCount(
   playlists: readonly { id: number; itemCount: number }[],
   trees: Readonly<Record<number, readonly PlaylistItemNode[] | undefined>>,
-  excluded: ReadonlySet<number>
+  excluded: ReadonlySet<number>,
+  /** Not found on this computer: the export leaves them out (N116). */
+  missing: ReadonlySet<number> = new Set()
 ): ExportFileCount {
+  const exists = (r: { id: number }): boolean => !missing.has(r.id)
   let count = 0
   let anyExcluded = false
   let complete = true
@@ -30,8 +33,8 @@ export function exportFileCount(
       count += p.itemCount
       continue
     }
-    const [kept] = exportCopyPlan([pruneExcluded(tree, excluded)], () => true)
-    const [all] = exportCopyPlan([tree], () => true)
+    const [kept] = exportCopyPlan([pruneExcluded(tree, excluded)], exists)
+    const [all] = exportCopyPlan([tree], exists)
     count += kept.present.length
     if (kept.present.length < all.present.length) anyExcluded = true
   }
@@ -40,7 +43,10 @@ export function exportFileCount(
 
 /** Bytes for the dialog: KB, MB, then GB. */
 export function formatBytes(bytes: number): string {
-  if (bytes < 1024 * 1024) return `${Math.max(1, Math.round(bytes / 1024))} KB`
-  if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(0)} MB`
+  // By the rounded figure: never "1024 KB".
+  const kb = Math.max(1, Math.round(bytes / 1024))
+  if (kb < 1024) return `${kb} KB`
+  const mb = Math.round(bytes / (1024 * 1024))
+  if (mb < 1024) return `${mb} MB`
   return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`
 }

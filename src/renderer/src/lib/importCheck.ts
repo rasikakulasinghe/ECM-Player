@@ -39,3 +39,13 @@ export function leftOutMessage(r: Pick<ImportRunResult, 'notesLeftOut' | 'bookma
   const one = r.notesLeftOut + r.bookmarksLeftOut === 1
   return `${parts.join(' and ')} ${one ? 'was' : 'were'} left out: the export does not say which recording ${one ? 'it belongs' : 'they belong'} to, or that recording was not imported.`
 }
+
+/** Import may start only once every question has an answer: none is filled in for the user (NT39). */
+export function everyConflictAnswered(
+  conflicts: { patientConflicts: readonly { importedId: string }[]; playlistConflicts: readonly { index: number }[] } | null,
+  patientChoices: Readonly<Record<string, unknown>>,
+  playlistChoices: Readonly<Record<string, unknown>>
+): boolean {
+  if (!conflicts) return true
+  return conflicts.patientConflicts.every((c) => !!patientChoices[c.importedId]) && conflicts.playlistConflicts.every((c) => !!playlistChoices[c.index])
+}

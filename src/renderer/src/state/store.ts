@@ -34,6 +34,8 @@ import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } fr
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 import { carryOutKeepDecision, keepQuestion, markShown, mergeKeepItems, planCompareClose, type KeepDecision } from '../lib/compareBorrow'
 import { sidePlace } from '../lib/sidePlaces'
+import { playlistCopy } from '../lib/playlistUndo'
+import { describeRescan } from '../lib/playlistAdd'
 import { folderLabel, unreadableSourcesMessage } from '../lib/patientSearch'
 
 export type Tab = 'player' | 'playlists' | 'converter'
@@ -307,9 +309,8 @@ interface AppState {
   renameItem: (itemId: number, name: string) => Promise<void>
   removeItem: (itemId: number) => Promise<void>
   moveItem: (itemId: number, direction: 'up' | 'down') => Promise<void>
-  moveItemToGroup: (itemId: number, newParentGroupId: number | null) => Promise<void>
-  /** With an explicit `folderPath` (e.g. Undo restoration), skips the native folder picker. */
-  addLinkedFolder: (playlistId: number, parentGroupId: number | null, folderPath?: string) => Promise<void>
+  /** In front of `beforeItemId`; null or without it, to the end. */
+  moveItemToGroup: (itemId: number, newParentGroupId: number | null, beforeItemId?: number | null) => Promise<void>
   rescanLinkedFolder: (itemId: number) => Promise<void>
   addCurrentRecordingToActivePlaylist: () => Promise<void>
 
@@ -1166,12 +1167,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   deletePlaylistWithUndo: async (playlistId) => {
     // Best-effort snapshot for Undo -- if this fails, fall back to a plain
     // (non-undoable) delete rather than blocking the deletion on it.
-    let snapshot: PlaylistDetail | null = null
-    try {
-      snapshot = await window.api.playlists.getTree(playlistId, { includeHidden: true })
-    } catch {
-      snapshot = null
-    }
+    const snapshot = await playlistCopy(window.api.playlists.getTree, playlistId)
     let reloadError: string | null
     try {
       reloadError = (await get().removePlaylist(playlistId)).reloadError
@@ -1185,7 +1181,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     get().showUndoToast(`Deleted "${maskForDisplay(snapshot.name)}".`, () => {
-      void get().restorePlaylistFromSnapshot(snapshot!)
+      void get().restorePlaylistFromSnapshot(snapshot)
     })
   },
   restorePlaylistFromSnapshot: async (snapshot) => {
@@ -1257,25 +1253,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     await window.api.playlists.moveItem(itemId, direction)
     await get().refreshActivePlaylist()
   },
-  moveItemToGroup: async (itemId, newParentGroupId) => {
-    await window.api.playlists.moveItemToGroup(itemId, newParentGroupId)
+  moveItemToGroup: async (itemId, newParentGroupId, beforeItemId) => {
+    await window.api.playlists.moveItemToGroup(itemId, newParentGroupId, beforeItemId)
     await get().refreshActivePlaylist()
-  },
-  addLinkedFolder: async (playlistId, parentGroupId, folderPath) => {
-    const folder = folderPath ?? (await window.api.playlists.selectFolder())
-    if (!folder) return
-    const result = await window.api.playlists.addLinkedFolder(playlistId, parentGroupId, folder)
-    await get().refreshActivePlaylist()
-    // F61: files that couldn't be added are counted, as the restore path does (counts only, no names).
-    const skipped = result.skipped.length
-    get().showToast(
-      `Linked folder added ${result.added} item${result.added === 1 ? '' : 's'}.${skipped > 0 ? ` ${skipped} file${skipped === 1 ? '' : 's'} couldn't be added.` : ''}`
-    )
   },
   rescanLinkedFolder: async (itemId) => {
     const result = await window.api.playlists.rescanLinkedFolder(itemId)
     await get().refreshActivePlaylist()
-    get().showToast(result.added > 0 ? `Found ${result.added} new item${result.added === 1 ? '' : 's'}.` : 'No new files found.')
+    get().showToast(describeRescan(result))
   },
   addCurrentRecordingToActivePlaylist: async () => {
     if (addingToPlaylist) return

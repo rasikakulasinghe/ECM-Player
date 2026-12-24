@@ -5,6 +5,7 @@ import { useAppStore } from '../../state/store'
 import { useModalDialog } from '../../lib/useModalDialog'
 import { exportFileCount, formatBytes } from '../../lib/exportFileCount'
 import { pushRecentFolder } from '../../lib/folderPath'
+import { exportRequest } from '../../lib/exportRequest'
 import { exportSize } from '../../lib/exportSize'
 import type { ExportPlaylistOption, ExportPreflight, ExportProgress, ExportResult, PlaylistItemNode } from '@shared/types'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
@@ -36,7 +37,10 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const [safetyConfirmed, setSafetyConfirmed] = useState(false)
   // Guide §14 "2 · Contents" / "3 · Your data".
   const [trees, setTrees] = useState<Record<number, PlaylistItemNode[]>>({})
+  const loadingTrees = useRef<Set<number>>(new Set())
+  const [treeErrors, setTreeErrors] = useState<Set<number>>(new Set())
   const [excluded, setExcluded] = useState<Set<number>>(new Set())
+  const [missing, setMissing] = useState<ReadonlySet<number>>(new Set())
   const [includeNotes, setIncludeNotes] = useState(true)
   const [includeBookmarks, setIncludeBookmarks] = useState(true)
   const [includeAnnotations, setIncludeAnnotations] = useState(true)
@@ -46,18 +50,28 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const [progress, setProgress] = useState<ExportProgress | null>(null)
   const [result, setResult] = useState<ExportResult | null>(null)
   const [error, setError] = useState<string | null>(null)
+  const [listError, setListError] = useState<string | null>(null)
 
+  // Answers asked for before the last refresh are ignored (N116).
+  const refresh = useRef(0)
   useEffect(() => {
+    const asked = ++refresh.current
     window.api.export
       .estimate()
       .then((list) => {
+        if (asked !== refresh.current) return
         setOptions(list)
+        setListError(null)
         // F81: a playlist gone meanwhile (e.g. the one the dialog was opened for) can't stay ticked unseen.
         setSelected((prev) => new Set([...prev].filter((id) => list.some((o) => o.id === id))))
       })
-      .catch((err: unknown) => setError(`Could not list the playlists: ${cleanIpcError(err) || 'unknown error'}`))
+      .catch((err: unknown) => {
+        if (asked === refresh.current) setListError(`Could not list the playlists: ${cleanIpcError(err) || 'unknown error'}`)
+      })
     // Read again when missing files changed what the playlists show.
     setTrees({})
+    setTreeErrors(new Set())
+    loadingTrees.current = new Set()
   }, [missingVersion])
 
   useEffect(() => window.api.export.onProgress(setProgress), [])
@@ -75,17 +89,23 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const nameErrorId = useId()
 
   // Load the contents tree of each ticked playlist (once; failures shown per playlist).
-  const loadingTrees = useRef<Set<number>>(new Set())
-  const [treeErrors, setTreeErrors] = useState<Set<number>>(new Set())
   useEffect(() => {
     for (const id of selected) {
       if (trees[id] || loadingTrees.current.has(id)) continue
-      loadingTrees.current.add(id)
+      const loading = loadingTrees.current
+      loading.add(id)
+      const wanted = (): boolean => loading === loadingTrees.current
       window.api.playlists
         .getTree(id)
-        .then((d) => setTrees((prev) => ({ ...prev, [id]: d.items })))
-        .catch(() => setTreeErrors((prev) => new Set(prev).add(id)))
-        .finally(() => loadingTrees.current.delete(id))
+        .then((d) => {
+          if (!wanted()) return
+          setTrees((prev) => ({ ...prev, [id]: d.items }))
+          setTreeErrors((prev) => new Set([...prev].filter((e) => e !== id)))
+        })
+        .catch(() => {
+          if (wanted()) setTreeErrors((prev) => new Set(prev).add(id))
+        })
+        .finally(() => loading.delete(id))
     }
   }, [selected, trees])
 
@@ -99,8 +119,10 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   }
 
   // Files still ticked, counted the way the export copies them: once per playlist (F80).
-  const fileCount = useMemo(() => exportFileCount(chosen, trees, excluded), [chosen, trees, excluded])
+  const fileCount = useMemo(() => exportFileCount(chosen, trees, excluded, missing), [chosen, trees, excluded, missing])
   const tickedFileCount = fileCount.count
+  // Files are ticked, but none of them is on this computer.
+  const allMissing = tickedFileCount === 0 && missing.size > 0 && exportFileCount(chosen, trees, excluded).count > 0
 
   function renderItems(items: PlaylistItemNode[], depth: number, parentOff: boolean): JSX.Element[] {
     return items.map((item) => {
@@ -139,18 +161,20 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
     window.api.export
       .preflight(destination, Array.from(selected), Array.from(excluded))
       .then((r) => {
-        if (!cancelled) setPreflight(r)
+        if (cancelled) return
+        setPreflight(r)
+        setMissing(new Set(r.missingIds))
       })
       .catch(() => {
         // Couldn't measure: no free-space figure; the safety rule is still enforced when exporting.
         if (cancelled) return
-        setPreflight({ freeBytes: null, patientCount: 0, neededBytes: null, drawingBytes: 0 })
+        setPreflight({ freeBytes: null, patientCount: 0, neededBytes: null, drawingBytes: 0, missingIds: [] })
         setPreflightFailed(true)
       })
     return () => {
       cancelled = true
     }
-  }, [destination, selected, excluded])
+  }, [destination, selected, excluded, missingVersion])
 
   // Guide §14: for three or more named patients, confirm the drive is kept safe (or hide names).
   // `confirmed` is passed as false on purpose: this asks whether the box must be shown at all, and
@@ -165,7 +189,9 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   const maskedFolderName = hidePatientNames && exportMask(folderName.trim()) !== folderName.trim() ? exportMask(folderName.trim()) : null
   const blockedReason =
     selected.size === 0 || (fileCount.complete && tickedFileCount === 0)
-      ? 'Nothing ticked to export'
+      ? allMissing && selected.size > 0
+        ? 'None of the ticked files were found on this computer'
+        : 'Nothing ticked to export'
       : !destination
         ? 'Choose where to save it'
         : nameProblem
@@ -197,17 +223,9 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
     setExporting(true)
     setError(null)
     try {
-      const outcome = await window.api.export.run({
-        playlistIds: Array.from(selected),
-        hidePatientNames,
-        destinationFolder: destination,
-        folderName: folderName.trim(),
-        confirmedSafe: safetyConfirmed,
-        excludedItemIds: Array.from(excluded),
-        includeNotes,
-        includeBookmarks,
-        includeAnnotations
-      })
+      const outcome = await window.api.export.run(
+        exportRequest({ selected, excluded, hidePatientNames, destination, folderName, safetyConfirmed, includeNotes, includeBookmarks, includeAnnotations })
+      )
       setResult(outcome)
       if (rememberLastExportFolder) reportFailure(updateSettings({ recentExportFolders: pushRecentFolder(recentExportFolders, destination) }), 'Could not remember this folder.')
     } catch (err) {
@@ -427,7 +445,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
               </div>
             </div>
 
-            {error ? <div style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13 }}><Masked text={error} /></div> : null}
+            {error ?? listError ? <div style={{ padding: '10px 16px', color: 'var(--danger-text)', fontSize: 13 }}><Masked text={error ?? listError ?? ''} /></div> : null}
 
             {exporting ? (
               <div style={{ padding: '0 16px 10px', display: 'flex', flexDirection: 'column', gap: 6 }}>

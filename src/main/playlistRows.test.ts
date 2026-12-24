@@ -9,6 +9,7 @@ import {
   assertSnapshotItems,
   childrenByParent,
   insertRecordingAfterRows,
+  keepIfLinked,
   moveItemRow,
   linkedFolderPlace,
   markLinkedFolderScanned,
@@ -464,4 +465,58 @@ describe('linked folders and very large playlists (N20-N22)', () => {
     expect(exportVideoNotes(db, ids)).toHaveLength(1)
     expect(exportFileMarks(db, ids)).toHaveLength(1)
   })
+})
+
+describe('moving to a place (N109)', () => {
+  const order = (db: Db, parent: number | null): unknown[] => (db.prepare('SELECT id FROM playlist_items WHERE parent_group_id IS ? ORDER BY position').all(parent) as { id: number }[]).map((r) => r.id)
+  const setup = (): Db => {
+    const db = library()
+    ;[1, 2, 3].forEach((id, i) => item(db, { id, position: i * 5, kind: 'recording', recordingId: id }))
+    item(db, { id: 4, position: 20, kind: 'group' })
+    item(db, { id: 5, parent: 4, position: 0, kind: 'recording', recordingId: 1 })
+    return db
+  }
+  it('reorders within the same group, to the front, between and to the end', () => {
+    const db = setup()
+    moveItemToGroupRow(db, 3, null, 1)
+    expect(order(db, null)).toEqual([3, 1, 2, 4])
+    moveItemToGroupRow(db, 3, null, 2)
+    expect(order(db, null)).toEqual([1, 3, 2, 4])
+    moveItemToGroupRow(db, 1, null, null)
+    expect(order(db, null)).toEqual([3, 2, 4, 1])
+  })
+  it('moves into another group at a place, and leaves its own without one', () => {
+    const db = setup()
+    moveItemToGroupRow(db, 2, 4, 5)
+    expect(order(db, 4)).toEqual([2, 5])
+    moveItemToGroupRow(db, 5, null, 3)
+    expect(order(db, null)).toEqual([1, 5, 3, 4])
+    moveItemToGroupRow(db, 1, null)
+    expect(order(db, null)).toEqual([1, 5, 3, 4])
+  })
+})
+
+it('keepIfLinked leaves no row behind after a failed link (N113)', async () => {
+  const db = library()
+  const count = (): number => (db.prepare('SELECT COUNT(*) AS n FROM playlist_items').get() as { n: number }).n
+  item(db, { id: 1, position: 0, kind: 'linked_folder', folder: 'C:/f' })
+  await keepIfLinked(db, 1, async () => ({ added: 0, skipped: [] }))
+  expect(count()).toBe(1)
+  await keepIfLinked(db, 1, async () => ({ added: 0, skipped: ['x'] }))
+  expect(count()).toBe(0)
+  item(db, { id: 2, position: 0, kind: 'linked_folder', folder: 'C:/f' })
+  await expect(keepIfLinked(db, 2, () => Promise.reject(new Error('disk')))).rejects.toThrow('disk')
+  expect(count()).toBe(0)
+})
+
+it('a hidden row between the shown ones keeps its place when others move around it (N109)', () => {
+  const db = library()
+  // Recording 2 is hidden: the window sees only items 1, 3 and 4.
+  ;[1, 2, 3].forEach((id, i) => item(db, { id, position: i, kind: 'recording', recordingId: id }))
+  item(db, { id: 4, position: 3, kind: 'group' })
+  const order = (): number[] => (db.prepare('SELECT id FROM playlist_items ORDER BY position').all() as { id: number }[]).map((r) => r.id)
+  moveItemToGroupRow(db, 4, null, 3)
+  expect(order()).toEqual([1, 2, 4, 3])
+  moveItemToGroupRow(db, 3, null, 1)
+  expect(order()).toEqual([3, 1, 2, 4])
 })

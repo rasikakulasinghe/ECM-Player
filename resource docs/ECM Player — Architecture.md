@@ -863,6 +863,7 @@ State only the player needs, such as strokes, zoom and the exact playing time, s
 | `stageKeys.ts` | What a held key or a Ctrl shortcut does |
 | `fileStep.ts` | What follows when a video ends |
 | `playQueueIndex.ts` | Where Play all stands after changes |
+| `playlistDrop.ts`, `playlistAdd.ts`, `playlistUndo.ts` | Where a dragged item goes, what adding and linking put in, what Undo puts back |
 | `compareRules.ts` | Swap, offset and borrowed files |
 | `sideView.ts` | Zoom, brightness, and which picture to show |
 | `projectorMirror.ts` | What the projector shows |
@@ -1060,10 +1061,10 @@ Comments cite these codes. **Not built yet** means the choice is made but the wo
 | ND4 | Use a DICOM file's own window for viewing formats, and the full range for the lossless archive |
 | ND5 | Upgrade Electron as its own task, then check playback, the projector, the installer and `check:ffmpeg`. **Not built yet** |
 | ND6 | While names are hidden, edit boxes show masked text until clicked, and note searches match the masked text |
-| ND7 | Build dragging to reorder a playlist. **Not built yet** |
+| ND7 | Build dragging to reorder a playlist |
 | ND8 | Don't ask again about a patient settled in an earlier import; say which one is used |
 | ND9 | Closing the app asks the same question about borrowed files as closing compare |
-| ND10 | Change guide §10 to match the + button on a group, not the button. **Not built yet** |
+| ND10 | Change guide §10 to match the + button on a group, not the button |
 
 ### Reference codes in the code
 
@@ -1162,20 +1163,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
 
-### Playlists
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-| N108 | Dragging an item between groups drops it at the top level | `PlaylistTree.tsx` | Stop the drop reaching the list |
-| N109 | Dragging to reorder, promised by the guide, doesn't exist | `PlaylistTree.tsx` | ND7 |
-| N110 | Groups light up for drops they ignore | `PlaylistTree.tsx` | Accept recordings; let Explorer files through |
-| N111 | Delete and F2 can act on the whole playlist by mistake, or behind a dialog | `PlaylistTree.tsx`, Playlists, Lists | Consume the key; check for an open dialog |
-| N112 | Browse files on disk can add duplicates and forget ticks | `AddVideosModal.tsx` | Use one tested "read, then plan" helper |
-| N113 | New playlist from folder: a retry links twice, and Change… overwrites a typed name | `NewFromFolderDialog.tsx` | Handle each case |
-| N114 | Rescanning a linked folder hides files that couldn't be added | `store.ts` | Report `skipped`, as linking does |
-| N115 (Low) | The + on a group doesn't do what the guide says | User guide §10 | ND10 |
-| N116 (Low) | Small count, refresh and size faults in Export | `exportFileCount.ts`, `ExportModal.tsx` | Correct each |
-
 ### Sources, search and notes
 
 | Id | Problem | Where | Fix |
@@ -1194,12 +1181,7 @@ The code looked right when reviewed, but nothing would fail if it broke.
 
 | Id | Needs a test |
 | --- | --- |
-| NT28 | Deleting a playlist includes hidden items in its Undo copy |
 | NT29 | Both sides count as open during the missing check, and a change asks again |
-| NT38 | Undo of a removed group keeps its missing recordings |
-| NT39 | Import stays disabled until every question is answered |
-| NT41 | The export dialog's choices reach the request unchanged |
-| NT42 | New playlist from folder removes the playlist only when linking failed |
 
 ### Checked and rejected
 
