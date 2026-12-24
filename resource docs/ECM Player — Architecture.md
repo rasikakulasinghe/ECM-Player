@@ -1151,12 +1151,9 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 | N61 | A page crash or failed load leaves a blank window with no buttons | `index.ts`, `main.tsx` | Offer Reload or Close; add an error boundary |
 | N62 | Closing and quickly reopening the projector leaves it closed | `ipc/projector.ts` | Wait for `closed`, then create |
 | N63 | A refused navigation may turn off the unsaved-drawings question (*unverified*) | `index.ts` | Reset only for a real page load |
-| N64 | Note edits aren't checked, and editing a deleted note reports success | `ipc/marks.ts`, `ipc/videoNotes.ts` | Check input, and that a row changed |
-| N65 | The app can suggest an export name it then refuses | `exportName.ts` | Use `safeNameSegment` |
 | N66 | Choosing another package doesn't stop the first check, and progress is mixed | `ipc/export.ts` | Give each run a token |
 | N67 | Annotated saves don't return the new picture's id, so Undo isn't offered | `ipc/library.ts` | Return `recordingId` |
 | N68 | One failed save while dropping several folders cancels the whole drop | `ipc/library.ts` | Catch per folder |
-| N69 (Low) | A brief read error hides a visit's other files until its folder changes | `ipc/library.ts` | Don't cache errors |
 | N70 (Low) | Starting the app while it is closing does nothing | `index.ts` | Relaunch before the final quit |
 
 ### Playing and resuming

@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import { getDb } from '../db'
-import { assertMarkInput } from '../captureInput'
+import { assertId, assertMarkInput, assertNoteText } from '../captureInput'
+import { updateNoteRow } from '../noteEdits'
 import { shownMarkRows } from '../missingFiles'
 import type { Mark } from '@shared/types'
 
@@ -35,10 +36,13 @@ export function registerMarkHandlers(): void {
   )
 
   ipcMain.handle('marks:update', (_event, id: number, note: string): void => {
-    getDb().prepare('UPDATE marks SET note = ? WHERE id = ?').run(note, id)
+    assertId(id)
+    assertNoteText(note)
+    updateNoteRow(getDb(), 'marks', 'note', id, note)
   })
 
   ipcMain.handle('marks:remove', (_event, id: number): void => {
+    assertId(id)
     getDb().prepare('DELETE FROM marks WHERE id = ?').run(id)
   })
 }

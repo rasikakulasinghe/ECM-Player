@@ -68,7 +68,7 @@ export function assemblePatientTree(
 
 /**
  * A folder's listing, read again only when the folder's modified time changed (A-38). A folder that
- * can't be read lists nothing and is forgotten.
+ * can't be read lists nothing and is forgotten: the next call tries again (N69).
  */
 export function createMtimeCache<T>(mtimeOf: (folder: string) => Promise<number>, list: (folder: string) => Promise<T[]>): (folder: string) => Promise<T[]> {
   const cache = new Map<string, { mtimeMs: number; files: T[] }>()
@@ -82,8 +82,13 @@ export function createMtimeCache<T>(mtimeOf: (folder: string) => Promise<number>
     }
     const cached = cache.get(folder)
     if (cached && cached.mtimeMs === mtimeMs) return cached.files
-    const files = await list(folder)
-    cache.set(folder, { mtimeMs, files })
-    return files
+    try {
+      const files = await list(folder)
+      cache.set(folder, { mtimeMs, files })
+      return files
+    } catch {
+      cache.delete(folder)
+      return []
+    }
   }
 }

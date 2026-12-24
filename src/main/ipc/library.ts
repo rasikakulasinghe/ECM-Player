@@ -2,7 +2,7 @@ import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { assemblePatientTree, createMtimeCache, type TreeAssessmentRow } from '../patientTree'
 import { annotatedSaveOutcome, saveResult } from '../saveOutcome'
 import { deleteCapture } from '../captureDelete'
-import { existsSync, type Dirent } from 'node:fs'
+import { existsSync } from 'node:fs'
 import { mkdir, readdir, stat, unlink, realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
@@ -110,13 +110,8 @@ const otherFilesIn = createMtimeCache<OtherFile>(async (folder) => (await stat(f
 
 async function listOtherFiles(folderPath: string): Promise<OtherFile[]> {
   const out: OtherFile[] = []
-  let entries: Dirent[]
-  try {
-    entries = await readdir(folderPath, { withFileTypes: true })
-  } catch {
-    // An unreadable visit folder must not fail the whole patient tree (E-77).
-    return []
-  }
+  // An unreadable visit folder must not fail the whole patient tree (E-77): the cache lists nothing for it.
+  const entries = await readdir(folderPath, { withFileTypes: true })
   for (const entry of entries) {
     if (!entry.isFile()) continue
     const ext = extname(entry.name)

@@ -79,3 +79,14 @@ describe('createMtimeCache (T18)', () => {
     expect(lists).toBe(3)
   })
 })
+
+it('createMtimeCache does not keep a failed listing (N69)', async () => {
+  let fail = true
+  const read = createMtimeCache(async () => 1, async () => {
+    if (fail) throw new Error('busy')
+    return ['a.pdf']
+  })
+  expect(await read('C:/v')).toEqual([])
+  fail = false
+  expect(await read('C:/v')).toEqual(['a.pdf'])
+})

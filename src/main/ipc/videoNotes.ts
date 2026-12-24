@@ -1,6 +1,7 @@
 import { ipcMain } from 'electron'
 import { getDb } from '../db'
 import { assertId, assertNoteText } from '../captureInput'
+import { updateNoteRow } from '../noteEdits'
 import { shownNoteRows } from '../missingFiles'
 import type { VideoNote } from '@shared/types'
 
@@ -42,7 +43,7 @@ export function registerVideoNoteHandlers(): void {
   ipcMain.handle('videoNotes:update', (_event, id: number, note: string): void => {
     assertId(id)
     assertNoteText(note)
-    getDb().prepare('UPDATE video_notes SET note = ? WHERE id = ?').run(note, id)
+    updateNoteRow(getDb(), 'video_notes', 'note', id, note)
   })
 
   // Guide §8 "All videos": every note, for the grouped-by-patient view -- but none of a missing recording (guide §1).
@@ -52,11 +53,13 @@ export function registerVideoNoteHandlers(): void {
 
   // Guide §8 "Move a note to the frame on screen now".
   ipcMain.handle('videoNotes:setFrame', (_event, id: number, frame: number): void => {
+    assertId(id)
     if (!Number.isFinite(frame)) throw new Error('Invalid frame.')
-    getDb().prepare('UPDATE video_notes SET frame = ? WHERE id = ?').run(Math.max(0, Math.round(frame)), id)
+    updateNoteRow(getDb(), 'video_notes', 'frame', id, Math.max(0, Math.round(frame)))
   })
 
   ipcMain.handle('videoNotes:remove', (_event, id: number): void => {
+    assertId(id)
     getDb().prepare('DELETE FROM video_notes WHERE id = ?').run(id)
   })
 }
