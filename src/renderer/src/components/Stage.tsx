@@ -12,7 +12,7 @@ import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { applyPlaybackSpeed, frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, eraseHits, hitTestShape, isEmptyShape, newShapeId, applyRedo, applyUndo, squareConstrain, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
-import { advanceStillWanted, arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, seekedByHand, switchBlocked, type PendingAdvance, type PlayCarry } from '../lib/fileStep'
+import { advanceStillWanted, arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, playOnceLoaded, seekedByHand, switchBlocked, type PendingAdvance } from '../lib/fileStep'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle, type CompareSideState } from './ComparePanel'
@@ -306,8 +306,6 @@ export default function Stage(): JSX.Element {
   // for this recording (guide §7 "Each side keeps its own drawings"): restore that instead.
   useEffect(() => {
     const key = selectedRecording?.id ?? null
-    // An arrow's play intent is for the file it opened only; any other switch drops it.
-    if (stepCarryRef.current && stepCarryRef.current.recordingId !== key) stepCarryRef.current = null
     const restored = restoreFromHandoff(key !== null ? takeHandoff(key) : null, key)
     setViewOwnerId(key)
     discardedLeftRef.current = false
@@ -471,7 +469,7 @@ export default function Stage(): JSX.Element {
 
   // Previous / next file arrows (guide §3). A video's play state follows to the next video
   // reached; pictures and other files pass the last video's state through.
-  const stepCarryRef = useRef<PlayCarry | null>(null)
+  const setPlayCarry = useAppStore((s) => s.setPlayCarry)
   const stepPatient = patients.find((p) => p.id === selectedPatientId)
   const stepTargets = useMemo(() => {
     if (playQueue) {
@@ -488,10 +486,8 @@ export default function Stage(): JSX.Element {
   function stepFile(dir: 'prev' | 'next'): void {
     const target = stepTargets[dir]
     if (!target || !selectedRecording) return
-    const play = carriedPlay(selectedRecording.kind === 'video' && !!playbackPath && !playbackLoading, playing, selectedRecording.id, stepCarryRef.current)
-    const remember = (): void => {
-      stepCarryRef.current = { recordingId: target.id, play }
-    }
+    const play = carriedPlay(selectedRecording.kind === 'video' && !!playbackPath && !playbackLoading, playing, selectedRecording.id, useAppStore.getState().playCarry)
+    const remember = (): void => setPlayCarry({ recordingId: target.id, play })
     if (playQueue) {
       if (dir === 'next') playQueueNext(remember)
       else playQueuePrev(remember)
@@ -548,7 +544,7 @@ export default function Stage(): JSX.Element {
       const next = autoTarget()
       if (!next) return
       selectRecordingStore(next.target, next.patientId, () => {
-        stepCarryRef.current = { recordingId: next.target.id, play: true }
+        setPlayCarry(playOnceLoaded(next.target.id))
         setAutoChain(useAppStore.getState().selectionSeq)
       })
     }
@@ -631,9 +627,9 @@ export default function Stage(): JSX.Element {
     const openedId = useAppStore.getState().selectedRecording?.id
     const resumeAt = consumeResumeSeek(openedId)
     if (resumeAt) seekTo(resumeAt)
-    // Reached by a file arrow while the last video was playing: keep playing.
-    const onLoad = carryOnLoad(stepCarryRef.current, openedId)
-    stepCarryRef.current = onLoad.carry
+    // Reached by Play all, auto-advance or a drop, or by a file arrow while the last video was playing.
+    const onLoad = carryOnLoad(useAppStore.getState().playCarry, openedId)
+    setPlayCarry(onLoad.carry)
     if (onLoad.play) void videoRef.current?.play().catch(() => {})
   }
 

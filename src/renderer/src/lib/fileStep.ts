@@ -61,10 +61,15 @@ export function queueStepAvailable(index: number, length: number): { prev: boole
   return { prev: index > 0, next: index + 1 < length }
 }
 
-/** The play intent an arrow press hands to the next file. */
+/** The play intent handed to the file being opened: by an arrow press, auto-advance, Play all or a drop. */
 export interface PlayCarry {
   recordingId: number
   play: boolean
+}
+
+/** Every step of Play all, its start included, and a drop (N77): the file plays as soon as it has loaded. */
+export function playOnceLoaded(recordingId: number): PlayCarry {
+  return { recordingId, play: true }
 }
 
 /**

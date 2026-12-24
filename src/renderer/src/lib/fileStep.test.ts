@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { carriedPlay, carryOnLoad, fileStepTargets, advanceStillWanted, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked } from './fileStep'
+import { playOnceLoaded, carriedPlay, carryOnLoad, fileStepTargets, advanceStillWanted, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked } from './fileStep'
 
 const f = (id: number, kind: string, studyType = 'ECHO') => ({ id, kind, studyType })
 const list = [f(1, 'video'), f(2, 'image'), f(3, 'video', 'CATH'), f(4, 'video'), f(5, 'other')]
@@ -77,6 +77,20 @@ describe('carryOnLoad', () => {
     const c = { recordingId: 3, play: true }
     expect(carryOnLoad(c, 4)).toEqual({ play: false, carry: c })
     expect(carryOnLoad(null, 3)).toEqual({ play: false, carry: null })
+  })
+})
+
+describe('playOnceLoaded (N77)', () => {
+  it("starts Play all's video when it loads, once", () => {
+    const first = carryOnLoad(playOnceLoaded(3), 3)
+    expect(first).toEqual({ play: true, carry: null })
+    expect(carryOnLoad(first.carry, 3).play).toBe(false)
+  })
+  it('keeps playing through a picture when an arrow leaves it', () => {
+    expect(carriedPlay(false, false, 2, playOnceLoaded(2))).toBe(true)
+  })
+  it('starts no other file', () => {
+    expect(carryOnLoad(playOnceLoaded(3), 4).play).toBe(false)
   })
 })
 

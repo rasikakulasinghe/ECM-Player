@@ -30,7 +30,7 @@ import { hevcSupported } from '../lib/hevcSupport'
 import { playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
 import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
 import { INITIAL_CONVERTER_FORM, formAfterHideChange, type ConverterForm } from '../lib/converterForm'
-import type { KindFilter, StudyFilter } from '../lib/fileStep'
+import { playOnceLoaded, type KindFilter, type PlayCarry, type StudyFilter } from '../lib/fileStep'
 import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
 import { markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from '../lib/compareBorrow'
@@ -307,6 +307,12 @@ interface AppState {
   addCurrentRecordingToActivePlaylist: () => Promise<void>
 
   playQueue: PlayQueue | null
+  /**
+   * Whether the file being opened plays once it has loaded. Here, not in the Stage: Play all can start from
+   * another tab, before there is one (N77). Every selection clears it; its `onSelected` may then set it.
+   */
+  playCarry: PlayCarry | null
+  setPlayCarry: (carry: PlayCarry | null) => void
   startPlayAll: (playlistId: number) => Promise<void>
   stopPlayAll: () => void
   /**
@@ -626,6 +632,8 @@ function stepPlayQueue(q: PlayQueue, index: number, onSelected?: () => void): vo
     target,
     patientIdForRecording(get().patients, target),
     () => {
+      // N77: each step plays by itself, unless `onSelected` says otherwise (the file arrows keep a paused video paused).
+      set({ playCarry: playOnceLoaded(target.id) })
       onSelected?.()
       const latest = get().playQueue
       if (!latest || latest.playlistId !== q.playlistId || latest.dropId !== q.dropId) return
@@ -901,7 +909,8 @@ export const useAppStore = create<AppState>((set, get) => ({
           selectedRecording: recording,
           selectedPatientId: patientId,
           currentFrame: 0,
-          annotation: null
+          annotation: null,
+          playCarry: null
         }
       })
       onSelected?.()
@@ -1245,6 +1254,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   playQueue: null,
+  playCarry: null,
+  setPlayCarry: (playCarry) => set({ playCarry }),
   startPlayAll: async (playlistId) => {
     const detail = await window.api.playlists.getTree(playlistId)
     const items = flattenRecordings(detail.items)
@@ -1257,11 +1268,12 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().selectRecording(
       items[0],
       patientIdForRecording(get().patients, items[0]),
-      () => set({ playQueue: { playlistId, playlistName: detail.name, items, index: 0 } }),
+      () => set({ playQueue: { playlistId, playlistName: detail.name, items, index: 0 }, playCarry: playOnceLoaded(items[0].id) }),
       { playAllStep: true }
     )
   },
-  stopPlayAll: () => set({ playQueue: null }),
+  // A file still loading must not start once Play all has been stopped.
+  stopPlayAll: () => set({ playQueue: null, playCarry: null }),
   startDropPlay: (recordings, label) => {
     const start = dropPlayStart(recordings, label, dropQueueSeq + 1)
     if (start.kind === 'none') return
@@ -1269,11 +1281,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { first } = start
     if (start.kind === 'loop') {
       // D1: one file opens and loops, with no bar -- even when it is the recording already on screen.
-      get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ repeat: true, playQueue: null }))
+      get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ repeat: true, playQueue: null, playCarry: playOnceLoaded(first.id) }))
       return
     }
     dropQueueSeq++
-    get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ playQueue: start.queue, repeat: false }), { playAllStep: true })
+    get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ playQueue: start.queue, repeat: false, playCarry: playOnceLoaded(first.id) }), { playAllStep: true })
   },
   reloadPlayQueue: async () => {
     const q = get().playQueue
