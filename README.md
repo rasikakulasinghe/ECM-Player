@@ -349,6 +349,7 @@ Issues and pull requests are welcome. Please:
 | --- | --- |
 | [User Introduction](<resource docs/ECM Player — User Introduction.md>) ([PDF](<resource docs/ECM Player — User Introduction.pdf>)) | Everyone: every screen explained, with pictures |
 | [Build and Deploy Guide](<resource docs/ECM Player — Build and Deploy Guide.md>) | Building the Windows installer and rolling it out |
+| [Architecture](<resource docs/ECM Player — Architecture.md>) | Developers: how the app is built, and why |
 
 ## Author and support
 

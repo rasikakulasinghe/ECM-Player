@@ -15,7 +15,7 @@ Cardiac video review desktop app: browse patient folders, play/transcode recordi
 - Renderer: `src/renderer/src/` — components in `components/`, state in `state/store.ts`.
 - Shared contract: `src/shared/types.ts` — also where the renderer-to-main API surface (`PreloadApi`) is declared.
 - Changing `package.json` `build`, the installer, the app icon, or cutting a release? Read `resource docs/ECM Player — Build and Deploy Guide.md` first.
-- Fixing an item from `CODE-REVIEW-FINDINGS.md` (F/T/D ids)? Follow its "How to use this document" section first.
+- Fixing an open finding (N/NT ids), or meeting a review code in a comment? See `resource docs/ECM Player — Architecture.md` §30 (open findings) and §27 (decisions D/ND, what the codes mean).
 
 ## Running and verifying
 
