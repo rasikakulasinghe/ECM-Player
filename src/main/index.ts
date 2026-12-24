@@ -3,7 +3,8 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isAllowedExternalUrl, isOwnPage } from './navGuard'
 import { is } from './is-dev'
-import { getDb, getStartupRecovery, initDb, type DbRecovery } from './db'
+import { getDb, getStartupRecovery, initDb, setSaveFailingListener, type DbRecovery } from './db'
+import { safeSend } from './safeSend'
 import { releaseAllBorrowed } from './borrowed'
 import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
@@ -208,6 +209,8 @@ app.setAppUserModelId('com.ecmplayer.app')
 
 app.whenReady().then(async () => {
   if (!gotSingleInstanceLock) return
+  // N3: one warning in the window while changes can't be saved to disk (it asks for the state on load).
+  setSaveFailingListener((failing) => safeSend(mainWindow, 'library:saveFailing', failing))
   try {
     await initDb()
     // Status flags only -- a bad stored list or a slow share must not stop or delay the app opening (F17).

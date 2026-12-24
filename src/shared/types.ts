@@ -705,6 +705,8 @@ export interface PreloadApi {
   library: {
     /** Called once missing thumbnails were rebuilt after startup, also when that happened before subscribing. */
     onThumbnailsRepaired: (cb: () => void) => () => void
+    /** Called when changes can't be saved to disk (true; the app keeps retrying), and once they are saved (false). */
+    onSaveFailing: (cb: (failing: boolean) => void) => () => void
     /** Scans every source folder in turn, or only `sourcePath` when given (it must be listed). */
     scan: (sourcePath?: string) => Promise<ScanResult>
     getPatientTree: () => Promise<PatientTreeNode[]>

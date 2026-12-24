@@ -5,6 +5,7 @@ import initSqlJs, { type Database as SqlJsDatabase } from 'sql.js'
 import { loadDbFile, writeDbFileAtomic, type DbRecovery } from './dbFile'
 import { wrap, type Db } from './dbWrap'
 import { createTables, migrate } from './dbSchema'
+import { createPersistRetry } from './persistRetry'
 
 export type { Db } from './dbWrap'
 export type { DbRecovery } from './dbFile'
@@ -24,6 +25,23 @@ let startupRecovery: DbRecovery | null = null
 function persist(): void {
   if (!rawDb || !dbFilePath) return
   writeDbFileAtomic(dbFilePath, rawDb.export())
+}
+
+let onSaveFailing: (failing: boolean) => void = () => {}
+const persistRetry = createPersistRetry({
+  isDirty: () => !!db && db.isDirty(),
+  flush: () => db?.flush(),
+  onFailingChange: (failing) => onSaveFailing(failing)
+})
+
+/** N3: true while changes are in memory but can't be saved to disk (they are retried until saved). */
+export function isSaveFailing(): boolean {
+  return persistRetry.isFailing()
+}
+
+/** Told whenever `isSaveFailing()` changes. */
+export function setSaveFailingListener(listener: (failing: boolean) => void): void {
+  onSaveFailing = listener
 }
 
 /** What load-time recovery did, if anything (shown to the user once the window is up). */
@@ -49,7 +67,10 @@ export async function initDb(): Promise<void> {
 
   createTables(rawDb)
 
-  db = wrap(rawDb, persist)
+  db = wrap(rawDb, persist, (err) => {
+    console.error('[db] save failed, will retry:', err)
+    persistRetry.failed()
+  })
   migrate(rawDb, db) // persists once, after its transaction commits
 }
 

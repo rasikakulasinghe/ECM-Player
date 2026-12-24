@@ -61,7 +61,8 @@ export function createAnnotation(
        ON CONFLICT(recording_id) DO UPDATE SET base_path = excluded.base_path, shapes_json = excluded.shapes_json, updated_at = excluded.updated_at, view_json = excluded.view_json`
     )
     .run(recordingId, basePath, shapesJson, now, now, viewJson(options.view))
-  if (previousBase && previousBase !== basePath && !options.keepReplacedBase) {
+  // N3: while the new row is not on disk yet, the library file still refers to the old base.
+  if (previousBase && previousBase !== basePath && !options.keepReplacedBase && !getDb().isDirty()) {
     try {
       // The replaced row's base is no longer referenced by anything.
       if (existsSync(previousBase)) unlinkSync(previousBase)

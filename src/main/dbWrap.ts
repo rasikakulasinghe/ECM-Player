@@ -25,18 +25,19 @@ export interface Db {
   /**
    * True when memory holds changes the disk file does not (a persist failed).
    * A failed persist does not roll memory back (sql.js cannot export inside an
-   * open transaction); the change stays, is flagged, and every later successful
-   * write or `flush()` writes it all out.
+   * open transaction): the change is made, the write returns normally (N3), and
+   * every later successful write or `flush()` writes it all out. Only then is
+   * it safe to delete a file the previous version on disk still refers to.
    */
   isDirty: () => boolean
   /** Retries a pending persist. No-op when clean; throws `PersistFailedError` if it fails again. */
   flush: () => void
 }
 
-/** The change is in memory but could not be written to disk; it is retried on the next change and at quit. */
+/** Thrown by `flush()` only: the changes are in memory but could not be written to disk; they are retried. */
 export class PersistFailedError extends Error {
   constructor(cause?: unknown) {
-    super('Saved in memory, not on disk. It will be retried on the next change.')
+    super('Saved in memory, not on disk. It will be retried.')
     this.name = 'PersistFailedError'
     if (cause !== undefined) (this as { cause?: unknown }).cause = cause
   }
@@ -67,9 +68,11 @@ export const ASYNC_TRANSACTION_MESSAGE = 'db.transaction callback must be synchr
 /**
  * Wraps a sql.js database in the small better-sqlite3-like API the app uses.
  * `persist` is called after every write made outside a transaction, and once
- * per committed outermost transaction.
+ * per committed outermost transaction. When it fails after a write, the write
+ * still counts as made (N3): `onPersistFailed` is told, and nothing is thrown,
+ * so no caller can mistake it for a rollback.
  */
-export function wrap(sqlDb: SqlJsDatabase, persist: () => void): Db {
+export function wrap(sqlDb: SqlJsDatabase, persist: () => void, onPersistFailed: (err: unknown) => void = () => {}): Db {
   let depth = 0
   let dirty = false
 
@@ -85,8 +88,16 @@ export function wrap(sqlDb: SqlJsDatabase, persist: () => void): Db {
     dirty = false
   }
 
+  function persistAfterWrite(): void {
+    try {
+      persistNow()
+    } catch (err) {
+      onPersistFailed(err)
+    }
+  }
+
   function persistUnlessInTransaction(): void {
-    if (depth === 0) persistNow()
+    if (depth === 0) persistAfterWrite()
   }
 
   function transaction<T>(fn: () => T): T {
@@ -127,8 +138,8 @@ export function wrap(sqlDb: SqlJsDatabase, persist: () => void): Db {
       throw err
     }
     // sql.js refuses export() while a transaction is open, so persist only now.
-    // If this throws, the on-disk file stays the last good version and the DB is dirty.
-    persistNow()
+    // If this fails, the on-disk file stays the last good version and the DB is dirty.
+    persistAfterWrite()
     return result
   }
 

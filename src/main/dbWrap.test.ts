@@ -116,11 +116,17 @@ describe('transaction', () => {
     expect(count()).toBe(0)
   })
 
-  it('propagates a persist failure after commit', () => {
-    const failing = wrap(raw, () => {
-      throw new Error('disk full')
-    })
-    expect(() => failing.transaction(() => failing.prepare('INSERT INTO t (v) VALUES (?)').run('a'))).toThrow(PersistFailedError)
+  it('a persist failure after commit is reported, not thrown (N3)', () => {
+    const errors: unknown[] = []
+    const failing = wrap(
+      raw,
+      () => {
+        throw new Error('disk full')
+      },
+      (err) => errors.push(err)
+    )
+    expect(failing.transaction(() => failing.prepare('INSERT INTO t (v) VALUES (?)').run('a').lastInsertRowid)).toBe(1)
+    expect(errors).toEqual([expect.any(PersistFailedError)])
   })
 })
 
@@ -153,39 +159,54 @@ describe('transaction + atomic file persist (V-7)', () => {
   })
 })
 
-describe('failed persist (E-63)', () => {
+describe('failed persist (E-63, N3)', () => {
   let failing: boolean
   let flushed: number[]
+  let reported: unknown[]
   beforeEach(() => {
     failing = false
     flushed = []
-    db = wrap(raw, () => {
-      if (failing) throw new Error('disk full')
-      flushed.push(count())
-    })
+    reported = []
+    db = wrap(
+      raw,
+      () => {
+        if (failing) throw new Error('disk full')
+        flushed.push(count())
+      },
+      (err) => reported.push(err)
+    )
   })
 
-  it('keeps the row in memory, throws PersistFailedError and marks dirty', () => {
+  it('a write counts as made: it returns normally, is reported and marks dirty', () => {
     failing = true
-    expect(() => db.prepare('INSERT INTO t (v) VALUES (?)').run('a')).toThrow(PersistFailedError)
+    expect(db.prepare('INSERT INTO t (v) VALUES (?)').run('a')).toEqual({ lastInsertRowid: 1 })
     expect(count()).toBe(1)
     expect(db.isDirty()).toBe(true)
+    expect(reported).toEqual([expect.any(PersistFailedError)])
+  })
+
+  it('a real database error is still thrown, and is not reported as a failed save', () => {
+    failing = true
+    expect(() => db.prepare('INSERT INTO t (id, v) VALUES (1, ?), (1, ?)').run('a', 'b')).toThrow()
+    expect(count()).toBe(0)
+    expect(db.isDirty()).toBe(false)
+    expect(reported).toEqual([])
   })
 
   it('writes both rows on the next successful write and clears dirty', () => {
     failing = true
-    expect(() => db.prepare('INSERT INTO t (v) VALUES (?)').run('a')).toThrow(PersistFailedError)
+    db.prepare('INSERT INTO t (v) VALUES (?)').run('a')
     failing = false
     db.prepare('INSERT INTO t (v) VALUES (?)').run('b')
     expect(flushed).toEqual([2])
     expect(db.isDirty()).toBe(false)
   })
 
-  it('flush() retries, and is a no-op when clean', () => {
+  it('flush() retries, throws when it fails again, and is a no-op when clean', () => {
     db.flush()
     expect(flushed).toEqual([])
     failing = true
-    expect(() => db.exec("INSERT INTO t (v) VALUES ('a')")).toThrow(PersistFailedError)
+    db.exec("INSERT INTO t (v) VALUES ('a')")
     expect(() => db.flush()).toThrow(PersistFailedError)
     failing = false
     db.flush()
@@ -195,12 +216,12 @@ describe('failed persist (E-63)', () => {
 
   it('a failed COMMIT persist keeps the committed rows and marks dirty', () => {
     failing = true
-    expect(() =>
-      db.transaction(() => {
-        db.prepare('INSERT INTO t (v) VALUES (?)').run('a')
-        db.prepare('INSERT INTO t (v) VALUES (?)').run('b')
-      })
-    ).toThrow(PersistFailedError)
+    const result = db.transaction(() => {
+      db.prepare('INSERT INTO t (v) VALUES (?)').run('a')
+      db.prepare('INSERT INTO t (v) VALUES (?)').run('b')
+      return 'done'
+    })
+    expect(result).toBe('done')
     expect(count()).toBe(2)
     expect(db.isDirty()).toBe(true)
     failing = false

@@ -109,6 +109,18 @@ const api: PreloadApi = {
         thumbsListeners.delete(cb)
       }
     },
+    onSaveFailing: (cb: (failing: boolean) => void) => {
+      const listener = (_event: unknown, failing: boolean): void => cb(failing)
+      ipcRenderer.on('library:saveFailing', listener)
+      // It may have started before this page was loaded (e.g. the first save at startup).
+      void (ipcRenderer.invoke('library:isSaveFailing') as Promise<boolean>).then(
+        (failing) => {
+          if (failing) cb(true)
+        },
+        () => undefined
+      )
+      return () => ipcRenderer.removeListener('library:saveFailing', listener)
+    },
     scan: (sourcePath?: string) => ipcRenderer.invoke('library:scan', sourcePath) as Promise<ScanResult>,
     getPatientTree: () => ipcRenderer.invoke('library:getPatientTree') as Promise<PatientTreeNode[]>,
     getPatientNames: () => ipcRenderer.invoke('library:getPatientNames') as Promise<{ id: string; name: string }[]>,

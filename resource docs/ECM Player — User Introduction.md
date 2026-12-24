@@ -793,4 +793,5 @@ You never need these, but they save time. The playing and picture keys work on t
 | I want bigger text | Settings › General › Text size |
 | I deleted a playlist by mistake | Click **Undo** straight away. The recordings were never deleted |
 | Where is my information stored? | In a small database in your Windows user folder (`%APPDATA%\ecm-player`). Your recordings stay where they were. Nothing is ever sent over the internet |
+| A bar says my latest changes are not saved to the disk yet | The disk is full, or something is blocking the app's database. Your changes are kept while the app is open, and saving is tried again by itself. Free some space and wait until the bar goes away before you close the app |
 | Who do I contact? | Dr Rasika Kulasinghe: see Settings › About Developer, or open an issue on the project's GitHub page |

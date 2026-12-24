@@ -1,7 +1,7 @@
 import { reportFailure } from './lib/reportFailure'
 import { runStartupLoads } from './lib/startupLoads'
 import { appEscapeAction } from './lib/escapeLayer'
-import { useEffect, useMemo } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { projectorMemory, refreshAfterMissing, useAppStore } from './state/store'
 import { awayPayload } from './lib/projectorMirror'
 import TitleBar from './components/TitleBar'
@@ -83,6 +83,10 @@ export default function App(): JSX.Element {
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [])
+
+  // N3: changes the app could not save to disk yet. Not a toast: the next message would replace it at once.
+  const [saveFailing, setSaveFailing] = useState(false)
+  useEffect(() => window.api.library.onSaveFailing(setSaveFailing), [])
 
   // Text-size preference scales the whole UI from its CSS root font-size.
   useEffect(() => {
@@ -286,6 +290,14 @@ export default function App(): JSX.Element {
       style={{ height: '100%', display: 'flex', flexDirection: 'column', background: 'var(--bg-app)', color: 'var(--text)' }}
     >
       <TitleBar />
+      {/* Always mounted, like the toasts: a live region added together with its text is not announced. */}
+      <div role="alert" style={{ flex: 'none' }}>
+        {saveFailing ? (
+          <div style={{ padding: '8px 16px', background: 'var(--bg-button)', borderBottom: '2px solid var(--danger)', fontSize: 13 }}>
+            Your latest changes are not saved to the disk yet. ECM Player keeps trying. Check that the disk is not full, and keep the app open until this message goes away.
+          </div>
+        ) : null}
+      </div>
       <FirstRunTour />
       <div role="tabpanel" id={MAIN_TABPANEL_ID} aria-labelledby={mainTabId(tab)} style={{ flex: 1, display: 'flex', minHeight: 0 }}>
         {tab === 'player' ? (

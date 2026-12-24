@@ -12,7 +12,7 @@ import { readdirFollowingLinks } from '../scan'
 import { findPatientFolders } from '../patientFolders'
 import { walkFiles } from '../folderWalk'
 import { copyViaPart, writeFileViaTemp } from '../partFiles'
-import { getDb, getSetting, setSetting } from '../db'
+import { getDb, getSetting, isSaveFailing, setSetting } from '../db'
 import { scanSources } from '../scan'
 import { NO_SOURCES_MESSAGE } from '../scanSources'
 import { addSource, firstExistingSource, readSourceFolders, samePath, SOURCE_FOLDERS_KEY, sourceOf, visibleAssessment } from '../sourceFolders'
@@ -236,6 +236,8 @@ export function registerLibraryHandlers(): void {
     if (!isIdList(ids)) throw new Error('Expected a list of recording ids.')
     return shownRecordingIds(getDb(), ids)
   })
+
+  ipcMain.handle('library:isSaveFailing', (): boolean => isSaveFailing())
 
   ipcMain.handle('library:getPatientNames', (): { id: string; name: string }[] =>
     getDb().prepare('SELECT id, name FROM patients').all() as { id: string; name: string }[]
