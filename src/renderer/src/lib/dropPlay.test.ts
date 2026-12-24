@@ -3,13 +3,16 @@ import type { Recording } from '@shared/types'
 import { dropEnding, dropPlayStart } from './dropPlay'
 
 describe('dropEnding (N131)', () => {
-  it('only the newest drop plays or imports, whichever is read first', () => {
-    expect(dropEnding(true, false)).toBe('go')
-    expect(dropEnding(false, false)).toBe('overtaken')
-    expect(dropEnding(false, true)).toBe('overtaken')
+  it('an older drop read last does not take over from a newer one that started', () => {
+    expect(dropEnding(1, 2, false)).toBe('overtaken')
+    expect(dropEnding(1, 2, true)).toBe('overtaken')
+  })
+  it('a newer drop takes over, and one with nothing to play stops no other', () => {
+    expect(dropEnding(2, 1, false)).toBe('go')
+    expect(dropEnding(1, 0, false)).toBe('go')
   })
   it('starts nothing behind a dialog opened meanwhile', () => {
-    expect(dropEnding(true, true)).toBe('blocked')
+    expect(dropEnding(1, 0, true)).toBe('blocked')
   })
 })
 

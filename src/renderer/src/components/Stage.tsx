@@ -2049,19 +2049,19 @@ export default function Stage(): JSX.Element {
   // brightness/contrast popover, then draw mode, then full screen, then zoom
   // -- one layer per press. Attached with `capture: true` and, when a layer is
   // actually closed, stops the event with `stopImmediatePropagation` so it
-  // never also reaches App.tsx's own (bubble-phase) Escape handler. When the
-  // Settings dialog is open, this does nothing and lets that bubble-phase
-  // handler close it first, per the frozen Esc-layering order. When none of
+  // never also reaches App.tsx's own (bubble-phase) Escape handler. When a
+  // dialog is open, this does nothing and lets the dialog's own handler, or
+  // that bubble-phase one, close it first. When none of
   // this component's layers are open, it does nothing and lets the keypress
   // fall through exactly as before (e.g. clearing search in App.tsx).
   useEffect(() => {
     function onKeyDownCapture(e: KeyboardEvent): void {
       if (e.key !== 'Escape') return
       const layer = stageEscLayer({
-        // Settings closes first; the leave prompt's own Escape (Cancel) keeps the label being typed;
-        // a menu elsewhere (e.g. the file list's study-type menu) closes on its own Escape.
+        // An open dialog closes first (N130); the leave prompt's own Escape (Cancel) keeps the label being
+        // typed; a menu elsewhere (e.g. the file list's study-type menu) closes on its own Escape.
         othersFirst:
-          useAppStore.getState().settingsOpen || leavePromptOpenRef.current || (e.target instanceof Element && !!e.target.closest('[role="menu"]')),
+          !!document.querySelector('[aria-modal="true"]') || leavePromptOpenRef.current || (e.target instanceof Element && !!e.target.closest('[role="menu"]')),
         brightnessOpen: bcOpen,
         drawMode,
         rightLabel: !!comparePanelRef.current?.hasTextDraft(),

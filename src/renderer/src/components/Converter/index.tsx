@@ -227,7 +227,8 @@ export default function Converter(): JSX.Element {
     if (!resumeBanner) return
     // Only what didn't finish -- re-running everything would make duplicate copies -- each with its own settings (N30).
     const pending = resumeGroups(resumeBanner)
-    setForm({
+    // A new batch already prepared here stays as it is (N125, N126): the resumed jobs carry their own settings.
+    if (sources.length === 0) setForm({
       sources: resumeBanner.sources,
       format: resumeBanner.options.format,
       preset: resumeBanner.options.preset ?? 'custom',

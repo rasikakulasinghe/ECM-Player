@@ -23,6 +23,7 @@ describe('cleanIpcError', () => {
 
   it('strips the name of any kind of error (N135)', () => {
     expect(cleanIpcError(new Error("Error invoking remote method 'x:y': TypeError: Bad id"))).toBe('Bad id')
+    expect(cleanIpcError(new Error("Error invoking remote method 'x:y': TypeError [ERR_INVALID_ARG_TYPE]: Bad path"))).toBe('Bad path')
     expect(cleanIpcError(new Error("Error invoking remote method 'x:y': Reading failed: Error: disk"))).toBe('Reading failed: Error: disk')
   })
 

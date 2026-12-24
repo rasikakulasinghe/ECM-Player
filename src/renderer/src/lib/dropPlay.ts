@@ -3,11 +3,11 @@ import type { Recording } from '@shared/types'
 // Guide §12 drop to play: how a drop's recordings start playing.
 
 /**
- * What a drop may still do once it has been read (N131): a newer drop takes its place, and nothing starts
- * behind a dialog opened meanwhile.
+ * What drop number `drop` may still do once it has been read (N131): a newer one that already started keeps
+ * the player (one with nothing to play takes nothing over), and nothing starts behind a dialog opened meanwhile.
  */
-export function dropEnding(newest: boolean, dialogOpen: boolean): 'overtaken' | 'blocked' | 'go' {
-  if (!newest) return 'overtaken'
+export function dropEnding(drop: number, newestStarted: number, dialogOpen: boolean): 'overtaken' | 'blocked' | 'go' {
+  if (drop < newestStarted) return 'overtaken'
   return dialogOpen ? 'blocked' : 'go'
 }
 

@@ -14,18 +14,19 @@ export function verifyHeading(r: Pick<ImportVerifyResult, 'ok' | 'badFileCount' 
   return `${parts.join(' · ')}.`
 }
 
-const WHY: Record<ImportLeftOutFile['why'], string> = {
-  damaged: 'damaged',
-  missing: 'missing from the export',
-  unsupported: 'not a recording the app can keep'
+const TITLES: Record<ImportLeftOutFile['why'], (n: number) => string> = {
+  damaged: (n) => `${count(n, 'file')} left out (damaged)`,
+  missing: (n) => `${count(n, 'file')} left out (missing from the export)`,
+  unsupported: (n) => `${count(n, 'file')} left out (a kind of file the app does not keep)`,
+  drawings: (n) => `${count(n, 'picture')} imported without editable drawings (damaged or missing)`
 }
 
 /** The done step's lists of files that were not imported, one per reason (N128); empty when all were. */
 export function filesLeftOutGroups(files: readonly ImportLeftOutFile[]): { title: string; relativePaths: string[] }[] {
-  return (Object.keys(WHY) as ImportLeftOutFile['why'][])
+  return (Object.keys(TITLES) as ImportLeftOutFile['why'][])
     .map((why) => ({ why, relativePaths: files.filter((f) => f.why === why).map((f) => f.relativePath) }))
     .filter((g) => g.relativePaths.length > 0)
-    .map(({ why, relativePaths }) => ({ title: `${count(relativePaths.length, 'file')} left out (${WHY[why]})`, relativePaths }))
+    .map(({ why, relativePaths }) => ({ title: TITLES[why](relativePaths.length), relativePaths }))
 }
 
 /** The done step's line about notes and bookmarks that were left out, or null when there are none. */

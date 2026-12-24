@@ -543,10 +543,13 @@ export interface ImportResolutions {
   copyTo?: string | null
 }
 
-/** A file of the package that was not imported (guide §15). 'unsupported': not a kind of file the app keeps. */
+/**
+ * A file of the package that was not imported (guide §15). 'unsupported': not a kind of file the app keeps.
+ * 'drawings': the picture was imported, but its editable drawings were damaged or missing.
+ */
 export interface ImportLeftOutFile {
   relativePath: string
-  why: 'damaged' | 'missing' | 'unsupported'
+  why: 'damaged' | 'missing' | 'unsupported' | 'drawings'
 }
 
 export interface ImportRunResult {

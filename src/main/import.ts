@@ -425,7 +425,8 @@ export async function runImport(
     emit({ phase: 'importing', current: i + 1, total: allMediaPaths.length, label: relativePath })
     const sourcePath = packageFile(folderPath, relativePath)
     if (!sourcePath || !existsSync(sourcePath)) {
-      filesLeftOut.push({ relativePath, why: 'missing' })
+      // Null: a link leading outside the package, which the check step also calls damaged.
+      filesLeftOut.push({ relativePath, why: sourcePath ? 'missing' : 'damaged' })
       continue
     }
 
@@ -474,17 +475,21 @@ export async function runImport(
   const importedMediaPaths = new Set(probedFiles.map((f) => f.relativePath))
   const annotationCopies: { mediaPath: string; shapesJson: string; base: string; view: AnnotationView | null }[] = []
   for (const a of annotations) {
+    if (!importedMediaPaths.has(a.mediaPath)) continue
     const source = packageFile(folderPath, a.basePath)
+    const checksum = manifest.checksums?.[a.basePath]
     // Only bases the package itself lists (and checksums), and only well-formed shape lists.
-    if (!importedMediaPaths.has(a.mediaPath) || !source || !manifest.checksums?.[a.basePath] || !existsSync(source)) continue
-    if (manifest.checksums[a.basePath] !== (await sha1File(source))) continue
-    if (!isValidShapesJson(a.shapesJson)) continue
+    if (!source || !checksum || !existsSync(source) || checksum !== (await sha1File(source)) || !isValidShapesJson(a.shapesJson)) {
+      filesLeftOut.push({ relativePath: a.mediaPath, why: 'drawings' })
+      continue
+    }
     try {
       const base = newAnnotationBasePath()
-      await copyViaPart(source, base, manifest.checksums[a.basePath])
+      await copyViaPart(source, base, checksum)
       annotationCopies.push({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, base, view: a.view })
     } catch {
       // The picture itself imports fine; it just won't be re-editable.
+      filesLeftOut.push({ relativePath: a.mediaPath, why: 'drawings' })
     }
   }
 

@@ -10,11 +10,16 @@ describe('filesLeftOutGroups (N128)', () => {
       filesLeftOutGroups([
         { relativePath: 'media/a/1.mp4', why: 'missing' },
         { relativePath: 'media/a/2.mp4', why: 'damaged' },
-        { relativePath: 'media/b/3.mp4', why: 'missing' }
+        { relativePath: 'media/b/3.mp4', why: 'missing' },
+        { relativePath: 'media/b/4.png', why: 'drawings' },
+        { relativePath: 'media/b/5.txt', why: 'unsupported' },
+        { relativePath: 'media/b/6.txt', why: 'unsupported' }
       ])
     ).toEqual([
       { title: '1 file left out (damaged)', relativePaths: ['media/a/2.mp4'] },
-      { title: '2 files left out (missing from the export)', relativePaths: ['media/a/1.mp4', 'media/b/3.mp4'] }
+      { title: '2 files left out (missing from the export)', relativePaths: ['media/a/1.mp4', 'media/b/3.mp4'] },
+      { title: '2 files left out (a kind of file the app does not keep)', relativePaths: ['media/b/5.txt', 'media/b/6.txt'] },
+      { title: '1 picture imported without editable drawings (damaged or missing)', relativePaths: ['media/b/4.png'] }
     ])
   })
 })

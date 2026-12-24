@@ -201,7 +201,7 @@ Click the round **Play** button under the video, or press <kbd>Space</kbd>. Pres
 - At the top it says **Patient folder** and the patient's name, with an arrow that hides the list.
 - Click any picture (thumbnail) to play that recording. The one playing has a blue frame and a ▶ mark.
 - The buttons under the name change the layout (one column, two columns or a list) and the size (small, medium or large pictures). Under them are the two filter rows.
-- In one or two columns each picture shows its label at the top left and its length, or "Picture", at the bottom right. In the list each line shows the file name with the date, length and frames per second.
+- In one or two columns each picture shows its label at the top left and its length, or "Picture", at the bottom right. A file without a picture shows "No preview" and its name. Point at any of them to see the file name. In the list each line shows the file name with the date, length and frames per second.
 - Hold <kbd>Ctrl</kbd> and click two thumbnails, then click **Compare** to show them side by side (section 7).
 - You can put the file list on the left of the video in Settings › General.
 
@@ -509,7 +509,7 @@ From then on, anything saved into that folder appears in the playlist automatica
 - **An export folder** (one with `export.json`) opens Import instead (section 15).
 - Files that are new to the app join the library for good, as **Browse files on disk…** does; files already in it are simply opened. Anything that can't be played (for example a text file or an empty folder) is named in one message, and the rest still play.
 - If you have unsaved drawings on screen, you are asked first (Save, Discard or Cancel); Cancel starts nothing.
-- "Reading what was dropped…" stays on the screen until the app is ready. If you drop something else meanwhile, the newest drop is the one that plays. If a dialog is open when the app is ready, nothing starts: close it and drop again.
+- "Reading what was dropped…" stays on the screen until the app is ready. If you drop something else meanwhile, the newest drop that can be played takes over. If a dialog is open when the app is ready, nothing starts: close it and drop again.
 
 ## 13. Projector and hiding patient names
 
@@ -605,7 +605,7 @@ Import opens an export folder made on another computer and adds everything in it
 
 Importing the same export again never replaces a picture that has drawings in your app: your version stays.
 
-7. When it is done, a summary lists what was added. Files that were left out, because they are damaged or missing from the export, are counted and named. It also says how many notes and bookmarks were left out because the export does not say which recording they belong to (early versions of the app), or because that recording was not imported. Click **Open playlist** to go straight to it, or **Done**.
+7. When it is done, a summary lists what was added. Files that were left out, because they are damaged, missing from the export or of a kind the app does not keep, are counted and named. So are pictures whose editable drawings could not be read. It also says how many notes and bookmarks were left out because the export does not say which recording they belong to (early versions of the app), or because that recording was not imported. Click **Open playlist** to go straight to it, or **Done**.
 
 <img src="../docs/screenshots/32-import-done.png" alt="Import complete" width="100%">
 

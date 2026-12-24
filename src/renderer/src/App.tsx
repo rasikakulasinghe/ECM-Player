@@ -2,7 +2,6 @@ import { reportFailure } from './lib/reportFailure'
 import { runStartupLoads } from './lib/startupLoads'
 import { isFirstRun } from './state/initialSettings'
 import { appEscapeAction, shortcutMayOpen } from './lib/escapeLayer'
-import { createLatestRequest } from './lib/latestRequest'
 import { dropEnding } from './lib/dropPlay'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { projectorMemory, refreshAfterMissing, useAppStore } from './state/store'
@@ -245,21 +244,25 @@ export default function App(): JSX.Element {
     void readDrop(paths, all.length - paths.length)
   }
 
-  // N131: the newest drop wins, and the message stays for as long as any drop is being read.
-  const dropRequests = useRef(createLatestRequest())
+  // N131: a newer drop is not replaced by an older one read later, and the message stays while any is being read.
+  const drops = useRef({ last: 0, newestStarted: 0 })
   const [dropsReading, setDropsReading] = useState(0)
   async function readDrop(paths: string[], pathless: number): Promise<void> {
-    const token = dropRequests.current.begin()
+    const drop = ++drops.current.last
     setDropsReading((n) => n + 1)
     try {
-      await playDropped(paths, pathless, () => dropEnding(dropRequests.current.isLatest(token), openModals() > 0))
+      await playDropped(paths, pathless, () => {
+        const end = dropEnding(drop, drops.current.newestStarted, openModals() > 0)
+        if (end === 'go') drops.current.newestStarted = drop
+        return end
+      })
     } finally {
       setDropsReading((n) => n - 1)
     }
   }
 
   /** Guide §12 / §15: an export set opens Import; anything else plays, and folders of patient folders join Sources. */
-  async function playDropped(paths: string[], pathless: number, ending: () => ReturnType<typeof dropEnding>): Promise<void> {
+  async function playDropped(paths: string[], pathless: number, startNow: () => ReturnType<typeof dropEnding>): Promise<void> {
     const store = useAppStore.getState()
     if (paths.length === 0) {
       store.showToast(dropMessage({ playing: 0, skipped: [], sourcesAdded: [], sourceRefusals: [], pathless }) ?? '', 5000)
@@ -273,7 +276,7 @@ export default function App(): JSX.Element {
       return
     }
     if ('import' in result) {
-      const end = ending()
+      const end = startNow()
       if (end === 'blocked') store.showToast('A dialog was open, so the export folder was not imported. Close the dialog, then drop it again.', 8000)
       if (end !== 'go') return
       if (result.others > 0) store.showToast('Only the export folder is imported. Drop one export folder at a time.')
@@ -293,14 +296,13 @@ export default function App(): JSX.Element {
       // A dropped file may be one that was missing: its bookmark, notes and playlist rows show again.
       void refreshAfterMissing()
     }
-    const end = ending()
-    const blocked = end === 'blocked' && result.recordings.length > 0
+    const start = result.recordings.length > 0 ? startNow() : null
     const messages = [
       dropMessage({ playing: result.recordings.length, skipped: result.skipped, sourcesAdded: result.sourcesAdded, sourceRefusals: result.sourceRefusals, pathless }),
-      blocked ? 'A dialog was open, so what was dropped did not start playing. Close the dialog, then drop it again.' : null
+      start === 'blocked' ? 'A dialog was open, so what was dropped did not start playing. Close the dialog, then drop it again.' : null
     ].filter(Boolean)
     if (messages.length) useAppStore.getState().showToast(messages.join(' '), 8000)
-    if (result.recordings.length && end === 'go') useAppStore.getState().startDropPlay(result.recordings, result.label)
+    if (start === 'go') useAppStore.getState().startDropPlay(result.recordings, result.label)
   }
 
   return (

@@ -24,7 +24,7 @@ export function leavePromptAfter<T extends { reason: LeaveReason }>(pending: T |
 export type StageEscLayer = 'brightness' | 'rightLabel' | 'label' | 'drawMenu' | 'drawMode' | 'fullscreen' | 'zoomMode' | 'rightZoom' | 'zoom' | null
 
 export interface StageEscState {
-  /** Settings, the leave prompt or a menu has Esc to itself. */
+  /** An open dialog or a menu has Esc to itself. */
   othersFirst: boolean
   brightnessOpen: boolean
   drawMode: boolean
