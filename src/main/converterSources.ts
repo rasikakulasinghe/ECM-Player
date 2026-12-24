@@ -1,6 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
+import { seriesKeyOf } from './converterPlan'
 import { byInstanceNumber, isDicomFile, readInstanceHeader, type DicomInstanceHeader } from './dicomHeader'
 import { isUnder } from './discCopies'
 import { walkFiles } from './folderWalk'
@@ -170,19 +171,34 @@ const MISSING_HINT = 'Check that the right disc or folder is there, then retry.'
  * Throws, with a count, when there are fewer files than when the series was added (N34). The DICOMDIR's
  * own errors cover the whole disc, so they only decide for an item saved without a count, whose DICOMDIR
  * is read every time: the list in memory may come from a read that had errors.
+ *
+ * A clip gets its own files only (N33). It names them by position, so the series must be the one it was
+ * split from, file for file.
  */
 export async function restoreSeries(
   item: ConverterSourceItem,
   deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void }
 ): Promise<readonly string[]> {
+  const files = await wholeSeries(item, deps)
+  const clip = item.dicomClip
+  if (!clip) return files
+  if (files.length !== item.dicomFileCount) throw new Error('The files of this series have changed since it was added -- add the source again.')
+  return files.slice(clip.start, clip.start + clip.count)
+}
+
+async function wholeSeries(
+  item: ConverterSourceItem,
+  deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void }
+): Promise<readonly string[]> {
+  const key = seriesKeyOf(item)
   if (item.dicomFiles) {
     const missing = item.dicomFiles.filter((f) => !existsSync(f)).length
     // A count only: file paths may carry the patient's name.
     if (missing > 0) throw new Error(`${missing} of this series' ${item.dicomFiles.length} files can't be found -- add the source again.`)
-    if (deps.seriesFiles(item.key).length === 0) deps.register(item.key, item.dicomFiles)
+    if (deps.seriesFiles(key).length === 0) deps.register(key, item.dicomFiles)
     return item.dicomFiles
   }
-  const listed = (): readonly string[] => deps.seriesFiles(item.key)
+  const listed = (): readonly string[] => deps.seriesFiles(key)
   const wanted = item.dicomFileCount
   const complete = (): boolean => wanted !== undefined && listed().length >= wanted && listed().every((f) => existsSync(f))
 

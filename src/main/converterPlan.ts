@@ -83,24 +83,44 @@ export function prepareFolders(folders: readonly string[], make: (dir: string) =
   if (usable === 0 && failure !== undefined) throw new Error(folderErrorMessage(failure))
 }
 
+/** The key a DICOM item's files are listed under: a clip's are its series' (N33). */
+export function seriesKeyOf(item: Pick<ConverterSourceItem, 'key' | 'dicomClip'>): string {
+  return item.dicomClip?.seriesKey ?? item.key
+}
+
 /**
  * Which re-enqueued jobs may replace their source's row (T8). A source whose job is still in flight
  * (running, or paused/canceled but not yet stopped) is left alone -- replacing it would start a second
- * concurrent copy -- and any other row for the same source is replaced rather than duplicated.
+ * concurrent copy -- and any other row for the same source is replaced rather than duplicated. The rows of
+ * a series' clips count as rows of the series (N33); `seriesOf` gives the series a queued row belongs to.
  */
-export function mergeEnqueued<J extends Pick<ConverterJobState, 'sourceKey'>>(queue: readonly J[], newJobs: readonly J[], inFlight: (job: J) => boolean): J[] {
-  const runningKeys = new Set(queue.filter(inFlight).map((j) => j.sourceKey))
+export function mergeEnqueued<J extends Pick<ConverterJobState, 'sourceKey'>>(
+  queue: readonly J[],
+  newJobs: readonly J[],
+  inFlight: (job: J) => boolean,
+  seriesOf: (job: J) => string = (job) => job.sourceKey
+): J[] {
+  const runningKeys = new Set(queue.filter(inFlight).flatMap((j) => [j.sourceKey, seriesOf(j)]))
   const fresh = newJobs.filter((j) => !runningKeys.has(j.sourceKey))
   const freshKeys = new Set(fresh.map((j) => j.sourceKey))
-  return [...queue.filter((j) => !freshKeys.has(j.sourceKey)), ...fresh]
+  return [...queue.filter((j) => !freshKeys.has(j.sourceKey) && !freshKeys.has(seriesOf(j))), ...fresh]
+}
+
+/** The queue with a series' row replaced, in place, by its clips' rows (N33); a clip already in flight keeps its own. */
+export function replaceWithClips<J extends Pick<ConverterJobState, 'sourceKey'>>(queue: readonly J[], row: J, clips: readonly J[], inFlight: (job: J) => boolean): J[] {
+  const others = queue.filter((j) => j !== row)
+  const running = new Set(others.filter(inFlight).map((j) => j.sourceKey))
+  const fresh = clips.filter((c) => !running.has(c.sourceKey))
+  const freshKeys = new Set(fresh.map((c) => c.sourceKey))
+  return queue.flatMap((j) => (j === row ? fresh : freshKeys.has(j.sourceKey) ? [] : [j]))
 }
 
 /**
  * The files a job reads (T10): a DICOM series' instance files plus its DICOMDIR (the series map may since
  * point elsewhere while the job still reads its own root, CR-13), or the source file.
  */
-export function jobReadPaths(item: Pick<ConverterSourceItem, 'key' | 'isDicom' | 'dicomRoot' | 'filePath'> | undefined, seriesFiles: (key: string) => readonly string[]): string[] {
+export function jobReadPaths(item: Pick<ConverterSourceItem, 'key' | 'isDicom' | 'dicomRoot' | 'filePath' | 'dicomClip'> | undefined, seriesFiles: (key: string) => readonly string[]): string[] {
   if (!item) return []
-  if (item.isDicom) return [...seriesFiles(item.key), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])]
+  if (item.isDicom) return [...seriesFiles(seriesKeyOf(item)), ...(item.dicomRoot ? [join(item.dicomRoot, 'DICOMDIR')] : [])]
   return item.filePath ? [item.filePath] : []
 }

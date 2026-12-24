@@ -284,6 +284,8 @@ export interface ConverterSourceItem {
   dicomFileCount?: number
   /** Whose series it was when it was added: the files read later must agree (N35). Absent in batches saved before this. */
   dicomIdentity?: DicomIdentity
+  /** Set when this is one clip of a series whose clips have different speeds (N33): which of the series' files, in order. */
+  dicomClip?: { seriesKey: string; start: number; count: number }
   /** The visit of a picked file that is already in the library -- lets the converted output be re-linked to the same patient. Null otherwise, and for DICOM. */
   assessmentId: number | null
 }

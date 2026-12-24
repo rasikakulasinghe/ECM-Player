@@ -1,6 +1,6 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, resolveFormat, skipReason } from './converterPlan'
+import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, replaceWithClips, resolveFormat, skipReason } from './converterPlan'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { normaliseRestoredJob, RESUME_PENDING } from './converterStop'
 
@@ -42,6 +42,23 @@ describe('mergeEnqueued (T8)', () => {
     const merged = mergeEnqueued(queue, [job('n1', 'a'), job('n2', 'b'), job('n3', 'c')], (j) => j.status === 'running' || j.id === '3')
     expect(merged.map((j) => j.id)).toEqual(['2', '3', 'n1'])
   })
+  // Clip rows are named after their series here: 's|1' is a clip of 's'.
+  const seriesOf = (j: J): string => j.sourceKey.split('|')[0]
+  it('running a series again replaces its old clip rows, unless one is in flight (N33)', () => {
+    const queue = [job('1', 's|1', 'done'), job('2', 's|2', 'error'), job('3', 't|1', 'done')]
+    expect(mergeEnqueued(queue, [job('n', 's')], () => false, seriesOf).map((j) => j.id)).toEqual(['3', 'n'])
+    expect(mergeEnqueued(queue, [job('n', 's')], (j) => j.id === '2', seriesOf).map((j) => j.id)).toEqual(['1', '2', '3'])
+  })
+  it('running one clip again leaves the other clips alone (N33)', () => {
+    const queue = [job('1', 's|1', 'done'), job('2', 's|2', 'error')]
+    expect(mergeEnqueued(queue, [job('n', 's|2')], (j) => j.id === '1', seriesOf).map((j) => j.id)).toEqual(['1', 'n'])
+  })
+  it('a split puts the clips where the series was, none twice (N33)', () => {
+    const row = job('s', 's', 'running')
+    const queue = [job('a', 'a', 'done'), row, job('old1', 's|1', 'running'), job('old2', 's|2', 'done'), job('b', 'b')]
+    const next = replaceWithClips(queue, row, [job('c1', 's|1'), job('c2', 's|2')], (j) => j.status === 'running')
+    expect(next.map((j) => j.id)).toEqual(['a', 'c2', 'old1', 'b'])
+  })
 })
 
 describe('chooseDestination (T9, F30)', () => {
@@ -72,6 +89,8 @@ describe('jobReadPaths (T10)', () => {
   it('a DICOM job reads its series files and its DICOMDIR; another job its source', () => {
     expect(jobReadPaths({ key: 's1', isDicom: true, dicomRoot: 'D:', filePath: null }, () => ['D:\\IM1'])).toEqual(['D:\\IM1', join('D:', 'DICOMDIR')])
     expect(jobReadPaths({ key: 'f', isDicom: false, filePath: 'C:\\a.mp4' }, () => [])).toEqual(['C:\\a.mp4'])
+    const clip = { key: 's1|clip', isDicom: true, filePath: null, dicomClip: { seriesKey: 's1', start: 0, count: 1 } }
+    expect(jobReadPaths(clip, (key) => (key === 's1' ? ['D:\\IM1'] : []))).toEqual(['D:\\IM1'])
     expect(jobReadPaths(undefined, () => [])).toEqual([])
   })
 })

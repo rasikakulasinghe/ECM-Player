@@ -7,6 +7,7 @@ import { app, type BrowserWindow } from 'electron'
 import { convert } from './ffmpeg'
 import { decodeSeries, readDicomDir, registerSeries, seriesFiles } from './dicom'
 import { restoreSeries } from './converterSources'
+import { clipItems, findClips } from './dicomClips'
 import { jobsReadUnder } from './discCopies'
 import { getDb, getSetting, setSetting } from './db'
 import { insertRecordingForAssessment } from './recordings'
@@ -23,7 +24,7 @@ import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseR
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
 import { safeSend } from './safeSend'
-import { chooseDestination, encodeOptions, folderErrorMessage, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, resolveFormat, skipReason } from './converterPlan'
+import { chooseDestination, encodeOptions, folderErrorMessage, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, replaceWithClips, resolveFormat, seriesKeyOf, skipReason } from './converterPlan'
 
 // In-memory batch queue -- processed in the main process (up to the AD-11
 // concurrency limit, see processQueue) so a long transcode never blocks the UI thread (the renderer polls/subscribes
@@ -169,9 +170,10 @@ function emitProgress(): void {
   persistQueueState()
 }
 
-/** The file `convert()` reads: the source itself, or -- for a DICOM series -- its decode into `intermediatePath`. */
+/** The file `convert()` reads: the source itself, or -- for a DICOM series -- the decode of `dicomFiles` into `intermediatePath`. */
 async function materializeSource(
   item: ConverterSourceItem,
+  dicomFiles: readonly string[],
   intermediatePath: string | null,
   signal: AbortSignal,
   lossless: boolean,
@@ -182,10 +184,35 @@ async function materializeSource(
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
-  const files = await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
-  const result = await decodeSeries({ key: item.key, files, identity: item.dicomIdentity }, intermediatePath, signal, lossless, onProgress)
+  const result = await decodeSeries({ key: item.key, files: dicomFiles, identity: item.dicomIdentity }, intermediatePath, signal, lossless, onProgress)
   if ('error' in result) throw new Error(result.error)
   return result.path
+}
+
+function newJob(source: ConverterSourceItem, destination: string, options: ConverterJobOptions): ConverterJobState {
+  return {
+    id: randomUUID(),
+    sourceLabel: source.label,
+    sourceMaskedLabel: source.maskedLabel,
+    sourceKey: source.key,
+    status: 'queued',
+    progressPct: 0,
+    outputPath: null,
+    outputRecordingId: null,
+    message: null,
+    destination,
+    options
+  }
+}
+
+/**
+ * Puts one queued line per clip in the place of a series' line (N33). The clips are ordinary jobs with the
+ * series' own options and folder; `runJob` settles the replaced line, which nobody can reach any more.
+ */
+function splitJob(job: ConverterJobState, clips: ConverterSourceItem[], destination: string, options: ConverterJobOptions): void {
+  for (const clip of clips) sourcesByKey.set(clip.key, clip)
+  queue = replaceWithClips(queue, job, clips.map((clip) => newJob(clip, destination, options)), runInFlight)
+  pruneSourcesNotInQueue()
 }
 
 /**
@@ -302,8 +329,21 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   // Created before the DICOM decode so Pause/Cancel can stop its ffmpeg encode too.
   const abort = new AbortController()
   runningAborts.set(job.id, abort)
+  let dicomFiles: readonly string[] = []
+  if (item.isDicom) {
+    dicomFiles = await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
+    // A video has one speed: clips recorded at different ones become a copy each (N33).
+    if (plan.video && !item.dicomClip && dicomFiles.length > 0) {
+      const split = await findClips(dicomFiles, item.dicomIdentity, abort.signal)
+      if (stopRequested()) return
+      if (split) {
+        splitJob(job, clipItems(item, split.clips, dicomFiles.length, split.identity), chosenDestination, requested)
+        return
+      }
+    }
+  }
   // F27: the DICOM decode moves the bar from 5 % to 40 % instead of sitting at 5 %.
-  const sourcePath = await materializeSource(item, files.intermediatePath, abort.signal, plan.lossless, (fraction) => {
+  const sourcePath = await materializeSource(item, dicomFiles, files.intermediatePath, abort.signal, plan.lossless, (fraction) => {
     const pct = 5 + Math.round(fraction * 35)
     if (pct === job.progressPct || stopRequested()) return
     job.progressPct = pct
@@ -473,30 +513,17 @@ export function enqueue(getWindow: () => BrowserWindow | null, batches: Converte
   destinationFolder = latest.destinationFolder
   activeOptions = latest.options
 
-  const newJobs = batches.flatMap((batch) =>
-    batch.sources.map(
-      (s): ConverterJobState => ({
-        id: randomUUID(),
-        sourceLabel: s.label,
-        sourceMaskedLabel: s.maskedLabel,
-        sourceKey: s.key,
-        status: 'queued',
-        progressPct: 0,
-        outputPath: null,
-        outputRecordingId: null,
-        message: null,
-        destination: batch.destinationFolder,
-        options: batch.options
-      })
-    )
-  )
+  const newJobs = batches.flatMap((batch) => batch.sources.map((s) => newJob(s, batch.destinationFolder, batch.options)))
   for (const batch of batches) for (const s of batch.sources) sourcesByKey.set(s.key, s)
   // A source being re-enqueued (e.g. resuming an interrupted batch) replaces
   // its stale queue row instead of appending a second one alongside it.
   // A source whose job is still running is left alone (not re-queued) --
   // replacing it would start a second concurrent copy and orphan the first.
   // That includes a run that was paused or canceled but has not exited yet.
-  const merged = mergeEnqueued(queue, newJobs, runInFlight)
+  const merged = mergeEnqueued(queue, newJobs, runInFlight, (job) => {
+    const source = sourcesByKey.get(job.sourceKey)
+    return source ? seriesKeyOf(source) : job.sourceKey
+  })
   detach(queue.filter((j) => !merged.includes(j)))
   queue = merged
 

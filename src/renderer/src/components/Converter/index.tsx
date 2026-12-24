@@ -139,7 +139,9 @@ export default function Converter(): JSX.Element {
 
   function addSources(items: ConverterSourceItem[]): void {
     setSources((prev) => {
-      const byKey = new Map(prev.map((s) => [s.key, s]))
+      // A series added again stands for its clips too (a resumed batch lists them one by one, N33).
+      const added = new Set(items.map((i) => i.key))
+      const byKey = new Map(prev.filter((s) => !s.dicomClip || !added.has(s.dicomClip.seriesKey)).map((s) => [s.key, s]))
       for (const item of items) byKey.set(item.key, item)
       return Array.from(byKey.values())
     })

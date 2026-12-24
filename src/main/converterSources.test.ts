@@ -36,7 +36,7 @@ function element(group: number, tag: number, vr: string, value: Buffer | string)
 
 const u16 = (n: number): Buffer => Buffer.from([n & 255, n >> 8])
 
-function dicom(o: { series?: string; instance?: number; patient?: string; id?: string; image?: boolean; padding?: number } = {}): Buffer {
+function dicom(o: { series?: string; instance?: number; patient?: string; id?: string; image?: boolean; padding?: number; frameTime?: number; frames?: number } = {}): Buffer {
   const parts = [
     Buffer.alloc(128),
     Buffer.from('DICM'),
@@ -46,10 +46,12 @@ function dicom(o: { series?: string; instance?: number; patient?: string; id?: s
     element(0x10, 0x20, 'LO', o.id ?? 'ID1'),
     // A large private element pushes the pixel data past the first read.
     ...(o.padding ? [element(0x11, 0x10, 'OB', Buffer.alloc(o.padding))] : []),
+    ...(o.frameTime ? [element(0x18, 0x1063, 'DS', String(o.frameTime))] : []),
     element(0x20, 0x0e, 'UI', o.series ?? '1.2.3'),
     element(0x20, 0x13, 'IS', String(o.instance ?? 1))
   ]
   if (o.image !== false) {
+    if (o.frames) parts.push(element(0x28, 0x08, 'IS', String(o.frames)))
     parts.push(element(0x28, 0x10, 'US', u16(2)), element(0x28, 0x11, 'US', u16(2)), element(0x7fe0, 0x10, 'OW', Buffer.alloc(8)))
   }
   return Buffer.concat(parts)
@@ -81,7 +83,11 @@ describe('readInstanceHeader', () => {
   it('reads an image header, even past the first read', async () => {
     const root = folder({ big: dicom({ instance: 7, padding: 600 * 1024 }) })
     const header = await readInstanceHeader(join(root, 'big'))
-    expect(header).toMatchObject({ seriesUid: '1.2.3', instanceNumber: 7, patientName: 'DOE JANE', patientId: 'ID1' })
+    expect(header).toMatchObject({ seriesUid: '1.2.3', instanceNumber: 7, patientName: 'DOE JANE', patientId: 'ID1', fps: 15, frames: 1 })
+  })
+  it('reads the speed and the number of frames (N33)', async () => {
+    const root = folder({ clip: dicom({ frameTime: 20, frames: 40 }) })
+    expect(await readInstanceHeader(join(root, 'clip'))).toMatchObject({ fps: 50, frames: 40 })
   })
   it('refuses non-images and files it cannot parse', async () => {
     const root = folder({ report: dicom({ image: false }), broken: dicom().subarray(0, 150), text: 'hello' })
@@ -162,7 +168,9 @@ describe('groupSeries', () => {
     instanceNumber: null,
     patientName: '',
     patientId,
-    studyDate: null
+    studyDate: null,
+    fps: 30,
+    frames: 1
   })
   it('keeps patients apart even when they share a Series UID', () => {
     const series = groupSeries([header('A', 'a10'), header('B', 'b1'), header('A', 'a2')])
@@ -280,6 +288,28 @@ describe('restoreSeries', () => {
       const both = [join(original, 'IM1'), join(original, 'IM2')]
       await expect(restoreSeries(from, reader({ [copy]: [join(copy, 'IM1')], [original]: both }))).rejects.toThrow("1 of this series' 3 files")
       await expect(restoreSeries(from, reader({ [copy]: [join(copy, 'IM1')] }))).rejects.toThrow("2 of this series' 3 files")
+    })
+  })
+
+  describe('a clip of a series (N33)', () => {
+    const setUp = () => {
+      const root = folder({ IM1: dicom(), IM2: dicom(), IM3: dicom() })
+      const files = ['IM1', 'IM2', 'IM3'].map((f) => join(root, f))
+      return { root, files, clip: item({ key: '1.2.3|clip-1-2', dicomRoot: root, dicomFileCount: 3, dicomClip: { seriesKey: '1.2.3', start: 1, count: 2 } }) }
+    }
+    it('gets its own files, looked up under the series', async () => {
+      const { root, files, clip } = setUp()
+      const d = reader({ [root]: files })
+      const seriesFiles = vi.fn((key: string) => (key === '1.2.3' ? d.seriesFiles() : []))
+      expect(await restoreSeries(clip, { ...d, seriesFiles })).toEqual(files.slice(1))
+      const loose = deps()
+      expect(await restoreSeries({ ...clip, dicomRoot: undefined, dicomFiles: files }, loose)).toEqual(files.slice(1))
+      expect(loose.register).toHaveBeenCalledWith('1.2.3', files)
+    })
+    it('fails when the series no longer has the files it was split from', async () => {
+      const { root, files, clip } = setUp()
+      await expect(restoreSeries(clip, reader({ [root]: files.slice(0, 2) }))).rejects.toThrow("1 of this series' 3 files")
+      await expect(restoreSeries({ ...clip, dicomFileCount: 2 }, reader({ [root]: files }))).rejects.toThrow(/have changed/)
     })
   })
 

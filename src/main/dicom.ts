@@ -4,7 +4,8 @@ import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequence, encodeRawVideo } from './ffmpeg'
 import { writeAll } from './writeAll'
 import { parseDicomDir } from './dicomDir'
-import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels, type PixelPlan } from './dicomPixels'
+import { timingOf } from './dicomHeader'
+import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
 import { TS_JPEG_LOSSLESS_SV1, TS_RLE_LOSSLESS, decodeJpegLosslessFrame, decodeRleFrame, unsupportedSyntaxMessage } from './dicomCodecs'
 import { WRONG_SERIES_MESSAGE, createIdentityCheck, identityOf } from './dicomIdentity'
 import { discardPartial, registerPartial } from './partials'
@@ -53,15 +54,6 @@ interface DecodeOk {
 }
 interface DecodeErr {
   error: string
-}
-
-function timingOf(dataSet: dicomParser.DataSet): number {
-  return frameRateFor({
-    frameTime: dataSet.floatString('x00181063'),
-    frameTimeVector: dataSet.string('x00181065'),
-    cineRate: dataSet.intString('x00180040'),
-    recommendedRate: dataSet.intString('x00082144')
-  })
 }
 
 // The frame loops are synchronous: they give the event loop a turn so Pause and Cancel can arrive (CR-53).

@@ -1,5 +1,6 @@
 import { open } from 'node:fs/promises'
 import * as dicomParser from 'dicom-parser'
+import { frameRateFor } from './dicomPixels'
 
 // Electron-free reading of one loose DICOM file's header (no DICOMDIR). Only the part before the
 // pixel data is read, so a long cine loop is not pulled into memory just to list it.
@@ -20,6 +21,19 @@ export interface DicomInstanceHeader {
   patientName: string
   patientId: string
   studyDate: string | null
+  /** Playback speed, and how many frames the file holds. */
+  fps: number
+  frames: number
+}
+
+/** Playback speed of a file, in frames per second. */
+export function timingOf(ds: dicomParser.DataSet): number {
+  return frameRateFor({
+    frameTime: ds.floatString('x00181063'),
+    frameTimeVector: ds.string('x00181065'),
+    cineRate: ds.intString('x00180040'),
+    recommendedRate: ds.intString('x00082144')
+  })
 }
 
 /** Instance Number (0020,0013); null when there is none. */
@@ -86,7 +100,9 @@ export async function readInstanceHeader(path: string): Promise<DicomInstanceHea
         instanceNumber: instanceNumberOf(ds),
         patientName: (ds.string('x00100010') ?? '').replace(/\^/g, ' ').trim(),
         patientId: ds.string('x00100020') ?? '',
-        studyDate: ds.string('x00080020') ?? null
+        studyDate: ds.string('x00080020') ?? null,
+        fps: timingOf(ds),
+        frames: Number(ds.intString('x00280008')) || 1
       }
     }
     return null
