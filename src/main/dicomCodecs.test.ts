@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { decodeJpegLosslessFrame, decodeRleFrame, unsupportedSyntaxMessage } from './dicomCodecs'
+import { decodeJpegLosslessFrame, decodeRleFrame, jpegPrecision, unsupportedSyntaxMessage } from './dicomCodecs'
 
 /** PackBits with literal runs only, plus one replicate run where three bytes repeat. */
 function packBits(bytes: number[]): number[] {
@@ -184,6 +184,22 @@ describe('decodeJpegLosslessFrame (D10)', () => {
   })
   it('refuses baseline JPEG', () => {
     expect(() => decodeJpegLosslessFrame(Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 2, 0xff, 0xd9]), 1)).toThrow(/process 14/)
+  })
+})
+
+describe('jpegPrecision (N37)', () => {
+  /** A stream up to its scan: an APP0 segment holding what looks like a frame header, then `sof`. */
+  const jpeg = (sof: number, precision: number): Uint8Array =>
+    Uint8Array.from([0xff, 0xd8, 0xff, 0xe0, 0, 6, 0xff, 0xc0, 0, 99, 0xff, 0xc4, 0, 3, 0, 0xff, 0xff, sof, 0, 11, precision, 0, 1, 0, 1, 1, 1, 0x11, 0, 0xff, 0xda, 0, 2])
+  it('reads the frame header of baseline, extended and lossless JPEG', () => {
+    expect(jpegPrecision(jpeg(0xc0, 8))).toBe(8)
+    expect(jpegPrecision(jpeg(0xc1, 12))).toBe(12)
+    expect(jpegPrecision(encodeLossless([0, 1, 2, 3], 2, 2, 1, 16, 1))).toBe(16)
+  })
+  it('refuses a stream without one', () => {
+    expect(() => jpegPrecision(Uint8Array.from([0xff, 0xd8, 0xff, 0xda, 0, 2, 0xff, 0xc0, 0, 11, 8]))).toThrow(/no frame header/)
+    expect(() => jpegPrecision(jpeg(0xc0, 8).subarray(0, 18))).toThrow(/no frame header/)
+    expect(() => jpegPrecision(Uint8Array.from([1, 2, 3, 4]))).toThrow('Not a JPEG stream')
   })
 })
 

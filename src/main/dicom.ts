@@ -6,7 +6,7 @@ import { writeAll } from './writeAll'
 import { parseDicomDir } from './dicomDir'
 import { timingOf } from './dicomHeader'
 import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, planRawPixels, type PixelPlan } from './dicomPixels'
-import { TS_JPEG_LOSSLESS_SV1, TS_RLE_LOSSLESS, decodeJpegLosslessFrame, decodeRleFrame, unsupportedSyntaxMessage } from './dicomCodecs'
+import { TS_JPEG_LOSSLESS_SV1, TS_RLE_LOSSLESS, decodeJpegLosslessFrame, decodeRleFrame, jpegPrecision, unsupportedSyntaxMessage } from './dicomCodecs'
 import { WRONG_SERIES_MESSAGE, createIdentityCheck, identityOf } from './dicomIdentity'
 import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomIdentity } from '@shared/types'
@@ -228,11 +228,14 @@ export async function decodeSeries(
           // A multi-frame instance can hold the whole series.
           if (f % 25 === 24) await checkpoint(signal)
           let frameBytes: Uint8Array
+          let precision: number
           try {
             frameBytes = encapsulatedFrame(ds, pixelEl, f, numberOfFrames, true)
+            precision = jpegPrecision(frameBytes)
           } catch {
             return { error: 'Could not extract a compressed frame from this series.' }
           }
+          if (precision > (ds.uint16('x00280100') ?? 8)) return { error: 'A compressed frame in this series has more bits than the file says.' }
           frameIndex++
           writeFileSync(join(workDir, `frame_${String(frameIndex).padStart(5, '0')}.jpg`), Buffer.from(frameBytes))
         }

@@ -1,5 +1,9 @@
-import { describe, expect, it } from 'vitest'
-import { finishConversion } from './converterFinish'
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { finishConversion, takeBackCopy } from './converterFinish'
+import { discardPartial, registeredPartials, sweepPartials } from './partials'
 
 /** `stopDuringRename`: Pause or Cancel arrives while the rename is waiting. */
 function recorder(stop: boolean, failRename = false, stopDuringRename = false): { log: string[]; run: () => Promise<'stopped' | 'done'> } {
@@ -53,5 +57,46 @@ describe('finishConversion', () => {
     const r = recorder(false, true)
     await expect(r.run()).rejects.toThrow('locked')
     expect(r.log).toEqual(['rename'])
+  })
+})
+
+describe('takeBackCopy (N28)', () => {
+  let dir = ''
+  let output = ''
+  let part = ''
+  beforeEach(() => {
+    dir = mkdtempSync(join(tmpdir(), 'ecm-finish-'))
+    output = join(dir, 'a.mp4')
+    part = `${output}.part`
+    writeFileSync(output, 'copy')
+  })
+  afterEach(() => {
+    discardPartial(part)
+    rmSync(dir, { recursive: true, force: true })
+  })
+
+  it('gives the copy its .part name back, registered before the move', async () => {
+    let registeredFirst = false
+    const moved = await takeBackCopy(output, part, async (from, to) => {
+      registeredFirst = registeredPartials().includes(part)
+      writeFileSync(to, readFileSync(from))
+      rmSync(from)
+    })
+    expect([moved, registeredFirst, existsSync(output), existsSync(part)]).toEqual([true, true, false, true])
+  })
+  it('a later sweep never deletes another program’s file of the final name', async () => {
+    expect(await takeBackCopy(output, part)).toBe(true)
+    writeFileSync(output, 'someone else')
+    sweepPartials()
+    expect(existsSync(part)).toBe(false)
+    expect(readFileSync(output, 'utf8')).toBe('someone else')
+  })
+  it('deletes a copy that can’t be moved, and registers nothing', async () => {
+    const locked = async (): Promise<void> => {
+      throw new Error('locked')
+    }
+    expect(await takeBackCopy(output, part, locked)).toBe(false)
+    expect(existsSync(output)).toBe(false)
+    expect(registeredPartials()).toEqual([])
   })
 })

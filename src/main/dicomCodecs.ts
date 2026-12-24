@@ -93,6 +93,26 @@ function buildHuffman(counts: Uint8Array, values: Uint8Array): HuffmanTable {
 }
 
 /**
+ * Bits per sample of a JPEG frame of any process, from its frame header (SOFn). A frame wider than the
+ * DICOM file's Bits Allocated must not be converted (N37), and ffmpeg gives no warning about it. Throws
+ * when there is no frame header: such a frame holds no picture.
+ */
+export function jpegPrecision(data: Uint8Array): number {
+  if (data[0] !== 0xff || data[1] !== 0xd8) throw new Error('Not a JPEG stream.')
+  let pos = 2
+  for (;;) {
+    while (pos < data.length && data[pos] !== 0xff) pos++
+    while (pos < data.length && data[pos] === 0xff) pos++
+    const marker = data[pos++]
+    // The scan, the end marker or the end of the data, before any frame header.
+    if (pos + 2 >= data.length || marker === 0xda || marker === 0xd9) throw new Error('JPEG stream has no frame header.')
+    // SOF0 to SOF15, without DHT, JPG and DAC, which share the range.
+    if (marker >= 0xc0 && marker <= 0xcf && marker !== 0xc4 && marker !== 0xc8 && marker !== 0xcc) return data[pos + 2]
+    pos += (data[pos] << 8) | data[pos + 1]
+  }
+}
+
+/**
  * JPEG Lossless, Huffman coded (ITU T.81 process 14, as DICOM uses it): one frame, 1 to 4 components
  * sampled 1x1, any of the seven predictors, restart intervals and a point transform.
  */

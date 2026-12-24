@@ -2,7 +2,6 @@ import { firstExistingSource, readSourceFolders } from './sourceFolders'
 import { randomUUID } from 'node:crypto'
 import { basename as basenameOf, dirname, join } from 'node:path'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
-import { rm } from 'node:fs/promises'
 import { app, type BrowserWindow } from 'electron'
 import { convert } from './ffmpeg'
 import { decodeSeries, readDicomDir, registerSeries, seriesFiles } from './dicom'
@@ -18,7 +17,7 @@ import { maxConcurrentJobs } from './converterSchedule'
 import { finalOutputName, outputStem } from './converterName'
 import { formatPlan } from './converterFormat'
 import { renameWithRetry } from './renameRetry'
-import { finishConversion } from './converterFinish'
+import { finishConversion, takeBackCopy } from './converterFinish'
 import { createSettleWaiters, isBusy } from './converterIdle'
 import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseRestoredOptions, settleStoppedRun } from './converterStop'
 import { availableParallelism } from 'node:os'
@@ -415,17 +414,10 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
       }
       files.partialPath = null
       unregisterPartial(partialPath)
-      // An earlier stopped copy of this name may still be listed for removal (see `discard`): this one stays.
-      unregisterPartial(outputPath)
     },
     discard: async () => {
-      try {
-        // Retried: what held up the rename may still hold the file.
-        await rm(outputPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
-      } catch {
-        // Still locked: removed on quit or at the next startup.
-        registerPartial(outputPath)
-      }
+      // `runJob` then removes the `.part`, or the next start does if it is still locked.
+      if (await takeBackCopy(outputPath, partialPath)) files.partialPath = partialPath
     },
     markDone: () => {
       job.status = 'done'
