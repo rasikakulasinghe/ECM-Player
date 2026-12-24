@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import initSqlJs, { type Database as SqlJsDatabase } from 'sql.js'
-import { createDbFileWriter, loadDbFile, type DbRecovery } from './dbFile'
+import { createDbFileWriter, hasUnreadSave, loadDbFile, type DbRecovery } from './dbFile'
 import { wrap, type Db } from './dbWrap'
 import { createTables, migrate } from './dbSchema'
 import { createPersistRetry } from './persistRetry'
@@ -49,6 +49,13 @@ export function getStartupRecovery(): DbRecovery | null {
   return startupRecovery
 }
 
+const libraryFile = (): string => join(app.getPath('userData'), 'ecm-player.sqlite')
+
+/** True while a save that could not be read is kept next to the library file (see `hasUnreadSave`). */
+export function isUnreadSaveKept(): boolean {
+  return hasUnreadSave(libraryFile())
+}
+
 export async function initDb(): Promise<void> {
   if (db) return
 
@@ -56,9 +63,8 @@ export async function initDb(): Promise<void> {
     locateFile: () => require.resolve('sql.js/dist/sql-wasm.wasm')
   })
 
-  const dir = app.getPath('userData')
-  mkdirSync(dir, { recursive: true })
-  const dbFilePath = join(dir, 'ecm-player.sqlite')
+  mkdirSync(app.getPath('userData'), { recursive: true })
+  const dbFilePath = libraryFile()
 
   const loaded = loadDbFile(SQL, dbFilePath)
   rawDb = loaded.db

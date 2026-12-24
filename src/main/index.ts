@@ -3,7 +3,7 @@ import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 import { isAllowedExternalUrl, isOwnPage } from './navGuard'
 import { is } from './is-dev'
-import { getDb, getStartupRecovery, initDb, setSaveFailingListener, type DbRecovery } from './db'
+import { getDb, getStartupRecovery, initDb, isUnreadSaveKept, setSaveFailingListener, type DbRecovery } from './db'
 import { safeSend } from './safeSend'
 import { releaseAllBorrowed } from './borrowed'
 import { sweepOrphanedAnnotationBases } from './annotations'
@@ -174,6 +174,9 @@ ipcMain.on('window:close', (event) => {
 /** Tells the user, without blocking, that the library file was damaged and what was loaded instead. */
 function showRecoveryNotice(recovery: DbRecovery): void {
   const kept = recovery.corruptPath ? `\n\nThe ${recovery.kind === 'unread' ? 'unread' : 'damaged'} file was kept at:\n${recovery.corruptPath}` : ''
+  const alsoUnread = recovery.unread
+    ? `\n\nA newer save next to it could not be read either. It was not deleted, and may hold your last changes. It is kept ${recovery.unread.keptPath ? `at:\n${recovery.unread.keptPath}` : 'next to the library file, named ecm-player.sqlite.tmp (renamed to ecm-player.sqlite.unread-<date> at the next save).'}`
+    : ''
   const message =
     recovery.kind === 'unread'
       ? 'Your last changes may be missing.'
@@ -188,7 +191,7 @@ function showRecoveryNotice(recovery: DbRecovery): void {
         : `Neither the library file nor its backup could be read, so ECM Player started with an empty library. Rescanning your source folders brings back patients and recordings, but notes, bookmarks, playlists, drawings and settings can't be rebuilt that way. Damaged copies are kept next to the library file, named ecm-player.sqlite.corrupt-<date>.${kept}`
   const win = mainWindow
   const show = (): void => {
-    const options = { type: 'warning' as const, title: 'ECM Player', message, detail, buttons: ['OK'] }
+    const options = { type: 'warning' as const, title: 'ECM Player', message, detail: detail + alsoUnread, buttons: ['OK'] }
     void (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
   }
   if (win && win.webContents.isLoading()) win.webContents.once('did-finish-load', show)
@@ -232,8 +235,8 @@ app.whenReady().then(async () => {
     }
     try {
       // Before any IPC handler runs, so no save can be mid-way through writing a new base.
-      // Not when a newer save could not be read (N4): the drawings it lists are unknown, so none may look orphaned.
-      if (getStartupRecovery()?.kind !== 'unread') sweepOrphanedAnnotationBases()
+      // Not while a save that could not be read is kept (N4), from this launch or an earlier one: the drawings it lists are unknown, so none may look orphaned.
+      if (!isUnreadSaveKept()) sweepOrphanedAnnotationBases()
     } catch {
       // Housekeeping only -- never block startup on it.
     }

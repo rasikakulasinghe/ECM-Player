@@ -375,7 +375,8 @@ export async function runExport(
     const includeAnnotations = request.includeAnnotations !== false
     const annotationsOut: { mediaPath: string; shapesJson: string; basePath: string; view?: AnnotationView }[] = []
     let annotationsSkipped = 0
-    let annotationsUncleaned = 0
+    /** Recordings whose drawings are left out because their base picture can't be cleaned. */
+    const annotationsUncleaned = new Set<number>()
     if (includeAnnotations && recordingIds.length > 0) {
       const placeholders = recordingIds.map(() => '?').join(',')
       const rows = getDb()
@@ -394,7 +395,7 @@ export async function runExport(
             checksums[baseRel] = await writeCleanPicture(row.base_path, join(root, baseRel))
           } catch (err) {
             if (!(err instanceof CannotCleanError)) throw err
-            annotationsUncleaned++
+            annotationsUncleaned.add(row.recording_id)
             continue
           }
         } else {
@@ -440,7 +441,7 @@ export async function runExport(
       `Exported: ${new Date(manifest.exportedAt).toLocaleString()}`,
       `Files: ${fileCount} (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`,
       `Patients: ${patientsOut.length}${hidePatientNames ? ' (names hidden)' : ''}`,
-      `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'} · Annotations: ${includeAnnotations ? `${annotationsOut.length}${annotationsSkipped ? ` (${annotationsSkipped} left out: original picture missing)` : ''}${annotationsUncleaned ? ` (${annotationsUncleaned} left out: names stored inside the original picture could not be removed)` : ''}` : 'not included'}`,
+      `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'} · Annotations: ${includeAnnotations ? `${annotationsOut.length}${annotationsSkipped ? ` (${annotationsSkipped} left out: original picture missing)` : ''}${annotationsUncleaned.size ? ` (${annotationsUncleaned.size} left out: names stored inside the original picture could not be removed)` : ''}` : 'not included'}`,
       ''
     ]
     // With names hidden, file names are left out of this readable file and group/folder names are masked.
@@ -457,12 +458,18 @@ export async function runExport(
       if (!hidePatientNames) return recording.fileName
       return `${recording.kind === 'image' ? 'Picture' : 'Video'} ${counter} (${whoFor(recording)})`
     }
+    // The first label each file got in the playlists below.
+    const listedAs = new Map<number, string>()
     const describe = (items: PlaylistItemNode[], depth: number): void => {
       for (const item of items) {
         const pad = '  '.repeat(depth)
         if (item.kind === 'recording' && item.recording) {
           // Files left out aren't in the package; they're listed under "Left out" below.
-          if (exportedRecordingIds.has(item.recording.id)) lines.push(`${pad}- ${fileLabel(item.recording)}`)
+          if (exportedRecordingIds.has(item.recording.id)) {
+            const label = fileLabel(item.recording)
+            if (!listedAs.has(item.recording.id)) listedAs.set(item.recording.id, label)
+            lines.push(`${pad}- ${label}`)
+          }
         } else {
           const label = namer.summaryLabel(item.kind, item.name)
           lines.push(`${pad}+ ${label}${item.kind === 'linked_folder' ? ' (folder)' : ''}`)
@@ -487,6 +494,8 @@ export async function runExport(
     }
     lines.push(...leftOutLines('missing on this computer', missingFiles))
     const uncleanedFiles = [...uncleaned.values()].map(fileLabel)
+    // The picture itself is in the package; only its editable drawings are not.
+    for (const id of annotationsUncleaned) uncleanedFiles.push(`${listedAs.get(id) ?? 'Picture'}: only its editable drawings`)
     lines.push(...leftOutLines('names stored inside the file could not be removed', uncleanedFiles))
     // F43: items whose recording was removed from the library are counted, not dropped silently.
     const unavailable = plans.reduce((sum, plan) => sum + plan.unavailable, 0)

@@ -491,7 +491,8 @@ export function registerLibraryHandlers(): void {
         getDb().transaction(() => {
           getDb().prepare("DELETE FROM marks WHERE kind = 'file' AND ref_id = ?").run(String(id))
           getDb().prepare('DELETE FROM recordings WHERE id = ?').run(id)
-        })
+        }),
+      savePending: () => getDb().isDirty()
     })
   })
 

@@ -1,10 +1,11 @@
 import { describe, expect, it } from 'vitest'
 import { deleteCapture } from './captureDelete'
 
-function deps(failing: Record<string, string> = {}) {
+function deps(failing: Record<string, string> = {}, savePending = false) {
   const log: string[] = []
   return {
     log,
+    savePending: () => savePending,
     unlink: async (path: string): Promise<void> => {
       log.push(`unlink ${path}`)
       if (failing[path]) throw Object.assign(new Error('x'), { code: failing[path] })
@@ -28,6 +29,11 @@ describe('deleteCapture (T15)', () => {
     const d = deps()
     await deleteCapture(capture, 'C:/a/base.png', d)
     expect(d.log).toEqual(['unlink C:/v/cap.png', 'rows 7', 'unlink C:/t/7.jpg', 'unlink C:/a/base.png'])
+  })
+  it('keeps the thumbnail and the annotation base while the deletion is not saved to disk', async () => {
+    const d = deps({}, true)
+    await deleteCapture(capture, 'C:/a/base.png', d)
+    expect(d.log).toEqual(['unlink C:/v/cap.png', 'rows 7'])
   })
   it('keeps the rows when the file cannot be removed', async () => {
     const d = deps({ 'C:/v/cap.png': 'EBUSY' })

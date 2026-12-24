@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { createDbFileWriter, loadDbFile, nodeDbFileIo, writeDbFileAtomic } from './dbFile'
+import { createDbFileWriter, hasUnreadSave, loadDbFile, nodeDbFileIo, writeDbFileAtomic } from './dbFile'
 
 let SQL: SqlJsStatic
 beforeAll(async () => {
@@ -278,6 +278,38 @@ describe('loadDbFile', () => {
     write(dbBytes('three'))
     expect(markerOf(new SQL.Database(readFileSync(main)))).toBe('three')
     expect(markerOf(new SQL.Database(readFileSync(join(dir, unreadFiles()[0]))))).toBe('newest')
+  })
+
+  it('unreadable .tmp and a damaged main: the recovery says where the unread save was kept too', () => {
+    writeFileSync(main, 'garbage '.repeat(100))
+    writeFileSync(bak, dbBytes('bak'))
+    writeFileSync(tmp, dbBytes('newest'))
+    const backup = loadDbFile(SQL, main, lockedTmpIo().io)
+    expect(markerOf(backup.db)).toBe('bak')
+    expect(backup.recovery).toEqual({ kind: 'backup', corruptPath: join(dir, corruptFiles()[0]), unread: { keptPath: join(dir, unreadFiles()[0]) } })
+
+    rmSync(bak)
+    writeFileSync(main, 'garbage '.repeat(100))
+    writeFileSync(tmp, dbBytes('newest'))
+    const blocked = (from: string, to: string): void => {
+      if (from === tmp) throw new Error('EBUSY')
+      renameSync(from, to)
+    }
+    const fresh = loadDbFile(SQL, main, lockedTmpIo(blocked as typeof renameSync).io)
+    expect(fresh.recovery).toMatchObject({ kind: 'fresh', unread: { keptPath: null } })
+  })
+
+  it('hasUnreadSave: on every launch while one is kept or still in place, not for damaged files', () => {
+    writeFileSync(main, dbBytes('main'))
+    writeFileSync(`${main}.corrupt-x`, '')
+    expect(hasUnreadSave(main)).toBe(false)
+    writeFileSync(tmp, dbBytes('newest'))
+    expect(hasUnreadSave(main)).toBe(true)
+    loadDbFile(SQL, main, lockedTmpIo().io)
+    expect(existsSync(tmp)).toBe(false)
+    expect(hasUnreadSave(main)).toBe(true)
+    expect(loadDbFile(SQL, main).recovery).toBeNull()
+    expect(hasUnreadSave(main)).toBe(true)
   })
 
   it('no main and an unreadable .tmp: the read error still stops the load', () => {

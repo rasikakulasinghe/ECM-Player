@@ -1,4 +1,5 @@
-import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, statSync, writeSync } from 'node:fs'
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, readdirSync, rmSync, statSync, writeSync } from 'node:fs'
+import { basename, dirname } from 'node:path'
 import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js'
 
 // Electron-free so it can be unit-tested in node.
@@ -106,6 +107,8 @@ export interface DbRecovery {
   kind: 'backup' | 'fresh' | 'unread'
   /** Where the damaged or unread file was kept (null when the main file was simply missing, or it is still blocked). */
   corruptPath: string | null
+  /** 'backup' and 'fresh': a newer save could not be read either; where it was kept (null while its rename is blocked). */
+  unread?: { keptPath: string | null }
 }
 
 export interface LoadedDb {
@@ -155,6 +158,14 @@ function setAside(file: string, mainPath: string, label: 'corrupt' | 'unread', r
   for (let n = 2; existsSync(target); n++) target = `${base}-${n}`
   rename(file, target)
   return target
+}
+
+/**
+ * Whether a save that could not be read is kept next to the library file at `path`, from this launch or an
+ * earlier one: what it lists is unknown, so files that look orphaned may be its own.
+ */
+export function hasUnreadSave(path: string): boolean {
+  return existsSync(`${path}.tmp`) || readdirSync(dirname(path)).some((name) => name.startsWith(`${basename(path)}.unread-`))
 }
 
 /** What `loadDbFile` does to files, injectable for tests. */
@@ -253,8 +264,9 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, overrides: Partial<Lo
 
   let corruptPath: string | null = main.state === 'bad' ? setAside(path, path, 'corrupt') : keptTmp
 
+  const unread = tmpUnread ? { unread: { keptPath: unreadKeptAt } } : {}
   const backup = open(bak)
-  if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath }, unreadTmp }
+  if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath, ...unread }, unreadTmp }
   if (backup.state === 'bad') {
     const keptBak = setAside(bak, path, 'corrupt')
     corruptPath = corruptPath ?? keptBak
@@ -263,5 +275,5 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, overrides: Partial<Lo
   const fresh = new SQL.Database()
   // First run (nothing on disk at all) is not a recovery.
   if (main.state === 'missing' && backup.state === 'missing' && !tmpDamaged) return { db: fresh, recovery: null, unreadTmp }
-  return { db: fresh, recovery: { kind: 'fresh', corruptPath }, unreadTmp }
+  return { db: fresh, recovery: { kind: 'fresh', corruptPath, ...unread }, unreadTmp }
 }

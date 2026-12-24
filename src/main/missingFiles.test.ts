@@ -27,6 +27,7 @@ const VISIT = `${SRC}\\1_26_JANE_20260101`
 
 let db: Db
 let persists: number
+let diskFull: boolean
 /** Folders on the pretend disk, by lower-case path. A folder not listed here is absent. */
 let disk: Map<string, FolderNames>
 let open: Set<number>
@@ -41,7 +42,9 @@ beforeEach(() => {
   raw.run('PRAGMA foreign_keys = ON;')
   createTables(raw)
   persists = 0
+  diskFull = false
   db = wrap(raw, () => {
+    if (diskFull) throw new Error('ENOSPC')
     persists++
   })
   migrate(raw, db)
@@ -276,6 +279,22 @@ describe('checkMissing', () => {
     }
     expect((await check()).changed).toBe(false)
     expect(count('recordings')).toBe(1)
+  })
+})
+
+describe('while the library cannot be saved to disk (N3)', () => {
+  it('checkMissing and deleteMissing remove the rows but keep the thumbnails and base pictures', async () => {
+    const v = visit('p1', VISIT)
+    file(v, `${VISIT}\\x.mp4`)
+    const y = file(v, `${VISIT}\\y.mp4`)
+    note(y)
+    db.prepare("INSERT INTO annotations (recording_id, base_path, created_at, updated_at) VALUES (?, 'B:\\b.png', 't', 't')").run(y)
+    diskFull = true
+    expect((await check()).changed).toBe(true)
+    expect(count('recordings')).toBe(1)
+    await deleteMissing(db, { recordingIds: [y], patientIds: [] }, deps)
+    expect(count('recordings')).toBe(0)
+    expect(unlinked).toEqual([])
   })
 })
 

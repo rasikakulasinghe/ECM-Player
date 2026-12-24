@@ -129,7 +129,12 @@ async function lookUp(rows: { files: readonly FileRow[]; visits: readonly VisitR
 const isBookmarked = (db: Db, patientId: string): boolean =>
   !!db.prepare("SELECT 1 FROM marks WHERE kind = 'patient' AND ref_id = ? LIMIT 1").get(patientId)
 
+/**
+ * Deletes the app's own files of rows that are gone. Not while that change isn't on disk: the saved library
+ * still lists them, and would come back without them after a crash. The startup sweeps collect them later.
+ */
 async function removeOwnFiles(db: Db, paths: readonly (string | null)[], deps: MissingDeps): Promise<void> {
+  if (db.isDirty()) return
   for (const file of paths) {
     if (!file || db.prepare('SELECT 1 FROM recordings WHERE thumb_path = ? LIMIT 1').get(file)) continue
     await deps.unlink(file).catch(() => undefined)
