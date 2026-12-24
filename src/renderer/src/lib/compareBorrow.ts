@@ -45,7 +45,7 @@ export function filterFolderHits(
   query: string,
   media: MediaFilter,
   study: StudyFilter,
-  mask: (text: string) => string = (text) => text
+  mask: (text: string) => string
 ): FolderHit[] {
   if (study !== 'all') return []
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)

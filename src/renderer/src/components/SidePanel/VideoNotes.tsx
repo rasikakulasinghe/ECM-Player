@@ -2,6 +2,9 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import type { Recording, VideoNote } from '@shared/types'
 import Masked from '../Masked'
+import MaskedInput from '../MaskedInput'
+import { usePatientMask } from '../../lib/usePatientMask'
+import { matchingShown } from '../../lib/maskedEdit'
 import { formatTime } from '../../lib/playerChrome'
 import { createDebouncedSaver } from '../../lib/debouncedSaver'
 import { reportFailure } from '../../lib/reportFailure'
@@ -39,6 +42,10 @@ export default function VideoNotes(): JSX.Element {
   const [scope, setScope] = useState<'this' | 'all'>('this')
   const [order, setOrder] = useState<'time' | 'newest'>('time')
   const [search, setSearch] = useState('')
+  const mask = usePatientMask()
+  const hideNames = useAppStore((s) => s.settings.hidePatientNames)
+  // It may hold a name typed before names were hidden (N73).
+  useEffect(() => setSearch(''), [hideNames])
   const [allNotes, setAllNotes] = useState<VideoNote[]>([])
   // Note text being typed, saved after a pause (or on blur) -- not one IPC round trip + DB write per keystroke.
   const [drafts, setDrafts] = useState<Record<number, string>>({})
@@ -99,8 +106,7 @@ export default function VideoNotes(): JSX.Element {
 
   const q = search.trim().toLowerCase()
   const sortNotes = (notes: VideoNote[]): VideoNote[] =>
-    [...notes]
-      .filter((n) => !q || n.note.toLowerCase().includes(q))
+    matchingShown(notes, q, mask, (n) => [n.note])
       .sort((a, b) => (order === 'time' ? a.recordingId - b.recordingId || a.frame - b.frame : b.createdAt.localeCompare(a.createdAt)))
 
   /** Jump to a note: open its recording first if it's another one, then seek once it has loaded. */
@@ -198,9 +204,9 @@ export default function VideoNotes(): JSX.Element {
             &#10005;
           </button>
         </div>
-        <input
+        <MaskedInput
           value={drafts[n.id] ?? n.note}
-          onChange={(e) => typeNote(n, e.target.value)}
+          onValue={(value) => typeNote(n, value)}
           onBlur={() => saver.flush(n.id)}
           placeholder="Add a note…"
           aria-label="Note text"
@@ -220,7 +226,7 @@ export default function VideoNotes(): JSX.Element {
       groups.get(key)!.notes.push(n)
     }
     return [...groups.entries()]
-  }, [allNotes, recordingInfo, order, q])
+  }, [allNotes, recordingInfo, order, q, mask])
 
   const isVideo = selectedRecording?.kind === 'video'
   const thisList = sortNotes(videoNotes)

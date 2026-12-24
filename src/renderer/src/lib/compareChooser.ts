@@ -63,8 +63,8 @@ export function filterCandidates(
   query: string,
   study: StudyFilter,
   media: MediaFilter,
-  noteTextByRecordingId?: ReadonlyMap<number, string>,
-  mask: (text: string) => string = (text) => text
+  mask: (text: string) => string,
+  noteTextByRecordingId?: ReadonlyMap<number, string>
 ): CompareCandidate[] {
   const words = query.trim().toLowerCase().split(/\s+/).filter(Boolean)
   return list.filter((c) => {

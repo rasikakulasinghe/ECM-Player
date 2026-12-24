@@ -543,6 +543,8 @@ Before teaching or sharing your screen, turn on **Hide patient names by default*
 - Names are replaced by "Patient #" and the ID everywhere in the app and on the projector.
 - Folder names that contain a patient's name are hidden too. Ordinary folder names such as "echo" or "images" stay.
 - It also ticks **Hide patient names** for you in Export (section 14) and **De-identify copies** in the Converter (section 17), also when that tab is already open. You can untick De-identify copies again; conversions already in the queue keep the setting they were started with.
+- A reminder, video note, playlist name or group name that contains a patient's name shows it hidden too. To see and change the real text, click the box, or press <kbd>Enter</kbd> in it; it is hidden again when you leave the box. Searches find only what is shown, so typing a hidden name finds nothing.
+- Turning it on or off empties the patient, bookmark and note search boxes.
 - If the app can't read your settings when it starts, it hides names until it can.
 - Turn it off again in the same place.
 

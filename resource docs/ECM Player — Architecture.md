@@ -875,6 +875,7 @@ Masking replaces names with `Patient #<id>` in text shown on screen. All of it g
 | --- | --- |
 | Patient tree | Masked copy in the store; real names stay in `rawPatients` |
 | Text in components | `<Masked>` or `usePatientMask` |
+| Edit boxes | `<MaskedInput>`: masked and read-only until clicked, or until Enter or F2 is pressed in it, so masked text is never saved |
 | Toasts and errors | `maskForDisplay`, applied to every toast, since error text can contain paths |
 | Projector | Masked in the main process |
 | Export | `exportMasker` and new labels (§15) |
@@ -883,8 +884,9 @@ Masking replaces names with `Patient #<id>` in text shown on screen. All of it g
 
 - Names are hidden until settings have loaded.
 - The main process checks the stored setting itself, so a wrong flag from a window can't reveal names.
-- Masking knows every patient in the library, including hidden ones.
-- Search matches the text as shown, so typing a hidden name finds nothing. A few places still miss this (§28).
+- Masking knows every patient in the library, including hidden ones. The names are read before the patient tree, so they are known even if the tree can't be read.
+- A label already in a text is never searched again, so a text can safely be masked twice.
+- Search matches the text as shown, so typing a hidden name finds nothing.
 - Ids are masked in export text, while dates, times and version numbers are left alone. Ids shorter than three characters are not masked in free text, because they would match ordinary numbers.
 
 **Masking is for display only.** Real paths stay in the data used to open files.
@@ -1043,7 +1045,7 @@ Comments cite these codes. **Not built yet** means the choice is made but the wo
 | ND3 | One copy per clip when a series has clips of different speeds |
 | ND4 | Use a DICOM file's own window for viewing formats, and the full range for the lossless archive. **Not built yet** |
 | ND5 | Upgrade Electron as its own task, then check playback, the projector, the installer and `check:ffmpeg`. **Not built yet** |
-| ND6 | While names are hidden, edit boxes show masked text until clicked, and note searches match the masked text. **Not built yet** |
+| ND6 | While names are hidden, edit boxes show masked text until clicked, and note searches match the masked text |
 | ND7 | Build dragging to reorder a playlist. **Not built yet** |
 | ND8 | Don't ask again about a patient settled in an earlier import; say which one is used. **Not built yet** |
 | ND9 | Closing the app asks the same question about borrowed files as closing compare. **Not built yet** |
@@ -1074,7 +1076,6 @@ Comments cite short codes. The surrounding comment explains the point, so the so
 | Every write saves the whole library | Slower as the library grows |
 | Some DICOM work blocks the main process (N42, N43) | Windows can freeze with a slow disc |
 | Window and rescale values in DICOM are ignored (N38) | Contrast may differ from other viewers |
-| Names can still be found or seen in a few places while hidden (N73–N76) | Hiding is not complete there |
 | The cache limit applies only at startup (N49) | It can grow past 10 GB in one session |
 | `Stage.tsx` has about 3,000 lines and `store.ts` about 1,500 | Harder to change safely; keep moving rules into `lib/` |
 | No tests of components or windows | Manual checks are needed |
@@ -1183,7 +1184,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
 | **N58 (High)** | Electron 33 gets no security fixes, and the app opens media from outside discs and packages | `package.json` | ND5 |
-| N57 | Masking can put the wrong patient's number on a name, for example with a patient called "Patient 1" | `patientMask.ts` | Use placeholders while matching |
 | N59 | Quitting doesn't wait for picture saves, scans or adding files | `index.ts` | Track them, as `ipc/export.ts` does |
 | N60 | Windows shutdown skips the final save and leaves disc copies behind (*reported*) | `index.ts` | Save in `session-end` |
 | N61 | A page crash or failed load leaves a blank window with no buttons | `index.ts`, `main.tsx` | Offer Reload or Close; add an error boundary |
@@ -1196,15 +1196,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 | N68 | One failed save while dropping several folders cancels the whole drop | `ipc/library.ts` | Catch per folder |
 | N69 (Low) | A brief read error hides a visit's other files until its folder changes | `ipc/library.ts` | Don't cache errors |
 | N70 (Low) | Starting the app while it is closing does nothing | `index.ts` | Relaunch before the final quit |
-
-### Hiding names on screen
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-| N73 | A real name stays in the search box after hiding is turned on | `store.ts` | Clear the query |
-| N74 | Add videos finds hidden patients by their real name | `AddVideosModal.tsx` | Match the text as shown |
-| N75 | Names in notes, reminders and playlist names stay readable in edit boxes | Bookmarks, Video notes, Playlists | ND6 |
-| N76 | If the first library read fails, names in playlists, notes and messages aren't hidden | `store.ts` | Load the names first, on their own |
 
 ### Playing and resuming
 
@@ -1296,27 +1287,20 @@ The code looked right when reviewed, but nothing would fail if it broke.
 | NT20 | Undoing a capture deletes its own bookmark, not a patient's with the same number |
 | NT21 | Save as new picture uses the stored base, never the annotated file |
 | NT22 | Folder read errors map to "absent" or "unreadable" |
-| NT23 | Names used for hiding include patients not in the tree |
 | NT24 | A missing recording leaves the tree, bookmarks and notes, and comes back |
 | NT25 | Undoing a source removal refuses an overlap |
 | NT26 | Closing compare releases a vanished file only after a successful reload |
 | NT27 | The keep question: a failed release doesn't undo the keep; only declined files are released |
 | NT28 | Deleting a playlist includes hidden items in its Undo copy |
 | NT29 | Both sides count as open during the missing check, and a change asks again |
-| NT30 | No missing-files question while names can't be hidden |
-| NT31 | Messages are masked when hiding is on |
-| NT32 | Switching the setting masks the loaded tree again, and back |
-| NT33 | Every search passes a mask (make the parameter required) |
 | NT34 | An overtaken drawings read writes nothing |
 | NT35 | Leaving the player asks about both sides before switching |
 | NT36 | The save plan: which picture, unfiltered base, which token |
 | NT37 | `drawShapesToCanvas` draws every kind except the laser, without the filter |
 | NT38 | Undo of a removed group keeps its missing recordings |
 | NT39 | Import stays disabled until every question is answered |
-| NT40 | `maskingCallSites.test.ts` covers playlist, group, package and message values |
 | NT41 | The export dialog's choices reach the request unchanged |
 | NT42 | New playlist from folder removes the playlist only when linking failed |
-| NT43 | The Play all bar and missing-files dialog hide names |
 | NT44 | What the right side puts into a capture and a combined capture |
 | NT45 | Closing the app waits for the guard's answer |
 | NT46 | The keep question's answer holds only the ticked files, each with its patient |

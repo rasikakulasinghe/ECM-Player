@@ -19,10 +19,9 @@ import type {
 import { annotationAfterLoad } from '../lib/annotationAfterLoad'
 import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from '../lib/playQueueIndex'
 import { dropPlayStart } from '../lib/dropPlay'
-import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll, withStudyType } from '../lib/storeRules'
+import { displayedPatients, displayedText, missingQuestion, namesWhileLoading, queryAfterHideChange, readLibrary, resumeOffer, resumeSeekFor, selectionStopsPlayAll, withStudyType } from '../lib/storeRules'
 import { deletePlaylistThenReload, restorePlaylistItems, restoreSummary } from './restorePlaylist'
 import { INITIAL_SETTINGS } from './initialSettings'
-import { maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
 import { cleanIpcError } from '../lib/ipcError'
@@ -481,7 +480,7 @@ function swapSides(then?: () => void): void {
  */
 export function maskForDisplay(text: string): string {
   const { settings, patientNames } = useAppStore.getState()
-  return settings.hidePatientNames ? maskText(text, patientNames) : text
+  return displayedText(text, settings.hidePatientNames, patientNames)
 }
 
 /** The recordings on either side of the player: a check for missing files never removes their rows. */
@@ -565,9 +564,7 @@ export async function refreshAfterMissing(): Promise<void> {
 function askAboutMissing(ask: MissingAsk): void {
   // While an answer is being carried out, what else is missing waits for the next check.
   if (answeringMissing) return
-  // Without the patients' names the question could not hide them; the next check asks.
-  if (useAppStore.getState().libraryReadFailed) return
-  useAppStore.setState({ missingPrompt: ask.recordings.length + ask.patients.length > 0 ? ask : null })
+  useAppStore.setState((s) => ({ missingPrompt: missingQuestion(ask, s.libraryReadFailed, s.missingPrompt) }))
 }
 
 function keptMessages(kept: { fileName: string }[]): string[] {
@@ -670,12 +667,13 @@ const annotationRequests = createLatestRequest()
 /** Recording the current `videoNotes` list belongs to, so a failed reload of it keeps the list. */
 let videoNotesRecordingId: number | null = null
 
-/** Newly read settings, with what follows them: the displayed tree's names and the Converter's De-identify box. */
+/** Newly read settings, with what follows them: the displayed tree's names, the patient search and the Converter's De-identify box. */
 function settingsPatch(state: AppState, settings: AppSettings): Partial<AppState> {
   return {
     settings,
     settingsLoaded: true,
     patients: displayedPatients(state.rawPatients, settings.hidePatientNames),
+    query: queryAfterHideChange(state.query, state.settings.hidePatientNames, settings.hidePatientNames),
     converterForm: formAfterHideChange(state.converterForm, state.settings.hidePatientNames, settings.hidePatientNames)
   }
 }
@@ -796,18 +794,16 @@ export const useAppStore = create<AppState>((set, get) => ({
   loadPatients: () => {
     const token = patientsRequest.begin()
     const load = (async () => {
-      let rawPatients: Awaited<ReturnType<typeof window.api.library.getPatientTree>>
-      let patientNames: Awaited<ReturnType<typeof window.api.library.getPatientNames>>
+      let read: Awaited<ReturnType<typeof readLibrary>>
       try {
-        rawPatients = await window.api.library.getPatientTree()
-        patientNames = await window.api.library.getPatientNames()
+        read = await readLibrary(window.api.library, (names) => set((s) => ({ patientNames: namesWhileLoading(s.patientNames, names) })))
       } catch (err) {
         if (patientsRequest.isLatest(token)) set({ libraryReadFailed: true })
         throw err
       }
       // Loads can finish out of order: an overtaken one leaves the screen to the newer one, and waits for it.
       if (!patientsRequest.isLatest(token)) return patientsLoad
-      set({ rawPatients, patientNames, patients: displayedPatients(rawPatients, get().settings.hidePatientNames), libraryReadFailed: false })
+      set({ ...read, patients: displayedPatients(read.rawPatients, get().settings.hidePatientNames), libraryReadFailed: false })
     })()
     patientsLoad = load
     return load

@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { Recording } from '@shared/types'
 import { useAppStore } from '../../state/store'
-import { maskForDisplay } from '../../lib/usePatientMask'
+import MaskedInput from '../MaskedInput'
+import { usePatientMask } from '../../lib/usePatientMask'
+import { matchingShown } from '../../lib/maskedEdit'
 import { idsToLookUp, lookUpRecordings } from '../../lib/bookmarkLookup'
 import { reportFailure } from '../../lib/reportFailure'
 import { cleanIpcError } from '../../lib/ipcError'
@@ -20,6 +22,10 @@ export default function Bookmarks(): JSX.Element {
   const [undo, setUndo] = useState<{ kind: 'patient' | 'file'; refId: string; note: string } | null>(null)
   const [sort, setSort] = useState<'az' | 'newest'>('newest')
   const [search, setSearch] = useState('')
+  const mask = usePatientMask()
+  const hideNames = useAppStore((s) => s.settings.hidePatientNames)
+  // It may hold a name typed before names were hidden (N73).
+  useEffect(() => setSearch(''), [hideNames])
   const goToPatient = useAppStore((s) => s.goToPatient)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const setTab = useAppStore((s) => s.setTab)
@@ -120,9 +126,8 @@ export default function Bookmarks(): JSX.Element {
 
   // Guide §9: A–Z / Newest order, and a search over names and reminders.
   const q = search.trim().toLowerCase()
-  const shown = marks
-    .map((m) => ({ m, label: maskForDisplay(labelFor(m.kind, m.refId)) }))
-    .filter(({ m, label }) => !q || label.toLowerCase().includes(q) || m.note.toLowerCase().includes(q))
+  const labelled = marks.map((m) => ({ m, label: mask(labelFor(m.kind, m.refId)) }))
+  const shown = matchingShown(labelled, q, mask, ({ m, label }) => [label, m.note])
     .sort((a, b) => (sort === 'az' ? a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) : b.m.createdAt.localeCompare(a.m.createdAt)))
 
   async function handleRemove(id: number, kind: 'patient' | 'file', refId: string, note: string): Promise<void> {
@@ -208,10 +213,10 @@ export default function Bookmarks(): JSX.Element {
                   &#10005;
                 </button>
               </div>
-              <input
+              <MaskedInput
                 aria-label={`Reminder for ${label}`}
                 value={drafts[m.id] ?? m.note}
-                onChange={(e) => typeNote(m.id, e.target.value)}
+                onValue={(value) => typeNote(m.id, value)}
                 onBlur={() => flushNote(m.id)}
                 placeholder="Add a note…"
                 style={{ width: '100%', boxSizing: 'border-box', height: 34, padding: '0 10px', borderRadius: 6, border: '1px solid var(--border)', background: 'var(--bg-input)', color: 'var(--text)', fontSize: 13.5, outline: 'none' }}

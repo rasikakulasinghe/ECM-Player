@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useAppStore } from '../state/store'
 import { useModalDialog } from '../lib/useModalDialog'
+import { missingLabels } from '../lib/storeRules'
 import { maskForDisplay } from '../lib/usePatientMask'
 
 /**
@@ -14,10 +15,7 @@ export default function MissingFilesDialog(): JSX.Element | null {
   // Masked once, with the names known when the question came up: a delete takes patients out of that list
   // while the dialog is still open.
   const shown = useMemo(
-    () => ({
-      recordings: (prompt?.recordings ?? []).map((r) => ({ id: r.id, label: maskForDisplay(r.fileName) })),
-      patients: (prompt?.patients ?? []).map((p) => ({ id: p.id, label: maskForDisplay(p.name) }))
-    }),
+    () => missingLabels(prompt, maskForDisplay),
     // eslint-disable-next-line react-hooks/exhaustive-deps
     [prompt, hideNames]
   )

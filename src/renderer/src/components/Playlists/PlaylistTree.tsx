@@ -7,6 +7,7 @@ import { toFileUrl } from '../../lib/fileUrl'
 import type { PlaylistItemNode } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
 import Masked from '../Masked'
+import MaskedInput from '../MaskedInput'
 import { activateOnKey } from '../../lib/activateOnKey'
 import { isTypingTarget } from '../../lib/isTypingTarget'
 import { formatDuration } from '../../lib/formatDuration'
@@ -295,10 +296,11 @@ function TreeNode({
           )}
         </span>
         {renaming ? (
-          <input
+          <MaskedInput
             autoFocus
+            aria-label={isLinked ? 'Linked folder name' : 'Group name'}
             value={renameValue}
-            onChange={(e) => setRenameValue(e.target.value)}
+            onValue={setRenameValue}
             onBlur={() => {
               setRenaming(false)
               if (!renameCancelledRef.current && renameValue.trim()) reportFailure(renameItem(node.id, renameValue.trim()))

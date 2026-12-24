@@ -38,6 +38,8 @@ const patients: PatientTreeNode[] = [
   }
 ]
 
+const asIs = (text: string): string => text
+
 describe('compare chooser', () => {
   const all = buildCandidates(patients)
 
@@ -48,12 +50,12 @@ describe('compare chooser', () => {
 
   it('searches names, IDs, dates, folder names and note text, with the filters', () => {
     const ids = (l: ReturnType<typeof filterCandidates>): number[] => l.map((c) => c.recording.id)
-    expect(ids(filterCandidates(all, 'bo', 'all', 'all'))).toEqual([4])
-    expect(ids(filterCandidates(all, 'p1 2025', 'all', 'all'))).toEqual([3])
-    expect(ids(filterCandidates(all, 'cath', 'all', 'all'))).toEqual([3])
-    expect(ids(filterCandidates(all, '', 'ECHO', 'video'))).toEqual([1, 2])
-    expect(ids(filterCandidates(all, '', 'all', 'image'))).toEqual([4])
-    expect(ids(filterCandidates(all, 'leaflet', 'all', 'all', new Map([[2, 'MV leaflet tip']])))).toEqual([2])
+    expect(ids(filterCandidates(all, 'bo', 'all', 'all', asIs))).toEqual([4])
+    expect(ids(filterCandidates(all, 'p1 2025', 'all', 'all', asIs))).toEqual([3])
+    expect(ids(filterCandidates(all, 'cath', 'all', 'all', asIs))).toEqual([3])
+    expect(ids(filterCandidates(all, '', 'ECHO', 'video', asIs))).toEqual([1, 2])
+    expect(ids(filterCandidates(all, '', 'all', 'image', asIs))).toEqual([4])
+    expect(ids(filterCandidates(all, 'leaflet', 'all', 'all', asIs, new Map([[2, 'MV leaflet tip']])))).toEqual([2])
   })
 
   it('with names hidden, searches only what is shown: not the real name in name, file or folder (E-51)', () => {
@@ -79,16 +81,16 @@ describe('compare chooser', () => {
     const mask = (text: string): string => maskText(text, raw)
     const shown = buildCandidates(raw.map((p) => ({ ...p, name: maskedPatientName(p.id) })))
     const ids = (l: ReturnType<typeof filterCandidates>): number[] => l.map((c) => c.recording.id)
-    expect(ids(filterCandidates(shown, 'bonaka', 'all', 'all', undefined, mask))).toEqual([])
+    expect(ids(filterCandidates(shown, 'bonaka', 'all', 'all', mask))).toEqual([])
     // Even if the raw name reached the candidate, the mask hides it.
-    expect(ids(filterCandidates(buildCandidates(raw), 'bonaka', 'all', 'all', undefined, mask))).toEqual([])
-    expect(ids(filterCandidates(shown, 'patient #05996', 'all', 'all', undefined, mask))).toEqual([9])
+    expect(ids(filterCandidates(buildCandidates(raw), 'bonaka', 'all', 'all', mask))).toEqual([])
+    expect(ids(filterCandidates(shown, 'patient #05996', 'all', 'all', mask))).toEqual([9])
     // A real name in a note doesn't find the hidden patient either; other note text still does.
     const notes = new Map([[9, 'Bonaka: MV leaflet tip']])
-    expect(ids(filterCandidates(shown, 'bonaka', 'all', 'all', notes, mask))).toEqual([])
-    expect(ids(filterCandidates(shown, 'leaflet', 'all', 'all', notes, mask))).toEqual([9])
+    expect(ids(filterCandidates(shown, 'bonaka', 'all', 'all', mask, notes))).toEqual([])
+    expect(ids(filterCandidates(shown, 'leaflet', 'all', 'all', mask, notes))).toEqual([9])
     // Names shown: unchanged.
-    expect(ids(filterCandidates(buildCandidates(raw), 'bonaka', 'all', 'all'))).toEqual([9])
+    expect(ids(filterCandidates(buildCandidates(raw), 'bonaka', 'all', 'all', asIs))).toEqual([9])
   })
 
   it('warns about a different frame rate, kind or study type', () => {

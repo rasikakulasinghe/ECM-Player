@@ -2,6 +2,8 @@ import { describe, expect, it } from 'vitest'
 import type { FolderHit } from '@shared/types'
 import { filterFolderHits, markShown, mergeKeepItems, partitionKeepDecision, planCompareClose } from './compareBorrow'
 
+const asIs = (text: string): string => text
+
 describe('planCompareClose', () => {
   it('asks about borrowed files shown on the right', () => {
     expect(planCompareClose({ borrowed: [1, 2], shown: [1, 2], leftId: 9 })).toEqual({ prompt: [1, 2], release: [], keepSilently: [] })
@@ -29,16 +31,16 @@ describe('filterFolderHits', () => {
   const hits = [hit('chen echo/apical.mp4'), hit('chen echo/still.png', 'image'), hit('other/lad.avi')]
 
   it('matches every word on the relative path', () => {
-    expect(filterFolderHits(hits, 'ECHO apical', 'all', 'all').map((h) => h.relPath)).toEqual(['chen echo/apical.mp4'])
+    expect(filterFolderHits(hits, 'ECHO apical', 'all', 'all', asIs).map((h) => h.relPath)).toEqual(['chen echo/apical.mp4'])
   })
 
   it('applies Images / Videos', () => {
-    expect(filterFolderHits(hits, 'chen', 'image', 'all').map((h) => h.kind)).toEqual(['image'])
-    expect(filterFolderHits(hits, 'chen', 'video', 'all').map((h) => h.kind)).toEqual(['video'])
+    expect(filterFolderHits(hits, 'chen', 'image', 'all', asIs).map((h) => h.kind)).toEqual(['image'])
+    expect(filterFolderHits(hits, 'chen', 'video', 'all', asIs).map((h) => h.kind)).toEqual(['video'])
   })
 
   it('shows nothing when Echo or Cath is set (study type unknown)', () => {
-    expect(filterFolderHits(hits, 'chen', 'all', 'ECHO')).toEqual([])
+    expect(filterFolderHits(hits, 'chen', 'all', 'ECHO', asIs)).toEqual([])
   })
 
   it('masks hidden patient names before matching', () => {
@@ -48,7 +50,7 @@ describe('filterFolderHits', () => {
   })
 
   it('shows nothing for an empty query', () => {
-    expect(filterFolderHits(hits, '  ', 'all', 'all')).toEqual([])
+    expect(filterFolderHits(hits, '  ', 'all', 'all', asIs)).toEqual([])
   })
 })
 

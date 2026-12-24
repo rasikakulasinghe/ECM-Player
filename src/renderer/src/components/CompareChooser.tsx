@@ -199,7 +199,7 @@ export default function CompareChooser(): JSX.Element | null {
   // Typing searches everything; otherwise the chosen "Look in" place.
   const searching = query.trim().length > 0
   const list = useMemo(
-    () => (searching ? filterCandidates(all, query, study, media, noteText, mask) : sectionList ? filterCandidates(sectionList, '', study, media) : null),
+    () => (searching ? filterCandidates(all, query, study, media, mask, noteText) : sectionList ? filterCandidates(sectionList, '', study, media, mask) : null),
     [searching, all, query, study, media, noteText, sectionList, mask]
   )
   const visible = list?.filter((c) => c.recording.id !== main?.id) ?? null

@@ -17,6 +17,7 @@ import { scanSources } from '../scan'
 import { NO_SOURCES_MESSAGE } from '../scanSources'
 import { addSource, firstExistingSource, readSourceFolders, samePath, SOURCE_FOLDERS_KEY, sourceOf, visibleAssessment } from '../sourceFolders'
 import { mapLimit } from '../mapLimit'
+import { libraryPatientNames } from '../patientNames'
 import { createSingleFlight } from '../singleFlight'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
 import { checkMissing, deleteMissing, keepMissing, openRecordings, setOpenRecordings, shownRecordingIds, visitStillThere, type FolderNames, type MissingDeps } from '../missingFiles'
@@ -239,9 +240,7 @@ export function registerLibraryHandlers(): void {
 
   ipcMain.handle('library:isSaveFailing', (): boolean => isSaveFailing())
 
-  ipcMain.handle('library:getPatientNames', (): { id: string; name: string }[] =>
-    getDb().prepare('SELECT id, name FROM patients').all() as { id: string; name: string }[]
-  )
+  ipcMain.handle('library:getPatientNames', (): { id: string; name: string }[] => libraryPatientNames(getDb()))
 
   ipcMain.handle('library:getPatientTree', async (): Promise<PatientTreeNode[]> => {
     const db = getDb()

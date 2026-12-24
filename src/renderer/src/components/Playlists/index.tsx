@@ -4,6 +4,7 @@ import { useAppStore } from '../../state/store'
 import { activateOnKey } from '../../lib/activateOnKey'
 import { isTypingTarget } from '../../lib/isTypingTarget'
 import Masked from '../Masked'
+import MaskedInput from '../MaskedInput'
 import { maskForDisplay } from '../../lib/usePatientMask'
 import PlaylistTree from './PlaylistTree'
 import AddVideosModal from './AddVideosModal'
@@ -234,10 +235,11 @@ export default function Playlists(): JSX.Element {
           <>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '16px 20px', borderBottom: '1px solid var(--border)' }}>
               {renamingId === playlistDetail.id ? (
-                <input
+                <MaskedInput
                   autoFocus
+                  aria-label="Playlist name"
                   value={titleValue}
-                  onChange={(e) => setTitleValue(e.target.value)}
+                  onValue={setTitleValue}
                   onBlur={() => {
                     setRenamingId(null)
                     if (!renameCancelledRef.current && titleValue.trim()) reportFailure(renamePlaylist(renamingId, titleValue.trim()))

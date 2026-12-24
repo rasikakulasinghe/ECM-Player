@@ -2,21 +2,15 @@ import { useEffect, useMemo, useState } from 'react'
 import { flattenRecordings, refreshAfterMissing, useAppStore } from '../../state/store'
 import { cleanIpcError } from '../../lib/ipcError'
 import { useModalDialog } from '../../lib/useModalDialog'
-import type { Recording } from '@shared/types'
 import Masked from '../Masked'
-import { maskForDisplay } from '../../lib/usePatientMask'
+import { maskForDisplay, usePatientMask } from '../../lib/usePatientMask'
+import { videoSearch, type PatientVideos } from '../../lib/videoSearch'
 import { afterPartialAdd, idsToAdd } from '../../lib/playlistAdd'
 
 interface Props {
   playlistId: number
   parentGroupId: number | null
   onClose: () => void
-}
-
-interface PatientGroup {
-  id: string
-  name: string
-  recordings: Recording[]
 }
 
 /**
@@ -52,7 +46,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
     loadPlaylistContents().catch(() => setContentsError(true))
   }, [playlistId])
 
-  const groups = useMemo<PatientGroup[]>(
+  const groups = useMemo<PatientVideos[]>(
     () =>
       patients
         .map((p) => ({ id: p.id, name: p.name, recordings: p.assessments.flatMap((a) => a.recordings) }))
@@ -60,17 +54,10 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
     [patients]
   )
 
-  // Search by patient name or ID (whole patient) or by recording title.
-  const q = query.trim().toLowerCase()
-  const visible = useMemo<PatientGroup[]>(() => {
-    if (!q) return groups
-    return groups
-      .map((g) => {
-        if (g.name.toLowerCase().includes(q) || g.id.toLowerCase().includes(q)) return g
-        return { ...g, recordings: g.recordings.filter((r) => r.fileName.toLowerCase().includes(q)) }
-      })
-      .filter((g) => g.recordings.length > 0)
-  }, [groups, q])
+  const q = query.trim()
+  const mask = usePatientMask()
+  const search = useMemo(() => videoSearch(groups, mask), [groups, mask])
+  const visible = useMemo(() => search(q), [search, q])
 
   const allById = useMemo(() => new Map(groups.flatMap((g) => g.recordings.map((r) => [r.id, r] as const))), [groups])
 
@@ -84,7 +71,7 @@ export default function AddVideosModal({ playlistId, parentGroupId, onClose }: P
   }
 
   /** Ticks (or unticks) every addable recording of a patient that's visible. */
-  function togglePatient(g: PatientGroup): void {
+  function togglePatient(g: PatientVideos): void {
     const addable = g.recordings.filter((r) => !inPlaylist.has(r.id)).map((r) => r.id)
     const allTicked = addable.length > 0 && addable.every((id) => selected.has(id))
     setSelected((prev) => {

@@ -13,7 +13,7 @@ const RENDERER = resolve(__dirname, '../renderer/src')
 
 const SHOWN_ATTRIBUTES = new Set(['title', 'aria-label', 'alt', 'placeholder'])
 // Error text from the main process often carries a path, so `…error`/`err` values count too (F49).
-const SENSITIVE_NAME = /(path|paths|filename|filenames|patientname|patientnames|foldername|foldernames|folder|folders|dir|dirs|directory|error|errors|err)$/i
+const SENSITIVE_NAME = /(path|paths|filename|filenames|patientname|patientnames|foldername|foldernames|folder|folders|dir|dirs|directory|error|errors|err|playlistname|playlistnames|groupname|packagename|message|messages)$/i
 const SENSITIVE_EXACT = new Set(['destination', 'dest', 'copyTo', 'suggestedCopyTo', 'discRoot', 'dicomRoot', 'dicomFallbackRoot', 'sourceLabel', 'skipped', 'localName', 'importedName'])
 /** File names held under a neutral property name. */
 const SENSITIVE_PROPERTY: Record<string, RegExp> = { 'components/Converter/index.tsx': /^(s|single)\.label$/ }
@@ -25,9 +25,16 @@ const MASKS = new Set(['shownSource', 'errorWithoutPaths', 'folderNameProblem'])
 const YES_NO_METHODS = new Set(['includes', 'startsWith', 'endsWith', 'some', 'every', 'test', 'has', 'indexOf', 'findIndex'])
 const CALLBACK_METHODS = new Set(['map', 'flatMap', 'filter', 'forEach'])
 
+const MASKED_TREE = "From the store's `patients`, whose names are already masked (storeRules.ts, displayedPatients)."
+
 /** Sites that are safe as they stand: `file: expression` and why. */
 const ALLOWED: Record<string, string> = {
   'ProjectorWindow.tsx: headerText?.fileName': 'Masked in the main process before it reaches the projector (projectorHeader.ts, CR-6).',
+  'components/FileListPanel.tsx: patient.name': MASKED_TREE,
+  'components/Stage.tsx: patient?.name': MASKED_TREE,
+  'components/Playlists/AddVideosModal.tsx: g.name': MASKED_TREE,
+  'components/SidePanel/Search.tsx: patient.name': MASKED_TREE,
+  'components/SidePanel/VideoNotes.tsx: g.name': MASKED_TREE,
 }
 
 // A yes/no flag such as `hidePatientNames` holds no name.
@@ -104,7 +111,8 @@ function unmasked(expression: ts.Expression, file: string, seen: Set<ts.Node>): 
   if (ts.isElementAccessExpression(expression)) return of(expression.expression)
   if (ts.isArrowFunction(expression) || ts.isFunctionExpression(expression)) return returned(expression).flatMap(of)
   if (ts.isPropertyAccessExpression(expression)) {
-    return isSensitive(expression.name.text) || SENSITIVE_PROPERTY[file]?.test(expression.getText()) ? [expression] : []
+    // `playlist.name`, `node.name`: a playlist, group or package name can hold a patient's (NT40).
+    return expression.name.text === 'name' || isSensitive(expression.name.text) || SENSITIVE_PROPERTY[file]?.test(expression.getText()) ? [expression] : []
   }
   if (ts.isCallExpression(expression)) {
     if (isMaskCall(expression)) return []
@@ -213,6 +221,20 @@ describe('patient-name masking at screen call sites', () => {
       '<b>{folderNames[0]}</b>'
     ]) {
       expect(check(body), body).toHaveLength(1)
+    }
+  })
+
+  it('catches playlist, group, package and message values (NT40)', () => {
+    for (const body of [
+      '<b>{playlist.name}</b>',
+      '<b title={node.name ?? ""} />',
+      '<b>Playing: {props.playlistName}</b>',
+      '<b>{result.packageName}</b>',
+      '<b>{groupName}</b>',
+      '<b>{undoToast.message}</b>'
+    ]) {
+      expect(check(body), body).toHaveLength(1)
+      expect(check(body.replace(/\{([^"].*?)\}(?=<| )/, '{mask($1)}')), `masked ${body}`).toHaveLength(0)
     }
   })
 

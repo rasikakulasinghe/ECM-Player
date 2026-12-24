@@ -26,24 +26,26 @@ const patients: PatientTreeNode[] = [
 
 const ids = (list: PatientTreeNode[]): string[] => list.map((p) => p.id)
 
+const asIs = (text: string): string => text
+
 describe('filterPatients (M7)', () => {
   it('lists everyone for an empty query', () => {
-    expect(ids(filterPatients(patients, '  ', null))).toEqual(['204817', '2109', '77'])
+    expect(ids(filterPatients(patients, '  ', null, asIs))).toEqual(['204817', '2109', '77'])
   })
 
   it('matches a name or an ID, ignoring case', () => {
-    expect(ids(filterPatients(patients, 'chen', null))).toEqual(['2109'])
-    expect(ids(filterPatients(patients, '2109', null))).toEqual(['2109'])
+    expect(ids(filterPatients(patients, 'chen', null, asIs))).toEqual(['2109'])
+    expect(ids(filterPatients(patients, '2109', null, asIs))).toEqual(['2109'])
   })
 
   it('matches a visit date', () => {
-    expect(ids(filterPatients(patients, '2026-12-09', null))).toEqual(['204817'])
-    expect(ids(filterPatients(patients, '2024-05', null))).toEqual(['77'])
+    expect(ids(filterPatients(patients, '2026-12-09', null, asIs))).toEqual(['204817'])
+    expect(ids(filterPatients(patients, '2024-05', null, asIs))).toEqual(['77'])
   })
 
   it('matches part of a visit folder name', () => {
-    expect(ids(filterPatients(patients, 'stress', null))).toEqual(['2109'])
-    expect(ids(filterPatients(patients, '20250101', null))).toEqual(['204817'])
+    expect(ids(filterPatients(patients, 'stress', null, asIs))).toEqual(['2109'])
+    expect(ids(filterPatients(patients, '20250101', null, asIs))).toEqual(['204817'])
   })
 
   it('matches the folder name as shown, so a hidden name does not find a patient', () => {
@@ -54,24 +56,24 @@ describe('filterPatients (M7)', () => {
   })
 
   it('finds nothing for a query no patient matches', () => {
-    expect(filterPatients(patients, 'zzz', null)).toEqual([])
+    expect(filterPatients(patients, 'zzz', null, asIs)).toEqual([])
   })
 })
 
 describe('filterPatients with a source (M8)', () => {
   it('keeps only the visits from that source, and only patients that have them', () => {
-    const fromCath = filterPatients(patients, '', 'E:\\Cath')
+    const fromCath = filterPatients(patients, '', 'E:\\Cath', asIs)
     expect(ids(fromCath)).toEqual(['204817', '2109'])
     expect(fromCath[0].assessments.map((a) => a.id)).toEqual([2])
   })
 
   it('applies the query to what the source leaves', () => {
-    expect(ids(filterPatients(patients, '2026-12-09', 'E:\\Cath'))).toEqual([])
-    expect(ids(filterPatients(patients, 'alvarez', 'E:\\Cath'))).toEqual(['204817'])
+    expect(ids(filterPatients(patients, '2026-12-09', 'E:\\Cath', asIs))).toEqual([])
+    expect(ids(filterPatients(patients, 'alvarez', 'E:\\Cath', asIs))).toEqual(['204817'])
   })
 
   it('does not change the tree it was given', () => {
-    filterPatients(patients, '', 'E:\\Cath')
+    filterPatients(patients, '', 'E:\\Cath', asIs)
     expect(patients[0].assessments).toHaveLength(2)
   })
 })

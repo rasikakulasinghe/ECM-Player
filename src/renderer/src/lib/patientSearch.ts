@@ -13,7 +13,7 @@ export function filterPatients(
   patients: readonly PatientTreeNode[],
   query: string,
   source: string | null,
-  shownFolderName: (folderName: string) => string = (folderName) => folderName
+  shownFolderName: (folderName: string) => string
 ): PatientTreeNode[] {
   const inSource: PatientTreeNode[] =
     source === null

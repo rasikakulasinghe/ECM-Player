@@ -269,3 +269,42 @@ describe('names that are not in the library yet', () => {
     expect(mask('anon loop')).toBe('anon loop')
   })
 })
+
+describe('labels are never searched again (N57)', () => {
+  const lib = [
+    { id: '1', name: 'Patient 1' },
+    { id: '05001', name: 'YU LI' }
+  ]
+  const orders = [lib, [...lib].reverse()]
+
+  it('keeps the right number when a patient is called "Patient 1", in either order', () => {
+    for (const patients of orders) {
+      expect(maskText('YU LI echo', patients)).toBe('Patient #05001 echo')
+      expect(maskText('05001_26_YU LI_20260101.mp4', patients)).toBe('05001_26_Patient #05001_20260101.mp4')
+      expect(maskText('05001_26_YU LI.mp4', patients)).toBe('05001_26_Patient #05001.mp4')
+      expect(maskText('Patient 1 and YU LI', patients)).toBe('Patient #1 and Patient #05001')
+    }
+  })
+
+  it('masking twice changes nothing: callers mask a text and its toast masks it again', () => {
+    for (const patients of orders) {
+      for (const text of ['YU LI echo', '05001_26_YU LI_20260101.mp4', '05001_26_YU LI.mp4', 'Patient 1 and YU LI', 'YU LI_26_echo_20260101.mp4', 'D:\\YU LI\\Patient 1']) {
+        const once = maskText(text, patients)
+        expect(maskText(once, patients)).toBe(once)
+      }
+    }
+  })
+
+  it('still hides a name that stands next to a label, or touches one', () => {
+    expect(maskText('Patient #05001 YU LI', lib)).toBe('Patient #05001 Patient #05001')
+    expect(maskText('Patient #050012', lib)).toBe('Patient #050012')
+    expect(maskText('Patient #1x YU', lib)).not.toContain('YU')
+  })
+
+  it('hides the whole segment when folding changes its length', () => {
+    // "e" + combining accent folds to one letter.
+    const text = 'Cafe\u0301 YU LI'
+    expect(maskText(text, lib)).toBe('Patient #05001')
+    expect(maskText(`D:\\${text}\\echo`, lib)).toBe('D:\\Patient #05001\\echo')
+  })
+})

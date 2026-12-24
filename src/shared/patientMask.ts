@@ -64,6 +64,8 @@ export function segmentHasName(segment: string, name: string): boolean {
  * caught too. Groups: 1 id, 2 code, 3 NAME.
  */
 const CONVENTIONAL = /(?<![\p{L}\p{N}])(\d+)_(\d+)_(.+?)_(?=\d{8}(?:\d{9})?(?!\d))/gu
+/** The same for text that may be masked already: the id inside a "Patient #05001" label starts no name (N57). */
+const CONVENTIONAL_IN_APP = new RegExp(`(?<!Patient #)${CONVENTIONAL.source}`, 'gu')
 
 /**
  * Dateless patient folder names, `<id>_<code>_<NAME>`. With no date to end it,
@@ -75,19 +77,61 @@ const CONVENTIONAL = /(?<![\p{L}\p{N}])(\d+)_(\d+)_(.+?)_(?=\d{8}(?:\d{9})?(?!\d
 const DATELESS =
   /(?<![\p{L}\p{N}#])(\d{1,7})_(\d+)_((?:(?!_\d{8}(?:\d{9})?(?!\d))[^\\/:*?"<>|])+?)(?=(?:\.(?:avi|mp4|m4v|mov|mkv|wmv|webm|mpg|mpeg|jpg|jpeg|png|bmp|gif|tif|tiff|dcm))?(?:$|[\\/:*?"<>|]))/giu
 
+/**
+ * One part of a text being masked: words still to be searched, or a finished label. A label is never
+ * searched again, so a patient called "Patient 1" can't match inside "Patient #05001" (N57).
+ */
+type Piece = string | { label: string }
+
+/** Splits every plain piece at the matches of `re`; `toPieces` says what each match becomes. */
+function splitPieces(pieces: readonly Piece[], re: RegExp, toPieces: (m: RegExpExecArray) => readonly Piece[] | null): Piece[] {
+  const out: Piece[] = []
+  // Plain text next to plain text is kept as one piece, so a name across the join is still found.
+  const add = (piece: Piece): void => {
+    const before = out[out.length - 1]
+    if (typeof piece === 'string' && typeof before === 'string') out[out.length - 1] = before + piece
+    else if (piece !== '') out.push(piece)
+  }
+  for (const piece of pieces) {
+    if (typeof piece !== 'string') {
+      add(piece)
+      continue
+    }
+    let last = 0
+    for (const m of piece.matchAll(re)) {
+      const replacement = toPieces(m)
+      if (!replacement) continue
+      add(piece.slice(last, m.index))
+      replacement.forEach(add)
+      last = m.index + m[0].length
+    }
+    add(piece.slice(last))
+  }
+  return out
+}
+
+const joinPieces = (pieces: readonly Piece[]): string => pieces.map((p) => (typeof p === 'string' ? p : p.label)).join('')
+
 /** Replaces the patient part of every conventional name in one path segment, dated ones first. */
 function maskConventional(
   segment: string,
-  dated: (id: string, code: string) => string,
-  dateless: (id: string, code: string) => string
-): string {
-  return segment
-    .replace(CONVENTIONAL, (_m, id: string, code: string) => dated(id, code))
-    .replace(DATELESS, (match, id: string, code: string, name: string) => (/\p{L}/u.test(name) ? dateless(id, code) : match))
+  datedNames: RegExp,
+  dated: (id: string, code: string) => readonly Piece[],
+  dateless: (id: string, code: string) => readonly Piece[]
+): Piece[] {
+  const afterDated = splitPieces([segment], datedNames, (m) => dated(m[1], m[2]))
+  return splitPieces(afterDated, DATELESS, (m) => (/\p{L}/u.test(m[3]) ? dateless(m[1], m[2]) : null))
+}
+
+/** Finds the in-app labels already in a text: it may be masked twice, by a caller and again by its toast (N57). */
+function existingLabels(patients: readonly NamedPatient[]): RegExp {
+  // Longest first, so "#1042" is not read as "#1".
+  const ids = [...new Set(patients.map((p) => p.id).filter(Boolean))].sort((a, b) => b.length - a.length)
+  return new RegExp(`(?<![\\p{L}\\p{N}])Patient #(?:${[...ids.map(escapeRe), '\\d+'].join('|')})(?![\\p{L}\\p{N}])`, 'gu')
 }
 
 /** `maskText`'s compiled patterns per patients array (the chooser calls it per candidate per keystroke). */
-const compiledForMaskText = new WeakMap<readonly NamedPatient[], CompiledPatient[]>()
+const compiledForMaskText = new WeakMap<readonly NamedPatient[], { names: CompiledPatient[]; labels: RegExp }>()
 
 /**
  * Replaces each patient-name occurrence in `text` with "Patient #<id>",
@@ -103,23 +147,25 @@ export function maskText(text: string, patients: readonly NamedPatient[]): strin
   if (!text) return text
   let compiled = compiledForMaskText.get(patients)
   if (!compiled) {
-    compiled = compile(patients, (p) => maskedPatientName(p.id))
+    compiled = { names: compile(patients, (p) => maskedPatientName(p.id)), labels: existingLabels(patients) }
     compiledForMaskText.set(patients, compiled)
   }
+  const { names, labels } = compiled
   return text
     .split(/([\\/])/)
-    .map((part) =>
-      part === '/' || part === '\\'
-        ? part
-        : maskSegment(
-            maskConventional(
-              part,
-              (id, code) => `${id}_${code}_${maskedPatientName(id)}_`,
-              (id, code) => `${id}_${code}_${maskedPatientName(id)}`
-            ),
-            compiled
-          )
-    )
+    .map((part) => {
+      if (part === '/' || part === '\\') return part
+      const conventional = maskConventional(
+        part,
+        CONVENTIONAL_IN_APP,
+        (id, code) => [`${id}_${code}_`, { label: maskedPatientName(id) }, '_'],
+        (id, code) => [`${id}_${code}_`, { label: maskedPatientName(id) }]
+      )
+      return maskSegment(
+        splitPieces(conventional, labels, (m) => [{ label: m[0] }]),
+        names
+      )
+    })
     .join('')
 }
 
@@ -181,7 +227,7 @@ export function exportMasker(patients: readonly NamedPatient[]): (text: string) 
       .map((part) =>
         part === '/' || part === '\\'
           ? part
-          : maskSegment(maskConventional(part, () => `${EXPORT_PATIENT_LABEL}_`, () => EXPORT_PATIENT_LABEL), compiled)
+          : maskSegment(maskConventional(part, CONVENTIONAL, () => [{ label: EXPORT_PATIENT_LABEL }, '_'], () => [{ label: EXPORT_PATIENT_LABEL }]), compiled)
       )
       .join('')
     // F42: a date, time or version ("2026-05-01", "12:30:05", "v1.2.3") keeps its numbers. Over the whole
@@ -200,32 +246,32 @@ function compile(patients: readonly NamedPatient[], labelFor: (p: NamedPatient) 
   return patients.map((p) => ({ label: labelFor(p), patterns: namePatterns(p.name) })).filter((c) => c.patterns.length > 0)
 }
 
-function maskSegment(segment: string, patients: readonly CompiledPatient[]): string {
-  const folded = fold(segment)
-  const offsetsAlign = folded.length === segment.length
-  let out = segment
-  let foldedOut = folded
+/** Replaces every patient's name in the plain pieces of one path segment. */
+function maskSegment(pieces: readonly Piece[], patients: readonly CompiledPatient[]): string {
+  let out = [...pieces]
   for (const p of patients) {
     for (const re of p.patterns) {
-      re.lastIndex = 0
-      if (!re.test(foldedOut)) continue
-      if (!offsetsAlign) return p.label
-      const label = p.label
-      let result = ''
-      let foldedResult = ''
-      let last = 0
-      re.lastIndex = 0
-      for (const m of foldedOut.matchAll(re)) {
-        const start = m.index ?? 0
-        result += out.slice(last, start) + label
-        foldedResult += foldedOut.slice(last, start) + fold(label)
-        last = start + m[0].length
+      const next: Piece[] = []
+      for (const piece of out) {
+        if (typeof piece !== 'string') {
+          next.push(piece)
+          continue
+        }
+        const folded = fold(piece)
+        let last = 0
+        for (const m of folded.matchAll(re)) {
+          // Folding changed the length, so the match can't be placed in the original: hide the whole segment.
+          if (folded.length !== piece.length) return p.label
+          if (m.index > last) next.push(piece.slice(last, m.index))
+          next.push({ label: p.label })
+          last = m.index + m[0].length
+        }
+        if (last < piece.length) next.push(piece.slice(last))
       }
-      out = result + out.slice(last)
-      foldedOut = foldedResult + foldedOut.slice(last)
+      out = next
     }
   }
-  return out
+  return joinPieces(out)
 }
 
 /** Words an anonymiser or a blank form puts where a name goes: hiding them would hide ordinary text. */
@@ -256,7 +302,7 @@ export function incomingMasker(names: readonly { name: string; label: string }[]
   return (text) =>
     text
       .split(/([\\/])/)
-      .map((part) => (part === '/' || part === '\\' ? part : maskSegment(part, compiled)))
+      .map((part) => (part === '/' || part === '\\' ? part : maskSegment([part], compiled)))
       .join('')
 }
 
