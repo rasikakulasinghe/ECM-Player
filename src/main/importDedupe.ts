@@ -1,5 +1,6 @@
 import type { ImportedPackageStatus } from '@shared/types'
 import type { Db } from './dbWrap'
+import { recordingRowByPath } from './recordingRows'
 
 // Electron-free dedupe rules for re-importing a package (guide §15 "Merge (add
 // only the new items)"). Every key is exact equality; none of these dedupe
@@ -141,6 +142,16 @@ export function mergeExportedItems(db: Db, playlistId: number, items: MergeItem[
 /** Whether `recordingId` already has a drawing; a re-import never overwrites one (local edits win). */
 export function hasAnnotation(db: Db, recordingId: number): boolean {
   return !!db.prepare('SELECT 1 FROM annotations WHERE recording_id = ? LIMIT 1').get(recordingId)
+}
+
+/**
+ * The library's own copy at `destPath` when it must not be replaced: a picture with a drawing may have been
+ * saved again here since the last import, so its pixels belong to the drawing kept in the library (N1).
+ * Returns its path as the library stores it, or null when the package's file may be copied there.
+ */
+export function localPictureToKeep(db: Db, destPath: string, exists: (path: string) => boolean, platform: string = process.platform): string | null {
+  const row = recordingRowByPath(db, destPath, platform) as { id: number; file_path: string } | undefined
+  return row && hasAnnotation(db, Number(row.id)) && exists(row.file_path) ? row.file_path : null
 }
 
 /** Replaces the entry with `entry.id`, or appends it. Never mutates `list`. */

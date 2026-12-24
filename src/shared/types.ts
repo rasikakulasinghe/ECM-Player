@@ -463,16 +463,20 @@ export interface ExportProgress {
 
 export interface ImportMediaCheck {
   relativePath: string
-  status: 'ok' | 'mismatch' | 'missing'
+  /** 'unverified': present, but the package holds no checksum for it (made by an older version); it is imported. */
+  status: 'ok' | 'mismatch' | 'missing' | 'unverified'
 }
 
 export interface ImportVerifyResult {
+  /** Every file was checked against its checksum and matches. */
   ok: boolean
   packageName: string
   patients: { id: string; name: string }[]
   playlistNames: string[]
   files: ImportMediaCheck[]
+  /** Files left out of the import: damaged or missing. */
   badFileCount: number
+  unverifiedCount: number
 }
 
 /**
@@ -524,6 +528,9 @@ export interface ImportRunResult {
   recordings: number
   notes: number
   bookmarks: number
+  /** Notes and bookmarks whose recording is unknown (an old package) or was not imported. */
+  notesLeftOut: number
+  bookmarksLeftOut: number
 }
 
 export interface RelinkCandidate {

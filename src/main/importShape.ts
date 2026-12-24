@@ -1,4 +1,7 @@
+import type { ImportMediaCheck } from '@shared/types'
 import { slug } from './exportNaming'
+import { isValidMediaPath } from './packagePaths'
+
 // Pure shape check of an export package's parsed JSON, run before Import
 // copies any file or writes any row. The JSON files are untrusted input: a
 // damaged or hand-edited package must be refused up front rather than throw
@@ -101,11 +104,67 @@ export function findInvalidPackageShape({ manifest, patients, playlists, notes, 
 
 // Rules Import applies to what a package lists (BUG-REVIEW V-9), pure so they can be tested.
 
-/** The package-relative paths Import treats as media: every checksummed file except the annotation bases. */
-export function mediaKeysToImport(checksums: Record<string, string> | undefined): string[] {
+interface ListedItem {
+  mediaPath?: string | null
+  children?: ListedItem[]
+}
+
+/** True for a package made before checksums existed: what it holds is known only from its playlists (ND2). */
+export function hasNoChecksums(checksums: Record<string, string> | undefined): boolean {
+  return Object.keys(checksums ?? {}).length === 0
+}
+
+/** Every media path the playlists list, each once, in playlist order. */
+export function listedMediaPaths(playlists: readonly ({ items: readonly ListedItem[] } | null)[]): string[] {
+  const out = new Set<string>()
+  const walk = (items: readonly ListedItem[]): void => {
+    for (const item of items) {
+      if (item.mediaPath) out.add(item.mediaPath)
+      walk(item.children ?? [])
+    }
+  }
+  for (const playlist of playlists) if (playlist) walk(playlist.items)
+  return [...out]
+}
+
+/**
+ * The package-relative paths Import treats as media: every checksummed file except the annotation bases,
+ * or, in a package without checksums, the files its playlists list (N2).
+ */
+export function mediaKeysToImport(checksums: Record<string, string> | undefined, playlists: readonly ({ items: readonly ListedItem[] } | null)[]): string[] {
+  if (hasNoChecksums(checksums)) return listedMediaPaths(playlists)
   return Object.keys(checksums ?? {}).filter((p) => !/^annotations[\\/]/.test(p))
 }
 
+/** True when a package without checksums lists a file anywhere but under `media/`: the whole package is refused. */
+export function listsUnsafeMedia(checksums: Record<string, string> | undefined, playlists: readonly ({ items: readonly ListedItem[] } | null)[]): boolean {
+  return hasNoChecksums(checksums) && listedMediaPaths(playlists).some((p) => !isValidMediaPath(p))
+}
+
+/** What the check step says about one file. Without a checksum there is nothing to check it against, so it is never "ok". */
+export function mediaStatus(expectedSha1: string | undefined, file: { exists: boolean; sha1: string | null }): ImportMediaCheck['status'] {
+  if (!file.exists) return 'missing'
+  if (!expectedSha1) return 'unverified'
+  return file.sha1 === expectedSha1 ? 'ok' : 'mismatch'
+}
+
+export function verifyCounts(files: readonly Pick<ImportMediaCheck, 'status'>[]): { ok: boolean; badFileCount: number; unverifiedCount: number } {
+  const unverifiedCount = files.filter((f) => f.status === 'unverified').length
+  const badFileCount = files.filter((f) => f.status === 'mismatch' || f.status === 'missing').length
+  return { ok: files.length > 0 && badFileCount === 0 && unverifiedCount === 0, badFileCount, unverifiedCount }
+}
+
+/**
+ * The package file a note belongs to. The oldest packages name it by the exporter's recording number
+ * instead of its path; their files are called `<number>_<name>`, so it is known only when exactly one
+ * file carries that number. Null when it can't be told.
+ */
+export function noteMediaPath(note: { mediaPath?: string | null; recordingId?: unknown }, mediaPaths: readonly string[]): string | null {
+  if (note.mediaPath) return note.mediaPath
+  if (!Number.isInteger(note.recordingId)) return null
+  const matches = mediaPaths.filter((p) => p.slice(Math.max(p.lastIndexOf('/'), p.lastIndexOf('\\')) + 1).startsWith(`${note.recordingId}_`))
+  return matches.length === 1 ? matches[0] : null
+}
 
 /**
  * The exported patient a media file belongs to. A v3 package names it in `mediaPatients`, which wins;

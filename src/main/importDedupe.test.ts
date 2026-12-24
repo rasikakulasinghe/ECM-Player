@@ -10,6 +10,7 @@ import {
   insertFileMarkIfNew,
   insertNoteIfNew,
   insertPatientMarkIfNew,
+  localPictureToKeep,
   mergeExportedItems,
   parseImportedPackages,
   pickReusableCopy,
@@ -313,5 +314,28 @@ describe('upsertImportedRecording', () => {
     const again = upsertImportedRecording(db, 2, fields({ reusedEarlierCopy: true }))
     expect(again).toEqual({ id: first.id, added: false })
     expect((db.prepare('SELECT assessment_id AS a FROM recordings').get() as { a: number }).a).toBe(1)
+  })
+})
+
+describe('localPictureToKeep (N1)', () => {
+  const dest = 'D:\\lib\\_Imported\\x\\_media\\Pl\\Ann\\image\\3_a.png'
+  beforeEach(() => {
+    db.exec('DROP TABLE IF EXISTS recordings; DROP TABLE IF EXISTS annotations;')
+    db.exec('CREATE TABLE recordings (id INTEGER PRIMARY KEY AUTOINCREMENT, file_path TEXT NOT NULL UNIQUE);')
+    db.exec('CREATE TABLE annotations (recording_id INTEGER NOT NULL UNIQUE);')
+    db.prepare('INSERT INTO recordings (file_path) VALUES (?)').run(dest)
+  })
+
+  it('keeps the local file, under its stored path, once its row has a drawing', () => {
+    expect(localPictureToKeep(db, dest, () => true, 'win32')).toBeNull()
+    db.prepare('INSERT INTO annotations (recording_id) VALUES (1)').run()
+    expect(localPictureToKeep(db, dest, () => true, 'win32')).toBe(dest)
+    expect(localPictureToKeep(db, dest.toLowerCase(), () => true, 'win32')).toBe(dest)
+  })
+
+  it('a deleted local file, or one not in the library, is copied from the package again', () => {
+    db.prepare('INSERT INTO annotations (recording_id) VALUES (1)').run()
+    expect(localPictureToKeep(db, dest, () => false, 'win32')).toBeNull()
+    expect(localPictureToKeep(db, 'D:\\other.png', () => true, 'win32')).toBeNull()
   })
 })

@@ -70,6 +70,11 @@ export function isValidChecksumKey(key: string): boolean {
   return isSafeRelativePath(key) && (/^media[\\/][^\\/]/.test(key) || /^annotations\/[^\\/]+\.png$/.test(key))
 }
 
+/** A media file a playlist lists, in a package without checksums: a checksum key that is under `media/`. */
+export function isValidMediaPath(path: string): boolean {
+  return isValidChecksumKey(path) && /^media[\\/]/.test(path)
+}
+
 /** The kind of the first unsafe entry in an `export.json` (never the entry itself -- keys can hold patient names), or null when safe. */
 export function findUnsafeManifestEntry(manifest: {
   exportId?: unknown

@@ -582,7 +582,7 @@ Import opens an export folder made on another computer and adds everything in it
 
 1. Click **Import…** at the top right, or drag the export folder from Windows Explorer onto the ECM Player window. (Dropped recordings and other folders are played instead; see section 12.)
 2. Click **Browse…** and pick the export folder (the one that contains `export.json`).
-3. The app checks every file in the export. You see "All files verified" and what the export holds. If a file is damaged, a yellow message names it; the rest still import. Click **Continue**.
+3. The app checks every file in the export. You see "All files verified" and what the export holds. If a file is damaged, a red message names it; the rest still import. An export made by an early version of the app holds no checksums: its files are imported, but the app says they "could not be verified". Click **Continue**.
 
 <img src="../docs/screenshots/30-import-verified.png" alt="An export folder after it was checked" width="100%">
 
@@ -601,7 +601,9 @@ Import opens an export folder made on another computer and adds everything in it
 - **A playlist with the same name:** **Merge** (add only the new items) or **Keep both** (import it under a new name).
 - **A patient ID used with a different name:** say whether it is the **same patient** (**Merge into** that patient) or a different patient (**Keep both**). You must choose for each such patient before **Import** works.
 
-7. When it is done, a summary lists what was added. Click **Open playlist** to go straight to it, or **Done**.
+Importing the same export again never replaces a picture that has drawings in your app: your version stays.
+
+7. When it is done, a summary lists what was added. It also says how many notes and bookmarks were left out because the export does not say which recording they belong to (early versions of the app), or because that recording was not imported. Click **Open playlist** to go straight to it, or **Done**.
 
 <img src="../docs/screenshots/32-import-done.png" alt="Import complete" width="100%">
 

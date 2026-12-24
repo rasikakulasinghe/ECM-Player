@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport, type PackageShapeInput } from './importShape'
+import {
+  findInvalidPackageShape,
+  isValidShapesJson,
+  listsUnsafeMedia,
+  matchImportedPatient,
+  mediaKeysToImport,
+  mediaStatus,
+  noteMediaPath,
+  type PackageShapeInput,
+  verifyCounts
+} from './importShape'
 import { exportPatientRecords } from '@shared/exportContents'
 
 function validPackage(): PackageShapeInput {
@@ -134,8 +144,8 @@ describe('Import rules on a package (V-9)', () => {
     { id: '1001', name: 'Jane Doe' }
   ]
   it('never treats annotation bases as media', () => {
-    expect(mediaKeysToImport({ 'media/a/x.mp4': 'h', 'annotations/3.png': 'h', 'annotations\\4.png': 'h' })).toEqual(['media/a/x.mp4'])
-    expect(mediaKeysToImport(undefined)).toEqual([])
+    expect(mediaKeysToImport({ 'media/a/x.mp4': 'h', 'annotations/3.png': 'h', 'annotations\\4.png': 'h' }, [])).toEqual(['media/a/x.mp4'])
+    expect(mediaKeysToImport(undefined, [])).toEqual([])
   })
   it('a v3 mediaPatients entry wins over the folder segment', () => {
     const manifest = { hidePatientNames: false, mediaPatients: { 'media/Pl/Jane Doe/x.mp4': 'P01' } }
@@ -151,5 +161,46 @@ describe('Import rules on a package (V-9)', () => {
     expect(isValidShapesJson('[{"id":"a","kind":"line"}]')).toBe(true)
     expect(isValidShapesJson('[]')).toBe(true)
     for (const bad of ['{"id":"a"}', '[{"id":1,"kind":"line"}]', '[null]', 'not json', '[{"id":"a"}]']) expect(isValidShapesJson(bad)).toBe(false)
+  })
+})
+
+describe('packages without checksums (N2)', () => {
+  const playlists = [
+    { items: [{ mediaPath: 'media/Ann/video/7_a.mp4' }, { children: [{ mediaPath: 'media/Ann/image/8_b.png' }, { mediaPath: 'media/Ann/video/7_a.mp4' }] }] },
+    null
+  ]
+
+  it('imports the media the playlists list, each once; with checksums, only what is checksummed', () => {
+    expect(mediaKeysToImport(undefined, playlists)).toEqual(['media/Ann/video/7_a.mp4', 'media/Ann/image/8_b.png'])
+    expect(mediaKeysToImport({}, playlists)).toHaveLength(2)
+    expect(mediaKeysToImport({ 'media/x.mp4': 'h' }, playlists)).toEqual(['media/x.mp4'])
+  })
+
+  it('refuses a listed path outside media/ or an unsafe one', () => {
+    expect(listsUnsafeMedia(undefined, playlists)).toBe(false)
+    for (const bad of ['../secret.mp4', 'media/../../x.mp4', 'C:\\x.mp4', 'annotations/3.png', 'other/x.mp4', '/media/x.mp4', 'media/']) {
+      expect(listsUnsafeMedia(undefined, [{ items: [{ children: [{ mediaPath: bad }] }] }]), bad).toBe(true)
+    }
+  })
+
+  it('a file without a checksum is never "ok", so the package is never "all verified"', () => {
+    expect(mediaStatus(undefined, { exists: true, sha1: null })).toBe('unverified')
+    expect(mediaStatus('', { exists: true, sha1: null })).toBe('unverified')
+    expect(mediaStatus(undefined, { exists: false, sha1: null })).toBe('missing')
+    expect(mediaStatus('h', { exists: true, sha1: 'h' })).toBe('ok')
+    expect(mediaStatus('h', { exists: true, sha1: '' })).toBe('mismatch')
+    expect(verifyCounts([{ status: 'ok' }, { status: 'unverified' }])).toEqual({ ok: false, badFileCount: 0, unverifiedCount: 1 })
+    expect(verifyCounts([{ status: 'ok' }, { status: 'missing' }])).toEqual({ ok: false, badFileCount: 1, unverifiedCount: 0 })
+    expect(verifyCounts([]).ok).toBe(false)
+    expect(verifyCounts([{ status: 'ok' }]).ok).toBe(true)
+  })
+
+  it('an old note belongs to the one file that carries its recording number', () => {
+    const paths = ['media/Ann/video/7_a.mp4', 'media/Ann/image/77_b.png', 'media/Bo/video/9_a.mp4', 'media/Bo/image/9_b.png']
+    expect(noteMediaPath({ recordingId: 7 }, paths)).toBe('media/Ann/video/7_a.mp4')
+    expect(noteMediaPath({ recordingId: 9 }, paths)).toBeNull()
+    expect(noteMediaPath({ recordingId: 5 }, paths)).toBeNull()
+    expect(noteMediaPath({}, paths)).toBeNull()
+    expect(noteMediaPath({ mediaPath: 'media/x.mp4', recordingId: 7 }, paths)).toBe('media/x.mp4')
   })
 })

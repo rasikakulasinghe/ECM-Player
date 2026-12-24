@@ -30,13 +30,24 @@ import { createAnnotation, newAnnotationBasePath } from './annotations'
 import { parseAnnotationView } from '@shared/annotationView'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, packageFile, safeFolderName, safePackagePath } from './packagePaths'
 import { pathKey } from './pathKey'
-import { DAMAGED_PACKAGE_MESSAGE, findInvalidPackageShape, isValidShapesJson, matchImportedPatient, mediaKeysToImport } from './importShape'
+import {
+  DAMAGED_PACKAGE_MESSAGE,
+  findInvalidPackageShape,
+  isValidShapesJson,
+  listsUnsafeMedia,
+  matchImportedPatient,
+  mediaKeysToImport,
+  mediaStatus,
+  noteMediaPath,
+  verifyCounts
+} from './importShape'
 import {
   findPreviousImport,
   hasAnnotation,
   insertFileMarkIfNew,
   insertNoteIfNew,
   insertPatientMarkIfNew,
+  localPictureToKeep,
   mergeExportedItems,
   parseImportedPackages,
   pickReusableCopy,
@@ -59,7 +70,7 @@ interface ExportManifest {
   fileCount: number
   totalBytes: number
   // Absent on a package exported before checksums existed (the pre-rename
-  // `manifest.json` format) -- every reader treats a missing map as `{}`.
+  // `manifest.json` format): the media is then what the playlists list (ND2).
   checksums?: Record<string, string>
 }
 
@@ -81,7 +92,9 @@ interface ExportedPlaylist {
 }
 
 interface ExportedNote {
-  mediaPath: string | null
+  mediaPath?: string | null
+  /** The oldest packages: the exporter's recording number instead of `mediaPath` (see `noteMediaPath`). */
+  recordingId?: number
   frame: number
   note: string
 }
@@ -189,6 +202,10 @@ function readPackageContents(folderPath: string): PackageContents {
     console.warn(`[import] refusing a package: ${invalid}`)
     throw new Error(DAMAGED_PACKAGE_MESSAGE)
   }
+  if (listsUnsafeMedia(manifest.checksums, raw.playlists as (ExportedPlaylist | null)[])) {
+    console.warn('[import] refusing a package: unsafe media path in a playlist')
+    throw new Error(UNSAFE_PACKAGE_MESSAGE)
+  }
   return {
     manifest,
     patients: raw.patients as ExportedPatient[],
@@ -231,10 +248,11 @@ function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: s
 export async function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void): Promise<ImportVerifyResult> {
   const emit = onProgress ?? (() => {})
   // Same read + shape check as runImport, so a damaged package is refused here, before conflict choices.
-  const { manifest, patients } = readPackageContents(folderPath)
+  const { manifest, patients, playlists: exportedPlaylists } = readPackageContents(folderPath)
   const playlistNames = manifest.playlists.map((p) => p.name)
 
-  const relativePaths = Object.keys(manifest.checksums ?? {})
+  // The annotation bases are checked too, when the package has checksums.
+  const relativePaths = [...new Set([...Object.keys(manifest.checksums ?? {}), ...mediaKeysToImport(manifest.checksums, exportedPlaylists)])]
   const files: ImportVerifyResult['files'] = []
   for (let i = 0; i < relativePaths.length; i++) {
     const relativePath = relativePaths[i]
@@ -246,26 +264,21 @@ export async function verifyImportPackage(folderPath: string, onProgress?: (p: I
     // failure that wrote an empty string) means there's nothing to verify
     // against -- that must never read as "ok".
     const expected = manifest.checksums?.[relativePath]
-    if (!expected) return { relativePath, status: 'missing' as const }
     // Unsafe keys were refused in readManifest; null here means a link inside the package leads outside it.
     const fullPath = packageFile(folderPath, relativePath)
     if (!fullPath) return { relativePath, status: 'mismatch' as const }
-    if (!existsSync(fullPath)) return { relativePath, status: 'missing' as const }
-    const actual = await sha1File(fullPath)
-    if (actual !== expected) return { relativePath, status: 'mismatch' as const }
-    return { relativePath, status: 'ok' as const }
+    const exists = existsSync(fullPath)
+    return { relativePath, status: mediaStatus(expected, { exists, sha1: exists && expected ? await sha1File(fullPath) : null }) }
   }
 
-  const badFileCount = files.filter((f) => f.status !== 'ok').length
   emit({ phase: 'done', current: relativePaths.length, total: relativePaths.length, label: 'Verified' })
 
   return {
-    ok: badFileCount === 0,
+    ...verifyCounts(files),
     packageName: basename(folderPath),
     patients,
     playlistNames,
-    files,
-    badFileCount
+    files
   }
 }
 
@@ -403,7 +416,7 @@ export async function runImport(
   const unlinkedFolder = join(destRoot, 'Unlinked files')
 
   // Annotation base images (v3) are checksummed but are not recordings -- they're used further down.
-  const allMediaPaths = mediaKeysToImport(manifest.checksums)
+  const allMediaPaths = mediaKeysToImport(manifest.checksums, exportedPlaylists)
   const probedFiles: ProbedImportFile[] = []
   for (let i = 0; i < allMediaPaths.length; i++) {
     const relativePath = allMediaPaths[i]
@@ -421,11 +434,15 @@ export async function runImport(
 
     let destPath = safePackagePath(join(destRoot, '_media'), relativePath.replace(/^media[\\/]/, ''))
     if (!destPath) continue
+    // N1: a picture with a drawing here is never replaced by the package's version of it.
+    const kept = localPictureToKeep(getDb(), destPath, existsSync)
     // The same teaching set imported before under another export id: reuse that copy instead of copying
     // every file again, when its content matches the package checksum (guide §15).
-    const earlierCopies = (getDb().prepare('SELECT file_path FROM recordings WHERE file_name = ?').all(basename(destPath)) as { file_path: string }[]).map((r) => r.file_path)
+    const earlierCopies = kept ? [] : (getDb().prepare('SELECT file_path FROM recordings WHERE file_name = ?').all(basename(destPath)) as { file_path: string }[]).map((r) => r.file_path)
     const reused = await pickReusableCopy(earlierCopies, relativePath, manifest.checksums?.[relativePath], sha1Stream, existsSync)
-    if (reused) {
+    if (kept) {
+      destPath = kept
+    } else if (reused) {
       destPath = reused
     } else {
       mkdirSync(dirname(destPath), { recursive: true })
@@ -560,10 +577,14 @@ export async function runImport(
 
     // Notes, annotations & bookmarks ---------------------------------------------
     let noteCount = 0
+    let notesLeftOut = 0
     for (const note of notes) {
-      if (!note.mediaPath) continue
-      const recordingId = recordingIdByMediaPath.get(note.mediaPath)
-      if (!recordingId) continue
+      const mediaPath = noteMediaPath(note, allMediaPaths)
+      const recordingId = mediaPath === null ? undefined : recordingIdByMediaPath.get(mediaPath)
+      if (!recordingId) {
+        notesLeftOut++
+        continue
+      }
       if (insertNoteIfNew(getDb(), recordingId, note.frame, note.note, new Date().toISOString())) noteCount++
     }
 
@@ -584,18 +605,25 @@ export async function runImport(
     }
 
     let bookmarkCount = 0
+    let bookmarksLeftOut = 0
     for (const bookmark of bookmarks) {
       if (bookmark.patientId !== undefined) {
         // Patient bookmark: attach to the resolved local patient (merge, keep-separate or new).
         const localPatientId = localPatientIdByImportedPatientId.get(bookmark.patientId)
-        if (!localPatientId) continue
+        if (!localPatientId) {
+          bookmarksLeftOut++
+          continue
+        }
         // Merging into a patient that already has this very bookmark doesn't add a second copy.
         if (insertPatientMarkIfNew(getDb(), localPatientId, bookmark.note, new Date().toISOString())) bookmarkCount++
         continue
       }
-      if (!bookmark.mediaPath) continue
-      const recordingId = recordingIdByMediaPath.get(bookmark.mediaPath)
-      if (!recordingId) continue
+      // The oldest packages don't say which recording a bookmark belongs to.
+      const recordingId = bookmark.mediaPath ? recordingIdByMediaPath.get(bookmark.mediaPath) : undefined
+      if (!recordingId) {
+        bookmarksLeftOut++
+        continue
+      }
       if (insertFileMarkIfNew(getDb(), recordingId, bookmark.note, new Date().toISOString())) bookmarkCount++
     }
 
@@ -611,7 +639,7 @@ export async function runImport(
     })
     setSetting('imported_packages', JSON.stringify(packageList))
 
-    return { annotations: annotationCount, playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount }
+    return { annotations: annotationCount, playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount, notesLeftOut, bookmarksLeftOut }
   })
 
   emit({ phase: 'done', current: allMediaPaths.length, total: allMediaPaths.length, label: 'Done' })

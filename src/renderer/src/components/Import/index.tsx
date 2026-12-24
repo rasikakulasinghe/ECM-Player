@@ -15,6 +15,7 @@ import type {
 import { usePatientMask } from '../../lib/usePatientMask'
 import { maskedPatientName } from '@shared/patientMask'
 import { errorWithoutPaths } from '../../lib/ipcError'
+import { leftOutMessage, verifyHeading } from '../../lib/importCheck'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
 /** What the step bar shows for each step (F82: not the raw ids). */
@@ -188,7 +189,8 @@ export default function ImportModal(): JSX.Element | null {
 
   if (!open) return null
 
-  const badFiles = verifyResult?.files.filter((f) => f.status !== 'ok') ?? []
+  const badFiles = verifyResult?.files.filter((f) => f.status === 'mismatch' || f.status === 'missing') ?? []
+  const leftOut = runResult ? leftOutMessage(runResult) : null
 
   return (
     <div {...dialog.backdropProps} style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 50 }}>
@@ -227,14 +229,19 @@ export default function ImportModal(): JSX.Element | null {
 
               {verifyResult ? (
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                  <div style={{ fontSize: 15, fontWeight: 600, color: verifyResult.ok ? 'var(--mark-green)' : 'var(--danger-text)' }}>
-                    {verifyResult.ok ? 'All files verified.' : `${verifyResult.badFileCount} file${verifyResult.badFileCount === 1 ? '' : 's'} damaged or missing`}
+                  <div style={{ fontSize: 15, fontWeight: 600, color: verifyResult.ok ? 'var(--mark-green)' : verifyResult.badFileCount > 0 ? 'var(--danger-text)' : 'var(--text)' }}>
+                    {verifyHeading(verifyResult)}
                   </div>
                   <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>
                     {verifyResult.patients.length} patient{verifyResult.patients.length === 1 ? '' : 's'} &middot; {verifyResult.playlistNames.length} playlist
                     {verifyResult.playlistNames.length === 1 ? '' : 's'} &middot; {verifyResult.files.length} file{verifyResult.files.length === 1 ? '' : 's'}
                   </div>
-                  {!verifyResult.ok ? (
+                  {verifyResult.unverifiedCount > 0 ? (
+                    <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
+                      The export holds no checksums for these files, so the app can&rsquo;t tell whether they are damaged. They are imported.
+                    </div>
+                  ) : null}
+                  {verifyResult.badFileCount > 0 ? (
                     <div style={{ fontSize: 12.5, color: 'var(--text-muted)' }}>
                       You can still continue: the files below are left out and the rest is imported.
                     </div>
@@ -374,6 +381,7 @@ export default function ImportModal(): JSX.Element | null {
                 {runResult.bookmarks === 1 ? '' : 's'}
                 {runResult.annotations > 0 ? ` · ${runResult.annotations} re-editable drawing${runResult.annotations === 1 ? '' : 's'}` : ''}
               </div>
+              {leftOut ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{leftOut}</div> : null}
             </div>
           ) : null}
         </div>
