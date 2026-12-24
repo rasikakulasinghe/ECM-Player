@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
-import { existsSync, mkdirSync, mkdtempSync, promises as fsp, readFileSync, readdirSync, writeFileSync } from 'node:fs'
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, promises as fsp, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configurePartials, registerPartial, registeredPartials, sweepPartials, unregisterPartial } from './partials'
@@ -178,6 +178,20 @@ describe('import copy via .part (E-43)', () => {
     expect(existsSync(dest)).toBe(false)
     expect(existsSync(`${dest}.part`)).toBe(false)
     expect(registeredPartials()).toEqual([])
+  })
+
+  it('copies a read-only file, as on a CD; the copy is writable and the source is unchanged (N12)', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ecm-ro-'))
+    const from = join(dir, 'cd.mp4')
+    const to = join(dir, 'copy.mp4')
+    writeFileSync(from, 'data')
+    chmodSync(from, 0o444)
+    expect(await copyViaPart(from, to, undefined)).toBe('copied')
+    expect(readFileSync(to, 'utf8')).toBe('data')
+    expect(statSync(to).mode & 0o200).toBe(0o200)
+    expect(statSync(from).mode & 0o200).toBe(0)
+    chmodSync(from, 0o666)
+    rmSync(dir, { recursive: true, force: true })
   })
 
   it('a failed copy removes its .part, leaves the destination alone and rethrows', async () => {

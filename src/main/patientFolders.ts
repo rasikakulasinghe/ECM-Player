@@ -1,11 +1,12 @@
-import { basename, extname, join } from 'node:path'
+import { basename, dirname, extname, join } from 'node:path'
+import { isHiddenFolder } from './hiddenFolders'
 import { parseFolderDate, parseName, parsePatientFolder, type ParsedName } from './nameParse'
 
 // Electron-free discovery of patient folders for the library scan. A folder whose name parses is a
 // patient folder; anything else is a container (e.g. a day folder) that is searched in turn.
 
 /** How many folder levels below the root a patient folder may sit. */
-const MAX_DEPTH = 3
+export const MAX_DEPTH = 3
 /** The app's own folders: never searched for patients (the scan still reads a patient's `images`). */
 export const APP_FOLDERS: ReadonlySet<string> = new Set(['images', 'converted', '_imported'])
 
@@ -28,7 +29,10 @@ export interface PatientFolderSearch {
   skipped: string[]
 }
 
-/** Finds the patient folders below `root`. Throws only when the root itself can't be read. */
+/**
+ * Finds the patient folders below `root`. With none there, `root` itself counts when its own name is a
+ * patient folder's (N19). Throws only when the root itself can't be read.
+ */
 export async function findPatientFolders(root: string, readdir: (path: string) => Promise<readonly FolderEntry[]>): Promise<PatientFolderSearch> {
   const folders: PatientFolder[] = []
   const unmatched: string[] = []
@@ -38,7 +42,7 @@ export async function findPatientFolders(root: string, readdir: (path: string) =
     for (const entry of entries) {
       const folderName = entry.name
       // Hidden and system folders (`.git`, `$RECYCLE.BIN`) are never searched, as in folderSearch.ts (F17).
-      if (!entry.isDirectory() || folderName.startsWith('.') || folderName.startsWith('$') || APP_FOLDERS.has(folderName.toLowerCase())) continue
+      if (!entry.isDirectory() || isHiddenFolder(folderName) || APP_FOLDERS.has(folderName.toLowerCase())) continue
       const path = join(dir, folderName)
       const parsed = parsePatientFolder(folderName)
       if (parsed) {
@@ -64,6 +68,11 @@ export async function findPatientFolders(root: string, readdir: (path: string) =
   }
 
   await search(root, '', await readdir(root), 0, parseFolderDate(basename(root)))
+  const ownName = parsePatientFolder(basename(root))
+  if (folders.length === 0 && ownName) {
+    const itself: PatientFolder = { path: root, folderName: basename(root), parsed: ownName, enclosingDate: parseFolderDate(basename(dirname(root))) }
+    return { folders: [itself], skipped: unreadable }
+  }
   return { folders, skipped: [...unmatched, ...unreadable] }
 }
 

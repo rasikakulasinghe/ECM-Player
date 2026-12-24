@@ -6,9 +6,6 @@ export interface ExportSizeInput {
   measuredBytes: number | null
   /** Sum of the ticked playlists' estimates (whole playlists). */
   totalBytes: number
-  /** Files ticked in the ticked playlists, and in them overall (whole playlists). */
-  tickedFileCount: number
-  totalFiles: number
   /** Whether any item is unticked. */
   anyExcluded: boolean
 }

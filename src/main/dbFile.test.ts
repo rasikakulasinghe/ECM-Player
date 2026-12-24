@@ -337,3 +337,25 @@ describe('loadDbFile', () => {
     expect(corruptFiles()).toHaveLength(1)
   })
 })
+
+describe('needsSave (N6)', () => {
+  it('is false when the main file is what was loaded, also after a leftover .tmp took its place', () => {
+    writeFileSync(main, dbBytes('main'))
+    expect(loadDbFile(SQL, main).needsSave).toBe(false)
+    writeFileSync(tmp, dbBytes('newest'))
+    expect(loadDbFile(SQL, main).needsSave).toBe(false)
+  })
+  it('is true when the newest save could not be put in place, or the backup or nothing was loaded', () => {
+    expect(loadDbFile(SQL, main).needsSave).toBe(true)
+    writeFileSync(bak, dbBytes('backup'))
+    expect(loadDbFile(SQL, main).needsSave).toBe(true)
+    writeFileSync(tmp, dbBytes('newest'))
+    const blocked = loadDbFile(SQL, main, {
+      rename: () => {
+        throw new Error('EBUSY')
+      }
+    })
+    expect(markerOf(blocked.db)).toBe('newest')
+    expect(blocked.needsSave).toBe(true)
+  })
+})

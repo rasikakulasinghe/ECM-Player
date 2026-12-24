@@ -403,16 +403,15 @@ export function registerLibraryHandlers(): void {
       isExportFolder,
       holdsPatients: async (folder) => {
         try {
-          return (await findPatientFolders(folder, readdirFollowingLinks)).folders.length > 0
+          // One visit folder is played, not made a source, though a source may be one (N19).
+          return (await findPatientFolders(folder, readdirFollowingLinks)).folders.some((found) => found.path !== folder)
         } catch {
           return false
         }
       },
       listMedia: async (folder) => {
         const files: string[] = []
-        const { truncated } = await walkFiles(folder, ({ path, name }) => {
-          if (classify(extname(name)) !== 'other') files.push(path)
-        })
+        const { truncated } = await walkFiles(folder, ({ path }) => files.push(path), { accept: (name) => classify(extname(name)) !== 'other' })
         return { files, truncated }
       }
     })

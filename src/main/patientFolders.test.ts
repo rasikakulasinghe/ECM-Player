@@ -105,3 +105,16 @@ describe('findPatientFolders', () => {
     await expect(findPatientFolders('missing', fakeReaddir({}))).rejects.toThrow('EPERM')
   })
 })
+
+describe('a source that is itself a patient folder (N19)', () => {
+  const root = join('data', '02-12-2026', '1_26_NAME')
+  it('is found, dated from its day folder, with nothing reported as skipped', async () => {
+    const { folders, skipped } = await findPatientFolders(root, fakeReaddir({ images: {}, extra: {}, 'a.mp4': 'file' }, [], root))
+    expect(folders).toMatchObject([{ path: root, folderName: '1_26_NAME', enclosingDate: '2026-12-02' }])
+    expect(skipped).toEqual([])
+  })
+  it('gives way to patient folders inside it', async () => {
+    const { folders } = await findPatientFolders(root, fakeReaddir({ '2_26_OTHER': {} }, [], root))
+    expect(folders.map((f) => f.folderName)).toEqual(['2_26_OTHER'])
+  })
+})

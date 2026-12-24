@@ -213,7 +213,7 @@ Import aliases: `@shared` is `src/shared`, `@renderer` is `src/renderer/src`.
 | App shell | `index.ts`, `navGuard.ts`, `permissions.ts`, `safeSend.ts`, `is-dev.ts` |
 | Database | `db.ts`, `dbWrap.ts`, `dbFile.ts`, `dbSchema.ts`, `persistRetry.ts`, `settingsCodec.ts` |
 | Library | `scan.ts`, `scanSources.ts`, `scanSkip.ts`, `patientFolders.ts`, `nameParse.ts`, `recordingRows.ts`, `recordings.ts`, `sourceFolders.ts`, `patientTree.ts`, `missingFiles.ts` |
-| Adding files | `diskImport.ts`, `importVisits.ts`, `droppedPaths.ts`, `folderWalk.ts`, `folderSearch.ts`, `borrowed.ts` |
+| Adding files | `diskImport.ts`, `importVisits.ts`, `droppedPaths.ts`, `folderWalk.ts`, `hiddenFolders.ts`, `folderSearch.ts`, `borrowed.ts` |
 | Media | `ffmpeg.ts`, `ffmpegExec.ts`, `ffmpegProgress.ts`, `watchedRun.ts`, `probeParse.ts`, `playableSource.ts`, `cacheWrite.ts`, `thumbRepair.ts`, `failureMemo.ts`, `mediaTypes.ts`, `previewRegistry.ts` |
 | Captures and drawings | `annotations.ts`, `annotationBases.ts`, `annotationConflict.ts`, `annotationThumb.ts`, `captureInput.ts`, `captureDelete.ts`, `pictureFolders.ts`, `pictureWrite.ts`, `saveOutcome.ts` |
 | Playlists | `playlists.ts`, `playlistRows.ts`, `playlistTree.ts` |
@@ -477,12 +477,12 @@ flowchart TB
   p --> w
 ```
 
-- **Folder names** follow `<id>_<code>_<NAME>_<YYYYMMDD>`. The date may instead come from a parent folder named `DD-MM-YYYY`. `nameParse.ts` and `patientFolders.ts` hold these rules.
+- **Folder names** follow `<id>_<code>_<NAME>_<YYYYMMDD>`. The date may instead come from a parent folder named `DD-MM-YYYY`. `nameParse.ts` and `patientFolders.ts` hold these rules. A source may itself be such a folder; patient folders inside it come first.
 - **File names** ending in `_YYYYMMDDHHMMSSfff` give the capture time.
 - **The app's own folders** (`images`, `converted`, `_imported`) are not searched for patients.
 - **An unreadable source** is reported and the others still scan.
 - **Letter case and slashes** don't matter when matching a recording's path: `pathMatchSql` in SQL, `pathKey` in code. Never compare paths with `=`.
-- **Links and junctions** to patient folders are followed. Folders starting with `$` are skipped.
+- **Links and junctions** to patient folders are followed. Folders starting with `$` or `.` are skipped (`hiddenFolders.ts`, shared by every folder walk).
 - **A file that fails to probe** stays in the library and is listed as skipped.
 - A scan only adds and updates. Removing is the missing-files check's job.
 
@@ -1134,29 +1134,18 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
-| N6 | Every start saves the library even when nothing changed, which replaces `.bak` | `db.ts` | Save only when a migration changed something |
 | N7 | Another USB stick under the same drive letter makes a source look deleted | `missingFiles.ts` | Remember the volume id per source; answer "unknown" when it differs |
-| N8 | Changing only the letter case of a visit folder creates a second, empty visit | `recordingRows.ts` | Look the visit up with `pathMatchSql` |
-| N9 | A picture added from a visit's `images` folder goes to "Unassigned imports" for good | `importVisits.ts` | Use the parent folder's name when it parses |
 | N10 | A second export of the same set adds empty visits, and empty patients with hidden names | `import.ts` | Create them only when something needs them |
 | N11 | Importing again asks the patient question and ignores the answer | `import.ts`, `importIds.ts` | ND8 |
-| N12 | Read-only files, as on CDs, can't be imported or used as a drawing base | `partFiles.ts` | Clear the attribute on the `.part` before syncing |
 | N13 | One unreadable file stops the whole import | `import.ts` | Skip and report source read errors; still stop on a full disk |
 | N14 | A damaged `annotations.json` is refused only after every question is answered | `import.ts` | Read it in the verify step |
 | N15 | Two playlists with the same name in one package are merged | `import.ts`, Import window | Map names before the loop; key choices by position |
 | N16 | "Don't add" can leave a new visit and patient behind | `importVisits.ts` | Record the created visit, but never register a linked folder's row as borrowed |
-| N17 | Upgrading an old library can tag added files as belonging to the source | `dbSchema.ts`, `sourceFolders.ts` | Also require a folder name and depth a scan would find |
-| N18 | A half-written export on an unplugged drive is forgotten, and stays on the drive | `partials.ts` | Keep the entry while the drive is absent |
-| N19 | Choosing a patient folder itself as a source finds nothing, without saying why | `patientFolders.ts` | Test the root's own name too |
 | N20 | Very large playlists can fail or freeze | `playlists.ts`, `playlistRows.ts` | Use a subquery instead of one parameter per item; work out the position once |
 | N21 | Relinking or removing a linked folder during its scan leaves stray rows | `playlists.ts` | Read the item again before each write |
 | N22 | Linking a folder on a mapped drive adds its recordings a second time | `playlists.ts` | Store the path the user chose; use the real path only to detect loops |
-| N23 | Preview and drop-to-play enter hidden folders such as `$RECYCLE.BIN` | `folderWalk.ts` | Share one skip rule; count only media |
 | N24 | The compare search misses files without saying so | `folderSearch.ts`, `ipc/library.ts` | Limit per folder, report cut-off results, follow links |
 | N25 | A capture during Play all can land in the wrong group | `playlistRows.ts` | Pass the playing item's id |
-| N26 (Low) | A failed thumbnail refresh leaves a broken picture | `annotationThumb.ts` | Make the new one before removing the old |
-| N27 (Low) | Outdated comments and unused code | `dbSchema.ts`, `dicom-parser.d.ts`, `ipc/export.ts`, `playQueueIndex.ts`, `exportSize.ts` | Remove or correct |
-| N55 (Low) | Pressing Rescan twice around a missing check scans twice | `singleFlight.ts` | Remember jobs by key |
 
 ### Converter, DICOM and media
 
@@ -1270,10 +1259,7 @@ The code looked right when reviewed, but nothing would fail if it broke.
 | NT2 | Import's Merge and Keep both pick the right playlist |
 | NT3 | `updateAnnotationShapes` changes `updated_at`, and keeps `base_path` and `view_json` |
 | NT4 | `moveItemToGroup` refuses a loop, a linked folder's child and another playlist's group |
-| NT5 | Upgrading a library from before the `converted` source keeps all saved work |
 | NT6 | Writing to the path of a missing row reuses it and clears the flag |
-| NT7 | A rescan keeps an existing visit and fills an empty one |
-| NT8 | `writeScannedFolder` writes all or nothing |
 | NT9 | The stored hide-names setting overrides the export request |
 | NT10 | A whole hidden-names package contains no library name or id |
 | NT11 | `decodeSeries` refuses mixed sizes, colour models and encodings, and short data |

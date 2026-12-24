@@ -5,6 +5,7 @@ import { join } from 'node:path'
 import {
   configurePartials,
   discardPartial,
+  driveIsAway,
   parsePartials,
   registerPartial,
   registeredPartials,
@@ -201,5 +202,30 @@ describe('withRegisteredPartial', () => {
       )
     ).rejects.toThrow(/disk full.*could not be removed/)
     expect(registeredPartials()).toEqual([root])
+  })
+})
+
+describe('a partial on an unplugged drive (N18)', () => {
+  it('knows a missing drive from a missing file', () => {
+    const folder = mkdtempSync(join(tmpdir(), 'ecm-away-'))
+    expect(driveIsAway(join(folder, 'gone.part'))).toBe(false)
+    expect(driveIsAway(join(folder, 'gone.part'), () => false)).toBe(true)
+    rmSync(folder, { recursive: true, force: true })
+  })
+
+  // A drive letter that is not in use, if there is one (Windows only).
+  const letter = process.platform === 'win32' ? [...'QXYZWVUT'].find((l) => !existsSync(`${l}:\\`)) : undefined
+  it.skipIf(!letter)('stays registered through a failed write, a discard and a sweep', async () => {
+    configurePartials(mkdtempSync(join(tmpdir(), 'ecm-partials-')))
+    const part = `${letter}:\\Export.part`
+    const work = async (): Promise<never> => {
+      throw new Error('ENOENT')
+    }
+    await expect(withRegisteredPartial(part, work, async () => rmSync(part, { force: true }))).rejects.toThrow()
+    expect(registeredPartials()).toContain(part)
+    discardPartial(part)
+    sweepPartials()
+    expect(registeredPartials()).toContain(part)
+    unregisterPartial(part)
   })
 })

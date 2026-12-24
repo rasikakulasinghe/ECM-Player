@@ -55,3 +55,24 @@ describe('walkFiles', () => {
     expect(seen).toEqual([])
   })
 })
+
+describe('what a walk leaves out (N23)', () => {
+  it('never enters hidden and system folders', async () => {
+    const root = tree()
+    for (const name of ['$RECYCLE.BIN', '.git']) {
+      mkdirSync(join(root, name))
+      writeFileSync(join(root, name, 'deleted.mp4'), '')
+    }
+    const seen: string[] = []
+    await walkFiles(root, (f) => seen.push(f.name))
+    expect(seen).not.toContain('deleted.mp4')
+  })
+  it('counts only accepted files towards the limit', async () => {
+    const root = tree()
+    writeFileSync(join(root, 'a', 'b', 'clip.mp4'), '')
+    const seen: string[] = []
+    const res = await walkFiles(root, (f) => seen.push(f.name), { maxFiles: 1, accept: (name) => name.endsWith('.mp4') })
+    expect(seen).toEqual(['clip.mp4'])
+    expect(res.truncated).toBe(false)
+  })
+})

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterRemove, queueIndexAfterSelect } from './playQueueIndex'
+import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from './playQueueIndex'
 
 const q = (...ids: number[]) => ids.map((id) => ({ id }))
 
@@ -15,14 +15,6 @@ describe('queueIndexAfterReload (E-83)', () => {
     expect(queueIndexAfterReload(q(1, 2, 3), 1, q(1, 3))).toBe(1)
     expect(queueIndexAfterReload(q(1, 2, 3), 2, q(1))).toBe(0)
     expect(queueIndexAfterReload([], 0, q(1))).toBe(0)
-  })
-})
-
-describe('queueIndexAfterRemove', () => {
-  it('steps back for an earlier item, else stays within the queue', () => {
-    expect(queueIndexAfterRemove(2, 0, 3)).toBe(1)
-    expect(queueIndexAfterRemove(1, 2, 3)).toBe(1)
-    expect(queueIndexAfterRemove(2, 2, 2)).toBe(1)
   })
 })
 

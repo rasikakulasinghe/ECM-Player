@@ -78,7 +78,7 @@ export async function initDb(): Promise<void> {
     console.error('[db] save failed, will retry:', err)
     persistRetry.failed()
   })
-  migrate(rawDb, db) // persists once, after its transaction commits
+  migrate(rawDb, db, loaded.needsSave) // saves only when there is something new to save (N6)
 }
 
 export function getDb(): Db {

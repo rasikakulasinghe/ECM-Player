@@ -116,6 +116,8 @@ export interface LoadedDb {
   recovery: DbRecovery | null
   /** An unread `.tmp` is still in place: pass it to `createDbFileWriter`, which moves it before the first save (N4). */
   unreadTmp: boolean
+  /** The main file is not what was loaded: save at once, or this start's library exists only in the files beside it. */
+  needsSave: boolean
 }
 
 type OpenResult = { state: 'missing' } | { state: 'bad' } | { state: 'ok'; db: SqlJsDatabase }
@@ -237,13 +239,15 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, overrides: Partial<Lo
       pending = { state: 'missing' }
     }
     if (pending.state === 'ok') {
+      let promoted = false
       try {
-        if (hadMain) renameSync(path, bak)
-        renameSync(tmp, path)
+        if (hadMain) io.rename(path, bak)
+        io.rename(tmp, path)
+        promoted = true
       } catch {
-        // Loaded anyway; the next persist writes the main file.
+        // Loaded anyway; the save that follows writes the main file.
       }
-      return { db: pending.db, recovery: null, unreadTmp: false }
+      return { db: pending.db, recovery: null, unreadTmp: false, needsSave: !promoted }
     }
     if (pending.state === 'bad' && !hadMain) {
       // It may hold the only copy of the latest write: keep it for recovery (CR-38).
@@ -260,13 +264,13 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, overrides: Partial<Lo
   }
 
   const main = open(path)
-  if (main.state === 'ok') return { db: main.db, recovery: tmpUnread ? { kind: 'unread', corruptPath: unreadKeptAt } : null, unreadTmp }
+  if (main.state === 'ok') return { db: main.db, recovery: tmpUnread ? { kind: 'unread', corruptPath: unreadKeptAt } : null, unreadTmp, needsSave: false }
 
   let corruptPath: string | null = main.state === 'bad' ? setAside(path, path, 'corrupt') : keptTmp
 
   const unread = tmpUnread ? { unread: { keptPath: unreadKeptAt } } : {}
   const backup = open(bak)
-  if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath, ...unread }, unreadTmp }
+  if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath, ...unread }, unreadTmp, needsSave: true }
   if (backup.state === 'bad') {
     const keptBak = setAside(bak, path, 'corrupt')
     corruptPath = corruptPath ?? keptBak
@@ -274,6 +278,6 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, overrides: Partial<Lo
 
   const fresh = new SQL.Database()
   // First run (nothing on disk at all) is not a recovery.
-  if (main.state === 'missing' && backup.state === 'missing' && !tmpDamaged) return { db: fresh, recovery: null, unreadTmp }
-  return { db: fresh, recovery: { kind: 'fresh', corruptPath, ...unread }, unreadTmp }
+  if (main.state === 'missing' && backup.state === 'missing' && !tmpDamaged) return { db: fresh, recovery: null, unreadTmp, needsSave: true }
+  return { db: fresh, recovery: { kind: 'fresh', corruptPath, ...unread }, unreadTmp, needsSave: true }
 }

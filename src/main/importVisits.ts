@@ -27,9 +27,12 @@ export interface FolderVisit {
  * The visit a picked file belongs to: its folder's existing library visit if
  * there is one; otherwise a new visit under the patient its folder name
  * describes (the same convention the library scan reads), or
- * under "Unassigned imports" when the name doesn't follow it.
+ * under "Unassigned imports" when the name doesn't follow it. The `images`
+ * folder of a patient folder belongs to that visit, as in a scan (N9).
  */
-export function visitForFolder(db: Db, folder: string, parse: ParseFolderName = parsePatientFolder, platform: string = process.platform): FolderVisit {
+export function visitForFolder(db: Db, pickedFolder: string, parse: ParseFolderName = parsePatientFolder, platform: string = process.platform): FolderVisit {
+  const parent = dirname(pickedFolder)
+  const folder = basename(pickedFolder).toLowerCase() === 'images' && parse(basename(parent)) ? parent : pickedFolder
   // F10: the same folder spelt with another case or separator is the same visit on Windows.
   const match = pathMatchSql('folder_path', platform)
   const existing = db.prepare(`SELECT id FROM assessments WHERE ${match.sql} ORDER BY id LIMIT 1`).get(...match.params(folder)) as { id: number } | undefined

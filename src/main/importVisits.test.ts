@@ -156,3 +156,15 @@ describe('importFilesCore (F4, T5)', () => {
     expect(second).toEqual({ id: first.id, createdVisit: false, createdPatientId: null })
   })
 })
+
+describe('the images folder of a visit (N9)', () => {
+  it('files a picture picked from it under the visit itself, as a scan does', () => {
+    const picked = visitForFolder(db, '/lib/P1_x_Name_2026/Images', parse)
+    expect(db.prepare('SELECT patient_id, folder_path FROM assessments').all()).toEqual([{ patient_id: 'P1', folder_path: '/lib/P1_x_Name_2026' }])
+    expect(visitForFolder(db, '/lib/P1_x_Name_2026', parse).id).toBe(picked.id)
+  })
+  it('leaves an images folder elsewhere as its own visit', () => {
+    visitForFolder(db, '/teaching/images', parse)
+    expect(db.prepare('SELECT patient_id, folder_path FROM assessments').all()).toEqual([{ patient_id: 'unassigned', folder_path: '/teaching/images' }])
+  })
+})

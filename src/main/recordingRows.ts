@@ -55,13 +55,15 @@ export function storedScanPath(db: Db, filePath: string, platform: string = proc
  * A scan's write for one visit folder (T4): its patient (unless already written this scan), the visit,
  * and every probed file, in one transaction -- so a crash mid-scan leaves the folder fully recorded or not at all.
  * A visit the user filed under another patient stays there, and the folder's own patient is then not created (N5).
+ * On Windows a folder spelt with another letter case is the visit already stored, under its stored path (N8).
  * Returns the patient the visit is under, and whether `patient` itself was written.
  */
 export function writeScannedFolder(
   db: Db,
   patient: { id: string; name: string; alreadyWritten: boolean },
   visit: { folderPath: string; folderName: string; date: string | null; /** The source folder the scan found it in. */ sourceFolder: string | null },
-  files: readonly ScannedFile[]
+  files: readonly ScannedFile[],
+  platform: string = process.platform
 ): { patientId: string; patientWritten: boolean } {
   const upsertPatient = db.prepare('INSERT INTO patients (id, name) VALUES (?, ?) ON CONFLICT(id) DO UPDATE SET name = excluded.name')
   const upsertAssessment = db.prepare(`
@@ -74,18 +76,26 @@ export function writeScannedFolder(
       source_folder = COALESCE(excluded.source_folder, assessments.source_folder),
       missing = NULL
   `)
-  const filedByUser = db.prepare('SELECT patient_id FROM assessments WHERE folder_path = ? AND patient_by_user = 1')
+  const match = pathMatchSql('folder_path', platform)
+  const storedVisit = db.prepare(`SELECT folder_path, patient_id, patient_by_user FROM assessments WHERE ${match.sql} ORDER BY COALESCE(patient_by_user, 0) DESC, id LIMIT 1`)
+  // The empty second visit an earlier version made for the same folder in another letter case.
+  const removeEmptyTwins = db.prepare(
+    `DELETE FROM assessments WHERE ${match.sql} AND id <> ? AND NOT EXISTS (SELECT 1 FROM recordings WHERE assessment_id = assessments.id)`
+  )
   const getAssessmentId = db.prepare('SELECT id FROM assessments WHERE folder_path = ?')
   const upsertRecording = db.prepare(UPSERT_SCANNED_RECORDING)
   return db.transaction(() => {
-    const filed = filedByUser.get(visit.folderPath) as { patient_id: string } | undefined
-    const patientId = filed?.patient_id ?? patient.id
+    const stored = storedVisit.get(...match.params(visit.folderPath)) as { folder_path: string; patient_id: string; patient_by_user: number | null } | undefined
+    const folderPath = stored?.folder_path ?? visit.folderPath
+    const filed = stored?.patient_by_user === 1
+    const patientId = filed ? stored.patient_id : patient.id
     if (!filed && !patient.alreadyWritten) upsertPatient.run(patient.id, patient.name)
-    upsertAssessment.run(patientId, visit.folderPath, visit.folderName, visit.date, visit.sourceFolder)
-    const assessmentRow = getAssessmentId.get(visit.folderPath) as { id: number }
+    upsertAssessment.run(patientId, folderPath, visit.folderName, visit.date, visit.sourceFolder)
+    const assessmentRow = getAssessmentId.get(folderPath) as { id: number }
     for (const r of files) {
       upsertRecording.run(assessmentRow.id, r.filePath, r.fileName, r.kind, r.capturedAt, r.fps, r.frameCount, r.duration, r.codec, r.thumbPath)
     }
+    removeEmptyTwins.run(...match.params(visit.folderPath), assessmentRow.id)
     return { patientId, patientWritten: !filed }
   })
 }

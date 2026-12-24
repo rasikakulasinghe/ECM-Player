@@ -137,3 +137,18 @@ describe('scannableUnder (M4, M6)', () => {
     expect(scannableUnder('/data', '/data/converted/1_2_A_20261209', 'linux')).toBe(false)
   })
 })
+
+describe('scannableUnder: only what a scan finds (N17)', () => {
+  it('accepts a source that is itself a patient folder (N19)', () => {
+    expect(scannableUnder('D:\\1_2_A', 'd:\\1_2_A\\', 'win32')).toBe(true)
+    expect(scannableUnder('D:\\Data', 'D:\\Data', 'win32')).toBe(false)
+  })
+  const under = (path: string): boolean => scannableUnder('D:\\Data', path, 'win32')
+  it('refuses a folder without a patient name, one too deep, and one inside a hidden or patient folder', () => {
+    expect(under('D:\\Data\\Misc')).toBe(false)
+    expect(under('D:\\Data\\a\\b\\1_2_A')).toBe(true)
+    expect(under('D:\\Data\\a\\b\\c\\1_2_A')).toBe(false)
+    expect(under('D:\\Data\\$RECYCLE.BIN\\1_2_A')).toBe(false)
+    expect(under('D:\\Data\\1_2_A\\3_4_B')).toBe(false)
+  })
+})

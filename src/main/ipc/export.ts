@@ -61,7 +61,7 @@ async function tracked<T>(work: () => Promise<T>): Promise<T> {
 /** A progress callback that sends to the window (F37) and stops the run once the app is quitting (F20). */
 function progressTo<P extends { phase: string }>(getWindow: () => BrowserWindow | null, channel: string): (progress: P) => void {
   return (progress) => {
-    // 'done' is sent after the work is committed: never turn a finished run into a failure.
+    // 'done' is sent once everything is written (an export then only renames its folder): never turn that into a failure.
     if (stopping && progress.phase !== 'done') throw new Error('Stopped because ECM Player is closing.')
     safeSend(getWindow(), channel, progress)
   }

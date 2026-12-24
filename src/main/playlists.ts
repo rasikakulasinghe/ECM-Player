@@ -1,6 +1,7 @@
 import { existsSync, realpathSync, type Dirent } from 'node:fs'
 import { access, readdir } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
+import { isHiddenFolder } from './hiddenFolders'
 import { getDb } from './db'
 import { classify } from './mediaTypes'
 import {
@@ -294,9 +295,6 @@ export function moveItemToGroup(itemId: number, newParentGroupId: number | null)
 const SYNC_MAX_DEPTH = 12
 const SYNC_MAX_FILES = 50_000
 
-/** Hidden and system folders (".git", "$RECYCLE.BIN") are never linked. */
-const isHiddenFolder = (name: string): boolean => name.startsWith('.') || name.startsWith('$')
-
 async function syncFolderChildren(
   playlistId: number,
   parentItemId: number,
@@ -470,7 +468,6 @@ export async function previewFolder(folderPath: string): Promise<FolderPreviewRe
   // Asynchronous and bounded, so a huge or slow folder cannot freeze the app (A-39).
   const { truncated } = await walkFiles(folderPath, ({ path: fullPath, dir, name }) => {
     const kind = classify(extname(name))
-    if (kind === 'other') return
     mediaCount++
     if (kind === 'video') videoCount++
     else pictureCount++
@@ -484,7 +481,7 @@ export async function previewFolder(folderPath: string): Promise<FolderPreviewRe
       }
     }
     if (getRecordingByPath(fullPath)) alreadyInLibraryCount++
-  })
+  }, { accept: (name) => classify(extname(name)) !== 'other' })
 
   return { mediaCount, alreadyInLibraryCount, videoCount, pictureCount, patientCount: patientIds.size, truncated }
 }

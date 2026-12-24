@@ -1,5 +1,7 @@
 import { pathKey } from './pathKey'
-import { APP_FOLDERS } from './patientFolders'
+import { isHiddenFolder } from './hiddenFolders'
+import { parsePatientFolder } from './nameParse'
+import { APP_FOLDERS, MAX_DEPTH } from './patientFolders'
 
 // Electron-free rules for the library's source folders (guide §1 "Tell the app where your recordings
 // are"). Each scanned visit records the source it came from (`assessments.source_folder`); removing a
@@ -86,17 +88,21 @@ export function sourceOf(path: string, list: readonly string[], platform: string
 }
 
 /**
- * Whether a scan of `source` would find the visit folder `folderPath`: inside it, and not inside one
+ * Whether a scan of `source` would find the visit folder `folderPath`: named like a patient folder, no
+ * deeper than a scan looks, and not inside a hidden or another patient folder (N17), nor inside one
  * of the app's own folders (`_Imported`, `Converted`, `images`), which a scan never searches -- so an
  * imported visit stored in the data folder stays untagged and always shown (M6).
  */
 export function scannableUnder(source: string, folderPath: string, platform: string = process.platform): boolean {
+  // A source may itself be a patient folder (N19).
+  if (samePath(source, folderPath, platform)) return !!parsePatientFolder(folderPath.split(/[\\/]+/).filter(Boolean).pop() ?? '')
   if (!isInside(source, folderPath, platform)) return false
   const sep = separatorFor(platform)
   const base = folderKey(source, platform)
   const rest = folderKey(folderPath, platform).slice(base.endsWith(sep) ? base.length : base.length + 1)
   const parts = rest.split(platform === 'win32' ? /[\\/]/ : '/')
-  return !parts.slice(0, -1).some((part) => APP_FOLDERS.has(part.toLowerCase()))
+  if (parts.length > MAX_DEPTH || !parsePatientFolder(parts[parts.length - 1])) return false
+  return !parts.slice(0, -1).some((part) => APP_FOLDERS.has(part.toLowerCase()) || isHiddenFolder(part) || parsePatientFolder(part))
 }
 
 /**

@@ -134,14 +134,34 @@ function rebuildTable(rawDb: SqlJsDatabase, table: string, columnsSql: string): 
  * Runs every migration step in one transaction, so a crash or error mid-way
  * leaves the schema exactly as it was. `PRAGMA foreign_keys` is a no-op inside
  * a transaction, so it is switched off before BEGIN and back on after COMMIT.
+ * Saved only when a step changed something: a save on every start would replace `.bak` with
+ * a copy of the same library (N6). Every step changes the schema, so its version tells.
+ * `needsSave` saves in any case (see `loadDbFile`). Once, never twice: after a recovery a second
+ * save would put the new file over the healthy `.bak`.
  */
-export function migrate(rawDb: SqlJsDatabase, db: Db): void {
+export function migrate(rawDb: SqlJsDatabase, db: Db, needsSave = false): void {
+  const schemaVersion = (): unknown => rowsFromExec(rawDb.exec('PRAGMA schema_version'))[0]?.schema_version
+  const before = schemaVersion()
   rawDb.run('PRAGMA foreign_keys = OFF;')
   try {
-    db.transaction(() => migrateSchema(rawDb))
+    // Not `db.transaction`, which always saves.
+    rawDb.run('BEGIN')
+    try {
+      migrateSchema(rawDb)
+      rawDb.run('COMMIT')
+    } catch (err) {
+      try {
+        rawDb.run('ROLLBACK')
+      } catch {
+        // SQLite may have ended the transaction itself; `err` is what went wrong.
+      }
+      throw err
+    }
   } finally {
     rawDb.run('PRAGMA foreign_keys = ON;')
   }
+  // The usual save after a transaction: a failure is retried, never thrown (N3).
+  if (needsSave || schemaVersion() !== before) db.transaction(() => undefined)
 }
 
 function migrateSchema(rawDb: SqlJsDatabase): void {
@@ -187,10 +207,7 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
 
   // Additive migration: nullable `added_at` on playlist_items, backing the
   // "NEW" badge for items inserted by a rescan of an already-linked folder.
-  // A plain ADD COLUMN (nullable, no default) is enough -- no rebuild -- but
-  // it must run before any rebuildTable() below touches playlist_items,
-  // since that uses `INSERT INTO ... SELECT * FROM tmp`, which requires the
-  // old and new column counts to already match.
+  // A plain ADD COLUMN (nullable, no default) is enough -- no rebuild.
   if (tableExists(rawDb, 'playlist_items')) {
     const playlistItemsColumns = rowsFromExec(rawDb.exec('PRAGMA table_info(playlist_items)')) as { name: string }[]
     if (!playlistItemsColumns.some((c) => c.name === 'added_at')) {
@@ -202,8 +219,7 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
   // saved frame capture ('capture') from an imported/scanned recording
   // (NULL) -- backs the gold CAPTURE badge and lets a capture be library-
   // tracked at save time instead of only after the next scan (AD-8). A
-  // plain ADD COLUMN is enough -- no rebuild -- but it must run before any
-  // rebuildTable(rawDb, 'recordings', ...) below, for the same reason as above.
+  // plain ADD COLUMN is enough -- no rebuild.
   if (tableExists(rawDb, 'recordings')) {
     const recordingsColumns = rowsFromExec(rawDb.exec('PRAGMA table_info(recordings)')) as { name: string }[]
     if (!recordingsColumns.some((c) => c.name === 'source')) {

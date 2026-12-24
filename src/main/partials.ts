@@ -1,5 +1,5 @@
-import { closeSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
-import { join } from 'node:path'
+import { closeSync, existsSync, fsyncSync, openSync, readFileSync, renameSync, rmSync, writeSync } from 'node:fs'
+import { join, parse } from 'node:path'
 import { runOrUndo } from '@shared/exportContents'
 import { writeAll } from './writeAll'
 
@@ -88,7 +88,14 @@ function persist(): boolean {
   }
 }
 
+/** On a drive that isn't there now the partial may still exist: it stays registered until the drive is back (N18). */
+export function driveIsAway(path: string, exists: (path: string) => boolean = existsSync): boolean {
+  return !exists(parse(path).root)
+}
+
 function removePath(path: string): void {
+  // `force` would take the missing drive for a removed file.
+  if (driveIsAway(path)) throw new Error('The drive is not connected.')
   rmSync(path, { recursive: true, force: true })
 }
 
@@ -150,14 +157,14 @@ export function sweepPartials(): void {
 /**
  * Runs `work` with `path` registered as a partial. On success it is
  * unregistered. On failure `undo` runs (removing the partial) and the entry is
- * dropped only if `undo` succeeded; the error is rethrown -- `runOrUndo`'s,
+ * dropped only if `undo` succeeded with the drive still there; the error is rethrown -- `runOrUndo`'s,
  * which names a failed undo.
  */
 export async function withRegisteredPartial<T>(path: string, work: () => Promise<T>, undo: () => Promise<unknown>): Promise<T> {
   registerPartial(path)
   const result = await runOrUndo(work, async () => {
     await undo()
-    unregisterPartial(path)
+    if (!driveIsAway(path)) unregisterPartial(path)
   })
   unregisterPartial(path)
   return result

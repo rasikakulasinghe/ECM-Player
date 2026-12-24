@@ -1,6 +1,6 @@
 import { app } from 'electron'
 import { randomUUID } from 'node:crypto'
-import { existsSync, mkdirSync, readdirSync, statSync, unlinkSync, utimesSync } from 'node:fs'
+import { existsSync, mkdirSync, readdirSync, statSync, renameSync, unlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
 import { refreshThumbnailWith } from './annotationThumb'
@@ -98,12 +98,13 @@ export function updateAnnotationShapes(recordingId: number, shapesJson: string, 
  * Regenerates a picture's thumbnail after its file was overwritten in place.
  * `ffmpeg.ts`'s thumbnail cache is keyed on path + size + mtime, so a rewrite
  * normally gets a fresh key; the cached file for the current key is still
- * deleted first in case size and mtime came out unchanged.
+ * replaced in case size and mtime came out unchanged.
  */
 export async function refreshThumbnail(recordingId: number, filePath: string): Promise<void> {
   await refreshThumbnailWith({
     cachedPath: thumbCachePath(filePath),
     exists: existsSync,
+    rename: renameSync,
     remove: unlinkSync,
     regenerate: async () => (await probeAndThumbnail(filePath, 'image')).thumbPath,
     setThumb: (thumbPath) => {

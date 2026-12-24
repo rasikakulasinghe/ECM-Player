@@ -103,3 +103,50 @@ describe('writeScannedFolder (T4)', () => {
     expect(db.prepare('SELECT patient_id FROM assessments').all()).toEqual([{ patient_id: 'p2' }])
   })
 })
+
+describe('rescanning a visit folder', () => {
+  const file = (filePath: string): ScannedFile => ({ filePath, fileName: 'a.mp4', kind: 'video', capturedAt: null, fps: null, frameCount: null, duration: null, codec: null, thumbPath: null })
+  const visit = (folderPath: string): Parameters<typeof writeScannedFolder>[2] => ({ folderPath, folderName: 'v', date: null, sourceFolder: 'C:\\' })
+  const patient = { id: 'p1', name: 'Jane', alreadyWritten: false }
+
+  it('finds the visit again under another letter case on Windows, keeping its path and chosen patient (N8)', () => {
+    const db = library()
+    writeScannedFolder(db, patient, visit('C:\\Visit'), [file('C:\\Visit\\a.mp4')], 'win32')
+    db.prepare("INSERT INTO patients (id, name) VALUES ('B', 'Other')").run()
+    db.prepare("UPDATE assessments SET patient_id = 'B', patient_by_user = 1").run()
+    writeScannedFolder(db, patient, visit('C:\\VISIT'), [file('C:\\Visit\\a.mp4')], 'win32')
+    expect(db.prepare('SELECT folder_path, patient_id FROM assessments').all()).toEqual([{ folder_path: 'C:\\Visit', patient_id: 'B' }])
+    writeScannedFolder(db, patient, visit('C:\\VISIT'), [], 'linux')
+    expect(db.prepare('SELECT id FROM assessments').all()).toHaveLength(2)
+  })
+
+  it('of two visits an earlier version made, uses the one the user filed, and removes only an empty one', () => {
+    const db = library()
+    db.prepare("INSERT INTO patients (id, name) VALUES ('p1', 'Jane'), ('B', 'Other')").run()
+    db.prepare("INSERT INTO assessments (id, patient_id, folder_path, raw_folder_name, patient_by_user) VALUES (1, 'p1', 'C:\\Visit', 'v', NULL), (2, 'B', 'C:\\VISIT', 'v', 1), (3, 'p1', 'C:\\visit', 'v', NULL)").run()
+    db.prepare("INSERT INTO recordings (assessment_id, file_path, file_name, kind) VALUES (1, 'C:\\Visit\\a.mp4', 'a.mp4', 'video')").run()
+    expect(writeScannedFolder(db, patient, visit('C:\\Visit'), [], 'win32').patientId).toBe('B')
+    expect(db.prepare('SELECT id, patient_id FROM assessments ORDER BY id').all()).toEqual([
+      { id: 1, patient_id: 'p1' },
+      { id: 2, patient_id: 'B' }
+    ])
+  })
+
+  it('keeps the visit a file is in, and fills one that has none (NT7)', () => {
+    const db = library()
+    writeScannedFolder(db, patient, visit('C:\\one'), [file('C:\\one\\a.mp4')])
+    db.prepare("INSERT INTO recordings (file_path, file_name, kind) VALUES ('C:\\two\\b.mp4', 'b.mp4', 'video')").run()
+    writeScannedFolder(db, patient, visit('C:\\two'), [file('C:\\one\\a.mp4'), file('C:\\two\\b.mp4')])
+    expect(db.prepare('SELECT file_path, assessment_id FROM recordings ORDER BY file_path').all()).toEqual([
+      { file_path: 'C:\\one\\a.mp4', assessment_id: 1 },
+      { file_path: 'C:\\two\\b.mp4', assessment_id: 2 }
+    ])
+  })
+
+  it('writes nothing when a later file fails (NT8)', () => {
+    const db = library()
+    const bad = { ...file('C:\\one\\b.mp4'), kind: 'sound' as 'video' }
+    expect(() => writeScannedFolder(db, patient, visit('C:\\one'), [file('C:\\one\\a.mp4'), bad])).toThrow()
+    for (const table of ['patients', 'assessments', 'recordings']) expect(db.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([])
+  })
+})

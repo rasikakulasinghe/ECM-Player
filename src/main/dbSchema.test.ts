@@ -225,3 +225,74 @@ describe('assessments patient_by_user (N5)', () => {
     expect(rows(fresh, 'PRAGMA table_info(assessments)').map((c) => c.name)).toContain('patient_by_user')
   })
 })
+
+describe('saving at start (N6)', () => {
+  it('saves a new or migrated library once, and a current one not at all', () => {
+    let saves = 0
+    const save = (): void => void saves++
+    const old = phase1()
+    createTables(old)
+    migrate(old, wrap(old, save))
+    expect(saves).toBe(1)
+    createTables(old)
+    migrate(old, wrap(old, save))
+    expect(saves).toBe(1)
+    const fresh = new SQL.Database()
+    createTables(fresh)
+    migrate(fresh, wrap(fresh, save))
+    expect(saves).toBe(2)
+  })
+  it('saves a recovered library once, also when it is migrated: a second save would replace the healthy .bak', () => {
+    let saves = 0
+    const old = phase1()
+    createTables(old)
+    migrate(old, wrap(old, () => void saves++), true)
+    expect(saves).toBe(1)
+    migrate(old, wrap(old, () => void saves++), true)
+    expect(saves).toBe(2)
+  })
+  it('leaves the library as it was when a step fails', () => {
+    const raw = phase1()
+    const before = rows(raw, 'SELECT name, sql FROM sqlite_master ORDER BY name')
+    // Dropping the rebuild's old table fails, half-way through.
+    const run = raw.run.bind(raw)
+    raw.run = ((sql: string, ...rest: []) => {
+      if (/^DROP TABLE/.test(sql)) throw new Error('disk I/O error')
+      return run(sql, ...rest)
+    }) as typeof raw.run
+    expect(() => migrate(raw, wrap(raw, () => {}))).toThrow('disk I/O error')
+    raw.run = run
+    expect(rows(raw, 'SELECT name, sql FROM sqlite_master ORDER BY name')).toEqual(before)
+  })
+})
+
+describe("a library from before the 'converted' source (NT5)", () => {
+  it('keeps captures, notes, playlists and drawings', () => {
+    const raw = new SQL.Database()
+    createTables(raw)
+    migrate(raw, wrap(raw, () => {}))
+    raw.run('PRAGMA foreign_keys = OFF;')
+    const { sql } = rows(raw, "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'recordings'")[0] as { sql: string }
+    raw.run('DROP TABLE recordings;')
+    raw.run(sql.replace("'capture','converted'", "'capture'"))
+    raw.run(`
+      INSERT INTO recordings (id, file_path, file_name, kind, source) VALUES (7, 'C:/v/f.png', 'f.png', 'image', 'capture');
+      INSERT INTO video_notes (recording_id, frame, note, created_at) VALUES (7, 4, 'apex', 't');
+      INSERT INTO playlists (id, name, created_at) VALUES (1, 'pl', 't');
+      INSERT INTO playlist_items (playlist_id, position, kind, recording_id) VALUES (1, 0, 'recording', 7);
+      INSERT INTO annotations (recording_id, base_path, shapes_json, created_at, updated_at) VALUES (7, 'C:/b.png', '[1]', 't', 't');
+    `)
+    const saved = (): unknown[] => [
+      rows(raw, 'SELECT id, file_path, source FROM recordings'),
+      rows(raw, 'SELECT recording_id, frame, note FROM video_notes'),
+      rows(raw, 'SELECT playlist_id, recording_id FROM playlist_items'),
+      rows(raw, 'SELECT recording_id, base_path, shapes_json FROM annotations')
+    ]
+    const before = saved()
+    migrate(raw, wrap(raw, () => {}))
+    expect(saved()).toEqual(before)
+    raw.run("UPDATE recordings SET source = 'converted'")
+    raw.run('DELETE FROM recordings')
+    expect(rows(raw, 'SELECT * FROM annotations')).toEqual([])
+  })
+})

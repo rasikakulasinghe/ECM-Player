@@ -1,4 +1,5 @@
 import { basename, extname, join, relative } from 'node:path'
+import { isHiddenFolder } from './hiddenFolders'
 import { classify } from './mediaTypes'
 import type { FolderHit } from '@shared/types'
 
@@ -42,8 +43,6 @@ function matchesWords(text: string, words: readonly string[]): boolean {
   return words.length > 0 && words.every((w) => hay.includes(w))
 }
 
-const skipDir = (name: string): boolean => name.startsWith('.') || name.startsWith('$')
-
 /**
  * Media files under `roots` whose path relative to its chosen folder matches
  * every query word. Breadth-first so shallow files come first; hidden
@@ -71,7 +70,7 @@ export async function searchFolders({ roots, query, readdir, isExcluded, limits 
         visited++
         const path = join(dir, entry.name)
         if (entry.isDirectory) {
-          if (depth < limits.maxDepth && !skipDir(entry.name)) queue.push({ dir: path, depth: depth + 1 })
+          if (depth < limits.maxDepth && !isHiddenFolder(entry.name)) queue.push({ dir: path, depth: depth + 1 })
           continue
         }
         if (!entry.isFile) continue

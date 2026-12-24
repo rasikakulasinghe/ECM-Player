@@ -120,7 +120,6 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
     })
   }
   const totalBytes = chosen.reduce((sum, o) => sum + o.estimatedBytes, 0)
-  const totalFiles = chosen.reduce((sum, o) => sum + o.itemCount, 0)
 
   // With Hide patient names on, the suggestion has patient names/IDs masked the same way the export
   // masks them (E-40); toggling the switch re-suggests unless the user has typed their own name.
@@ -158,7 +157,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   // is shown anyway, since main still requires it for three or more patients (F81).
   const needsSafety = exportNeedsSafety(hidePatientNames, preflightFailed ? Infinity : preflight?.patientCount ?? 0, false)
   // Main's exact figure once preflight answers (E-37), a scaled guess until then; ~5% headroom.
-  const size = exportSize({ measuredBytes: preflight?.neededBytes ?? null, totalBytes, tickedFileCount, totalFiles, anyExcluded: fileCount.anyExcluded })
+  const size = exportSize({ measuredBytes: preflight?.neededBytes ?? null, totalBytes, anyExcluded: fileCount.anyExcluded })
   const neededBytes = size.neededBytes
   const nameProblem = folderNameProblem(folderName)
   // The export masks a typed folder name too (names hidden); say so when that changes it.

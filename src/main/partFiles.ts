@@ -103,6 +103,8 @@ export async function copyViaPart(sourcePath: string, destPath: string, expected
     part,
     async () => {
       await fsp.copyFile(sourcePath, part)
+      // N12: a copy from a CD keeps the read-only attribute, and could then be neither synced nor replaced.
+      await fsp.chmod(part, (await fsp.stat(part)).mode | 0o200)
       await fsyncPath(part)
       // F7: a damaged or still-changing source must not be imported as good.
       if (expectedSha1) {

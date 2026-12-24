@@ -18,11 +18,6 @@ export function queueIndexAfterReload(previous: readonly Item[], index: number, 
   return first !== -1 ? first : Math.min(index, items.length - 1)
 }
 
-/** The same after the item at `removed` was taken out, leaving `length` items (at least one). */
-export function queueIndexAfterRemove(index: number, removed: number, length: number): number {
-  return removed < index ? index - 1 : Math.min(index, length - 1)
-}
-
 /**
  * Where Play all stands once a step it started has actually opened `stepItems[stepIndex]`
  * (unsaved drawings may have held the switch while the playlist was re-read): on the same occurrence

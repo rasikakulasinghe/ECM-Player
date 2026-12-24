@@ -41,6 +41,21 @@ describe('createSingleFlight', () => {
     expect(log).toEqual(['start a', 'end a', 'start b', 'end b'])
   })
 
+  it('joins a run for the same key around a waiting one (N55)', async () => {
+    const { log, gates, flight, settle } = harness()
+    const a = flight('a')
+    const b = flight('b')
+    expect(flight('a')).toBe(a)
+    expect(flight('b')).toBe(b)
+    await settle()
+    gates[0]()
+    await a
+    await settle()
+    gates[1]()
+    await b
+    expect(log).toEqual(['start a', 'end a', 'start b', 'end b'])
+  })
+
   it('runs again after a failure', async () => {
     let calls = 0
     const flight = createSingleFlight(async () => {
