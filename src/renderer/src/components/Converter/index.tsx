@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { refreshAfterMissing, useAppStore } from '../../state/store'
 import DicomPickerModal from './DicomPickerModal'
+import ReplaceBatchDialog from './ReplaceBatchDialog'
 import type {
   ConverterEncoderSupport,
   ConverterFormat,
@@ -8,8 +9,7 @@ import type {
   ConverterJobState,
   ConverterQueueState,
   ConverterPreset,
-  ConverterSourceItem,
-  ConverterSourceScan
+  ConverterSourceItem
 } from '@shared/types'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { usePatientMask } from '../../lib/usePatientMask'
@@ -21,7 +21,8 @@ import { toFileUrl } from '../../lib/fileUrl'
 import { sourceScanMessage } from '../../lib/sourceScanMessage'
 import { reportFailure } from '../../lib/reportFailure'
 import { batchCrf, sliderQuality } from '../../lib/converterQuality'
-import { JOB_STATUS_LABELS, converterPane, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups, type PresetAction } from '../../lib/converterRules'
+import { JOB_STATUS_LABELS, converterPane, interruptedBatch, isUnfinishedJob, nextPresetState, resumeGroups, type PresetAction } from '../../lib/converterRules'
+import { withSources, type ConverterForm } from '../../lib/converterForm'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -59,45 +60,42 @@ export default function Converter(): JSX.Element {
   const shownSource = (text: string, label: string, maskedLabel: string | undefined): string =>
     mask(defaultHidePatientNames ? hideSourceLabel(text, label, maskedLabel) : text)
 
-  const [sources, setSources] = useState<ConverterSourceItem[]>([])
-  const [format, setFormat] = useState<ConverterFormat>('same')
-  const [preset, setPreset] = useState<ConverterPreset>('visually-lossless')
+  // N125: in the store, so that nothing chosen here is lost when another tab is shown.
+  const form = useAppStore((s) => s.converterForm)
+  const setForm = useAppStore((s) => s.setConverterForm)
+  const { sources, format, preset, quality, scalePercent, stripAudio, destination, reading, dicomScan } = form
+  const deIdentify = form.deIdentify ?? defaultHidePatientNames
+  // From its first opening the box is the user's: turning hiding off leaves it as it is (N72).
+  const settingsLoaded = useAppStore((s) => s.settingsLoaded)
+  useEffect(() => {
+    if (settingsLoaded) setForm((f) => (f.deIdentify === null ? { deIdentify: defaultHidePatientNames } : {}))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [settingsLoaded])
   const [details, setDetails] = useState<SourceDetails | null>(null)
   const [previewFailed, setPreviewFailed] = useState(false)
-  const [quality, setQuality] = useState(18)
-  const [scalePercent, setScalePercent] = useState(100)
+  /** A preset's own quality and size. */
+  function presetValues(id: ConverterPreset): Partial<ConverterForm> {
+    const p = PRESETS.find((x) => x.id === id)
+    return {
+      ...(p?.quality !== undefined ? { quality: p.quality } : {}),
+      ...(p?.scalePercent !== undefined ? { scalePercent: p.scalePercent } : {})
+    }
+  }
   /** Preset and format follow each other (T31); a preset also brings its quality and size. */
   function applyPresetAction(action: PresetAction): void {
     const next = nextPresetState({ preset, format }, action)
-    if (next.preset !== preset) {
-      const p = PRESETS.find((x) => x.id === next.preset)
-      if (p?.quality !== undefined) setQuality(p.quality)
-      if (p?.scalePercent !== undefined) setScalePercent(p.scalePercent)
-    }
-    setPreset(next.preset)
-    setFormat(next.format)
+    setForm({ ...(next.preset !== preset ? presetValues(next.preset) : {}), ...next })
   }
   function choosePreset(id: ConverterPreset): void {
     applyPresetAction({ kind: 'preset', id })
-    const p = PRESETS.find((x) => x.id === id)
-    if (p?.quality !== undefined) setQuality(p.quality)
-    if (p?.scalePercent !== undefined) setScalePercent(p.scalePercent)
+    setForm(presetValues(id))
   }
-  const [stripAudio, setStripAudio] = useState(false)
-  const [deIdentify, setDeIdentify] = useState(defaultHidePatientNames)
-  // N72: set while rendering, so the box is never shown (or a batch started) with the old value.
-  const [hidBefore, setHidBefore] = useState(defaultHidePatientNames)
-  if (hidBefore !== defaultHidePatientNames) {
-    setHidBefore(defaultHidePatientNames)
-    setDeIdentify(deIdentifyAfterHideChange(deIdentify, hidBefore, defaultHidePatientNames))
-  }
-  const [destination, setDestination] = useState<string | null>(null)
   const [encoders, setEncoders] = useState<ConverterEncoderSupport>({ h265: false, ffv1: false })
   const [jobs, setJobs] = useState<ConverterJobState[]>([])
-  const [dicomScan, setDicomScan] = useState<ConverterSourceScan | null>(null)
   const [sourceMenuOpen, setSourceMenuOpen] = useState(false)
-  const [reading, setReading] = useState(false)
   const [resumeBanner, setResumeBanner] = useState<ConverterQueueState | null>(null)
+  // N126: asking before a new batch replaces the interrupted one.
+  const [askReplace, setAskReplace] = useState(false)
 
   const seenRecordingIds = useRef(new Set<number>())
 
@@ -116,8 +114,7 @@ export default function Converter(): JSX.Element {
     void Promise.all([window.api.converter.getJobs(), window.api.converter.getQueueState()])
       .then(([live, saved]) => {
         if (!progressSeen) setJobs(live)
-        // A batch that is running right now is not an "interrupted" one.
-        setResumeBanner(live.some((j) => isUnfinishedJob(j.status)) ? null : saved)
+        setResumeBanner(interruptedBatch(live, saved))
       })
       .catch(() => undefined)
     return window.api.converter.onProgress((next) => {
@@ -138,33 +135,27 @@ export default function Converter(): JSX.Element {
   }, [loadPatients])
 
   function addSources(items: ConverterSourceItem[]): void {
-    setSources((prev) => {
-      // A series added again stands for its clips too (a resumed batch lists them one by one, N33).
-      const added = new Set(items.map((i) => i.key))
-      const byKey = new Map(prev.filter((s) => !s.dicomClip || !added.has(s.dicomClip.seriesKey)).map((s) => [s.key, s]))
-      for (const item of items) byKey.set(item.key, item)
-      return Array.from(byKey.values())
-    })
+    setForm((f) => ({ sources: withSources(f.sources, items) }))
   }
 
   function removeSource(key: string): void {
-    setSources((prev) => prev.filter((s) => s.key !== key))
+    setForm((f) => ({ sources: f.sources.filter((s) => s.key !== key) }))
   }
 
   async function addSource(mode: 'files' | 'folder'): Promise<void> {
     setSourceMenuOpen(false)
-    setReading(true)
+    setForm({ reading: true })
     try {
       const scan = await window.api.converter.selectSources(mode)
       if (!scan) return
       addSources(scan.media)
-      if (scan.series.length > 0 || scan.dicomErrors.length > 0) setDicomScan(scan)
+      if (scan.series.length > 0 || scan.dicomErrors.length > 0) setForm({ dicomScan: scan })
       const message = sourceScanMessage(scan)
       if (message) showToast(message)
     } catch (err) {
       showToast(cleanIpcError(err) || 'Could not read that source.')
     } finally {
-      setReading(false)
+      setForm({ reading: false })
     }
   }
 
@@ -188,7 +179,7 @@ export default function Converter(): JSX.Element {
   async function pickDestination(): Promise<void> {
     try {
       const folder = await window.api.converter.selectDestination()
-      if (folder) setDestination(folder)
+      if (folder) setForm({ destination: folder })
     } catch (err) {
       showToast(cleanIpcError(err) || 'Could not open the folder picker.')
     }
@@ -209,12 +200,22 @@ export default function Converter(): JSX.Element {
     }
   }
 
-  async function startBatch(): Promise<void> {
+  async function startBatch(replaceInterrupted: boolean): Promise<void> {
     if (sources.length === 0) return
     const crf = batchCrf(quality, { format, preset })
     const options: ConverterJobOptions = { format, preset, quality: crf, scalePercent, stripAudio, deIdentify }
     // No folder chosen = guide §17 default: each copy into its patient's own folder.
     try {
+      if (!replaceInterrupted) {
+        // Asked of main, not read off the banner: Start can be clicked before the banner is there.
+        const [live, saved] = await Promise.all([window.api.converter.getJobs(), window.api.converter.getQueueState()])
+        const interrupted = interruptedBatch(live, saved)
+        if (interrupted) {
+          setResumeBanner(interrupted)
+          setAskReplace(true)
+          return
+        }
+      }
       await window.api.converter.enqueue([{ sources, destinationFolder: destination ?? PATIENT_FOLDER_DESTINATION, options }])
       setResumeBanner(null)
     } catch (err) {
@@ -226,15 +227,17 @@ export default function Converter(): JSX.Element {
     if (!resumeBanner) return
     // Only what didn't finish -- re-running everything would make duplicate copies -- each with its own settings (N30).
     const pending = resumeGroups(resumeBanner)
-    setSources(resumeBanner.sources)
-    setFormat(resumeBanner.options.format)
-    setPreset(resumeBanner.options.preset ?? 'custom')
-    setQuality(sliderQuality(resumeBanner.options.quality, resumeBanner.options))
-    setScalePercent(resumeBanner.options.scalePercent)
-    setStripAudio(resumeBanner.options.stripAudio)
-    // The resumed jobs keep their own setting (below); the box is for the next batch.
-    setDeIdentify(resumeBanner.options.deIdentify || pending.some((b) => b.options.deIdentify) || defaultHidePatientNames)
-    setDestination(resumeBanner.destinationFolder === PATIENT_FOLDER_DESTINATION ? null : resumeBanner.destinationFolder)
+    setForm({
+      sources: resumeBanner.sources,
+      format: resumeBanner.options.format,
+      preset: resumeBanner.options.preset ?? 'custom',
+      quality: sliderQuality(resumeBanner.options.quality, resumeBanner.options),
+      scalePercent: resumeBanner.options.scalePercent,
+      stripAudio: resumeBanner.options.stripAudio,
+      // The resumed jobs keep their own setting (below); the box is for the next batch.
+      deIdentify: resumeBanner.options.deIdentify || pending.some((b) => b.options.deIdentify) || defaultHidePatientNames,
+      destination: resumeBanner.destinationFolder === PATIENT_FOLDER_DESTINATION ? null : resumeBanner.destinationFolder
+    })
     try {
       if (pending.length > 0) await window.api.converter.enqueue(pending)
       else await window.api.converter.clearQueueState()
@@ -406,23 +409,23 @@ export default function Converter(): JSX.Element {
             {format === 'h264' || format === 'h265' || format === 'same' ? (
               <div>
                 <div style={{ fontSize: 13, marginBottom: 6 }}>Quality (CRF {quality}, lower = better)</div>
-                <input type="range" min={10} max={32} value={quality} onChange={(e) => setQuality(Number(e.target.value))} style={{ width: '100%' }} />
+                <input type="range" min={10} max={32} value={quality} onChange={(e) => setForm({ quality: Number(e.target.value) })} style={{ width: '100%' }} />
               </div>
             ) : null}
             <div>
               <div style={{ fontSize: 13, marginBottom: 6 }}>Scale ({scalePercent}%)</div>
-              <input type="range" min={25} max={200} step={5} value={scalePercent} disabled={format === 'lossless-mkv'} onChange={(e) => setScalePercent(Number(e.target.value))} style={{ width: '100%' }} />
+              <input type="range" min={25} max={200} step={5} value={scalePercent} disabled={format === 'lossless-mkv'} onChange={(e) => setForm({ scalePercent: Number(e.target.value) })} style={{ width: '100%' }} />
             </div>
           </>
         ) : null}
 
         <label style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-          <input type="checkbox" checked={stripAudio} onChange={(e) => setStripAudio(e.target.checked)} />
+          <input type="checkbox" checked={stripAudio} onChange={(e) => setForm({ stripAudio: e.target.checked })} />
           <span style={{ fontSize: 13.5 }}>Strip audio</span>
         </label>
 
         <label style={{ display: 'flex', alignItems: 'flex-start', gap: 10 }} title="Strips file names and embedded metadata only -- this does not remove on-screen/burned-in patient identifiers from the video image itself.">
-          <input type="checkbox" checked={deIdentify} onChange={(e) => setDeIdentify(e.target.checked)} style={{ marginTop: 2 }} />
+          <input type="checkbox" checked={deIdentify} onChange={(e) => setForm({ deIdentify: e.target.checked })} style={{ marginTop: 2 }} />
           <span>
             <div style={{ fontSize: 13.5, fontWeight: 600 }}>De-identify copies</div>
             <div style={{ fontSize: 11.5, color: 'var(--text-muted)' }}>Strips file names and metadata only -- does not mask on-screen patient details.</div>
@@ -442,14 +445,14 @@ export default function Converter(): JSX.Element {
               Change&hellip;
             </button>
             {destination ? (
-              <button type="button" className="btn" onClick={() => setDestination(null)} title="Save into each patient's own folder again">
+              <button type="button" className="btn" onClick={() => setForm({ destination: null })} title="Save into each patient's own folder again">
                 Reset
               </button>
             ) : null}
           </div>
         </div>
 
-        <button type="button" className="btn btn-primary" disabled={sources.length === 0 || batchRunning || starting} onClick={() => void startOnce(startBatch)} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
+        <button type="button" className="btn btn-primary" disabled={sources.length === 0 || batchRunning || starting} onClick={() => void startOnce(() => startBatch(false))} title={batchRunning ? 'Wait for the current batch to finish first.' : undefined}>
           {sources.length === 1 ? 'Convert' : `Start batch (${sources.length})`}
         </button>
       </div>
@@ -646,10 +649,20 @@ export default function Converter(): JSX.Element {
           errors={dicomScan.dicomErrors}
           discRoot={dicomScan.discRoot}
           keepRoots={sources.flatMap((s) => (s.dicomRoot ? [s.dicomRoot] : []))}
-          onClose={() => setDicomScan(null)}
+          onClose={() => setForm({ dicomScan: null })}
           onAdd={(items) => {
             addSources(items)
-            setDicomScan(null)
+            setForm({ dicomScan: null })
+          }}
+        />
+      ) : null}
+      {askReplace && resumeBanner ? (
+        <ReplaceBatchDialog
+          unfinished={resumeGroups(resumeBanner).reduce((n, b) => n + b.sources.length, 0)}
+          onCancel={() => setAskReplace(false)}
+          onReplace={() => {
+            setAskReplace(false)
+            void startOnce(() => startBatch(true))
           }}
         />
       ) : null}

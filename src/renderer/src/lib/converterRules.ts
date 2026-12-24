@@ -31,6 +31,14 @@ export function resumeGroups(state: ConverterQueueState): ConverterBatch[] {
 }
 
 /**
+ * The saved queue when it is a batch a previous session left unfinished, else null (N126). Any job in the
+ * live queue means the saved one is this session's own, also when all of them have ended.
+ */
+export function interruptedBatch(live: readonly unknown[], saved: ConverterQueueState | null): ConverterQueueState | null {
+  return live.length > 0 ? null : saved
+}
+
+/**
  * The De-identify box when Hide patient names changes under an open Converter (N72): turning hiding on
  * always ticks it; the user can untick it afterwards. Turning hiding off leaves it as it is.
  */

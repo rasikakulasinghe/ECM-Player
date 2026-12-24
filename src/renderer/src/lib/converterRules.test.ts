@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
-import { converterPane, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups } from './converterRules'
+import { converterPane, deIdentifyAfterHideChange, interruptedBatch, isUnfinishedJob, nextPresetState, resumeGroups } from './converterRules'
+
+describe('interruptedBatch (N126)', () => {
+  const saved = { destinationFolder: 'C:/out', options: {}, jobs: [{ status: 'error' }], sources: [] } as unknown as ConverterQueueState
+  it('is the saved queue only while this session has no jobs of its own', () => {
+    expect(interruptedBatch([], saved)).toBe(saved)
+    expect(interruptedBatch([], null)).toBeNull()
+  })
+  it('is not a batch that ended in this session with a failure', () => {
+    expect(interruptedBatch([{ status: 'error' }], saved)).toBeNull()
+  })
+})
 
 describe('deIdentifyAfterHideChange (N72)', () => {
   it('ticks the box when hiding is turned on, whatever it was', () => {

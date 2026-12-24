@@ -28,6 +28,7 @@ import { cleanIpcError } from '../lib/ipcError'
 import { hevcSupported } from '../lib/hevcSupport'
 import { playbackAnswerPatch, videoNotesAfterLoad } from '../lib/staleLoads'
 import { leaveGuardApplies, offsetAfterLeftSelect, offsetAfterLinkToggle, offsetAfterRightSelect, reopensRightSide, repeatOnCompareOpen, swapOffset, swapPlan, tabChangeNeedsRightGuard } from '../lib/compareRules'
+import { INITIAL_CONVERTER_FORM, formAfterHideChange, type ConverterForm } from '../lib/converterForm'
 import type { KindFilter, StudyFilter } from '../lib/fileStep'
 import { blankToggle, createSyncMemory, projectorOpenPatch, projectorToggle } from '../lib/projectorMirror'
 import { setHandoff, snapshotSide, swapHandoffEntries } from '../lib/drawingHandoff'
@@ -139,6 +140,10 @@ interface AppState {
   addSourceFolder: () => Promise<void>
   /** Sources › ×: takes a source off the list at once, hiding its patients, with Undo (M3). */
   removeSourceFolder: (path: string) => Promise<void>
+
+  /** The Converter's sources and options, kept while another tab is shown (N125). */
+  converterForm: ConverterForm
+  setConverterForm: (patch: Partial<ConverterForm> | ((form: ConverterForm) => Partial<ConverterForm>)) => void
 
   searchOpen: boolean
   openSearch: () => void
@@ -632,6 +637,16 @@ const annotationRequests = createLatestRequest()
 /** Recording the current `videoNotes` list belongs to, so a failed reload of it keeps the list. */
 let videoNotesRecordingId: number | null = null
 
+/** Newly read settings, with what follows them: the displayed tree's names and the Converter's De-identify box. */
+function settingsPatch(state: AppState, settings: AppSettings): Partial<AppState> {
+  return {
+    settings,
+    settingsLoaded: true,
+    patients: displayedPatients(state.rawPatients, settings.hidePatientNames),
+    converterForm: formAfterHideChange(state.converterForm, state.settings.hidePatientNames, settings.hidePatientNames)
+  }
+}
+
 export const useAppStore = create<AppState>((set, get) => ({
   tab: 'player',
   setTab: (tab) => {
@@ -658,12 +673,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSettingsSection: (section) => set({ settingsSection: section }),
   loadSettings: async () => {
     const settings = await window.api.settings.get()
-    set({ settings, settingsLoaded: true, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
+    set((state) => settingsPatch(state, settings))
   },
   updateSettings: async (partial) => {
     const settings = await window.api.settings.update(partial)
     // Re-derive the displayed tree so toggling Hide patient names applies at once.
-    set({ settings, settingsLoaded: true, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
+    set((state) => settingsPatch(state, settings))
   },
   addSourceFolder: async () => {
     let result: Awaited<ReturnType<typeof window.api.settings.addSourceFolder>>
@@ -705,6 +720,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       })()
     })
   },
+
+  converterForm: INITIAL_CONVERTER_FORM,
+  setConverterForm: (patch) => set((state) => ({ converterForm: { ...state.converterForm, ...(typeof patch === 'function' ? patch(state.converterForm) : patch) } })),
 
   searchOpen: false,
   openSearch: () => set({ searchOpen: true }),

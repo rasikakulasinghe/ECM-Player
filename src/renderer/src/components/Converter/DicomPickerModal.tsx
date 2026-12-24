@@ -122,6 +122,8 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
                     type="checkbox"
                     aria-label={`All series of ${name}`}
                     checked={ticked === list.length}
+                    // N127: the copy under way already took the ticks.
+                    disabled={copying}
                     ref={(el) => {
                       if (el) el.indeterminate = ticked > 0 && ticked < list.length
                     }}
@@ -144,10 +146,10 @@ export default function DicomPickerModal({ series, errors, discRoot, keepRoots, 
                       borderRadius: 8,
                       border: selected.has(s.seriesUid) ? '1px solid var(--accent)' : '1px solid var(--border)',
                       background: selected.has(s.seriesUid) ? 'rgba(47,163,191,.12)' : 'transparent',
-                      cursor: 'pointer'
+                      cursor: copying ? 'default' : 'pointer'
                     }}
                   >
-                    <input type="checkbox" checked={selected.has(s.seriesUid)} onChange={() => toggle(s.seriesUid)} />
+                    <input type="checkbox" checked={selected.has(s.seriesUid)} disabled={copying} onChange={() => toggle(s.seriesUid)} />
                     <div style={{ flex: 1 }}>
                       <div style={{ fontSize: 14, fontWeight: 600 }}>{mask(s.seriesDescription || 'Series')}</div>
                       <div style={{ fontSize: 12, color: 'var(--text-muted)' }}>
