@@ -5,7 +5,7 @@ import { badgeFor } from '../lib/badge'
 import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
-import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, clampZoom, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
+import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, clampZoom, savedViewToTake, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
 import { useShownPicture } from '../lib/useShownPicture'
 import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
@@ -37,7 +37,7 @@ import LeaveDrawingsDialog from './LeaveDrawingsDialog'
 import SaveConflictDialog from './SaveConflictDialog'
 import { cleanIpcError, isStaleAnnotationError } from '../lib/ipcError'
 import { reportFailure } from '../lib/reportFailure'
-import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
+import { adoptedAnnotation, mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor, type AnnotationToken } from '../lib/annotationToken'
 import { compareStatusText, linkApplies } from '../lib/compareRules'
 import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, textCommitAction, type DrawingSnapshot } from '../lib/drawingHandoff'
 import { keySide, leavePromptAfter, playAllPictureSeconds, stageEscLayer } from '../lib/stageRules'
@@ -357,12 +357,11 @@ export default function Stage(): JSX.Element {
     if (!annotation) return
     // D9: re-editing starts from the brightness/contrast baked into the saved picture, so a save
     // doesn't silently bring it back to 100%.
-    if (viewSeededFor !== annotation.recordingId) {
-      setViewSeededFor(annotation.recordingId)
-      if (annotation.view) {
-        setBrightness(annotation.view.brightness)
-        setContrast(annotation.view.contrast)
-      }
+    const savedView = savedViewToTake(viewSeededFor, annotation)
+    setViewSeededFor(annotation.recordingId)
+    if (savedView) {
+      setBrightness(savedView.brightness)
+      setContrast(savedView.contrast)
     }
     if (seededForRecordingRef.current === annotation.recordingId) return
     seededForRecordingRef.current = annotation.recordingId
@@ -973,7 +972,7 @@ export default function Stage(): JSX.Element {
       unsavedCount: hasUnsavedDrawingsRef.current ? 1 : 0
     })
     if (!may || !current) return
-    adoptSavedOnLeft(recordingId, { ...current, shapesJson, updatedAt, view })
+    adoptSavedOnLeft(recordingId, adoptedAnnotation(current, { shapesJson, updatedAt, view }))
   }
 
   /** After the left saved `recordingId` in place: the right adopts it if it shows that picture with no unsaved drawings. */

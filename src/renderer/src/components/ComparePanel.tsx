@@ -10,9 +10,9 @@ import { DrawingLayer } from '../lib/drawingShapes'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 import { registerDrawingSide } from '../lib/drawingHandoff'
 import { parseSavedShapes, unsavedDrawingCount } from '../lib/annotationDiff'
-import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor } from '../lib/annotationToken'
+import { adoptedAnnotation, mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor } from '../lib/annotationToken'
 import { useShownPicture } from '../lib/useShownPicture'
-import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, zoomAt, type SideView } from '../lib/sideView'
+import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, savedViewToTake, zoomAt, type SideView } from '../lib/sideView'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { ComparePaneHeader } from './CompareToolbar'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
@@ -175,11 +175,9 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       tokenRef.current = tokenAfterRead(tokenRef.current, annotation)
       drawing.seed([...savedById.values()])
       // D9: re-editing starts from the brightness/contrast baked into the saved picture.
-      const saved = annotation.view
-      if (viewSeededFor !== annotation.recordingId) {
-        setViewSeededFor(annotation.recordingId)
-        if (saved) onViewChangeRef.current((v) => ({ ...v, brightness: saved.brightness, contrast: saved.contrast }))
-      }
+      const saved = savedViewToTake(viewSeededFor, annotation)
+      setViewSeededFor(annotation.recordingId)
+      if (saved) onViewChangeRef.current((v) => ({ ...v, brightness: saved.brightness, contrast: saved.contrast }))
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotation])
@@ -419,7 +417,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         const taken = saved.view
         setViewSeededFor(recordingId)
         if (taken) onViewChangeRef.current((v) => ({ ...v, brightness: taken.brightness, contrast: taken.contrast }))
-        setAnnotation((a) => (a && a.recordingId === recordingId ? { ...a, shapesJson: saved.shapesJson, updatedAt: saved.updatedAt, view: taken ?? a.view } : a))
+        setAnnotation((a) => (a && a.recordingId === recordingId ? adoptedAnnotation(a, saved) : a))
         return true
       },
       undo: drawing.undo,

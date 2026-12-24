@@ -8,7 +8,7 @@ import { thumbCachePath } from './ffmpeg'
 import { probeAndThumbnail } from './recordings'
 import type { Annotation, AnnotationView } from '@shared/types'
 import { parseAnnotationView } from '@shared/annotationView'
-import { findOrphanedBaseNames } from './annotationBases'
+import { findOrphanedBaseNames, mayDeleteReplacedBase } from './annotationBases'
 
 interface AnnotationRow {
   id: number
@@ -61,8 +61,7 @@ export function createAnnotation(
        ON CONFLICT(recording_id) DO UPDATE SET base_path = excluded.base_path, shapes_json = excluded.shapes_json, updated_at = excluded.updated_at, view_json = excluded.view_json`
     )
     .run(recordingId, basePath, shapesJson, now, now, viewJson(options.view))
-  // N3: while the new row is not on disk yet, the library file still refers to the old base.
-  if (previousBase && previousBase !== basePath && !options.keepReplacedBase && !getDb().isDirty()) {
+  if (previousBase && mayDeleteReplacedBase({ previousBase, newBase: basePath, keepReplacedBase: options.keepReplacedBase, unsavedToDisk: getDb().isDirty() })) {
     try {
       // The replaced row's base is no longer referenced by anything.
       if (existsSync(previousBase)) unlinkSync(previousBase)

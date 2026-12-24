@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor } from './annotationToken'
+import { adoptedAnnotation, mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor } from './annotationToken'
 
 const T1 = '2026-12-01T10:00:00.000Z'
 const T2 = '2026-12-01T10:00:05.000Z'
@@ -75,5 +75,16 @@ describe('mayAdopt', () => {
     // The other side saved T2; this side declines the adopt, so its token is unchanged.
     const after = mayAdopt({ ...base, unsavedCount: 1 }) ? tokenAfterSave(t, 7, T2) : t
     expect(tokenFor(after, 7)).toBe(T1)
+  })
+})
+
+describe('adoptedAnnotation (N85)', () => {
+  const current = { recordingId: 5, shapesJson: '[]', updatedAt: T1, view: { brightness: 100, contrast: 100 } }
+  it('takes the brightness of a save made on the other side with its drawings', () => {
+    const saved = { shapesJson: '[1]', updatedAt: T2, view: { brightness: 130, contrast: 90 } }
+    expect(adoptedAnnotation(current, saved)).toEqual({ recordingId: 5, ...saved })
+  })
+  it('keeps its own when the save names none', () => {
+    expect(adoptedAnnotation(current, { shapesJson: '[1]', updatedAt: T2 }).view).toEqual(current.view)
   })
 })

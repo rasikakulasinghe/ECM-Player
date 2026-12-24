@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PlaylistItemNode, Recording } from './types'
-import { exportCopyPlan, hasFilesToCopy, maskShapesJson, neededBytes, pruneExcluded, runOrUndo } from './exportContents'
+import { exportCopyPlan, hasFilesToCopy, leftOutLines, maskShapesJson, neededBytes, pruneExcluded, runOrUndo } from './exportContents'
 
 const node = (id: number, kind: PlaylistItemNode['kind'], children: PlaylistItemNode[] = []): PlaylistItemNode =>
   ({ id, kind, position: id, recording: null, name: `n${id}`, folderPath: null, linkedAt: null, missing: false, children }) as PlaylistItemNode
@@ -103,5 +103,17 @@ describe('maskShapesJson (F19)', () => {
   it('fails closed on unreadable or non-array JSON', () => {
     expect(maskShapesJson('not json', mask)).toBe('[]')
     expect(maskShapesJson('{"text":"ALVAREZ"}', mask)).toBe('[]')
+  })
+})
+
+describe('leftOutLines (N52)', () => {
+  it('counts and names the files left out, and says nothing when there are none', () => {
+    expect(leftOutLines('could not be cleaned', ['Patient 01 video 1', 'Patient 02 video 3'])).toEqual([
+      'Left out (could not be cleaned): 2',
+      '  - Patient 01 video 1',
+      '  - Patient 02 video 3',
+      ''
+    ])
+    expect(leftOutLines('could not be cleaned', [])).toEqual([])
   })
 })

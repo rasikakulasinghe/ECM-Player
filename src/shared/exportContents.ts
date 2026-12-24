@@ -136,3 +136,8 @@ export function perCopyEntries<R>(
     (copiesByRecordingId.get(recordingIdOf(row)) ?? []).map((mediaPath) => ({ row, mediaPath, note: maskText ? maskText(noteOf(row)) : noteOf(row) }))
   )
 }
+
+/** summary.txt's lines about files left out for one reason (named as the caller masks them), or none. */
+export function leftOutLines(reason: string, names: readonly string[]): string[] {
+  return names.length === 0 ? [] : [`Left out (${reason}): ${names.length}`, ...names.map((name) => `  - ${name}`), '']
+}

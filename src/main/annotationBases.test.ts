@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { findOrphanedBaseNames } from './annotationBases'
+import { findOrphanedBaseNames, mayDeleteReplacedBase } from './annotationBases'
 
 const DAY = 24 * 60 * 60 * 1000
 const NOW = 10 * DAY
@@ -27,5 +27,20 @@ describe('findOrphanedBaseNames', () => {
   it('keeps files younger than the minimum age (a save may be mid-write)', () => {
     const files = [{ name: 'fresh.png', mtimeMs: NOW - 1000 }, old('stale.png')]
     expect(findOrphanedBaseNames(files, ['/x/keep.png'], NOW, DAY)).toEqual(['stale.png'])
+  })
+})
+
+describe('mayDeleteReplacedBase', () => {
+  const replaced = { previousBase: '/b/old.png', newBase: '/b/new.png', unsavedToDisk: false }
+  it('lets a replaced base go once the new row is on disk', () => {
+    expect(mayDeleteReplacedBase(replaced)).toBe(true)
+  })
+  it('keeps the clean base while the new row is only in memory (N3)', () => {
+    expect(mayDeleteReplacedBase({ ...replaced, unsavedToDisk: true })).toBe(false)
+  })
+  it('keeps a base still in use, or inside a transaction that may roll back', () => {
+    expect(mayDeleteReplacedBase({ ...replaced, newBase: '/b/old.png' })).toBe(false)
+    expect(mayDeleteReplacedBase({ ...replaced, previousBase: null })).toBe(false)
+    expect(mayDeleteReplacedBase({ ...replaced, keepReplacedBase: true })).toBe(false)
   })
 })

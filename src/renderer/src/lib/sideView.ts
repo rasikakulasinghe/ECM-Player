@@ -55,3 +55,11 @@ export function zoomAt(view: SideView, next: number, qx: number, qy: number): Si
   if (z === ZOOM_MIN) return { ...view, zoom: z, pan: { x: 0, y: 0 } }
   return { ...view, zoom: z, pan: { x: qx - (z / view.zoom) * (qx - view.pan.x), y: qy - (z / view.zoom) * (qy - view.pan.y) } }
 }
+
+/**
+ * The brightness/contrast a side takes from the annotation it just read, or null to leave its own alone: once per
+ * recording (D9). Asked apart from the drawings, which Swap hands over without their brightness (N85).
+ */
+export function savedViewToTake(seededFor: number | null, annotation: { recordingId: number; view?: AnnotationView | null }): AnnotationView | null {
+  return seededFor === annotation.recordingId ? null : (annotation.view ?? null)
+}

@@ -1,3 +1,5 @@
+import type { AnnotationView } from '@shared/types'
+
 /**
  * A compare side's version token for an annotated picture: the `updatedAt` of the saved
  * annotation its drawing layer is based on, sent with an in-place save so main can refuse
@@ -51,4 +53,15 @@ export function mayAdopt(args: {
   const { recordingId, shownRecordingId, loadedAnnotationRecordingId, unsavedCount, force = false } = args
   if (shownRecordingId !== recordingId || loadedAnnotationRecordingId !== recordingId) return false
   return force || unsavedCount === 0
+}
+
+/**
+ * The annotation a side holds after adopting what was saved elsewhere: its drawings, version, and brightness
+ * and contrast too, or this side's next save would undo them (N85).
+ */
+export function adoptedAnnotation<A extends { shapesJson: string; updatedAt: string; view?: AnnotationView | null }>(
+  current: A,
+  saved: { shapesJson: string; updatedAt: string; view?: AnnotationView | null }
+): A {
+  return { ...current, shapesJson: saved.shapesJson, updatedAt: saved.updatedAt, view: saved.view ?? current.view }
 }

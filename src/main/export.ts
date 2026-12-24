@@ -6,7 +6,7 @@ import { getPlaylistTree } from './playlists'
 import type { AnnotationView, ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
 import { parseAnnotationView } from '@shared/annotationView'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
-import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, maskShapesJson, neededBytes, perCopyEntries, pruneExcluded } from '@shared/exportContents'
+import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, leftOutLines, maskShapesJson, neededBytes, perCopyEntries, pruneExcluded } from '@shared/exportContents'
 import { exportNeedsSafety } from '@shared/exportSafety'
 import { CannotCleanError, copyVerified, writeCleanCopy, writeCleanPicture, type CleanDeps } from './exportClean'
 import { copyVideoWithoutTags } from './ffmpeg'
@@ -485,17 +485,9 @@ export async function runExport(
         missingFiles.push(fileLabel(recording))
       }
     }
-    if (missingFiles.length > 0) {
-      lines.push(`Left out (missing on this computer): ${missingFiles.length}`)
-      for (const name of missingFiles) lines.push(`  - ${name}`)
-      lines.push('')
-    }
+    lines.push(...leftOutLines('missing on this computer', missingFiles))
     const uncleanedFiles = [...uncleaned.values()].map(fileLabel)
-    if (uncleanedFiles.length > 0) {
-      lines.push(`Left out (names stored inside the file could not be removed): ${uncleanedFiles.length}`)
-      for (const name of uncleanedFiles) lines.push(`  - ${name}`)
-      lines.push('')
-    }
+    lines.push(...leftOutLines('names stored inside the file could not be removed', uncleanedFiles))
     // F43: items whose recording was removed from the library are counted, not dropped silently.
     const unavailable = plans.reduce((sum, plan) => sum + plan.unavailable, 0)
     if (unavailable > 0) {

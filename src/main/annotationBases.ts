@@ -25,3 +25,11 @@ function baseName(p: string): string {
   const parts = p.split(/[\\/]/)
   return parts[parts.length - 1] ?? p
 }
+
+/**
+ * Whether the base a save just replaced can be deleted now. Not while the new row is only in memory (N3): the
+ * library file still refers to the old base, so after a crash the drawings would have no picture under them.
+ */
+export function mayDeleteReplacedBase(input: { previousBase: string | null; newBase: string; keepReplacedBase?: boolean; unsavedToDisk: boolean }): boolean {
+  return !!input.previousBase && input.previousBase !== input.newBase && !input.keepReplacedBase && !input.unsavedToDisk
+}

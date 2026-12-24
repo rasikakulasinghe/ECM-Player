@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SIDE_VIEW, ZOOM_MAX, clampZoom, pictureFilterCss, viewFilterCss, wantsCleanBase, zoomAt } from './sideView'
+import { DEFAULT_SIDE_VIEW, ZOOM_MAX, clampZoom, pictureFilterCss, savedViewToTake, viewFilterCss, wantsCleanBase, zoomAt } from './sideView'
 
 describe('an annotated picture saved at 130% (N84)', () => {
   const saved = { brightness: 130, contrast: 100 }
@@ -69,5 +69,19 @@ describe('sideView', () => {
 
   it('builds the CSS filter', () => {
     expect(viewFilterCss({ brightness: 120, contrast: 80 })).toBe('brightness(120%) contrast(80%)')
+  })
+})
+
+describe('savedViewToTake (N85)', () => {
+  const annotation = { recordingId: 5, view: { brightness: 130, contrast: 90 } }
+  it('gives the saved values to a side that just got the picture, also by Swap', () => {
+    expect(savedViewToTake(null, annotation)).toEqual({ brightness: 130, contrast: 90 })
+    expect(savedViewToTake(4, annotation)).toEqual({ brightness: 130, contrast: 90 })
+  })
+  it('leaves what the user set since alone when the annotation is read again', () => {
+    expect(savedViewToTake(5, annotation)).toBeNull()
+  })
+  it('has nothing to give for a picture without recorded values', () => {
+    expect(savedViewToTake(null, { recordingId: 5, view: null })).toBeNull()
   })
 })
