@@ -1,3 +1,4 @@
+import { posix, win32 } from 'node:path'
 import { pathKey } from './pathKey'
 import { isHiddenFolder } from './hiddenFolders'
 import { parsePatientFolder } from './nameParse'
@@ -80,6 +81,33 @@ export function checkNewSource(list: readonly string[], folder: string, platform
 export function addSource(list: readonly string[], folder: string, platform: string = process.platform): { list: string[]; refused: string | null } {
   const refused = checkNewSource(list, folder, platform)
   return refused ? { list: [...list], refused } : { list: [...list, folder], refused: null }
+}
+
+/**
+ * Adds dropped folders to the sources one by one. A folder that is refused, or can't be saved, is reported and
+ * stops none of the others (N68).
+ */
+export function addSources(
+  folders: readonly string[],
+  store: { read: () => string[]; save: (list: string[]) => void },
+  platform: string = process.platform
+): { added: string[]; refusals: string[] } {
+  const added: string[] = []
+  const refusals: string[] = []
+  for (const folder of folders) {
+    let problem: string | null
+    try {
+      const { list, refused } = addSource(store.read(), folder, platform)
+      problem = refused
+      if (!refused) store.save(list)
+    } catch (err) {
+      console.error('[sources] could not save the list:', err)
+      problem = 'It could not be added.'
+    }
+    if (problem) refusals.push(`${(platform === 'win32' ? win32 : posix).basename(folder) || folder}: ${problem}`)
+    else added.push(folder)
+  }
+  return { added, refusals }
 }
 
 /** The source in `list` that `path` is (or lies inside), else null. */

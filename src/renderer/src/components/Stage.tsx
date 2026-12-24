@@ -879,10 +879,11 @@ export default function Stage(): JSX.Element {
   /**
    * A frame capture (C) succeeded -- guide §5: white flash, a green "Saved"
    * message with Undo for 6 seconds, and (while playing a playlist) the new
-   * picture is added to that playlist right after its video.
+   * picture is added to that playlist right after its video. A new annotated picture (N67) does the same
+   * without the flash; `annotated.of` is the recording its drawings are on.
    */
-  async function onCaptureSaved(res: SaveResult, place: ReturnType<typeof capturePlace>, label = 'Saved frame'): Promise<void> {
-    setFlashKey((k) => k + 1)
+  async function onCaptureSaved(res: SaveResult, place: ReturnType<typeof capturePlace>, label = 'Saved frame', annotated?: { of: number; undo: boolean }): Promise<void> {
+    if (!annotated) setFlashKey((k) => k + 1)
     const { path, warnings = [], recordingId } = res
     let playlistNote = ''
     // A drop's queue (no playlist) is left as it is.
@@ -896,11 +897,13 @@ export default function Stage(): JSX.Element {
         playlistNote = ' — not added to the playlist'
       }
     }
-    if (warnings.length > 0 || recordingId === undefined) {
+    const undoable = !annotated || (annotated.undo && isOnASide(annotated.of))
+    if (warnings.length > 0 || recordingId === undefined || !undoable) {
       onLibrarySaved(`${label} to ${path}${playlistNote}`, false, warnings)
       return
     }
     void useAppStore.getState().refreshAfterLibrarySave()
+    drawingUndoRef.current = annotated ? { of: annotated.of, key: `capture:${recordingId}` } : null
     useAppStore.getState().showUndoToast(
       maskForDisplay(`${label} to ${path}${playlistNote}`),
       () => {
@@ -927,6 +930,7 @@ export default function Stage(): JSX.Element {
                     videoNotes: []
                   })
               }
+              if (annotated) forgetSavedCopy(annotated.of)
               void useAppStore.getState().refreshAfterLibrarySave()
               showToast('Capture removed.')
             })
@@ -939,6 +943,29 @@ export default function Stage(): JSX.Element {
       'success',
       `capture:${recordingId}`
     )
+  }
+
+  // Undo of a picture with drawings is offered only while they are on screen: after that it would delete their only copy.
+  const drawingUndoRef = useRef<{ of: number; key: string } | null>(null)
+  const isOnASide = (id: number): boolean => {
+    const s = useAppStore.getState()
+    return s.selectedRecording?.id === id || s.compareRecording?.id === id
+  }
+  function endDrawingUndo(): void {
+    const { undoToast, dismissUndoToast } = useAppStore.getState()
+    if (drawingUndoRef.current && undoToast?.key === drawingUndoRef.current.key) dismissUndoToast()
+    drawingUndoRef.current = null
+  }
+  useEffect(() => {
+    if (drawingUndoRef.current && !isOnASide(drawingUndoRef.current.of)) endDrawingUndo()
+  }, [selectedRecording?.id, compareRecording?.id])
+  useEffect(() => endDrawingUndo, [])
+
+  /** The picture saved from these drawings was undone: they are unsaved again, on whichever side they are now. */
+  function forgetSavedCopy(id: number): void {
+    setSavedCopy((copy) => (copy?.recordingId === id ? null : copy))
+    const right = useAppStore.getState().compareRecording
+    if (right?.id === id) comparePanelRef.current?.markSaved([])
   }
 
   /** L / the Linked button: linking again keeps the time gap the two videos stand at. */
@@ -1037,6 +1064,7 @@ export default function Stage(): JSX.Element {
       return
     }
     const shapesSnapshot = panel.takeShapes()
+    const place = capturePlace(useAppStore.getState().playQueue, target.id)
     // An annotated picture may be re-saved with nothing on it (everything erased: back to its clean base).
     if (shapesSnapshot.length === 0 && !(target.kind === 'image' && panel.getAnnotation())) {
       showToast('Nothing drawn on the right side yet.')
@@ -1081,7 +1109,7 @@ export default function Stage(): JSX.Element {
             setSaveConflict({
               saveAsNew: async () => {
                 const saved = await window.api.library.saveAnnotatedFrame(target.id, 0, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true, view })
-                onLibrarySaved(`Saved right side as a new picture: ${saved.path}`, false, saved.warnings ?? [])
+                void onCaptureSaved(saved, place, 'Saved right side as a new picture', { of: target.id, undo: false })
                 // This side's edits now live in the copy: show the picture as it is saved now.
                 const latest = await window.api.annotations.get(target.id).catch(() => null)
                 if (latest && stillShown()) comparePanelRef.current?.adoptSaved(target.id, latest, true)
@@ -1100,9 +1128,9 @@ export default function Stage(): JSX.Element {
       const png = canvasToPng(composeFrame({ source: capture.el, width, height, filter, shapes: shapesSnapshot }))
       void Promise.all([png, basePromise])
         .then(([composite, base]) => window.api.library.saveAnnotatedFrame(target.id, frame, composite, shapesJson, base, false, { expectedUpdatedAt: null, view }))
-        .then(({ path, warnings = [] }) => {
+        .then((res) => {
           if (stillShown()) comparePanelRef.current?.markSaved(shapesSnapshot)
-          onLibrarySaved(`Saved right side to ${path}`, false, warnings)
+          void onCaptureSaved(res, place, 'Saved right side', { of: target.id, undo: true })
         })
         .catch((err) => showToast(`Could not save the right side: ${cleanIpcError(err)}`))
     } catch (err) {
@@ -1161,6 +1189,7 @@ export default function Stage(): JSX.Element {
     const recordingId = selectedRecording.id
     const shapesJson = JSON.stringify(shapesSnapshot)
     const overwritesInPlace = isImage && !!annotation
+    const place = capturePlace(useAppStore.getState().playQueue, recordingId)
     // D9: the sun baked into this save, kept with the drawings so a re-edit starts from it.
     const view = { brightness, contrast }
     // The version these drawings started from (kept current by each save result and adopt): main
@@ -1196,7 +1225,8 @@ export default function Stage(): JSX.Element {
         // True only when we had the annotation loaded and so composited onto its base.
         return window.api.library.saveAnnotatedFrame(recordingId, frame, compositeBuf, shapesJson, isImage ? null : baseBuf, overwritesInPlace, { expectedUpdatedAt, view })
       })
-      .then(({ path, warnings = [], annotationUpdatedAt }) => {
+      .then((res) => {
+        const { path, warnings = [], annotationUpdatedAt } = res
         // If the drawings weren't recorded, keep the in-memory shapes: reloading would re-seed stale ones.
         if (overwritesInPlace && !warnings.includes('shapes-not-recorded')) {
           if (annotationUpdatedAt) {
@@ -1214,7 +1244,9 @@ export default function Stage(): JSX.Element {
         // Not in place: the shapes stay drawn over the original, but are saved now.
         if (!overwritesInPlace) setSavedCopy({ recordingId, snapshot: snapshotSaved([...parseSavedShapes(shapesJson).values()]) })
         // An in-place overwrite keeps the path, so it also busts image caches (stage, compare, thumbnails).
-        onLibrarySaved(`Saved annotated frame to ${path}`, overwritesInPlace, warnings)
+        if (overwritesInPlace) onLibrarySaved(`Saved annotated frame to ${path}`, true, warnings)
+        // No Undo when saved on the way out (`onDone`): the drawings leave the screen, so it would delete the only copy.
+        else void onCaptureSaved(res, place, 'Saved annotated frame', { of: recordingId, undo: !onDone })
         finish(true)
       })
       .catch((err) => {
@@ -1225,7 +1257,7 @@ export default function Stage(): JSX.Element {
           setSaveConflict({
             saveAsNew: async () => {
               const saved = await window.api.library.saveAnnotatedFrame(recordingId, frame, png, shapesJson, null, true, { expectedUpdatedAt: null, asNewCopy: true, view })
-              onLibrarySaved(`Saved your drawings as a new picture: ${saved.path}`, false, saved.warnings ?? [])
+              void onCaptureSaved(saved, place, 'Saved your drawings as a new picture', { of: recordingId, undo: false })
               // This side's edits now live in the copy: show the picture as it is saved now.
               const latest = await window.api.annotations.get(recordingId).catch(() => null)
               if (latest) adoptSavedOnLeft(recordingId, latest)

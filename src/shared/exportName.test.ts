@@ -27,7 +27,7 @@ describe('suggestedFolderName', () => {
     expect(suggestedFolderName([], new Date(2026, 10, 29, 10))).toBe('ECM export 2026-11-29')
   })
   it('never suggests a name it would refuse (N65)', () => {
-    for (const name of ['Aux. views', 'CON', 'lpt1', 'a/b?', '...', ' . ', 'x'.repeat(200)]) expect(folderNameProblem(suggestedFolderName([name]))).toBeNull()
+    for (const name of ['Aux. views', 'CON', 'lpt1', 'a/b?', '...', ' . ', 'x'.repeat(200), '\u{1F600}'.repeat(90), ': con.x']) expect(folderNameProblem(suggestedFolderName([name]))).toBeNull()
   })
   it('uses the local date, even just after midnight', () => {
     expect(suggestedFolderName(['A'], new Date(2026, 10, 30, 0, 5))).toBe('A 2026-11-30')

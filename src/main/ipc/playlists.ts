@@ -1,6 +1,7 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import * as playlists from '../playlists'
 import { findRelinkCandidates } from '../import'
+import { libraryWork } from '../runningWork'
 import { assertId } from '../captureInput'
 import { assertSnapshotItems } from '../playlistRows'
 import type {
@@ -71,12 +72,13 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
   ipcMain.handle(
     'playlists:addLinkedFolder',
     async (_event, playlistId: number, parentGroupId: number | null, folderPath: string): Promise<LinkedFolderScanResult> =>
-      playlists.addLinkedFolder(playlistId, parentGroupId, folderPath)
+      libraryWork.track(async () => playlists.addLinkedFolder(playlistId, parentGroupId, folderPath))
   )
 
   ipcMain.handle(
     'playlists:rescanLinkedFolder',
-    async (_event, itemId: number): Promise<LinkedFolderScanResult> => playlists.rescanLinkedFolder(itemId)
+    async (_event, itemId: number): Promise<LinkedFolderScanResult> =>
+      libraryWork.track(async () => playlists.rescanLinkedFolder(itemId))
   )
 
   ipcMain.handle('playlists:previewFolder', async (_event, folderPath: string): Promise<FolderPreviewResult> =>
@@ -100,7 +102,7 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
   ipcMain.handle(
     'playlists:relinkFolder',
     async (_event, itemId: number, newFolderPath: string): Promise<LinkedFolderScanResult> =>
-      playlists.relinkFolder(itemId, newFolderPath)
+      libraryWork.track(async () => playlists.relinkFolder(itemId, newFolderPath))
   )
 
   ipcMain.handle('playlists:findRelinkCandidates', (_event, deadPath: string): Promise<RelinkResult> =>

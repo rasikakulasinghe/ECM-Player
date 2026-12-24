@@ -9,7 +9,10 @@ import { releaseAllBorrowed } from './borrowed'
 import { sweepOrphanedAnnotationBases } from './annotations'
 import { markImportedPackagesMissing } from './import'
 import { registerAllIpcHandlers } from './ipc'
-import { isTransferActive, stopTransfers } from './ipc/export'
+import { isTransferActive, transfers } from './ipc/export'
+import { createCloseGuard, pageFailedToLoad } from './closeGuard'
+import { createQuitCleanup } from './quitCleanup'
+import { libraryWork } from './runningWork'
 import { closeProjector } from './ipc/projector'
 import { hasActiveWork, settleAll, stopForQuit } from './converter'
 import { sweepCacheParts } from './ffmpeg'
@@ -45,58 +48,84 @@ function createWindow(): void {
   // closing outright when the renderer can't answer: not subscribed yet
   // (startup/reload), crashed, unresponsive, no ack within 5 s, or the OS is
   // ending the session.
-  let allowClose = false
-  let guardReady = false
-  let ackTimer: NodeJS.Timeout | null = null
   const win = mainWindow
-  const forceClose = (): void => {
-    allowClose = true
-    if (ackTimer) clearTimeout(ackTimer)
-    ackTimer = null
-    if (!win.isDestroyed()) win.close()
-  }
+  const guard = createCloseGuard({
+    ask: () => win.webContents.send('window:closeRequested'),
+    close: () => {
+      if (!win.isDestroyed()) win.close()
+    },
+    isCrashed: () => win.webContents.isCrashed()
+  })
   win.on('close', (e) => {
-    if (allowClose || !guardReady || win.webContents.isCrashed()) return
-    e.preventDefault()
-    win.webContents.send('window:closeRequested')
-    if (ackTimer) clearTimeout(ackTimer)
-    ackTimer = setTimeout(forceClose, 5000)
+    if (!guard.mayClose()) e.preventDefault()
   })
   win.on('maximize', () => win.webContents.send('window:maximizedChanged', true))
   win.on('unmaximize', () => win.webContents.send('window:maximizedChanged', false))
-  win.on('unresponsive', () => {
-    // Only while a close request is still waiting for the renderer's ack (pressing X again re-arms this).
-    if (ackTimer) forceClose()
-  })
+  // Only while a close request is still waiting for the page's answer (pressing X again asks again).
+  win.on('unresponsive', guard.unresponsive)
   win.on('session-end', () => {
-    allowClose = true
+    guard.allow()
+    quitCleanup.endSession()
   })
-  win.webContents.on('did-start-navigation', (_e, _url, _inPlace, isMainFrame) => {
-    // A reload drops the renderer's subscription until it re-subscribes.
-    if (isMainFrame) guardReady = false
+  // Not `did-start-navigation`: that also comes for a navigation refused below, and the page would stay
+  // without its unsaved-drawings question (N63).
+  win.webContents.on('did-navigate', guard.pageGone)
+  // This window has no Windows frame: without a page there is no button left to press (N61).
+  let problemShown = false
+  const showPageProblem = (): void => {
+    guard.pageGone()
+    // It would go on showing the last picture, with nothing to control it.
+    closeProjector()
+    if (problemShown || guard.isClosing() || win.isDestroyed()) return
+    problemShown = true
+    win.show()
+    void dialog
+      .showMessageBox(win, {
+        type: 'error',
+        title: 'ECM Player',
+        message: 'The window stopped working',
+        detail: 'Reload brings it back. Drawings that were not saved are lost. Your library and recordings are not affected.',
+        buttons: ['Reload', 'Close ECM Player'],
+        defaultId: 0,
+        cancelId: 1,
+        noLink: true
+      })
+      .then(({ response }) => {
+        problemShown = false
+        if (response === 0) loadPage()
+        else closeUnlessWorking(showPageProblem)
+      })
+      .catch(() => {
+        problemShown = false
+      })
+  }
+  win.webContents.on('render-process-gone', (_event, { reason }) => {
+    if (reason !== 'clean-exit') showPageProblem()
+  })
+  win.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+    if (pageFailedToLoad(errorCode, isMainFrame)) showPageProblem()
   })
   const fromThisWindow = (event: Electron.IpcMainEvent): boolean => !win.isDestroyed() && event.sender === win.webContents
   ipcMain.removeAllListeners('window:closeGuardReady')
   ipcMain.on('window:closeGuardReady', (event) => {
-    if (fromThisWindow(event)) guardReady = true
+    if (fromThisWindow(event)) guard.pageReady()
   })
   ipcMain.removeAllListeners('window:closeAck')
   ipcMain.on('window:closeAck', (event) => {
-    if (!fromThisWindow(event)) return
-    if (ackTimer) clearTimeout(ackTimer)
-    ackTimer = null
+    if (fromThisWindow(event)) guard.answered()
   })
   // After the renderer's drawings prompt (if any): while conversion, import or
   // export work is running, ask before closing. The no-ack fallback,
   // `unresponsive` and `session-end` paths still close without asking.
   let busyPromptOpen = false
-  ipcMain.removeAllListeners('window:confirmClose')
-  ipcMain.on('window:confirmClose', (event) => {
-    if (!fromThisWindow(event)) return
+  /** Runs after "Keep working"; a page that crashed under the question sets it too. */
+  let afterKeep: (() => void) | undefined
+  const closeUnlessWorking = (onKeep?: () => void): void => {
     if (!isWorkRunning()) {
-      forceClose()
+      guard.force()
       return
     }
+    if (onKeep) afterKeep = onKeep
     if (busyPromptOpen) return
     busyPromptOpen = true
     void dialog
@@ -111,15 +140,24 @@ function createWindow(): void {
         noLink: true
       })
       .then(({ response }) => {
-        if (response === 0) forceClose()
+        busyPromptOpen = false
+        if (response === 0) guard.force()
+        else {
+          const next = afterKeep
+          afterKeep = undefined
+          next?.()
+        }
       })
-      .catch(() => undefined)
-      .finally(() => {
+      .catch(() => {
         busyPromptOpen = false
       })
+  }
+  ipcMain.removeAllListeners('window:confirmClose')
+  ipcMain.on('window:confirmClose', (event) => {
+    if (fromThisWindow(event)) closeUnlessWorking()
   })
   mainWindow.on('closed', () => {
-    if (ackTimer) clearTimeout(ackTimer)
+    guard.dispose()
     mainWindow = null
     // The projector alone must not keep the app (and patient media on screen) running.
     closeProjector()
@@ -137,11 +175,13 @@ function createWindow(): void {
     if (!isOwnPage(url, process.env['ELECTRON_RENDERER_URL'], ownIndex)) event.preventDefault()
   })
 
-  if (is.dev && process.env['ELECTRON_RENDERER_URL']) {
-    mainWindow.loadURL(process.env['ELECTRON_RENDERER_URL'])
-  } else {
-    mainWindow.loadFile(join(__dirname, '../renderer/index.html'))
+  function loadPage(): void {
+    const devUrl = is.dev && process.env['ELECTRON_RENDERER_URL']
+    const loading = devUrl ? win.loadURL(devUrl) : win.loadFile(join(__dirname, '../renderer/index.html'))
+    // `did-fail-load` above handles it.
+    loading.catch(() => undefined)
   }
+  loadPage()
 }
 
 function isWorkRunning(): boolean {
@@ -203,6 +243,7 @@ function showRecoveryNotice(recovery: DbRecovery): void {
 const gotSingleInstanceLock = app.requestSingleInstanceLock()
 if (!gotSingleInstanceLock) app.quit()
 app.on('second-instance', () => {
+  if (quitCleanup.startedAgain()) return
   const win = mainWindow
   if (!win || win.isDestroyed()) return
   if (win.isMinimized()) win.restore()
@@ -275,71 +316,38 @@ app.whenReady().then(async () => {
   })
 })
 
-// Quit cleanup (every path, including the no-ack fallback and session end):
-// stop converter jobs and give them up to 10 s to settle -- each run removes
-// its own partial copy -- and stop any disc copy (up to 3 s: a hung disc read
-// may not return), then remove any partial still registered (e.g. an export
-// folder mid-copy). Anything still locked is removed at next startup.
-/** E-63: a persist that failed earlier gets one last try before the process ends. */
-function flushDb(): void {
+// Quit cleanup (every path, including the no-ack fallback): see quitCleanup.ts. Converter jobs, transfers and
+// library work get up to 10 s to stop, each removing its own partial copy, and a disc copy 3 s: a hung disc
+// read may not return. Anything still locked is removed at the next startup.
+const quitCleanup = createQuitCleanup({
+  isBusy: () => isConverterBusy() || isTransferActive() || hasUnsettledDiscCopies() || libraryWork.isActive(),
+  stop: () => {
+    abortDiscCopies()
+    transfers.stop()
+    libraryWork.stop()
+    // D1: stopped, not canceled -- the batch is offered again at the next launch.
+    if (isConverterBusy()) stopForQuit()
+  },
+  settle: () => Promise.all([settleAll(10000), settleDiscCopies(3000), transfers.settle(10000), libraryWork.settle(10000)]),
+  // E-63: a persist that failed earlier gets one last try before the process ends.
+  save: () => getDb().flush(),
+  sweepPartials,
+  removeDiscCopies,
+  relaunch: () => app.relaunch(),
+  quit: () => app.quit()
+})
+
+function isConverterBusy(): boolean {
   try {
-    getDb().flush()
-  } catch (err) {
-    console.error('[db] final save failed:', err)
+    return hasActiveWork()
+  } catch {
+    return false
   }
 }
 
-let quitCleanupStarted = false
-let quitCleanupDone = false
 app.on('before-quit', (e) => {
-  if (quitCleanupDone) return
-  if (quitCleanupStarted) {
-    e.preventDefault()
-    return
-  }
-  abortDiscCopies()
-  let converterBusy = false
-  try {
-    converterBusy = hasActiveWork()
-  } catch {
-    converterBusy = false
-  }
-  const transfersBusy = isTransferActive()
-  if (!converterBusy && !transfersBusy && !hasUnsettledDiscCopies()) {
-    quitCleanupDone = true
-    flushDb()
-    try {
-      sweepPartials()
-    } catch {
-      // Retried at next startup.
-    }
-    // A-40: "copy the disc to this PC" copies hold patient images -- none outlives the session.
-    removeDiscCopies()
-    return
-  }
-  e.preventDefault()
-  quitCleanupStarted = true
-  void (async () => {
-    if (converterBusy) {
-      try {
-        // D1: stopped, not canceled -- the batch is offered again at the next launch.
-        stopForQuit()
-      } catch {
-        // Window gone / persist failed -- the runs are still aborted.
-      }
-    }
-    // F20: an export/import still writing is stopped and allowed to undo itself before the sweep.
-    await Promise.all([converterBusy ? settleAll(10000) : undefined, settleDiscCopies(3000), stopTransfers(10000)])
-    flushDb()
-    try {
-      sweepPartials()
-    } catch {
-      // Retried at next startup.
-    }
-    removeDiscCopies()
-    quitCleanupDone = true
-    app.quit()
-  })()
+  // A second instance has nothing to clean up, and must not touch the first one's files.
+  if (gotSingleInstanceLock && !quitCleanup.beforeQuit()) e.preventDefault()
 })
 
 app.on('window-all-closed', () => {

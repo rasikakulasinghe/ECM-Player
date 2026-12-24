@@ -16,9 +16,9 @@ export function safeNameSegment(name: string, options: { space?: string; fallbac
   const space = options.space ?? ' '
   const trailing = space === '_' ? /[. _]+$/ : /[. ]+$/
   let cleaned = String(name ?? '')
-    .trim()
     // eslint-disable-next-line no-control-regex
     .replace(/[\u0000-\u001f\\/:*?"<>|]/g, '')
+    .trim()
     .replace(/\s+/g, space)
     .replace(trailing, '')
   const max = options.maxLength ?? MAX_NAME_LENGTH

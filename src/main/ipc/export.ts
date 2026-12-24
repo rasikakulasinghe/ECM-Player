@@ -7,65 +7,28 @@ import type {
   ExportRequest,
   ExportResult,
   ImportConflicts,
+  ImportProgress,
   ImportResolutions,
   ImportRunResult,
   ImportVerifyResult
 } from '@shared/types'
 import { safeSend } from '../safeSend'
+import { createRunningWork, libraryWork } from '../runningWork'
 
-// Export / import runs in progress -- closing the app asks first while any is.
-let activeTransfers = 0
-const runningTransfers = new Set<Promise<unknown>>()
-/** Set on quit: the next progress step of every run throws, so each run undoes its own partial work (F20). */
-let stopping = false
-/** Aborted on quit too: ends a video copy ffmpeg is in the middle of. */
-const stopSignal = new AbortController()
-
-/** True while an export or import run is in progress. */
-export function isTransferActive(): boolean {
-  return activeTransfers > 0
-}
-
-/**
- * F20: on quit, stops every export/import run at its next progress step (each run then removes its
- * own unfinished folder) and waits up to `timeoutMs` for them to finish, so the quit sweep never
- * deletes a folder a copy is still writing into.
- */
-export async function stopTransfers(timeoutMs: number): Promise<void> {
-  stopping = true
-  stopSignal.abort()
-  if (runningTransfers.size === 0) return
-  let timer: NodeJS.Timeout | undefined
-  await Promise.race([
-    Promise.allSettled([...runningTransfers]),
-    new Promise<void>((resolve) => {
-      timer = setTimeout(resolve, timeoutMs)
-    })
-  ])
-  if (timer) clearTimeout(timer)
-}
-
-async function tracked<T>(work: () => Promise<T>): Promise<T> {
-  if (stopping) throw new Error('ECM Player is closing.')
-  activeTransfers++
-  const run = work()
-  runningTransfers.add(run)
-  try {
-    return await run
-  } finally {
-    runningTransfers.delete(run)
-    activeTransfers--
-  }
-}
+/** Export and import runs. Closing the app asks first while any is; on quit each undoes its own partial work (F20). */
+export const transfers = createRunningWork()
+export const isTransferActive = transfers.isActive
 
 /** A progress callback that sends to the window (F37) and stops the run once the app is quitting (F20). */
 function progressTo<P extends { phase: string }>(getWindow: () => BrowserWindow | null, channel: string): (progress: P) => void {
   return (progress) => {
-    // 'done' is sent once everything is written (an export then only renames its folder): never turn that into a failure.
-    if (stopping && progress.phase !== 'done') throw new Error('Stopped because ECM Player is closing.')
+    transfers.checkpoint(progress.phase)
     safeSend(getWindow(), channel, progress)
   }
 }
+
+/** The package check running now: another check, or an import, ends it (N66). */
+let packageCheck: AbortController | null = null
 
 export function registerExportHandlers(getWindow: () => BrowserWindow | null): void {
   ipcMain.handle('export:estimate', (): ExportPlaylistOption[] => getExportOptions())
@@ -82,7 +45,7 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     exportPreflight(destinationFolder, playlistIds, excludedItemIds)
   )
   ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> =>
-    tracked(() => runExport(request, progressTo(getWindow, 'export:progress'), stopSignal.signal))
+    transfers.track(() => runExport(request, progressTo(getWindow, 'export:progress'), transfers.signal))
   )
 
   // Import --------------------------------------------------------------
@@ -95,9 +58,13 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     return result.filePaths[0]
   })
 
-  ipcMain.handle('import:verify', async (_event, folderPath: string): Promise<ImportVerifyResult> =>
-    verifyImportPackage(folderPath, (progress) => safeSend(getWindow(), 'import:progress', progress))
-  )
+  // `run` comes back with every progress message, so the dialog can tell its runs apart (N66).
+  ipcMain.handle('import:verify', async (_event, folderPath: string, run: number): Promise<ImportVerifyResult> => {
+    packageCheck?.abort()
+    const check = new AbortController()
+    packageCheck = check
+    return verifyImportPackage(folderPath, (progress) => safeSend(getWindow(), 'import:progress', { ...progress, run }), check.signal)
+  })
 
   ipcMain.handle('import:resolveConflicts', async (_event, folderPath: string): Promise<ImportConflicts> =>
     detectConflicts(folderPath)
@@ -112,11 +79,14 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
   })
   ipcMain.handle(
     'import:run',
-    async (_event, folderPath: string, resolutions: ImportResolutions): Promise<ImportRunResult> =>
-      tracked(() => runImport(folderPath, resolutions, progressTo(getWindow, 'import:progress')))
+    async (_event, folderPath: string, resolutions: ImportResolutions, run: number): Promise<ImportRunResult> => {
+      packageCheck?.abort()
+      const send = progressTo<ImportProgress>(getWindow, 'import:progress')
+      return transfers.track(() => runImport(folderPath, resolutions, (progress) => send({ ...progress, run })))
+    }
   )
 
   ipcMain.handle('import:relink', async (_event, packageId: string, newFolderPath: string): Promise<void> =>
-    relinkImportedPackage(packageId, newFolderPath)
+    libraryWork.track(async () => relinkImportedPackage(packageId, newFolderPath))
   )
 }

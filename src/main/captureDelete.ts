@@ -1,4 +1,5 @@
 // Electron-free steps of Undo on a saved capture (T15), so the guard and the order can be tested.
+import type { Db } from './dbWrap'
 
 export interface CaptureToDelete {
   id: number
@@ -32,4 +33,12 @@ export async function deleteCapture(recording: CaptureToDelete, annotationBasePa
   if (deps.savePending()) return
   if (recording.thumbPath) await deps.unlink(recording.thumbPath).catch(() => undefined)
   if (annotationBasePath) await deps.unlink(annotationBasePath).catch(() => undefined)
+}
+
+/** The capture's row and its file bookmarks (A-33), never a patient's bookmark that has the same number. Playlist items and annotations cascade. */
+export function deleteCaptureRows(db: Db, recordingId: number): void {
+  db.transaction(() => {
+    db.prepare("DELETE FROM marks WHERE kind = 'file' AND ref_id = ?").run(String(recordingId))
+    db.prepare('DELETE FROM recordings WHERE id = ?').run(recordingId)
+  })
 }

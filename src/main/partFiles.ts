@@ -75,10 +75,10 @@ export class ChecksumMismatchError extends Error {
 }
 
 /** SHA-1 of a file, streamed (never the whole file in memory, never blocking the main thread). */
-export function sha1Stream(path: string): Promise<string> {
+export function sha1Stream(path: string, signal?: AbortSignal): Promise<string> {
   return new Promise((resolve, reject) => {
     const hash = createHash('sha1')
-    const stream = createReadStream(path)
+    const stream = createReadStream(path, { signal })
     stream.on('error', reject)
     stream.on('data', (chunk) => hash.update(chunk))
     stream.on('end', () => resolve(hash.digest('hex')))

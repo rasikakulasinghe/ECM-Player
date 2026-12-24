@@ -176,14 +176,16 @@ sequenceDiagram
   M->>M: Quit cleanup
 ```
 
-The handshake is skipped when the page has crashed or stopped responding, and when Windows is ending the session. Electron does not send `before-quit` when Windows shuts down, so the cleanup below is likely skipped then (N60).
+The handshake (`closeGuard.ts`) is skipped when the page has crashed or stopped responding, and when Windows is ending the session. Electron does not send `before-quit` when Windows shuts down, so `session-end` stops the work, saves the database and removes the disc copies itself.
 
-**Quit cleanup** (`before-quit`):
+**Quit cleanup** (`before-quit`, `quitCleanup.ts`):
 
-1. Stop disc copies. Stop the converter, keeping its jobs so they can be resumed next time.
-2. Wait for converter runs (up to 10 s), disc copies (3 s) and transfers (10 s).
+1. Stop disc copies and transfers, and refuse new work. Stop the converter, keeping its jobs so they can be resumed next time.
+2. Wait for converter runs, transfers, picture saves, scans and files being added (`runningWork.ts`, up to 10 s), and disc copies (3 s).
 3. Save the database.
 4. Remove unfinished outputs and temporary disc copies.
+
+If the app is started again during this, it opens again once it has closed.
 
 Closing the main window also closes the projector.
 
@@ -221,7 +223,8 @@ Import aliases: `@shared` is `src/shared`, `@renderer` is `src/renderer/src`.
 | Import | `import.ts`, `importShape.ts`, `importDedupe.ts`, `importIds.ts`, `importPatients.ts`, `importPlaylists.ts`, `importAnnotations.ts`, `packagePaths.ts` |
 | Converter | `converter.ts`, `converterPlan.ts`, `converterFinish.ts`, `converterStop.ts`, `converterSchedule.ts`, `converterIdle.ts`, `converterName.ts`, `converterError.ts`, `writeProbe.ts`, `converterOutput.ts`, `converterRetention.ts`, `converterFormat.ts`, `converterSources.ts` |
 | DICOM | `dicom.ts`, `dicomDir.ts`, `dicomRefs.ts`, `dicomHeader.ts`, `dicomPixels.ts`, `dicomCodecs.ts`, `dicomClips.ts`, `dicomIdentity.ts`, `dicomText.ts`, `discCopy.ts`, `discCopies.ts` |
-| Projector | `ipc/projector.ts`, `projectorRelay.ts`, `projectorHeader.ts` |
+| Projector | `ipc/projector.ts`, `projectorRelay.ts`, `projectorOpener.ts`, `projectorHeader.ts` |
+| Start and quit | `closeGuard.ts`, `quitCleanup.ts`, `runningWork.ts` |
 | Shared helpers | `partFiles.ts`, `partials.ts`, `renameRetry.ts`, `writeAll.ts`, `pathKey.ts`, `singleFlight.ts`, `mapLimit.ts` |
 
 ## 6. Communication between processes
@@ -969,6 +972,8 @@ DICOM reading and database exports run on the main process thread. A slow disc o
 | One bad file in a scan or import | Skipped and reported; the rest go on |
 | One startup load fails | The others still run; one message lists the failures |
 | Page stops responding | Closing works after 5 seconds |
+| Page crashes or can't load | The projector closes; a message offers Reload or Close |
+| Error while drawing a page | `ErrorBoundary` shows Reload; in the main window it also offers Close and closes the projector |
 
 `cleanIpcError` removes Electron's wrapping from messages. `reportFailure` shows failures of actions nothing waits for. Messages that may contain a path are masked.
 
@@ -1146,15 +1151,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
 | **N58 (High)** | Electron 33 gets no security fixes, and the app opens media from outside discs and packages | `package.json` | ND5 |
-| N59 | Quitting doesn't wait for picture saves, scans or adding files | `index.ts` | Track them, as `ipc/export.ts` does |
-| N60 | Windows shutdown skips the final save and leaves disc copies behind (*reported*) | `index.ts` | Save in `session-end` |
-| N61 | A page crash or failed load leaves a blank window with no buttons | `index.ts`, `main.tsx` | Offer Reload or Close; add an error boundary |
-| N62 | Closing and quickly reopening the projector leaves it closed | `ipc/projector.ts` | Wait for `closed`, then create |
-| N63 | A refused navigation may turn off the unsaved-drawings question (*unverified*) | `index.ts` | Reset only for a real page load |
-| N66 | Choosing another package doesn't stop the first check, and progress is mixed | `ipc/export.ts` | Give each run a token |
-| N67 | Annotated saves don't return the new picture's id, so Undo isn't offered | `ipc/library.ts` | Return `recordingId` |
-| N68 | One failed save while dropping several folders cancels the whole drop | `ipc/library.ts` | Catch per folder |
-| N70 (Low) | Starting the app while it is closing does nothing | `index.ts` | Relaunch before the final quit |
 
 ### Playing and resuming
 
@@ -1225,11 +1221,6 @@ The code looked right when reviewed, but nothing would fail if it broke.
 
 | Id | Needs a test |
 | --- | --- |
-| NT17 | Quitting during a transfer stops it, lets "done" through and refuses new work |
-| NT18 | The close guard's states (move them to a pure module) |
-| NT19 | The order of quit cleanup |
-| NT20 | Undoing a capture deletes its own bookmark, not a patient's with the same number |
-| NT21 | Save as new picture uses the stored base, never the annotated file |
 | NT26 | Closing compare releases a vanished file only after a successful reload |
 | NT27 | The keep question: a failed release doesn't undo the keep; only declined files are released |
 | NT28 | Deleting a playlist includes hidden items in its Undo copy |

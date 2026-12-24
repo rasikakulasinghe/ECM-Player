@@ -15,7 +15,10 @@ export function folderNameProblem(name: string): string | null {
 
 /** A suggested export folder name: the playlist names and today's date, made safe for Windows. */
 export function suggestedFolderName(playlistNames: readonly string[], date: Date = new Date()): string {
-  return `${safeNameSegment(playlistNames.join(' + '), { fallback: 'ECM export', maxLength: 80 })} ${localDate(date)}`
+  const cut = (maxLength: number): string => safeNameSegment(playlistNames.join(' + '), { fallback: 'ECM export', maxLength })
+  // An emoji counts as two towards Windows' limit.
+  const base = cut(80)
+  return `${base.length > 100 ? cut(50) : base} ${localDate(date)}`
 }
 
 /** `name`, or `name (2)`, `name (3)`… -- the first that `exists` says is free (so an export never overwrites another). */

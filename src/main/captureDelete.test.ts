@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import { deleteCapture } from './captureDelete'
+import initSqlJs from 'sql.js'
+import { deleteCapture, deleteCaptureRows } from './captureDelete'
+import { wrap } from './dbWrap'
 
 function deps(failing: Record<string, string> = {}, savePending = false) {
   const log: string[] = []
@@ -45,4 +47,16 @@ describe('deleteCapture (T15)', () => {
     await deleteCapture(capture, null, d)
     expect(d.log).toEqual(['unlink C:/v/cap.png', 'rows 7', 'unlink C:/t/7.jpg'])
   })
+})
+
+it("deleteCaptureRows leaves a patient's bookmark with the same number (NT20)", async () => {
+  const SQL = await initSqlJs()
+  const db = wrap(new SQL.Database(), () => undefined)
+  db.exec('CREATE TABLE marks (kind TEXT, ref_id TEXT)')
+  db.exec('CREATE TABLE recordings (id INTEGER)')
+  db.exec("INSERT INTO marks VALUES ('file', '7'), ('patient', '7'), ('file', '8')")
+  db.exec('INSERT INTO recordings VALUES (7), (8)')
+  deleteCaptureRows(db, 7)
+  expect(db.prepare('SELECT * FROM marks').all()).toEqual([{ kind: 'patient', ref_id: '7' }, { kind: 'file', ref_id: '8' }])
+  expect(db.prepare('SELECT id FROM recordings').all()).toEqual([{ id: 8 }])
 })

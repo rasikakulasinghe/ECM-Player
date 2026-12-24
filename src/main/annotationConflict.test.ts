@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { annotationSaveConflict, parseSaveAnnotatedOptions, planAnnotatedSave } from './annotationConflict'
+import { annotationSaveConflict, parseSaveAnnotatedOptions, planAnnotatedSave, newPictureBase } from './annotationConflict'
 
 const T1 = '2026-12-01T10:00:00.000Z'
 const T2 = '2026-12-01T10:00:05.123Z'
@@ -59,6 +59,11 @@ describe('parseSaveAnnotatedOptions', () => {
     expect(parseSaveAnnotatedOptions('x')).toEqual(none)
     expect(parseSaveAnnotatedOptions({ expectedUpdatedAt: 5, asNewCopy: 'yes' })).toEqual(none)
   })
+})
+
+it('newPictureBase takes the stored base, never the annotated file (NT21)', () => {
+  expect(newPictureBase('C:/v/a_annotated.png', { basePath: 'C:/u/base.png' })).toBe('C:/u/base.png')
+  expect(newPictureBase('C:/v/a.png', null)).toBe('C:/v/a.png')
 })
 
 describe('planAnnotatedSave (V-2)', () => {

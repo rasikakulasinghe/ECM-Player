@@ -107,8 +107,8 @@ interface ExportedBookmark {
 }
 
 /** Streamed SHA-1 (A-15); '' when unreadable. */
-async function sha1File(filePath: string): Promise<string> {
-  return sha1Stream(filePath).catch(() => '')
+async function sha1File(filePath: string, signal?: AbortSignal): Promise<string> {
+  return sha1Stream(filePath, signal).catch(() => '')
 }
 
 /**
@@ -215,7 +215,7 @@ function readPackageContents(folderPath: string): PackageContents {
   }
 }
 
-export async function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void): Promise<ImportVerifyResult> {
+export async function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void, signal?: AbortSignal): Promise<ImportVerifyResult> {
   const emit = onProgress ?? (() => {})
   // Same read + shape checks as runImport, so a damaged package is refused here, before conflict choices.
   const { manifest, patients, playlists: exportedPlaylists } = readPackageContents(folderPath)
@@ -226,6 +226,8 @@ export async function verifyImportPackage(folderPath: string, onProgress?: (p: I
   const relativePaths = [...new Set([...Object.keys(manifest.checksums ?? {}), ...mediaKeysToImport(manifest.checksums, exportedPlaylists)])]
   const files: ImportVerifyResult['files'] = []
   for (let i = 0; i < relativePaths.length; i++) {
+    // Another check took over (N66).
+    if (signal?.aborted) throw new Error('This check was stopped.')
     const relativePath = relativePaths[i]
     emit({ phase: 'verifying', current: i + 1, total: relativePaths.length, label: relativePath })
     files.push(await verifyOne(relativePath))
@@ -239,9 +241,10 @@ export async function verifyImportPackage(folderPath: string, onProgress?: (p: I
     const fullPath = packageFile(folderPath, relativePath)
     if (!fullPath) return { relativePath, status: 'mismatch' as const }
     const exists = existsSync(fullPath)
-    return { relativePath, status: mediaStatus(expected, { exists, sha1: exists && expected ? await sha1File(fullPath) : null }) }
+    return { relativePath, status: mediaStatus(expected, { exists, sha1: exists && expected ? await sha1File(fullPath, signal) : null }) }
   }
 
+  if (signal?.aborted) throw new Error('This check was stopped.')
   emit({ phase: 'done', current: relativePaths.length, total: relativePaths.length, label: 'Verified' })
 
   return {

@@ -311,6 +311,7 @@ Press <kbd>D</kbd> (or click the pen button on the video) and draw straight onto
 
 - The laser pointer is always red, so it is easy to see.
 - Drawings belong to the recording on screen. When you open another recording they are cleared, so save a picture first (green camera) if you want to keep them.
+- After you save a new picture with drawings, **Undo** removes it again for a few seconds. The drawings stay on screen.
 - A saved drawing stays re-editable: when you open that picture again, the drawings can be changed, and the picture opens with the brightness and contrast it was saved with.
 - After you close the toolbar, a small box shows how many drawings are on screen, with buttons to save or clear them.
 
@@ -806,6 +807,7 @@ You never need these, but they save time. The playing and picture keys work on t
 | "Imported folder not found" appeared | The imported files were moved or are on an unplugged drive. See section 16 |
 | The projector window does not open | Allow pop-up windows for ECM Player, then press <kbd>U</kbd> again |
 | Export is greyed out | Read the line beside the button; it says what is missing |
+| "The window stopped working" appeared | Click **Reload**. Your library and recordings are not affected, but drawings that were not saved are lost |
 | I want bigger text | Settings › General › Text size |
 | I deleted a playlist by mistake | Click **Undo** straight away. The recordings were never deleted |
 | Where is my information stored? | In a small database in your Windows user folder (`%APPDATA%\ecm-player`). Your recordings stay where they were. Nothing is ever sent over the internet |

@@ -8,6 +8,8 @@ import { headerForRecording } from '../projectorHeader'
 import { getDb, getSetting } from '../db'
 import type { ProjectorHeader, ProjectorSettings, ProjectorSyncPayload } from '@shared/types'
 import { safeSend } from '../safeSend'
+import { pageFailedToLoad } from '../closeGuard'
+import { createProjectorOpener } from '../projectorOpener'
 
 /**
  * The projector window (a second, chrome-light display mirror of the main
@@ -15,6 +17,17 @@ import { safeSend } from '../safeSend'
  * `src/main/index.ts` per the "one file per IPC domain" convention.
  */
 let projectorWindow: BrowserWindow | null = null
+/** Set while the window closes; resolves when it is gone (N62). */
+let closing: Promise<void> | null = null
+
+const opener = createProjectorOpener({
+  state: () => (!isProjectorOpen() ? 'none' : closing ? 'closing' : 'open'),
+  closed: () => closing ?? Promise.resolve(),
+  focus: () => projectorWindow?.focus(),
+  create: (recordingId) => createWindow(recordingId)
+})
+/** Set by `registerProjectorHandlers`. */
+let createWindow: (recordingId: number) => boolean = () => false
 
 /**
  * AD-11: synchronous open/closed query for the converter scheduler, which
@@ -26,6 +39,7 @@ export function isProjectorOpen(): boolean {
 
 /** Closes the projector window if it is open (e.g. when the main window goes away). */
 export function closeProjector(): void {
+  opener.cancel()
   if (projectorWindow && !projectorWindow.isDestroyed()) projectorWindow.close()
 }
 
@@ -80,8 +94,21 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
     projectorWindow.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
     // Syncs sent while the page was still loading never reached it: repeat the latest.
     projectorWindow.webContents.on('did-finish-load', relay.replay)
-    projectorWindow.on('closed', () => {
+    const win = projectorWindow
+    // `destroy` sends no 'close', only 'closed'.
+    win.on('close', () => {
+      closing = new Promise((resolve) => win.once('closed', () => resolve()))
+    })
+    // N61: a broken page would leave the last picture, or nothing, in front of the audience.
+    win.webContents.on('render-process-gone', (_event, { reason }) => {
+      if (reason !== 'clean-exit' && !win.isDestroyed()) win.destroy()
+    })
+    win.webContents.on('did-fail-load', (_event, errorCode, _description, _url, isMainFrame) => {
+      if (pageFailedToLoad(errorCode, isMainFrame) && !win.isDestroyed()) win.destroy()
+    })
+    win.on('closed', () => {
       projectorWindow = null
+      closing = null
       for (const l of closedListeners) {
         try {
           l()
@@ -98,9 +125,9 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
       const url = new URL(process.env['ELECTRON_RENDERER_URL'])
       url.searchParams.set('projector', '1')
       url.searchParams.set('recordingId', String(recordingId))
-      projectorWindow.loadURL(url.toString())
+      projectorWindow.loadURL(url.toString()).catch(() => undefined)
     } else {
-      projectorWindow.loadFile(join(__dirname, '../renderer/index.html'), { query })
+      projectorWindow.loadFile(join(__dirname, '../renderer/index.html'), { query }).catch(() => undefined)
     }
   }
 
@@ -119,13 +146,9 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
   // Explicit open / close / isOpen instead of a blind toggle: the Stage's own idea of "open" can be
   // stale after a tab switch or a close still in flight, and a toggle would then do the opposite (A-68).
   // F54: answers whether the window is open, so the renderer lights the button only when it is.
-  ipcMain.handle('projector:open', (event, recordingId: unknown): boolean => {
-    if (!fromMainInvoke(event)) return false
-    if (projectorWindow && !projectorWindow.isDestroyed()) {
-      projectorWindow.focus()
-      return true
-    }
-    if (typeof recordingId !== 'number' || !Number.isInteger(recordingId)) return false
+  createWindow = (recordingId) => {
+    // The main window may have closed while this waited for the old projector.
+    if (!getMainWindow()) return false
     try {
       createProjectorWindow(recordingId)
     } catch (err) {
@@ -135,14 +158,18 @@ export function registerProjectorHandlers(getMainWindow: () => BrowserWindow | n
       return false
     }
     return isProjectorOpen()
+  }
+  ipcMain.handle('projector:open', (event, recordingId: unknown): boolean | Promise<boolean> => {
+    if (!fromMainInvoke(event)) return false
+    if (typeof recordingId !== 'number' || !Number.isInteger(recordingId)) return false
+    return opener.open(recordingId)
   })
 
   ipcMain.on('projector:close', (event) => {
-    if (!fromMain(event)) return
-    if (projectorWindow && !projectorWindow.isDestroyed()) projectorWindow.close()
+    if (fromMain(event)) closeProjector()
   })
 
-  ipcMain.handle('projector:isOpen', (event): boolean => fromMainInvoke(event) && isProjectorOpen())
+  ipcMain.handle('projector:isOpen', (event): boolean => fromMainInvoke(event) && isProjectorOpen() && !closing)
 
   // The projector's only view of the library: one recording's header, so it never holds the patient tree (CR-6).
   ipcMain.handle('projector:headerFor', (_event, recordingId: number, hideNames: unknown): ProjectorHeader | null =>

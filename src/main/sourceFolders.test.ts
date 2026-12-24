@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  addSource,
+  addSource, addSources,
   checkNewSource,
   firstExistingSource,
   insertSource,
@@ -161,4 +161,17 @@ describe('restoreSource (NT25)', () => {
     expect(() => restoreSource(['C:\\a\\sub'], 'C:\\a', 0, 'win32')).toThrow('holds a source')
     expect(() => restoreSource(['C:\\'], 'C:\\a', 0, 'win32')).toThrow('inside a source')
   })
+})
+
+it('addSources goes on after a folder that is refused or cannot be saved (N68)', () => {
+  let stored = ['D:\\A']
+  const save = (list: string[]): void => {
+    if (list.at(-1) === 'D:\\Bad') throw new Error('disk full')
+    stored = list
+  }
+  const result = addSources(['D:\\A', 'D:\\Bad', 'D:\\B'], { read: () => stored, save }, 'win32')
+  expect(result.added).toEqual(['D:\\B'])
+  expect(result.refusals).toHaveLength(2)
+  expect(result.refusals[1]).toBe('Bad: It could not be added.')
+  expect(stored).toEqual(['D:\\A', 'D:\\B'])
 })

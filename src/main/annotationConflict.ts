@@ -63,3 +63,11 @@ export function planAnnotatedSave(input: {
   }
   return input.kind === 'image' ? 'new-picture' : 'video'
 }
+
+/**
+ * The picture a new annotated one keeps as its clean base (NT21): the stored base of a picture that already has
+ * drawings, never its own file, which has them burned in.
+ */
+export function newPictureBase(picturePath: string, stored: { basePath: string } | null): string {
+  return stored ? stored.basePath : picturePath
+}

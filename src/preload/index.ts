@@ -240,11 +240,11 @@ const api: PreloadApi = {
   },
   import: {
     selectPackageFolder: () => ipcRenderer.invoke('import:selectPackageFolder') as Promise<string | null>,
-    verify: (folderPath: string) => ipcRenderer.invoke('import:verify', folderPath) as Promise<ImportVerifyResult>,
+    verify: (folderPath: string, run: number) => ipcRenderer.invoke('import:verify', folderPath, run) as Promise<ImportVerifyResult>,
     resolveConflicts: (folderPath: string) =>
       ipcRenderer.invoke('import:resolveConflicts', folderPath) as Promise<ImportConflicts>,
-    run: (folderPath: string, resolutions: ImportResolutions) =>
-      ipcRenderer.invoke('import:run', folderPath, resolutions) as Promise<ImportRunResult>,
+    run: (folderPath: string, resolutions: ImportResolutions, run: number) =>
+      ipcRenderer.invoke('import:run', folderPath, resolutions, run) as Promise<ImportRunResult>,
     defaultCopyTo: () => ipcRenderer.invoke('import:defaultCopyTo') as Promise<string>,
     selectCopyTo: () => ipcRenderer.invoke('import:selectCopyTo') as Promise<string | null>,
     relink: (packageId: string, newFolderPath: string) =>

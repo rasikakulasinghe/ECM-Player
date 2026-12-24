@@ -520,6 +520,8 @@ export interface ImportVerifyResult {
  * `current` of `total` files; `label` names the file at hand.
  */
 export interface ImportProgress {
+  /** The number the dialog gave this check or import (N66). */
+  run?: number
   phase: 'verifying' | 'importing' | 'done'
   current: number
   total: number
@@ -904,9 +906,10 @@ export interface PreloadApi {
   }
   import: {
     selectPackageFolder: () => Promise<string | null>
-    verify: (folderPath: string) => Promise<ImportVerifyResult>
+    /** `run` comes back in this check's progress. A newer check, or an import, stops it. */
+    verify: (folderPath: string, run: number) => Promise<ImportVerifyResult>
     resolveConflicts: (folderPath: string) => Promise<ImportConflicts>
-    run: (folderPath: string, resolutions: ImportResolutions) => Promise<ImportRunResult>
+    run: (folderPath: string, resolutions: ImportResolutions, run: number) => Promise<ImportRunResult>
     /** The default "Copy files to" folder, and a folder picker for changing it. */
     defaultCopyTo: () => Promise<string>
     selectCopyTo: () => Promise<string | null>

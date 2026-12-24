@@ -1,7 +1,7 @@
 import { app, BrowserWindow, dialog, ipcMain } from 'electron'
 import { assemblePatientTree, createMtimeCache, type TreeAssessmentRow } from '../patientTree'
 import { annotatedSaveOutcome, saveResult } from '../saveOutcome'
-import { deleteCapture } from '../captureDelete'
+import { deleteCapture, deleteCaptureRows } from '../captureDelete'
 import { existsSync } from 'node:fs'
 import { mkdir, readdir, stat, unlink, realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
@@ -16,8 +16,9 @@ import { copyViaPart, writeFileViaTemp } from '../partFiles'
 import { getDb, getSetting, isSaveFailing, setSetting } from '../db'
 import { scanSources } from '../scan'
 import { NO_SOURCES_MESSAGE } from '../scanSources'
-import { addSource, firstExistingSource, readSourceFolders, samePath, SOURCE_FOLDERS_KEY, sourceOf, visibleAssessment } from '../sourceFolders'
+import { addSources, firstExistingSource, readSourceFolders, samePath, SOURCE_FOLDERS_KEY, sourceOf, visibleAssessment } from '../sourceFolders'
 import { mapLimit } from '../mapLimit'
+import { libraryWork } from '../runningWork'
 import { libraryPatientNames } from '../patientNames'
 import { createSingleFlight } from '../singleFlight'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
@@ -29,7 +30,7 @@ import { writeInFirstFolder } from '../pictureWrite'
 import { classify, IMAGE_EXT, VIDEO_EXT } from '../mediaTypes'
 import { getRecordingById, insertCaptureRecording, toRecording, type RecordingRow } from '../recordings'
 import { assertFrame, assertId, assertPngData, assertStudyType } from '../captureInput'
-import { parseSaveAnnotatedOptions, planAnnotatedSave } from '../annotationConflict'
+import { newPictureBase, parseSaveAnnotatedOptions, planAnnotatedSave } from '../annotationConflict'
 import {
   createAnnotation,
   getAnnotation,
@@ -182,15 +183,22 @@ function parseFolderList(raw: string | null): string[] {
   }
 }
 
+/** Adds files to the library; quitting waits for it (N59). */
+const addFiles = (...args: Parameters<typeof importFilesIntoLibrary>): ReturnType<typeof importFilesIntoLibrary> =>
+  libraryWork.track(() => importFilesIntoLibrary(...args))
+
 export function registerLibraryHandlers(): void {
   // Listing folders is asynchronous, so a second Rescan could otherwise run through the first: one
   // scan at a time, and a Rescan while one runs joins it. The list is read when the scan starts.
   // The check for missing files takes its turn with them: it must not judge by a listing older than a scan.
   const libraryJob = createSingleFlight(
-    (key: string): Promise<ScanResult | MissingCheckResult> =>
-      key === CHECK_MISSING ? checkMissing(getDb(), missingDeps) : scanSources(key === ALL_SOURCES ? readSourceFolders(getSetting) : [key])
+    async (key: string): Promise<ScanResult | MissingCheckResult> => {
+      // One that waited its turn while the app began to close.
+      if (libraryWork.signal.aborted) throw new Error('ECM Player is closing.')
+      return key === CHECK_MISSING ? checkMissing(getDb(), missingDeps) : scanSources(key === ALL_SOURCES ? readSourceFolders(getSetting) : [key])
+    }
   )
-  const scanOnce = (key: string): Promise<ScanResult> => libraryJob(key) as Promise<ScanResult>
+  const scanOnce = (key: string): Promise<ScanResult> => libraryWork.track(() => libraryJob(key) as Promise<ScanResult>)
 
   ipcMain.handle('library:scan', async (_event, sourcePath?: unknown): Promise<ScanResult> => {
     const sources = readSourceFolders(getSetting)
@@ -207,13 +215,13 @@ export function registerLibraryHandlers(): void {
     if (!isIdList(openIds)) throw new Error('Expected a list of recording ids.')
     // Also for a check already running, which reads them just before it removes anything.
     setOpenRecordings(getDb(), openIds)
-    return libraryJob(CHECK_MISSING) as Promise<MissingCheckResult>
+    return libraryWork.track(() => libraryJob(CHECK_MISSING) as Promise<MissingCheckResult>)
   })
 
   ipcMain.handle('library:deleteMissing', (_event, ids: unknown, openIds: unknown): Promise<MissingDeleteResult> => {
     if (!isMissingIds(ids) || !isIdList(openIds)) throw new Error('Expected the missing recordings and patients to delete.')
     setOpenRecordings(getDb(), openIds)
-    return deleteMissing(getDb(), ids, missingDeps)
+    return libraryWork.track(() => deleteMissing(getDb(), ids, missingDeps))
   })
 
   ipcMain.handle('library:keepMissing', (_event, ids: unknown): void => {
@@ -326,9 +334,9 @@ export function registerLibraryHandlers(): void {
         // Listed, but behaves like a plain capture (no re-edit). Drop the unreferenced base copy.
         logBookkeeping('creating annotation', err)
         if (basePath) await unlink(basePath).catch(() => undefined)
-        return result(outPath, ['not-re-editable'])
+        return result(outPath, ['not-re-editable'], newRecordingId)
       }
-      return result(outPath, [])
+      return result(outPath, [], newRecordingId)
     } finally {
       releaseOutputPath(outPath)
     }
@@ -336,28 +344,29 @@ export function registerLibraryHandlers(): void {
 
   ipcMain.handle(
     'library:saveCapture',
-    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<SaveResult> => {
-      const recording = getRecordingById(recordingId)
-      if (!recording) {
-        throw new Error('Recording not found.')
-      }
-      assertFrame(frame)
-      assertPngData(pngData)
-      const outPath = await writeNewPicture(recording, `_f${frame}`, pngData)
-      try {
-        let inserted
-        try {
-          inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
-        } catch (err) {
-          // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
-          logBookkeeping('adding capture to library', err)
-          return result(outPath, ['not-in-library'])
+    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<SaveResult> => 
+      libraryWork.track(async () => {
+        const recording = getRecordingById(recordingId)
+        if (!recording) {
+          throw new Error('Recording not found.')
         }
-        return result(outPath, [], inserted.id)
-      } finally {
-        releaseOutputPath(outPath)
-      }
-    }
+        assertFrame(frame)
+        assertPngData(pngData)
+        const outPath = await writeNewPicture(recording, `_f${frame}`, pngData)
+        try {
+          let inserted
+          try {
+            inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+          } catch (err) {
+            // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
+            logBookkeeping('adding capture to library', err)
+            return result(outPath, ['not-in-library'])
+          }
+          return result(outPath, [], inserted.id)
+        } finally {
+          releaseOutputPath(outPath)
+        }
+      })
   )
 
   // Guide §11 "Browse files on disk…": pick files (Ctrl/Shift for several), add them to the library.
@@ -374,7 +383,7 @@ export function registerLibraryHandlers(): void {
     }
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     if (picked.canceled || picked.filePaths.length === 0) return { recordings: [], skipped: [], ...(isBorrowOption(addOptions) ? { borrowed: [] } : {}) }
-    return withBorrow(await importFilesIntoLibrary(picked.filePaths, isBorrowOption(addOptions)), addOptions)
+    return withBorrow(await addFiles(picked.filePaths, isBorrowOption(addOptions)), addOptions)
   })
 
   // Guide §7 drag from Windows Explorer onto the compare chooser: the dropped files join the
@@ -382,7 +391,7 @@ export function registerLibraryHandlers(): void {
   ipcMain.handle('library:addPaths', async (_event, paths: unknown, options?: unknown): Promise<LibraryAddResult> => {
     if (!isPathList(paths)) throw new Error('Expected a list of file paths.')
     const { files, skipped: notFiles } = await partitionDroppedPaths(paths, pathKind)
-    const result = files.length ? await importFilesIntoLibrary(files, isBorrowOption(options)) : { recordings: [], skipped: [], added: [] }
+    const result = files.length ? await addFiles(files, isBorrowOption(options)) : { recordings: [], skipped: [], added: [] }
     return withBorrow({ ...result, skipped: [...notFiles, ...result.skipped] }, options)
   })
 
@@ -409,19 +418,12 @@ export function registerLibraryHandlers(): void {
       }
     })
     if ('import' in plan) return plan
-    const sourcesAdded: string[] = []
-    const sourceRefusals: string[] = []
-    for (const folder of plan.sources) {
-      // The same rules as Sources › Add folder… (M2), without the picker.
-      const { list, refused } = addSource(readSourceFolders(getSetting), folder)
-      if (refused) {
-        sourceRefusals.push(`${basename(folder) || folder}: ${refused}`)
-        continue
-      }
-      setSetting(SOURCE_FOLDERS_KEY, JSON.stringify(list))
-      sourcesAdded.push(folder)
-    }
-    const imported = plan.files.length ? await importFilesIntoLibrary(plan.files) : { recordings: [], skipped: [] }
+    // The same rules as Sources › Add folder… (M2), without the picker.
+    const { added: sourcesAdded, refusals: sourceRefusals } = addSources(plan.sources, {
+      read: () => readSourceFolders(getSetting),
+      save: (list) => setSetting(SOURCE_FOLDERS_KEY, JSON.stringify(list))
+    })
+    const imported = plan.files.length ? await addFiles(plan.files) : { recordings: [], skipped: [] }
     return { recordings: imported.recordings, skipped: [...plan.skipped, ...imported.skipped], label: plan.label, sourcesAdded, sourceRefusals }
   })
 
@@ -475,16 +477,13 @@ export function registerLibraryHandlers(): void {
   ipcMain.handle('library:deleteCapture', async (_event, recordingId: number): Promise<void> => {
     const recording = getRecordingById(recordingId)
     if (!recording) return
-    await deleteCapture(recording, getAnnotation(recordingId)?.basePath ?? null, {
-      unlink,
-      // Cascades to playlist_items and annotations; the file bookmarks pointing at it go too (A-33).
-      deleteRows: (id) =>
-        getDb().transaction(() => {
-          getDb().prepare("DELETE FROM marks WHERE kind = 'file' AND ref_id = ?").run(String(id))
-          getDb().prepare('DELETE FROM recordings WHERE id = ?').run(id)
-        }),
-      savePending: () => getDb().isDirty()
-    })
+    await libraryWork.track(() =>
+      deleteCapture(recording, getAnnotation(recordingId)?.basePath ?? null, {
+        unlink,
+        deleteRows: (id) => deleteCaptureRows(getDb(), id),
+        savePending: () => getDb().isDirty()
+      })
+    )
   })
 
   ipcMain.handle(
@@ -498,148 +497,150 @@ export function registerLibraryHandlers(): void {
       baseData: ArrayBuffer | null,
       compositedFromBase: boolean,
       rawOptions?: unknown
-    ): Promise<SaveResult> => {
-      const recording = getRecordingById(recordingId)
-      if (!recording) {
-        throw new Error('Recording not found.')
-      }
-      assertFrame(frame)
-      assertPngData(pngData)
-      if (baseData !== null) assertPngData(baseData)
-      // F46: drawings are saved on pictures and video frames only, never on an unplayable 'other' file.
-      if (recording.kind !== 'video' && recording.kind !== 'image') throw new Error('Drawings can only be saved on a video or a picture.')
-      const options = parseSaveAnnotatedOptions(rawOptions)
-      const existing = getAnnotation(recording.id)
+    ): Promise<SaveResult> => 
+      libraryWork.track(async () => {
+        const recording = getRecordingById(recordingId)
+        if (!recording) {
+          throw new Error('Recording not found.')
+        }
+        assertFrame(frame)
+        assertPngData(pngData)
+        if (baseData !== null) assertPngData(baseData)
+        // F46: drawings are saved on pictures and video frames only, never on an unplayable 'other' file.
+        if (recording.kind !== 'video' && recording.kind !== 'image') throw new Error('Drawings can only be saved on a video or a picture.')
+        const options = parseSaveAnnotatedOptions(rawOptions)
+        const existing = getAnnotation(recording.id)
 
-      // Re-annotating an already-annotated picture (by construction an
-      // app-made `_annotated` file): overwrite it in place. The renderer
-      // composited `pngData` from the annotation's pristine base file, so
-      // erased shapes are genuinely gone; `baseData` is not needed.
-      const plan = planAnnotatedSave({ kind: recording.kind, stored: existing, compositedFromBase, options })
-      if (existing && (plan === 'refuse-loading' || plan === 'refuse-stale' || plan === 'copy-of-annotated' || plan === 'overwrite')) {
-        // Checked before anything is written: a refused save changes no file and no row.
-        // 'loading': the renderer hadn't loaded this annotation yet, so it composited onto the
-        // burned-in file -- writing that would double-burn the saved shapes and drop them from shapes_json.
-        // 'stale': the other compare side saved this picture since this side loaded it.
-        // A new copy overwrites nothing, so only the 'loading' check applies to it.
-        if (plan === 'refuse-loading') {
-          throw new Error("This picture's annotation is still loading — try again.")
+        // Re-annotating an already-annotated picture (by construction an
+        // app-made `_annotated` file): overwrite it in place. The renderer
+        // composited `pngData` from the annotation's pristine base file, so
+        // erased shapes are genuinely gone; `baseData` is not needed.
+        const plan = planAnnotatedSave({ kind: recording.kind, stored: existing, compositedFromBase, options })
+        if (existing && (plan === 'refuse-loading' || plan === 'refuse-stale' || plan === 'copy-of-annotated' || plan === 'overwrite')) {
+          // Checked before anything is written: a refused save changes no file and no row.
+          // 'loading': the renderer hadn't loaded this annotation yet, so it composited onto the
+          // burned-in file -- writing that would double-burn the saved shapes and drop them from shapes_json.
+          // 'stale': the other compare side saved this picture since this side loaded it.
+          // A new copy overwrites nothing, so only the 'loading' check applies to it.
+          if (plan === 'refuse-loading') {
+            throw new Error("This picture's annotation is still loading — try again.")
+          }
+          if (plan === 'refuse-stale') {
+            throw new Error(`${ANNOTATION_STALE_PREFIX} This picture was saved elsewhere since these drawings were started.`)
+          }
+          // The conflict dialog's "Save as new picture": this side's version as a separate
+          // `_annotated` copy, composited on (and based on) the same pristine base.
+          // Its own suffix, so a copy written to a fallback folder never gets the original's exact file name.
+          if (plan === 'copy-of-annotated') return saveNewAnnotatedPicture(recording, '_copy', pngData, shapesJson, newPictureBase(recording.filePath, existing), options.view)
+          const target = recording.filePath
+          if (reservedOutputPaths.has(target)) {
+            throw new Error('A save is already in progress for this picture.')
+          }
+          reservedOutputPaths.add(target)
+          try {
+            // Atomic overwrite: write a temp file beside the target, then rename over it.
+            // Registered as a partial (A-48), so a crash mid-save leaves no hidden copy in the visit folder.
+            await writeFileViaTemp(target, join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`), Buffer.from(pngData))
+            try {
+              await refreshThumbnail(recording.id, target)
+            } catch {
+              // The picture itself saved fine -- a stale thumbnail shouldn't fail the save.
+            }
+            let updated: Annotation | null
+            try {
+              updated = updateAnnotationShapes(recording.id, shapesJson, options.view)
+            } catch (err) {
+              // The picture itself saved fine -- but its stored drawings are now stale, so say so.
+              logBookkeeping('recording annotation shapes', err)
+              return result(target, ['shapes-not-recorded'])
+            }
+            // F44: the annotation row went away while saving (its picture was deleted meanwhile): the
+            // picture is written, but its drawings are no longer kept -- say so rather than report success.
+            if (!updated) return result(target, ['shapes-not-recorded'])
+            // The new version token, so the saving side's next in-place save isn't refused as stale.
+            return { path: target, annotationUpdatedAt: updated.updatedAt }
+          } finally {
+            releaseOutputPath(target)
+          }
         }
-        if (plan === 'refuse-stale') {
-          throw new Error(`${ANNOTATION_STALE_PREFIX} This picture was saved elsewhere since these drawings were started.`)
+
+        // First annotation of any other picture (a plain capture, a compare
+        // capture, or a scanned/imported original): never overwrite the source
+        // -- "drawings never change your original recordings". A copy of the
+        // untouched source, kept in userData, becomes the pristine base.
+        if (plan === 'new-picture') {
+          return saveNewAnnotatedPicture(recording, `_f${frame}_annotated`, pngData, shapesJson, newPictureBase(recording.filePath, null), options.view)
         }
-        // The conflict dialog's "Save as new picture": this side's version as a separate
-        // `_annotated` copy, composited on (and based on) the same pristine base.
-        // Its own suffix, so a copy written to a fallback folder never gets the original's exact file name.
-        if (plan === 'copy-of-annotated') return saveNewAnnotatedPicture(recording, '_copy', pngData, shapesJson, existing.basePath, options.view)
-        const target = recording.filePath
-        if (reservedOutputPaths.has(target)) {
-          throw new Error('A save is already in progress for this picture.')
-        }
-        reservedOutputPaths.add(target)
+
+        // Video source, first-time annotation: write the annotated file plus a
+        // hidden pristine base file (in userData, never the patient folder) for later re-edits.
+        const outPath = await writeNewPicture(recording, `_f${frame}_annotated`, pngData)
+        let basePath: string | null = null
         try {
-          // Atomic overwrite: write a temp file beside the target, then rename over it.
-          // Registered as a partial (A-48), so a crash mid-save leaves no hidden copy in the visit folder.
-          await writeFileViaTemp(target, join(dirname(target), `.${basename(target)}.${randomUUID()}.tmp`), Buffer.from(pngData))
-          try {
-            await refreshThumbnail(recording.id, target)
-          } catch {
-            // The picture itself saved fine -- a stale thumbnail shouldn't fail the save.
+          let baseWritten = false
+          if (baseData) {
+            try {
+              basePath = newAnnotationBasePath()
+              await writeFileViaTemp(basePath, `${basePath}.part`, Buffer.from(baseData))
+              baseWritten = true
+            } catch (err) {
+              // No base means no re-edit support -- the annotated picture itself is still saved.
+              logBookkeeping('writing annotation base', err)
+            }
           }
-          let updated: Annotation | null
+
+          let newRecordingId: number | null = null
           try {
-            updated = updateAnnotationShapes(recording.id, shapesJson, options.view)
+            const inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+            newRecordingId = inserted.id
           } catch (err) {
-            // The picture itself saved fine -- but its stored drawings are now stale, so say so.
-            logBookkeeping('recording annotation shapes', err)
-            return result(target, ['shapes-not-recorded'])
+            // The picture itself saved fine -- report the failed library link instead of failing the save.
+            logBookkeeping('adding annotated frame to library', err)
           }
-          // F44: the annotation row went away while saving (its picture was deleted meanwhile): the
-          // picture is written, but its drawings are no longer kept -- say so rather than report success.
-          if (!updated) return result(target, ['shapes-not-recorded'])
-          // The new version token, so the saving side's next in-place save isn't refused as stale.
-          return { path: target, annotationUpdatedAt: updated.updatedAt }
+
+          let annotationCreated = false
+          if (newRecordingId !== null && baseWritten && basePath) {
+            try {
+              createAnnotation(newRecordingId, shapesJson, basePath, { view: options.view })
+              annotationCreated = true
+            } catch (err) {
+              logBookkeeping('creating annotation', err)
+            }
+          }
+          const outcome = annotatedSaveOutcome({ inLibrary: newRecordingId !== null, baseWritten: baseWritten && !!basePath, annotationCreated })
+          // A written base that no annotation row will reference is just clutter.
+          if (outcome.dropBase && basePath) await unlink(basePath).catch(() => undefined)
+          return result(outPath, outcome.warnings, newRecordingId ?? undefined)
         } finally {
-          releaseOutputPath(target)
+          releaseOutputPath(outPath)
         }
-      }
-
-      // First annotation of any other picture (a plain capture, a compare
-      // capture, or a scanned/imported original): never overwrite the source
-      // -- "drawings never change your original recordings". A copy of the
-      // untouched source, kept in userData, becomes the pristine base.
-      if (plan === 'new-picture') {
-        return saveNewAnnotatedPicture(recording, `_f${frame}_annotated`, pngData, shapesJson, recording.filePath, options.view)
-      }
-
-      // Video source, first-time annotation: write the annotated file plus a
-      // hidden pristine base file (in userData, never the patient folder) for later re-edits.
-      const outPath = await writeNewPicture(recording, `_f${frame}_annotated`, pngData)
-      let basePath: string | null = null
-      try {
-        let baseWritten = false
-        if (baseData) {
-          try {
-            basePath = newAnnotationBasePath()
-            await writeFileViaTemp(basePath, `${basePath}.part`, Buffer.from(baseData))
-            baseWritten = true
-          } catch (err) {
-            // No base means no re-edit support -- the annotated picture itself is still saved.
-            logBookkeeping('writing annotation base', err)
-          }
-        }
-
-        let newRecordingId: number | null = null
-        try {
-          const inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
-          newRecordingId = inserted.id
-        } catch (err) {
-          // The picture itself saved fine -- report the failed library link instead of failing the save.
-          logBookkeeping('adding annotated frame to library', err)
-        }
-
-        let annotationCreated = false
-        if (newRecordingId !== null && baseWritten && basePath) {
-          try {
-            createAnnotation(newRecordingId, shapesJson, basePath, { view: options.view })
-            annotationCreated = true
-          } catch (err) {
-            logBookkeeping('creating annotation', err)
-          }
-        }
-        const outcome = annotatedSaveOutcome({ inLibrary: newRecordingId !== null, baseWritten: baseWritten && !!basePath, annotationCreated })
-        // A written base that no annotation row will reference is just clutter.
-        if (outcome.dropBase && basePath) await unlink(basePath).catch(() => undefined)
-        return result(outPath, outcome.warnings)
-      } finally {
-        releaseOutputPath(outPath)
-      }
-    }
+      })
   )
 
   ipcMain.handle(
     'library:saveCompareFrame',
-    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<SaveResult> => {
-      const recording = getRecordingById(recordingId)
-      if (!recording) {
-        throw new Error('Recording not found.')
-      }
-      assertFrame(frame)
-      assertPngData(pngData)
-      const outPath = await writeNewPicture(recording, `_f${frame}_compare`, pngData)
-      try {
-        let inserted
-        try {
-          inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
-        } catch (err) {
-          // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
-          logBookkeeping('adding capture to library', err)
-          return result(outPath, ['not-in-library'])
+    async (_event, recordingId: number, frame: number, pngData: ArrayBuffer): Promise<SaveResult> => 
+      libraryWork.track(async () => {
+        const recording = getRecordingById(recordingId)
+        if (!recording) {
+          throw new Error('Recording not found.')
         }
-        return result(outPath, [], inserted.id)
-      } finally {
-        releaseOutputPath(outPath)
-      }
-    }
+        assertFrame(frame)
+        assertPngData(pngData)
+        const outPath = await writeNewPicture(recording, `_f${frame}_compare`, pngData)
+        try {
+          let inserted
+          try {
+            inserted = await insertCaptureRecording(recording.assessmentId, recording.studyType, outPath, basename(outPath))
+          } catch (err) {
+            // The capture itself saved fine -- a library-link failure shouldn't fail the save, but say so.
+            logBookkeeping('adding capture to library', err)
+            return result(outPath, ['not-in-library'])
+          }
+          return result(outPath, [], inserted.id)
+        } finally {
+          releaseOutputPath(outPath)
+        }
+      })
   )
 }

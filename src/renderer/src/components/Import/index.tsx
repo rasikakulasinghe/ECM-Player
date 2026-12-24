@@ -27,6 +27,9 @@ function localDate(iso: string): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleDateString()
 }
 
+/** Numbers every check and import, also across openings of the dialog. */
+let lastRun = 0
+
 export default function ImportModal(): JSX.Element | null {
   const open = useAppStore((s) => s.importOpen)
   const initialFolder = useAppStore((s) => s.importInitialFolder)
@@ -38,6 +41,8 @@ export default function ImportModal(): JSX.Element | null {
   const [step, setStep] = useState<Step>('check')
   const [folder, setFolder] = useState<string | null>(null)
   const [progress, setProgress] = useState<ImportProgress | null>(null)
+  /** The check or import shown now: progress of an earlier one is ignored (N66). */
+  const shownRun = useRef(0)
   const [verifyResult, setVerifyResult] = useState<ImportVerifyResult | null>(null)
   const [conflicts, setConflicts] = useState<ImportConflicts | null>(null)
   const [patientChoices, setPatientChoices] = useState<Record<string, PatientConflictResolution>>({})
@@ -86,7 +91,9 @@ export default function ImportModal(): JSX.Element | null {
 
   useEffect(() => {
     if (!open) return
-    return window.api.import.onProgress(setProgress)
+    return window.api.import.onProgress((p) => {
+      if (p.run === shownRun.current) setProgress(p)
+    })
   }, [open])
 
   async function pickFolder(): Promise<void> {
@@ -112,7 +119,7 @@ export default function ImportModal(): JSX.Element | null {
     setError(null)
     setVerifyResult(null)
     try {
-      const result = await window.api.import.verify(path)
+      const result = await window.api.import.verify(path, (shownRun.current = ++lastRun))
       if (verifyRequest.current.isLatest(token)) setVerifyResult(result)
     } catch (err) {
       if (verifyRequest.current.isLatest(token)) setError(cleanIpcError(err))
@@ -160,7 +167,7 @@ export default function ImportModal(): JSX.Element | null {
     let result: ImportRunResult
     try {
       const resolutions: ImportResolutions = { patients: patientChoices, playlists: playlistChoices, copyTo }
-      result = await window.api.import.run(folder, resolutions)
+      result = await window.api.import.run(folder, resolutions, (shownRun.current = ++lastRun))
     } catch (err) {
       setError(cleanIpcError(err))
       setStep('resolve')
