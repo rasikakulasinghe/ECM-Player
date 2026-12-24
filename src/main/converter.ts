@@ -2,6 +2,7 @@ import { firstExistingSource, readSourceFolders } from './sourceFolders'
 import { randomUUID } from 'node:crypto'
 import { basename as basenameOf, dirname, join } from 'node:path'
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs'
+import { rm } from 'node:fs/promises'
 import { app, type BrowserWindow } from 'electron'
 import { convert } from './ffmpeg'
 import { decodeSeries, readDicomDir, registerSeries, seriesFiles } from './dicom'
@@ -235,14 +236,6 @@ interface RunFiles {
   intermediatePath: string | null
 }
 
-function removeQuietly(path: string, recursive = false): void {
-  try {
-    rmSync(path, { force: true, recursive })
-  } catch {
-    // Best effort.
-  }
-}
-
 /**
  * Runs one job, then always settles it (BUG-REVIEW A-24/E-34/E-35): whatever
  * path the run took -- skipped, failed, stopped while a DICOM decode that
@@ -268,12 +261,8 @@ async function runJob(item: ConverterSourceItem, job: ConverterJobState, request
     if (files.partialPath) discardPartial(files.partialPath)
     if (files.outputPath) outputsInUse.delete(files.outputPath.toLowerCase())
     const stop = { pause: pausedJobIds.delete(job.id), cancel: canceledJobIds.delete(job.id), resumeWhenStopped: resumeWhenStopped.delete(job.id) }
-    // A stopped run's copy is half-written, or finished but unwanted: drop it.
-    // (The path was free when chosen -- see the `taken` loop -- so it is this run's own.)
-    if (settleStoppedRun(job, stop) && files.outputPath) {
-      removeQuietly(files.outputPath, true)
-      job.outputPath = null
-    }
+    // The final name is not touched here: only `finishConversion` knows whether this run's copy is there (N28).
+    if (settleStoppedRun(job, stop)) job.outputPath = null
   }
   emitProgress()
 }
@@ -386,6 +375,17 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
       }
       files.partialPath = null
       unregisterPartial(partialPath)
+      // An earlier stopped copy of this name may still be listed for removal (see `discard`): this one stays.
+      unregisterPartial(outputPath)
+    },
+    discard: async () => {
+      try {
+        // Retried: what held up the rename may still hold the file.
+        await rm(outputPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
+      } catch {
+        // Still locked: removed on quit or at the next startup.
+        registerPartial(outputPath)
+      }
     },
     markDone: () => {
       job.status = 'done'
