@@ -126,7 +126,7 @@ export function switchBlocked(busy: { leavePrompt: boolean; compareChooser: bool
 
 /** A move the app wanted to make by itself while something blocked it. */
 export interface PendingAdvance {
-  kind: 'advance' | 'queueNext' | 'queueRandom'
+  kind: 'advance' | 'queueNext' | 'queueRandom' | 'queuePrev'
   /** The selection and auto-advance chain it was due under. */
   selection: number
   chain: number | null
@@ -163,18 +163,35 @@ export function chainAfter(chain: number | null, s: { repeat: boolean; drawMode:
   return s.repeat || s.drawMode || s.comparing ? null : chain
 }
 
+/**
+ * Where Play all goes from a file that can't be played (N78): on the way it was going, so Previous can pass
+ * one too; at the first item it turns round. Every pass ends at the last item, so it can't go on for ever.
+ */
+export function skipStep(goingBack: boolean, index: number): 'queueNext' | 'queuePrev' {
+  return goingBack && index > 0 ? 'queuePrev' : 'queueNext'
+}
+
+/** Guide §12: how many files Play all has skipped so far. */
+export function skippedMessage(count: number): string {
+  return count === 1 ? "Play all skipped 1 file that can't be played." : `Play all has skipped ${count} files that can't be played.`
+}
+
 export type EndedAction = 'none' | 'replay' | 'queueNext' | 'queueRandom' | 'advance'
 
 /**
  * What a video reaching its end does. Nothing moves to another file while comparing, or when the
- * end was reached by hand (`byHand`, see `seekedByHand`).
+ * end was reached by hand (`byHand`, see `seekedByHand`). Play all goes on whatever "After a video ends"
+ * says: Stop and Loop are for a video opened on its own (N79).
  */
 export function endedAction(s: { repeat: boolean; mode: AfterVideoEndsMode; inQueue: boolean; compareOpen: boolean; byHand: boolean }): EndedAction {
-  if (s.repeat || s.mode === 'stop') return 'none'
+  if (s.repeat) return 'none'
+  if (s.inQueue) {
+    if (s.compareOpen || s.byHand) return 'none'
+    return s.mode === 'random' ? 'queueRandom' : 'queueNext'
+  }
+  if (s.mode === 'stop') return 'none'
   if (s.mode === 'loop') return 'replay'
-  if (s.compareOpen || s.byHand) return 'none'
-  if (s.inQueue) return s.mode === 'random' ? 'queueRandom' : 'queueNext'
-  return 'advance'
+  return s.compareOpen || s.byHand ? 'none' : 'advance'
 }
 
 export interface CountdownState {

@@ -498,7 +498,9 @@ From then on, anything saved into that folder appears in the playlist automatica
 - Still pictures stay on screen for a few seconds (5 by default; change it in Settings › Playback under **Play-all picture duration**).
 - The buttons on the bar are **previous**, **next** and **Stop**.
 - Clicking any other recording, or opening Compare, stops Play all.
-- Files that are not available (for example on an unplugged USB drive) are skipped, and the app tells you how many.
+- Starting Play all turns **Repeat** off and closes Compare. (If the right side has unsaved drawings, you are asked first.) Press <kbd>R</kbd> during Play all to keep one video looping, and again to go on when it ends.
+- Play all goes on to the next item even when **After a video ends** in Settings is **Stop** or **Loop**.
+- Files that are not available (for example on an unplugged USB drive) or can't be played are skipped, and the app tells you how many.
 
 **Dropping files to play them.** Drag recordings or folders from Windows Explorer onto the ECM Player window:
 

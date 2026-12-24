@@ -112,6 +112,10 @@ interface PlayQueue {
   playlistName: string
   items: Recording[]
   index: number
+  /** The last step went to an earlier item. */
+  goingBack?: boolean
+  /** Files passed over because they can't be played (guide §12). */
+  skippedIds?: number[]
 }
 
 // Identifies a given `undoToast` independent of its text, so two toasts
@@ -328,6 +332,8 @@ interface AppState {
   startDropPlay: (recordings: Recording[], label: string) => void
   removeFromPlayQueue: (recordingId: number) => void
   /** `onSelected` runs only if the switch happens (unsaved drawings may hold it for a choice). */
+  /** Notes that Play all passes over this file; returns how many it has skipped so far. */
+  markQueueSkipped: (recordingId: number) => number
   playQueueNext: (onSelected?: () => void) => void
   playQueuePrev: (onSelected?: () => void) => void
   playQueueRandom: (onSelected?: () => void) => void
@@ -638,10 +644,23 @@ function stepPlayQueue(q: PlayQueue, index: number, onSelected?: () => void): vo
       const latest = get().playQueue
       if (!latest || latest.playlistId !== q.playlistId || latest.dropId !== q.dropId) return
       const at = queueIndexAfterSelect(q.items, index, latest.items)
-      if (at !== null) set({ playQueue: { ...latest, index: at } })
+      if (at !== null) set({ playQueue: { ...latest, index: at, goingBack: index < q.index } })
     },
     { playAllStep: true }
   )
+}
+
+/**
+ * Runs `start` with Compare closed (N79): nothing moves on by itself there, and a first item already on the
+ * right side would only swap the sides. Unsaved drawings on the right are asked about first.
+ */
+function startOutsideCompare(start: () => void): void {
+  if (!useAppStore.getState().compareOpen) start()
+  else
+    guardRightDrawings(() => {
+      closeCompareNow()
+      start()
+    })
 }
 
 /** Newest-request trackers for the per-recording loads (see loadPlayback / loadVideoNotes). */
@@ -1265,11 +1284,14 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
     set({ tab: 'player' })
     // F52: Play all starts only if the switch happens -- a Cancel on the leave prompt starts nothing.
-    get().selectRecording(
-      items[0],
-      patientIdForRecording(get().patients, items[0]),
-      () => set({ playQueue: { playlistId, playlistName: detail.name, items, index: 0 }, playCarry: playOnceLoaded(items[0].id) }),
-      { playAllStep: true }
+    startOutsideCompare(() =>
+      get().selectRecording(
+        items[0],
+        patientIdForRecording(get().patients, items[0]),
+        // N79: Repeat would keep it on the first video.
+        () => set({ playQueue: { playlistId, playlistName: detail.name, items, index: 0 }, repeat: false, playCarry: playOnceLoaded(items[0].id) }),
+        { playAllStep: true }
+      )
     )
   },
   // A file still loading must not start once Play all has been stopped.
@@ -1285,7 +1307,9 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     dropQueueSeq++
-    get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ playQueue: start.queue, repeat: false, playCarry: playOnceLoaded(first.id) }), { playAllStep: true })
+    startOutsideCompare(() =>
+      get().selectRecording(first, patientIdForRecording(get().patients, first), () => set({ playQueue: start.queue, repeat: false, playCarry: playOnceLoaded(first.id) }), { playAllStep: true })
+    )
   },
   reloadPlayQueue: async () => {
     const q = get().playQueue
@@ -1304,6 +1328,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     // The file is gone, so every occurrence of it goes (F51).
     const next = queueAfterRemoveAll(q.items, q.index, recordingId)
     set({ playQueue: next ? { ...q, ...next } : null })
+  },
+  markQueueSkipped: (recordingId) => {
+    const q = get().playQueue
+    if (!q) return 0
+    const skippedIds = [...new Set([...(q.skippedIds ?? []), recordingId])]
+    set({ playQueue: { ...q, skippedIds } })
+    return skippedIds.length
   },
   playQueueNext: (onSelected) => {
     const q = get().playQueue

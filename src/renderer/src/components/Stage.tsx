@@ -12,7 +12,7 @@ import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { applyPlaybackSpeed, frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
 import { ERASER_RADIUS_PX, TEXT_DRAG_THRESHOLD_PX, TOOL_BY_DIGIT, buildDraggableShape, clientToMediaPoint, computeFitScale, eraseHits, hitTestShape, isEmptyShape, newShapeId, applyRedo, applyUndo, squareConstrain, type HistoryAction, type InProgressDraw } from '../lib/drawingEngine'
-import { advanceStillWanted, arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, playOnceLoaded, seekedByHand, switchBlocked, type PendingAdvance } from '../lib/fileStep'
+import { advanceStillWanted, arrowKeyAction, autoAdvanceTarget, carriedPlay, carryOnLoad, chainAfter, countdownApplies, dwellApplies, endedAction, fileStepTargets, queueStepAvailable, playOnceLoaded, seekedByHand, skippedMessage, skipStep, switchBlocked, type PendingAdvance } from '../lib/fileStep'
 import Transport from './Transport'
 import PlayAllBanner from './PlayAllBanner'
 import ComparePanel, { type ComparePanelHandle, type CompareSideState } from './ComparePanel'
@@ -537,7 +537,12 @@ export default function Stage(): JSX.Element {
       return
     }
     setPendingAdvance(null)
-    if (kind === 'queueNext') playQueueNext()
+    // Past a file that can't be played, a video paused before it leaves the next one paused too.
+    const { playCarry, selectionSeq: seq } = useAppStore.getState()
+    const keepPaused = unplayableSeqRef.current === seq && playCarry?.play === false
+    const remember = keepPaused ? (): void => setPlayCarry({ recordingId: useAppStore.getState().selectedRecording!.id, play: false }) : undefined
+    if (kind === 'queueNext') playQueueNext(remember)
+    else if (kind === 'queuePrev') playQueuePrev(remember)
     else if (kind === 'queueRandom') playQueueRandom()
     else {
       setAutoChain(null)
@@ -551,6 +556,22 @@ export default function Stage(): JSX.Element {
   }
   const advanceRef = useRef(advance)
   advanceRef.current = advance
+
+  // Guide §12 (N78): Play all goes past a file that can't be played, and says how many it has skipped.
+  const unplayableSeqRef = useRef<number | null>(null)
+  function skipUnplayable(): void {
+    const { playQueue: q, selectedRecording: open, selectionSeq: seq, markQueueSkipped } = useAppStore.getState()
+    if (!q || !open || q.items[q.index]?.id !== open.id || unplayableSeqRef.current === seq) return
+    unplayableSeqRef.current = seq
+    showToast(skippedMessage(markQueueSkipped(open.id)), 5000)
+    advance(skipStep(!!q.goingBack, q.index))
+  }
+  const skipUnplayableRef = useRef(skipUnplayable)
+  skipUnplayableRef.current = skipUnplayable
+  const isUnplayable = !!playbackError || selectedRecording?.kind === 'other'
+  useEffect(() => {
+    if (isUnplayable) skipUnplayableRef.current()
+  }, [isUnplayable, selectionSeq])
 
   function retryAdvance(): void {
     if (!pendingAdvance) return
@@ -2429,7 +2450,10 @@ export default function Stage(): JSX.Element {
                     setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
                     picture.onLoad()
                   }}
-                  onError={() => picture.onError()}
+                  onError={() => {
+                    // The clean copy of a drawn-on picture failing only falls back to the file itself.
+                    if (!picture.onError()) skipUnplayable()
+                  }}
                   style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', filter: picture.filter }}
                 />
               ) : playbackPath && isOther ? (
@@ -2449,6 +2473,7 @@ export default function Stage(): JSX.Element {
                     endByHandRef.current = seekedByHand(el.paused, el.currentTime, el.duration)
                   }}
                   onPause={() => setPlaying(false)}
+                  onError={skipUnplayable}
                   onLoadedMetadata={(e) => handleLoadedMetadata(e.currentTarget.duration, e.currentTarget.videoWidth, e.currentTarget.videoHeight)}
                   onTimeUpdate={(e) => syncFrame(e.currentTarget.currentTime)}
                   onSeeked={(e) => syncFrame(e.currentTarget.currentTime)}

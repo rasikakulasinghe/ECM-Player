@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { playOnceLoaded, carriedPlay, carryOnLoad, fileStepTargets, advanceStillWanted, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked } from './fileStep'
+import { skipStep, skippedMessage, playOnceLoaded, carriedPlay, carryOnLoad, fileStepTargets, advanceStillWanted, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked } from './fileStep'
 
 const f = (id: number, kind: string, studyType = 'ECHO') => ({ id, kind, studyType })
 const list = [f(1, 'video'), f(2, 'image'), f(3, 'video', 'CATH'), f(4, 'video'), f(5, 'other')]
@@ -149,6 +149,24 @@ describe('endedAction', () => {
   it('leaves Play all to its own queue', () => {
     expect(endedAction({ ...base, inQueue: true })).toBe('queueNext')
     expect(endedAction({ ...base, inQueue: true, mode: 'random' })).toBe('queueRandom')
+  })
+  it('lets Play all go on when the setting is Stop or Loop (N79)', () => {
+    expect(endedAction({ ...base, inQueue: true, mode: 'stop' })).toBe('queueNext')
+    expect(endedAction({ ...base, inQueue: true, mode: 'loop' })).toBe('queueNext')
+    expect(endedAction({ ...base, inQueue: true, mode: 'loop', byHand: true })).toBe('none')
+    expect(endedAction({ ...base, inQueue: true, mode: 'loop', repeat: true })).toBe('none')
+  })
+})
+
+describe('skipping in Play all (N78)', () => {
+  it('goes on the way it was going, and turns round at the first item', () => {
+    expect(skipStep(false, 2)).toBe('queueNext')
+    expect(skipStep(true, 2)).toBe('queuePrev')
+    expect(skipStep(true, 0)).toBe('queueNext')
+  })
+  it('says how many were skipped', () => {
+    expect(skippedMessage(1)).toBe("Play all skipped 1 file that can't be played.")
+    expect(skippedMessage(3)).toBe("Play all has skipped 3 files that can't be played.")
   })
 })
 
