@@ -287,7 +287,7 @@ Press <kbd>D</kbd> (or click the pen button on the video) and draw straight onto
 | Eraser | Rub out a drawing, or clear them all | 8 |
 | Coloured dot | Pick a colour | – |
 | Small dot | Pick a line thickness | – |
-| Arrows | Undo / redo | Ctrl + Z / Ctrl + Y |
+| Arrows | Undo / redo | Ctrl + Z / Ctrl + Y (or Ctrl + Shift + Z) |
 | Green camera | Save the frame with your drawings as a picture | Ctrl + S |
 
 **To draw**

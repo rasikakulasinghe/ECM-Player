@@ -233,3 +233,9 @@ export function nextComparePick<T extends { id: number }>(picked: readonly T[], 
   const next = picked.some((m) => m.id === clicked.id) ? picked.filter((m) => m.id !== clicked.id) : [...picked, clicked].slice(-2)
   return next.length === 2 ? { picked: [], open: [next[0], next[1]] } : { picked: next, open: null }
 }
+
+/** The frame shown at `seconds`; at the very end that is the last one, not one past it (N99). */
+export function frameAt(seconds: number, fps: number, frameCount: number | null | undefined): number {
+  const frame = Math.max(0, Math.round(seconds * fps))
+  return frameCount ? Math.min(frame, frameCount - 1) : frame
+}

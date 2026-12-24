@@ -271,7 +271,7 @@ export default function Playlists(): JSX.Element {
               <button type="button" className="btn btn-danger" onClick={() => requestDeletePlaylist(playlistDetail.id)}>
                 Delete
               </button>
-              <button type="button" className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
+              <button type="button" className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => reportFailure(startPlayAll(playlistDetail.id), 'Could not play the playlist.')}>
                 ▶ Play all
               </button>
             </div>
@@ -280,7 +280,7 @@ export default function Playlists(): JSX.Element {
               <button type="button"
                 className="btn"
                 style={{ border: '1px dashed #b48ee0', color: '#d6c1f2', background: 'transparent' }}
-                onClick={() => void addGroup(playlistDetail.id, null, 'New group')}
+                onClick={() => reportFailure(addGroup(playlistDetail.id, null, 'New group'), 'Could not add the group.')}
               >
                 + Group
               </button>

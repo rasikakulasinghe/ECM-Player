@@ -1,5 +1,6 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { cleanIpcError } from '../../lib/ipcError'
+import { reportFailure } from '../../lib/reportFailure'
 import { useAppStore } from '../../state/store'
 import { useModalDialog } from '../../lib/useModalDialog'
 import { exportFileCount, formatBytes } from '../../lib/exportFileCount'
@@ -208,7 +209,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
         includeAnnotations
       })
       setResult(outcome)
-      if (rememberLastExportFolder) void updateSettings({ recentExportFolders: pushRecentFolder(recentExportFolders, destination) })
+      if (rememberLastExportFolder) reportFailure(updateSettings({ recentExportFolders: pushRecentFolder(recentExportFolders, destination) }), 'Could not remember this folder.')
     } catch (err) {
       setError(cleanIpcError(err))
     } finally {
@@ -219,7 +220,7 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
   return (
     <div
       {...backdropProps}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}>
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 44 }}>
       <div
         {...panelProps}
         aria-busy={exporting}

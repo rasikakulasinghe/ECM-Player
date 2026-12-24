@@ -85,6 +85,17 @@ export default function ProjectorWindow({ recordingId: openedWithId }: { recordi
   )
 }
 
+/** Counts the times to load again a file that failed: after Try again in the main window, or when pictures were saved. */
+function useRetries(failed: boolean, sync: { imageVersion?: number; mediaTries?: number } | null): number {
+  const [retries, setRetries] = useState(0)
+  const failedRef = useRef(failed)
+  failedRef.current = failed
+  useEffect(() => {
+    if (failedRef.current) setRetries((n) => n + 1)
+  }, [sync?.imageVersion, sync?.mediaTries])
+  return retries
+}
+
 /**
  * One recording, live-mirroring the main Stage: played/seeked to the same
  * frame, under the same zoom/pan/brightness/contrast, with the same drawings on
@@ -110,11 +121,14 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
   const [failedBaseSrc, setFailedBaseSrc] = useState<string | null>(null)
   // F92: the file itself (not a base) failed to show -- say so instead of a broken picture.
   const [failedImageSrc, setFailedImageSrc] = useState<string | null>(null)
+  const attempt = useRetries(loadFailed || failedImageSrc !== null, payload)
   const shownShapesRef = useRef<Shape[]>([])
   const videoRef = useRef<HTMLVideoElement>(null)
   const [paneRef, paneSize] = usePaneSize()
 
   useEffect(() => {
+    setLoadFailed(false)
+    setFailedImageSrc(null)
     let cancelled = false
     // Abortable: a switch to another recording stops a transcode nobody waits for any more.
     const token = crypto.randomUUID()
@@ -143,7 +157,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
       cancelled = true
       api.playback.cancelPreview(token)
     }
-  }, [recordingId])
+  }, [recordingId, attempt])
 
   // The Stage pushes the live setting with every sync; before the first push, use the value read at open.
   const hideNames = projectorHidesNames(payload?.hidePatientNames, hideNamesAtOpen)
@@ -256,6 +270,10 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
               ref={videoRef}
               src={toFileUrl(path)}
               muted
+              onError={() => {
+                setLoadFailed(true)
+                setPath(null)
+              }}
               onLoadedMetadata={(e) => {
                 applyPlaybackSpeed(e.currentTarget, payload?.speed)
                 setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })
@@ -269,7 +287,7 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
         <div style={{ color: 'var(--text-muted)' }}>{loadFailed ? "Couldn't load this recording." : 'Loading…'}</div>
       )}
       </div>
-      {payload?.compare ? <CompareMirror key={payload.compare.recordingId} compare={payload.compare} imageVersion={payload.imageVersion} speed={payload.speed} /> : null}
+      {payload?.compare ? <CompareMirror key={payload.compare.recordingId} compare={payload.compare} imageVersion={payload.imageVersion} speed={payload.speed} mediaTries={payload.mediaTries} /> : null}
       </div>
     </div>
   )
@@ -280,11 +298,12 @@ function RecordingMirror({ recordingId, payload }: { recordingId: number; payloa
  * a compare, mirrored like the main side: same recording, seeked to the
  * Stage's time for it, with that side's own drawings on top.
  */
-function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<ProjectorSyncPayload['compare']>; imageVersion?: number; speed?: number }): JSX.Element {
+function CompareMirror({ compare, imageVersion, speed, mediaTries }: { compare: NonNullable<ProjectorSyncPayload['compare']>; imageVersion?: number; speed?: number; mediaTries?: number }): JSX.Element {
   const [recording, setRecording] = useState<Recording | null>(null)
   const [path, setPath] = useState<string | null>(null)
   const [mediaSize, setMediaSize] = useState<{ w: number; h: number } | null>(null)
   const [failed, setFailed] = useState(false)
+  const attempt = useRetries(failed, { imageVersion, mediaTries })
   // A pristine base that fails to load falls back to the annotated file (E-91).
   const [baseFailed, setBaseFailed] = useState(false)
   /** The image painted now is the base. */
@@ -316,7 +335,7 @@ function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<
       cancelled = true
       api.playback.cancelPreview(token)
     }
-  }, [compare.recordingId])
+  }, [compare.recordingId, attempt])
 
   useEffect(() => applyPlaybackSpeed(videoRef.current, speed), [speed, path])
 
@@ -355,7 +374,12 @@ function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<
             <img
               src={compare.baseImagePath && showBase ? toFileUrl(compare.baseImagePath) : toFileUrl(path, imageVersion)}
               onError={() => {
-                if (compare.baseImagePath) setBaseFailed(true)
+                if (showBase) {
+                  setBaseFailed(true)
+                  return
+                }
+                setFailed(true)
+                setPath(null)
               }}
               alt=""
               draggable={false}
@@ -372,6 +396,10 @@ function CompareMirror({ compare, imageVersion, speed }: { compare: NonNullable<
               ref={videoRef}
               src={toFileUrl(path)}
               muted
+              onError={() => {
+                setFailed(true)
+                setPath(null)
+              }}
               onLoadedMetadata={(e) => {
                 applyPlaybackSpeed(e.currentTarget, speed)
                 setMediaSize({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight })

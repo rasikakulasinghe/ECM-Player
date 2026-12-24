@@ -22,7 +22,8 @@ export const TOOL_BY_DIGIT: Record<string, DrawTool> = {
 
 export type HistoryAction =
   | { type: 'add'; shape: Shape }
-  | { type: 'erase'; removed: Shape[] }
+  /** `order`: the ids of all shapes before the erase, so undo puts each back in its place (N96). */
+  | { type: 'erase'; removed: Shape[]; order?: readonly string[] }
   | { type: 'replace'; before: Shape; after: Shape }
 
 export interface InProgressDraw {
@@ -33,6 +34,8 @@ export interface InProgressDraw {
   widthNative: number
   eraserRadiusNative: number
   erased: Shape[]
+  /** The ids of the shapes when an eraser stroke began. */
+  order?: readonly string[]
 }
 
 let shapeIdSeq = 0
@@ -81,7 +84,8 @@ export function hitTestShape(shape: Shape, p: Point, radius: number): boolean {
   switch (shape.kind) {
     case 'pen':
     case 'laser':
-      return shape.points.some((pt) => Math.hypot(pt.x - p.x, pt.y - p.y) <= radius)
+      // Between the recorded points too: a fast stroke leaves them far apart (N96).
+      return shape.points.some((pt, i) => distToSegment(p, shape.points[Math.max(0, i - 1)], pt) <= radius)
     case 'line':
     case 'arrow':
       return distToSegment(p, shape.from, shape.to) <= radius
@@ -154,7 +158,35 @@ export function buildDraggableShape(d: InProgressDraw, currentPoint: Point, colo
 export function applyUndo(shapes: readonly Shape[], action: HistoryAction): Shape[] {
   if (action.type === 'add') return shapes.filter((s) => s.id !== action.shape.id)
   if (action.type === 'replace') return shapes.map((s) => (s.id === action.after.id ? action.before : s))
-  return [...shapes, ...action.removed]
+  return restoreErased(shapes, action.removed, action.order)
+}
+
+/** `shapes` with `removed` back where `order` had them: directly above the nearest shape that was below. */
+export function restoreErased(shapes: readonly Shape[], removed: readonly Shape[], order?: readonly string[]): Shape[] {
+  if (!order) return [...shapes, ...removed]
+  const result = [...shapes]
+  for (const shape of [...removed].sort((a, b) => order.indexOf(a.id) - order.indexOf(b.id))) {
+    const below = new Set(order.slice(0, order.indexOf(shape.id)))
+    let at = result.length
+    while (at > 0 && !below.has(result[at - 1].id)) at--
+    // Nothing was below it: under the first shape that was above it, but over any that came in later (saved ones).
+    if (at === 0) {
+      const above = result.findIndex((s) => order.includes(s.id))
+      at = above === -1 ? result.length : above
+    }
+    result.splice(at, 0, shape)
+  }
+  return result
+}
+
+/** Whether a press at `p` is on the picture: a drawing outside it would be missing from the saved file (N99). */
+export function onPicture(p: Point, mediaW: number, mediaH: number): boolean {
+  return p.x >= 0 && p.y >= 0 && p.x <= mediaW && p.y <= mediaH
+}
+
+/** `p`, or the nearest point on the picture. */
+export function clampToPicture(p: Point, mediaW: number, mediaH: number): Point {
+  return { x: Math.max(0, Math.min(mediaW, p.x)), y: Math.max(0, Math.min(mediaH, p.y)) }
 }
 
 /** The shapes after redoing `action`. */
@@ -167,12 +199,14 @@ export function applyRedo(shapes: readonly Shape[], action: HistoryAction): Shap
 
 /**
  * Shift held while dragging a circle or rectangle (guide §6 "a perfect circle or square"): the end point
- * that makes a square box from `start`, keeping the drag direction on each axis (T28).
+ * that makes a square box from `start`, keeping the drag direction on each axis (T28), and staying on the
+ * picture when `bounds` is given.
  */
-export function squareConstrain(start: Point, point: Point): Point {
+export function squareConstrain(start: Point, point: Point, bounds?: { w: number; h: number }): Point {
   const dx = point.x - start.x
   const dy = point.y - start.y
-  const side = Math.max(Math.abs(dx), Math.abs(dy))
+  let side = Math.max(Math.abs(dx), Math.abs(dy))
+  if (bounds) side = Math.min(side, dx < 0 ? start.x : bounds.w - start.x, dy < 0 ? start.y : bounds.h - start.y)
   return { x: start.x + (dx < 0 ? -side : side), y: start.y + (dy < 0 ? -side : side) }
 }
 

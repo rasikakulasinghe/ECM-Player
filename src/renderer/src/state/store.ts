@@ -240,6 +240,8 @@ interface AppState {
 
   /** Saved drawing annotation for the selected picture (null for videos or un-annotated pictures). */
   annotation: Annotation | null
+  /** The picture whose saved drawings could not be read (N93). */
+  drawingsUnreadFor: number | null
   loadAnnotation: (recordingId: number) => Promise<void>
 
   currentFrame: number
@@ -919,12 +921,14 @@ export const useAppStore = create<AppState>((set, get) => ({
           compareOffset: offsetAfterLeftSelect(state.compareOffset, previousId, recording.id, isSwap),
           // A jump queued for some other recording must not fire later, out of the blue.
           seekRequest: pending && pending.recordingId !== recording.id ? null : pending,
+          resumeSeek: null,
           // Guide §12 (F50): opening another recording stops Play all; its own steps don't.
           playQueue: selectionStopsPlayAll({ playAllStep, swapping: isSwap, currentId: previousId, nextId: recording.id }) ? null : state.playQueue,
           selectedRecording: recording,
           selectedPatientId: patientId,
           currentFrame: 0,
           annotation: null,
+          drawingsUnreadFor: null,
           playCarry: null
         }
       })
@@ -974,6 +978,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   annotation: null,
+  drawingsUnreadFor: null,
   loadAnnotation: async (recordingId) => {
     // F53: only the newest read may write (A -> B -> A, or a re-read after an in-place save).
     const token = annotationRequests.begin()
@@ -985,13 +990,11 @@ export const useAppStore = create<AppState>((set, get) => ({
       (found) => ({ ok: true as const, annotation: found }),
       () => ({ ok: false as const })
     )
-    if (!annotationRequests.isLatest(token)) return
-    const annotation = annotationAfterLoad(get().annotation, recordingId, read)
-    if (annotation === undefined) return
     // Same staleness guard as loadPlayback: drop a late response for a recording that's no longer selected.
-    if (get().selectedRecording?.id === recordingId) {
-      set({ annotation })
-    }
+    const wanted = annotationRequests.isLatest(token) && get().selectedRecording?.id === recordingId
+    const annotation = annotationAfterLoad(get().annotation, recordingId, read, wanted)
+    if (annotation === undefined) return
+    set({ annotation, drawingsUnreadFor: read.ok ? null : recordingId })
   },
 
   currentFrame: 0,
@@ -1129,7 +1132,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   tipsReplay: 0,
   replayTips: () => {
     set((s) => ({ tipsReplay: s.tipsReplay + 1, tab: 'player' }))
-    void get().updateSettings({ firstRunTips: true })
+    get()
+      .updateSettings({ firstRunTips: true })
+      .catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not save the setting.'))
   },
   deleteConfirm: null,
   requestDeletePlaylist: (playlistId) => {
@@ -1252,20 +1257,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast(result.added > 0 ? `Found ${result.added} new item${result.added === 1 ? '' : 's'}.` : 'No new files found.')
   },
   addCurrentRecordingToActivePlaylist: async () => {
-    const recording = get().selectedRecording
-    const playlistId = get().activePlaylistId
-    if (!recording || playlistId === null) {
-      get().showToast('Pick a playlist in the Lists tab first.')
-      return
+    if (addingToPlaylist) return
+    addingToPlaylist = true
+    try {
+      await addSelectedToPlaylist()
+    } finally {
+      addingToPlaylist = false
     }
-    // F84: a second press doesn't quietly add a second copy.
-    const detail = await window.api.playlists.getTree(playlistId)
-    if (flattenRecordings(detail.items).some((r) => r.id === recording.id)) {
-      get().showToast('Already in this playlist.')
-      return
-    }
-    await get().addRecordingToPlaylist(playlistId, recording.id, null)
-    get().showToast(`Added to playlist.`)
   },
 
   playQueue: null,
@@ -1512,9 +1510,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { settings, patients } = get()
     const offer = resumeOffer(settings)
     if (!offer) return
-    const recording = findRecordingById(patients, offer.recordingId)
-    if (!recording) return
-    set({ resumePrompt: { recording, patientId: patientIdForRecording(patients, recording), positionSeconds: offer.positionSeconds } })
+    const show = (recording: Recording): void =>
+      set({ resumePrompt: { recording, patientId: patientIdForRecording(patients, recording), positionSeconds: offer.positionSeconds } })
+    const listed = findRecordingById(patients, offer.recordingId)
+    if (listed) {
+      show(listed)
+      return
+    }
+    // A video of a linked folder belongs to no patient (N81).
+    void Promise.all([window.api.library.getRecording(offer.recordingId), window.api.library.shownRecordingIds([offer.recordingId])])
+      .then(([recording, shown]) => {
+        if (recording && shown.length > 0 && !get().selectedRecording) show(recording)
+      })
+      .catch((err: unknown) => console.warn('[resume] could not look up the last recording:', err))
   },
   dismissResumePrompt: () => {
     set({ resumePrompt: null })
@@ -1525,8 +1533,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     const prompt = get().resumePrompt
     if (!prompt) return
     // Tied to the recording: a cancelled navigation or a picture must not leak it onto the next video (A-63).
-    set({ resumePrompt: null, resumeSeek: resumeSeekFor(prompt.recording, prompt.positionSeconds) })
-    get().selectRecording(prompt.recording, prompt.patientId)
+    set({ resumePrompt: null })
+    // Set only once it really opens: after Cancel, opening it later must not jump (N81).
+    get().selectRecording(prompt.recording, prompt.patientId, () => set({ resumeSeek: resumeSeekFor(prompt.recording, prompt.positionSeconds) }))
   },
 
   resumeSeek: null,
@@ -1542,7 +1551,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const next = { recordingId, positionSeconds }
     if (!shouldSaveResume(lastSavedResume, next)) return
     lastSavedResume = next
-    window.api.settings.setResume(recordingId, positionSeconds).catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not save the resume position.'))
+    window.api.settings.setResume(recordingId, positionSeconds).catch((err: unknown) => {
+      // Not saved: the next turn tries again.
+      if (lastSavedResume === next) lastSavedResume = null
+      get().showToast(cleanIpcError(err) || 'Could not save the resume position.')
+    })
   }
 }))
 
@@ -1555,3 +1568,23 @@ useAppStore.subscribe((now, before) => {
     .then((changed) => (changed ? refreshAfterMissing() : undefined))
     .catch((err: unknown) => console.warn('[library] could not report the open recordings:', err))
 })
+
+/** P is still adding: a quick second press would not see the first copy yet, and add another (N90). */
+let addingToPlaylist = false
+
+async function addSelectedToPlaylist(): Promise<void> {
+  const recording = useAppStore.getState().selectedRecording
+  const playlistId = useAppStore.getState().activePlaylistId
+  if (!recording || playlistId === null) {
+    useAppStore.getState().showToast('Pick a playlist in the Lists tab first.')
+    return
+  }
+  // F84: a second press doesn't quietly add a second copy.
+  const detail = await window.api.playlists.getTree(playlistId)
+  if (flattenRecordings(detail.items).some((r) => r.id === recording.id)) {
+    useAppStore.getState().showToast('Already in this playlist.')
+    return
+  }
+  await useAppStore.getState().addRecordingToPlaylist(playlistId, recording.id, null)
+  useAppStore.getState().showToast(`Added to playlist.`)
+}

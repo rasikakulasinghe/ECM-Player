@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SIDE_VIEW, ZOOM_MAX, clampZoom, pictureFilterCss, savedViewToTake, viewFilterCss, wantsCleanBase, zoomAt } from './sideView'
+import { DEFAULT_SIDE_VIEW, ZOOM_MAX, clampZoom, pictureFilterCss, savedViewToTake, viewFilterCss, wantsCleanBase, zoomAt, limitPan } from './sideView'
 
 describe('an annotated picture saved at 130% (N84)', () => {
   const saved = { brightness: 130, contrast: 100 }
@@ -84,4 +84,12 @@ describe('savedViewToTake (N85)', () => {
   it('has nothing to give for a picture without recorded values', () => {
     expect(savedViewToTake(null, { recordingId: 5, view: null })).toBeNull()
   })
+})
+
+it('limitPan keeps the picture on the stage (N97)', () => {
+  const stage = { w: 800, h: 600 }
+  expect(limitPan({ x: 5000, y: -5000 }, 2, stage, 800, 450)).toEqual({ x: 400, y: -150 })
+  expect(limitPan({ x: 30, y: 10 }, 2, stage, 800, 450)).toEqual({ x: 30, y: 10 })
+  // Narrower than the stage even when zoomed: centred.
+  expect(limitPan({ x: 30, y: 0 }, 1.5, stage, 300, 600)).toEqual({ x: 0, y: 0 })
 })

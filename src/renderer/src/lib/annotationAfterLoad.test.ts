@@ -16,3 +16,8 @@ describe('annotationAfterLoad (E-81)', () => {
     expect(annotationAfterLoad(null, 1, { ok: false })).toBeNull()
   })
 })
+
+it('annotationAfterLoad: a read nobody waits for any more changes nothing (NT34)', () => {
+  expect(annotationAfterLoad(null, 1, { ok: true, annotation: of(1) }, false)).toBeUndefined()
+  expect(annotationAfterLoad(of(2), 1, { ok: false }, false)).toBeUndefined()
+})

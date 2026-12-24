@@ -65,7 +65,7 @@ describe('commitLabelDraft', () => {
     const out = commitLabelDraft(snap([line('a'), x]), editDraft(x, ''))
     expect(out.shapes.map((s) => s.id)).toEqual(['a'])
     const action = out.undoStack.at(-1)!
-    expect(action).toEqual({ type: 'erase', removed: [x] })
+    expect(action).toEqual({ type: 'erase', removed: [x], order: ['a', 'x'] })
     expect(applyUndo(out.shapes, action)).toContainEqual(x)
   })
 
@@ -87,8 +87,8 @@ describe('captureSnapshot', () => {
   it('does not carry a label drag or eraser stroke in progress', () => {
     const x = label('x', 'hi')
     const moved = { ...x, at: { x: 50, y: 50 } }
-    const out = captureSnapshot({ shapes: [moved], undoStack: [], redoStack: [], seeded: false, draft: null, dragOrigin: x, erasing: [line('e')] })
-    expect(out.shapes).toEqual([x, line('e')])
+    const out = captureSnapshot({ shapes: [moved], undoStack: [], redoStack: [], seeded: false, draft: null, dragOrigin: x, erasing: [line('e')], erasingOrder: ['e', 'x'] })
+    expect(out.shapes).toEqual([line('e'), x])
   })
 })
 

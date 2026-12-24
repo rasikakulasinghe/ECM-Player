@@ -6,13 +6,18 @@ import { useAppStore } from '../state/store'
 import { linkApplies, planLinkedFollow, rightVideoLoops } from '../lib/compareRules'
 import { toFileUrl } from '../lib/fileUrl'
 import { maskForDisplay } from '../lib/usePatientMask'
-import { DrawingLayer } from '../lib/drawingShapes'
+import { DrawingLayer, TEXT_LINE_HEIGHT, labelEditorShift, textLines } from '../lib/drawingShapes'
+import { computeFitScale } from '../lib/drawingEngine'
+import { annotationAfterLoad } from '../lib/annotationAfterLoad'
+import { frameAt } from '../lib/fileStep'
+import { isPlayFailure } from '../lib/resumeThrottle'
+import DrawingsUnreadNote from './DrawingsUnreadNote'
 import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 import { registerDrawingSide } from '../lib/drawingHandoff'
 import { parseSavedShapes, unsavedDrawingCount } from '../lib/annotationDiff'
 import { adoptedAnnotation, mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor } from '../lib/annotationToken'
 import { useShownPicture } from '../lib/useShownPicture'
-import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, savedViewToTake, zoomAt, type SideView } from '../lib/sideView'
+import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, limitPan, savedViewToTake, zoomAt, type SideView } from '../lib/sideView'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { ComparePaneHeader } from './CompareToolbar'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
@@ -46,6 +51,8 @@ export interface ComparePanelHandle {
   getAnnotation(): Annotation | null
   /** This side's version token for `recordingId` (sent with an in-place save); null when none is known. */
   getToken(recordingId: number): string | null
+  /** This picture's saved drawings could not be read: it must not be saved as if it had none (N93). */
+  drawingsUnread(): boolean
   /**
    * After this side's in-place save: takes `savedShapesJson` as burned in straight away (and
    * `updatedAt`, the save result's version token, so a quick second save isn't refused), then re-reads the annotation.
@@ -144,6 +151,10 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
 
   // An annotated picture re-opens its saved drawings (like the main stage, AD-10).
   const [annotation, setAnnotation] = useState<Annotation | null>(null)
+  const annotationRef = useRef(annotation)
+  annotationRef.current = annotation
+  /** Its saved drawings could not be read (N93). */
+  const [drawingsUnread, setDrawingsUnread] = useState(false)
   const annotationReqRef = useRef(0)
   const loadAnnotation = useCallback((rec: { id: number; kind: string } | null) => {
     const req = ++annotationReqRef.current
@@ -153,15 +164,23 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     }
     void window.api.annotations
       .get(rec.id)
-      .catch(() => null)
-      .then((a) => {
-        if (req === annotationReqRef.current) setAnnotation(a && a.recordingId === rec.id ? a : null)
+      .then(
+        (a) => ({ ok: true as const, annotation: a && a.recordingId === rec.id ? a : null }),
+        () => ({ ok: false as const })
+      )
+      .then((read) => {
+        const next = annotationAfterLoad(annotationRef.current, rec.id, read, req === annotationReqRef.current)
+        if (next === undefined) return
+        setAnnotation(next)
+        setDrawingsUnread(!read.ok)
       })
   }, [])
   // Reset with the layer by `useSideDrawing`, which takes the one Swap handed over (N87).
   const tokenRef = drawing.tokenRef
   useEffect(() => {
     setAnnotation(null)
+    annotationRef.current = null
+    setDrawingsUnread(false)
     setViewSeededFor(null)
     loadAnnotation(compareRecording)
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -249,12 +268,14 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, picture.viewInFile, editingId, savedById, view, mediaSize, mirrorOwnerId])
   useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareRightTime: 0 }), [])
+  const limitedRef = useRef((v: SideView): SideView => v)
   // The mirrored pan (media px) depends on this surface's size: re-push when it resizes on its own.
   const hasMirrorSurface = !!playbackPath && !!compareRecording
   useEffect(() => {
     const el = surfaceRef.current
     if (!el) return
     const observer = new ResizeObserver(() => {
+      onViewChangeRef.current((v) => limitedRef.current(v))
       onMirrorChange()
       // F76: the label editor is placed for the size it opened at -- a resize commits it, as a zoom does.
       commitDraftRef.current()
@@ -318,13 +339,19 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     const el = videoRef.current
     if (!el || !compareRecording?.fps) return
     el.pause()
-    el.currentTime = clampTime(el, el.currentTime + delta / compareRecording.fps)
+    const { fps, frameCount } = compareRecording
+    const wanted = clampTime(el, el.currentTime + delta / fps)
+    el.currentTime = frameCount ? Math.min(wanted, (frameCount - 1) / fps) : wanted
   }
 
   function togglePlay(): void {
     const el = videoRef.current
     if (!el) return
-    if (el.paused) el.play().catch(() => setPlaying(false))
+    if (el.paused)
+      el.play().catch((err: unknown) => {
+        setPlaying(false)
+        if (isPlayFailure(err)) useAppStore.getState().showToast('Could not play this video.')
+      })
     else el.pause()
   }
 
@@ -392,6 +419,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         return { ...m, playing, view: { ...m.view, pan: panToMedia(m.view.pan, scale) } }
       },
       getAnnotation: () => annotation,
+      drawingsUnread: () => drawingsUnread,
       getToken: (recordingId) => tokenFor(tokenRef.current, recordingId),
       reloadAnnotation(savedShapesJson, updatedAt, savedView) {
         if (compareRecording) tokenRef.current = tokenAfterSave(tokenRef.current, compareRecording.id, updatedAt)
@@ -443,7 +471,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       },
       currentFrame() {
         const el = videoRef.current
-        return el && compareRecording?.fps ? Math.round(el.currentTime * compareRecording.fps) : 0
+        return el && compareRecording?.fps ? frameAt(el.currentTime, compareRecording.fps, compareRecording.frameCount) : 0
       }
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -470,15 +498,25 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       const rect = surface.getBoundingClientRect()
       const qx = e.clientX - rect.left - rect.width / 2
       const qy = e.clientY - rect.top - rect.height / 2
-      onViewChangeRef.current((v) => zoomAt(v, v.zoom + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP), qx, qy))
+      onViewChangeRef.current((v) => limitedRef.current(zoomAt(v, v.zoom + (e.deltaY < 0 ? ZOOM_STEP : -ZOOM_STEP), qx, qy)))
     }
     surface.addEventListener('wheel', onWheel, { passive: false })
     return () => surface.removeEventListener('wheel', onWheel)
   }, [hasSurface])
 
   function zoomButton(delta: number): void {
-    onViewChange((v) => zoomAt(v, v.zoom + delta, 0, 0))
+    onViewChange((v) => limited(zoomAt(v, v.zoom + delta, 0, 0)))
   }
+
+  /** `v` with its pan kept so the picture can't leave this side (N97). */
+  function limited(v: SideView): SideView {
+    const area = surfaceRect()
+    if (!area || !mediaSize) return v
+    const fit = computeFitScale(area, mediaSize.w, mediaSize.h)
+    const pan = limitPan(v.pan, v.zoom, { w: area.width, h: area.height }, mediaSize.w * fit, mediaSize.h * fit)
+    return pan.x === v.pan.x && pan.y === v.pan.y ? v : { ...v, pan }
+  }
+  limitedRef.current = limited
 
   function surfaceRect(): DOMRect | null {
     return surfaceRef.current?.getBoundingClientRect() ?? null
@@ -490,7 +528,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     ? stageInfoLine({
         patientId: null,
         isImage: compareRecording.kind === 'image',
-        frame: compareRecording.fps ? currentTime * compareRecording.fps : 0,
+        frame: compareRecording.fps ? frameAt(currentTime, compareRecording.fps, compareRecording.frameCount) : 0,
         frameCount: compareRecording.frameCount,
         fps: compareRecording.fps
       })
@@ -546,7 +584,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
               return
             }
             const pan = { x: drag.panX + e.clientX - drag.x, y: drag.panY + e.clientY - drag.y }
-            onViewChange((v) => (v.zoom > ZOOM_MIN ? { ...v, pan } : v))
+            onViewChange((v) => (v.zoom > ZOOM_MIN ? limited({ ...v, pan }) : v))
             return
           }
           const rect = surfaceRect()
@@ -690,11 +728,12 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             )}
             {mediaSize ? <DrawingLayer shapes={liveShapes} mediaW={mediaSize.w} mediaH={mediaSize.h} now={Date.now()} /> : null}
             </div>
+            {drawingsUnread ? <DrawingsUnreadNote onRetry={() => loadAnnotation(compareRecording)} /> : null}
             {drawing.textDraft ? (
-              <div style={{ position: 'absolute', left: drawing.textDraft.screenX, top: drawing.textDraft.screenY, transform: 'translate(-2px, -100%)', zIndex: 3 }}>
+              <div style={{ position: 'absolute', left: drawing.textDraft.screenX, top: drawing.textDraft.screenY, transform: labelEditorShift(drawing.textDraft.value, drawing.textDraft.fontPx), zIndex: 3 }}>
                 <textarea
                   autoFocus
-                  rows={1}
+                  rows={textLines(drawing.textDraft.value).length}
                   aria-label="Label text (right side)"
                   value={drawing.textDraft.value}
                   onMouseDown={(e) => e.stopPropagation()}
@@ -713,6 +752,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
                   style={{
                     fontFamily: 'Consolas, monospace',
                     fontSize: drawing.textDraft.fontPx,
+                    lineHeight: TEXT_LINE_HEIGHT,
                     color: drawing.textDraft.color,
                     background: drawing.textDraft.bg ?? 'transparent',
                     border: '1px dashed var(--border)',

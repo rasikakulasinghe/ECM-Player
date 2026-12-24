@@ -198,7 +198,7 @@ export default function Lists(): JSX.Element {
           <div style={{ padding: 16, fontSize: 13, color: 'var(--text-muted)', textAlign: 'center' }}>Pick a playlist above.</div>
         ) : (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8, paddingTop: 8 }}>
-            <button type="button" className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => void startPlayAll(playlistDetail.id)}>
+            <button type="button" className="btn btn-primary" disabled={playlistDetail.itemCount === 0} onClick={() => reportFailure(startPlayAll(playlistDetail.id), 'Could not play the playlist.')}>
               ▶ Play all
             </button>
             <PlaylistTree items={playlistDetail.items} onAddVideos={(groupId) => setAddVideosTarget(groupId)} />

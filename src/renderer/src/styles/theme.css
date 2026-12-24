@@ -1004,3 +1004,17 @@ input[type='range'] {
     border-color: Highlight;
   }
 }
+
+.save-failing {
+  padding: 8px 16px;
+  background: var(--bg-button);
+  border-bottom: 2px solid var(--danger);
+  font-size: 13px;
+}
+
+/* The full-screen player area covers the page (z-index 42, Stage.tsx): keep this message above it. */
+:root:fullscreen .save-failing {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 43;
+}

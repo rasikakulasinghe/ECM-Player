@@ -6,19 +6,21 @@ import {
   applyRedo,
   applyUndo,
   buildDraggableShape,
+  clampToPicture,
   clientToMediaPoint,
   computeFitScale,
   eraseHits,
   hitTestShape,
   newShapeId,
   isEmptyShape,
+  onPicture,
   squareConstrain,
   type HistoryAction,
   type InProgressDraw
 } from './drawingEngine'
 import { LASER_FADE_MS } from './drawingShapes'
 import { expireLaser } from './compareRules'
-import { captureSnapshot, restoreFromHandoff, shapesWithDraft, takeHandoff, textCommitAction, type DrawingSnapshot } from './drawingHandoff'
+import { captureSnapshot, rememberOrder, restoreFromHandoff, shapesWithDraft, takeHandoff, textCommitAction, type DrawingSnapshot } from './drawingHandoff'
 import { mergeSavedShapes, snapshotSaved, type SavedSnapshot } from './annotationDiff'
 import type { AnnotationToken } from './annotationToken'
 
@@ -167,6 +169,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
           return
         }
       }
+      if (!onPicture(point, media.w, media.h)) return
       setTextDraft({
         id: newShapeId(),
         screenX: e.clientX - rect.left,
@@ -182,6 +185,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
       })
       return
     }
+    if (settings.tool !== 'eraser' && !onPicture(point, media.w, media.h)) return
     const d: InProgressDraw = {
       id: newShapeId(),
       tool: settings.tool,
@@ -189,7 +193,8 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
       points: [point],
       widthNative: settings.strokeWidthPx / scale,
       eraserRadiusNative: ERASER_RADIUS_PX / scale,
-      erased: []
+      erased: [],
+      order: shapesRef.current.map((s) => s.id)
     }
     drawingRef.current = d
     if (d.tool === 'eraser') {
@@ -207,7 +212,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
         drag.moved = true
       }
       const { point } = toPoint(e, rect, media)
-      const at = { x: drag.shape.at.x + point.x - drag.startPoint.x, y: drag.shape.at.y + point.y - drag.startPoint.y }
+      const at = clampToPicture({ x: drag.shape.at.x + point.x - drag.startPoint.x, y: drag.shape.at.y + point.y - drag.startPoint.y }, media.w, media.h)
       const id = drag.shape.id
       setShapes((prev) => prev.map((s) => (s.id === id && s.kind === 'text' ? { ...s, at } : s)))
       return
@@ -219,7 +224,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
       eraseAt(point, d.eraserRadiusNative)
       return
     }
-    const p = e.shiftKey && (d.tool === 'circle' || d.tool === 'rect') ? squareConstrain(d.start, point) : point
+    const p = e.shiftKey && (d.tool === 'circle' || d.tool === 'rect') ? squareConstrain(d.start, point, media) : clampToPicture(point, media.w, media.h)
     d.points.push(p)
     setInProgress(buildDraggableShape(d, p, colorRef.current))
   }
@@ -265,7 +270,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     drawingRef.current = null
     if (!d) return
     if (d.tool === 'eraser') {
-      if (d.erased.length) push({ type: 'erase', removed: [...d.erased] })
+      if (d.erased.length) push({ type: 'erase', removed: [...d.erased], order: d.order })
       return
     }
     setInProgress(null)
@@ -295,7 +300,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
     if (!draft || cancelledTextIdRef.current === draft.id) return
     setTextDraft(null)
     // The same rules as a Swap snapshot's commit (T23).
-    const action = textCommitAction(draft)
+    const action = rememberOrder(textCommitAction(draft), shapesRef.current)
     if (!action) return
     setShapes((s) => applyRedo(s, action))
     push(action)
@@ -320,7 +325,7 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
   function clear(): boolean {
     const current = shapesRef.current
     if (!current.length) return false
-    push({ type: 'erase', removed: current })
+    push({ type: 'erase', removed: current, order: current.map((s) => s.id) })
     setShapes([])
     return true
   }
@@ -377,7 +382,8 @@ export function useSideDrawing(resetKey: number | null, getView: () => { zoom: n
       token: tokenRef.current,
       draft: textDraft && cancelledTextIdRef.current !== textDraft.id ? textDraft : null,
       dragOrigin: drag?.moved ? drag.shape : null,
-      erasing: d?.tool === 'eraser' ? d.erased : null
+      erasing: d?.tool === 'eraser' ? d.erased : null,
+      erasingOrder: d?.order
     })
   }
 

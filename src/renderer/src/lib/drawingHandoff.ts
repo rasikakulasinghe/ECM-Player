@@ -1,7 +1,7 @@
 import type { Point, Shape } from '@shared/types'
 import type { SavedSnapshot } from './annotationDiff'
 import { tokenFor, type AnnotationToken } from './annotationToken'
-import { applyRedo, type HistoryAction } from './drawingEngine'
+import { applyRedo, restoreErased, type HistoryAction } from './drawingEngine'
 
 // Guide §7 "Swap … Each side keeps its own drawings": Swap hands each side's
 // unsaved drawing layer to the side that receives its recording. In memory only.
@@ -54,6 +54,11 @@ export function textCommitAction(draft: LabelDraft | null): HistoryAction | null
   return { type: 'add', shape: { id: draft.id, kind: 'text', at: draft.mediaPoint, text: value, color: draft.color, width: draft.fontSizeNative, fontSize: draft.fontSizeNative, bg: draft.bg } }
 }
 
+/** `action` with the places an erase needs to be undone (N96). `shapes`: the layer before it. */
+export function rememberOrder<T extends HistoryAction | null>(action: T, shapes: readonly Shape[]): T {
+  return action?.type === 'erase' ? { ...action, order: shapes.map((s) => s.id) } : action
+}
+
 /** `shapes` as they will be once `draft` is committed: an edited label keeps its place in the z-order (F57). */
 export function shapesWithDraft(shapes: readonly Shape[], draft: LabelDraft | null): Shape[] {
   const action = textCommitAction(draft)
@@ -62,7 +67,7 @@ export function shapesWithDraft(shapes: readonly Shape[], draft: LabelDraft | nu
 
 /** `snap` with `draft` committed by `textCommitAction`; a pushed step clears redo. */
 export function commitLabelDraft(snap: DrawingSnapshot, draft: LabelDraft | null): DrawingSnapshot {
-  const action = textCommitAction(draft)
+  const action = rememberOrder(textCommitAction(draft), snap.shapes)
   return action ? pushed(snap, applyRedo(snap.shapes, action), action) : snap
 }
 
@@ -80,6 +85,8 @@ export interface SideLayerState {
   dragOrigin?: TextShape | null
   /** Shapes an eraser stroke in progress has removed (not yet an undo step). */
   erasing?: Shape[] | null
+  /** The ids of all shapes before that stroke. */
+  erasingOrder?: readonly string[]
 }
 
 /** A snapshot of a side's layer: a drag or eraser stroke in progress is undone, a label draft is committed. */
@@ -87,7 +94,7 @@ export function captureSnapshot(side: SideLayerState): DrawingSnapshot {
   let shapes = side.shapes
   const origin = side.dragOrigin
   if (origin) shapes = shapes.map((s) => (s.id === origin.id ? origin : s))
-  if (side.erasing?.length) shapes = [...shapes, ...side.erasing]
+  if (side.erasing?.length) shapes = restoreErased(shapes, side.erasing, side.erasingOrder)
   const base: DrawingSnapshot = {
     shapes,
     undoStack: side.undoStack,

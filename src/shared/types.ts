@@ -695,6 +695,8 @@ export interface ProjectorSyncPayload {
   hidePatientNames?: boolean
   /** Library-wide counter bumped after any in-place overwrite (so the projector re-reads the image; occasionally needlessly). */
   imageVersion?: number
+  /** Counts the Stage's Try again clicks: a file that failed here is loaded again too. */
+  mediaTries?: number
   /** Merged in by the main process from the latest `projector:setBlank` call before forwarding. */
   blank?: boolean
   /** The recording on the main (left) side; the projector window follows it, whichever file is opened. */

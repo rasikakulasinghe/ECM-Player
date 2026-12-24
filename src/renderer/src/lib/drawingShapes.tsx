@@ -19,13 +19,23 @@ export const LASER_COLOR = '#ff4d4d'
 
 type TextShape = Extract<Shape, { kind: 'text' }>
 
-/** The box a label is drawn in, shared by the SVG, the canvas and the hit test; `at` is the text's baseline start. */
+/** The lines of a label (Shift+Enter breaks one, N95). */
+export function textLines(text: string): string[] {
+  return text.split(/\r?\n/)
+}
+
+/** Distance between a label's lines, in font sizes; its editor uses the same. */
+export const TEXT_LINE_HEIGHT = 1.2
+
+/** The box a label is drawn in, shared by the SVG, the canvas and the hit test; `at` is where the first line's baseline starts. */
 export function textBox(shape: TextShape): { x: number; y: number; width: number; height: number } {
+  const lines = textLines(shape.text)
+  const longest = Math.max(...lines.map((line) => line.length))
   return {
     x: shape.at.x - 4,
     y: shape.at.y - shape.fontSize,
-    width: Math.max(shape.fontSize, shape.text.length * shape.fontSize * 0.6) + 8,
-    height: shape.fontSize * 1.4
+    width: Math.max(shape.fontSize, longest * shape.fontSize * 0.6) + 8,
+    height: shape.fontSize * (1.4 + (lines.length - 1) * TEXT_LINE_HEIGHT)
   }
 }
 
@@ -140,7 +150,11 @@ export function DrawingLayer({
               <g key={shape.id} opacity={opacity}>
                 {shape.bg ? <rect {...textBox(shape)} fill={shape.bg} rx={3} /> : null}
                 <text x={shape.at.x} y={shape.at.y} fill={shape.color} fontSize={shape.fontSize} fontFamily="Consolas, monospace">
-                  {shape.text}
+                  {textLines(shape.text).map((line, i) => (
+                    <tspan key={i} x={shape.at.x} y={shape.at.y + i * shape.fontSize * TEXT_LINE_HEIGHT}>
+                      {line}
+                    </tspan>
+                  ))}
                 </text>
               </g>
             )
@@ -223,10 +237,15 @@ export function drawShapesToCanvas(ctx: CanvasRenderingContext2D, shapes: Shape[
           ctx.fillRect(box.x, box.y, box.width, box.height)
           ctx.fillStyle = shape.color
         }
-        ctx.fillText(shape.text, shape.at.x, shape.at.y)
+        textLines(shape.text).forEach((line, i) => ctx.fillText(line, shape.at.x, shape.at.y + i * shape.fontSize * TEXT_LINE_HEIGHT))
         break
       }
     }
     ctx.restore()
   }
+}
+
+/** Puts a label's editor, anchored at the first line's baseline, so that line stays put as more are typed. */
+export function labelEditorShift(value: string, fontPx: number): string {
+  return `translate(-2px, calc(-100% + ${(textLines(value).length - 1) * fontPx * TEXT_LINE_HEIGHT}px))`
 }

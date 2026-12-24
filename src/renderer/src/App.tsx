@@ -318,7 +318,7 @@ export default function App(): JSX.Element {
       {/* Always mounted, like the toasts: a live region added together with its text is not announced. */}
       <div role="alert" style={{ flex: 'none' }}>
         {saveFailing ? (
-          <div style={{ padding: '8px 16px', background: 'var(--bg-button)', borderBottom: '2px solid var(--danger)', fontSize: 13 }}>
+          <div className="save-failing">
             Your latest changes are not saved to the disk yet. ECM Player keeps trying. Check that the disk is not full, and keep the app open until this message goes away.
           </div>
         ) : null}

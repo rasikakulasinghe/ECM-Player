@@ -63,3 +63,12 @@ export function zoomAt(view: SideView, next: number, qx: number, qy: number): Si
 export function savedViewToTake(seededFor: number | null, annotation: { recordingId: number; view?: AnnotationView | null }): AnnotationView | null {
   return seededFor === annotation.recordingId ? null : (annotation.view ?? null)
 }
+
+/** `pan` kept so the zoomed picture (`fitW` x `fitH` at 1x) still fills the surface, or stays centred where it is smaller (N97). */
+export function limitPan(pan: Point, zoom: number, surface: { w: number; h: number }, fitW: number, fitH: number): Point {
+  const limit = (value: number, picture: number, room: number): number => {
+    const most = Math.max(0, (picture * zoom - room) / 2)
+    return Math.max(-most, Math.min(most, value)) + 0
+  }
+  return { x: limit(pan.x, fitW, surface.w), y: limit(pan.y, fitH, surface.h) }
+}

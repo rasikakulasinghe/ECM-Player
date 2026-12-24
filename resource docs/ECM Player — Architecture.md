@@ -565,7 +565,11 @@ Output is limited to 64 MB and `quiet()` keeps ffmpeg from filling it. A watchdo
 
 Each side of the player has a drawing layer in memory: shapes, undo and redo. Shapes use the media's own pixels, so they stay in place at any zoom and window size. The tools are pen, line, arrow, circle, rectangle, text, laser and eraser. Laser strokes fade and are never saved.
 
-`drawingEngine.ts` and `drawingShapes.tsx` hold the drawing rules. `useSideDrawing.ts` runs the right side's layer. `frameCapture.ts` turns a frame and its shapes into a PNG.
+`drawingEngine.ts` and `drawingShapes.tsx` hold the drawing rules. `useSideDrawing.ts` runs the right side's layer. `frameCapture.ts` turns a frame and its shapes into a PNG. `annotatedSave.ts` decides what a save writes: a new picture or the one on screen, drawn on which clean picture, replacing which version.
+
+When a picture's saved drawings can't be read, both sides say so with **Try again**, and refuse to save drawings on it until they are read (`annotationAfterLoad.ts`).
+
+Full screen puts the whole page in full screen, and the player area covers it. Messages and dialogs sit above that area, so they stay visible.
 
 ### Saving a picture
 
@@ -856,6 +860,7 @@ State only the player needs, such as strokes, zoom and the exact playing time, s
 | Module | Decides |
 | --- | --- |
 | `stageRules.ts` | Esc order, which side a key acts on |
+| `stageKeys.ts` | What a held key or a Ctrl shortcut does |
 | `fileStep.ts` | What follows when a video ends |
 | `playQueueIndex.ts` | Where Play all stands after changes |
 | `compareRules.ts` | Swap, offset and borrowed files |
@@ -1156,26 +1161,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
-| N80 | The resume position is overwritten with 0 by a picture or a video being prepared | `Stage.tsx` | Save only once a video has loaded |
-| N81 | Resume isn't offered for linked-folder videos, can jump later after Cancel, and doesn't retry a failed save | `store.ts` | Look the recording up; set the jump after the switch; record only after saving |
-| N82 | Clicking a note opens at the start when preparing takes over 15 seconds | `Stage.tsx` | Start counting once preparing ends |
-| N83 | Several buttons fail without a message | Lists, Playlists, `ExportModal.tsx`, `Stage.tsx` | Wrap in `reportFailure` |
-
-### Drawing and captures
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-| N88 | With the Text tool, clicking elsewhere loses the label being typed on the left | `Stage.tsx` | Commit the text first |
-| N89 | Save in the unsaved-drawings question can leave despite a warning, or forget a close | `Stage.tsx` | Stay on a warning; use the newest request |
-| N90 | Holding a key or pressing twice makes duplicate files, notes or playlist items | `Stage.tsx`, `store.ts` | Ignore repeats; block while saving |
-| N91 | Ctrl+C saves a capture, and Ctrl+Shift+Z opens the magnifier | `Stage.tsx` | Ignore these letters with Ctrl; make Ctrl+Shift+Z redo |
-| N92 | Media that fails to load can leave a black area without a message | `Stage.tsx`, `ProjectorWindow.tsx` | Show the message; use the annotated file when only the base failed |
-| N93 | Unreadable drawings make a picture look never annotated | `annotationAfterLoad.ts`, `ComparePanel.tsx` | Remember the failure and offer a retry, on both sides |
-| N95 | Labels with line breaks are drawn on one line | `drawingShapes.tsx` | Draw each line, or refuse breaks |
-| N96 | The eraser misses fast strokes, and undoing an erase changes the stacking order | `drawingEngine.ts`, `drawingHandoff.ts` | Test between points; remember each shape's place |
-| N97 | + and − move the view, and a picture can be dragged off screen | `Stage.tsx` | Use `zoomAt`; limit panning |
-| N98 | In full screen, messages and the compare chooser are invisible | `Stage.tsx`, `App.tsx` | Put the whole app in full screen |
-| N99 (Low) | Small stepping, edge and unsaved-count faults | `Stage.tsx`, `drawingEngine.ts` | Cap at the last frame; clamp; use the right side's rule |
 
 ### Compare and projector
 
@@ -1225,10 +1210,7 @@ The code looked right when reviewed, but nothing would fail if it broke.
 | NT27 | The keep question: a failed release doesn't undo the keep; only declined files are released |
 | NT28 | Deleting a playlist includes hidden items in its Undo copy |
 | NT29 | Both sides count as open during the missing check, and a change asks again |
-| NT34 | An overtaken drawings read writes nothing |
 | NT35 | Leaving the player asks about both sides before switching |
-| NT36 | The save plan: which picture, unfiltered base, which token |
-| NT37 | `drawShapesToCanvas` draws every kind except the laser, without the filter |
 | NT38 | Undo of a removed group keeps its missing recordings |
 | NT39 | Import stays disabled until every question is answered |
 | NT41 | The export dialog's choices reach the request unchanged |

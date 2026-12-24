@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { Shape } from '@shared/types'
-import { applyRedo, applyUndo, buildDraggableShape, clientToMediaPoint, computeFitScale, eraseHits, hitTestShape, isEmptyShape, squareConstrain } from './drawingEngine'
+import { applyRedo, applyUndo, buildDraggableShape, clampToPicture, clientToMediaPoint, computeFitScale, eraseHits, hitTestShape, isEmptyShape, onPicture, squareConstrain } from './drawingEngine'
 
 const line: Shape = { id: 'a', kind: 'line', from: { x: 0, y: 0 }, to: { x: 10, y: 0 }, color: '#fff', width: 2 }
 const box: Shape = { id: 'b', kind: 'rect', from: { x: 20, y: 20 }, to: { x: 30, y: 30 }, color: '#fff', width: 2 }
@@ -119,5 +119,37 @@ describe('eraseHits (F56)', () => {
   it('keeps the same list when nothing is hit', () => {
     const shapes = [a, b]
     expect(eraseHits(shapes, new Set(), { x: 5, y: 25 }, 2).remaining).toBe(shapes)
+  })
+})
+
+describe('erasing (N96)', () => {
+  const at = (id: string): Shape => ({ id, kind: 'rect', from: { x: 0, y: 0 }, to: { x: 9, y: 9 }, color: '#fff', width: 1 })
+  const ids = (shapes: readonly Shape[]): string => shapes.map((s) => s.id).join('')
+
+  it('hits a pen stroke between its recorded points', () => {
+    const fast: Shape = { id: 'p', kind: 'pen', points: [{ x: 0, y: 0 }, { x: 100, y: 0 }], color: '#fff', width: 1 }
+    expect(hitTestShape(fast, { x: 50, y: 3 }, 5)).toBe(true)
+    expect(hitTestShape(fast, { x: 50, y: 9 }, 5)).toBe(false)
+  })
+  it('puts erased shapes back in their places, whatever order they were erased in', () => {
+    const undo = (left: string, removed: string): string =>
+      ids(applyUndo([...left].map(at), { type: 'erase', removed: [...removed].map(at), order: [...'abcd'] }))
+    expect(undo('bd', 'ca')).toBe('abcd')
+    expect(undo('cd', 'ab')).toBe('abcd')
+    expect(undo('', 'dbca')).toBe('abcd')
+    // Saved shapes that loaded meanwhile stay at the bottom.
+    expect(undo('xcd', 'a')).toBe('xacd')
+  })
+})
+
+describe('staying on the picture (N99)', () => {
+  it('knows a press outside, and clamps a drag', () => {
+    expect(onPicture({ x: 0, y: 100 }, 200, 100)).toBe(true)
+    expect(onPicture({ x: -1, y: 5 }, 200, 100)).toBe(false)
+    expect(clampToPicture({ x: 250, y: -5 }, 200, 100)).toEqual({ x: 200, y: 0 })
+  })
+  it('keeps a square a square at the edge', () => {
+    expect(squareConstrain({ x: 150, y: 50 }, { x: 260, y: 90 }, { w: 200, h: 100 })).toEqual({ x: 200, y: 100 })
+    expect(squareConstrain({ x: 20, y: 50 }, { x: -60, y: 60 }, { w: 200, h: 100 })).toEqual({ x: 0, y: 70 })
   })
 })

@@ -146,7 +146,7 @@ export default function NewFromFolderDialog({ initialFolderPath, onClose }: Prop
   return (
     <div
       {...dialog.backdropProps}
-      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 40 }}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,.5)', display: 'flex', alignItems: 'center', justifyContent: 'center', zIndex: 44 }}
     >
       <div
         {...dialog.panelProps}
