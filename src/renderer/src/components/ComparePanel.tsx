@@ -1,7 +1,7 @@
 import { forwardRef, useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react'
 import { hevcSupported } from '../lib/hevcSupport'
 import { applyPlaybackSpeed } from '../lib/projectorMirror'
-import type { Annotation, Shape } from '@shared/types'
+import type { Annotation, AnnotationView, Shape } from '@shared/types'
 import { useAppStore } from '../state/store'
 import { linkApplies, planLinkedFollow, rightVideoLoops } from '../lib/compareRules'
 import { toFileUrl } from '../lib/fileUrl'
@@ -11,7 +11,8 @@ import { useSideDrawing, type SideDrawingSettings } from '../lib/useSideDrawing'
 import { registerDrawingSide } from '../lib/drawingHandoff'
 import { parseSavedShapes, unsavedDrawingCount } from '../lib/annotationDiff'
 import { mayAdopt, tokenAfterRead, tokenAfterSave, tokenFor } from '../lib/annotationToken'
-import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
+import { useShownPicture } from '../lib/useShownPicture'
+import { DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, zoomAt, type SideView } from '../lib/sideView'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { ComparePaneHeader } from './CompareToolbar'
 import { mediaDisplayScale, panToMedia } from '../lib/projectorPan'
@@ -21,10 +22,12 @@ export interface ComparePanelCaptureSource {
   el: HTMLVideoElement | HTMLImageElement
   width: number
   height: number
+  /** The filter `el` is shown under. */
+  filter: string
   /** 0 for an image-kind recording, which has no time axis. */
   currentTime: number
   /**
-   * Saved drawings to draw over `el` to get the picture as saved: set while draw mode shows an annotated
+   * Saved drawings to draw over `el` to get the picture as saved: set while this side shows an annotated
    * picture's clean base, so C saves the same picture in and out of draw mode (F67).
    */
   burnedShapes?: Shape[]
@@ -38,7 +41,7 @@ export interface ComparePanelHandle {
   /** The same, read-only (a label being typed is included but not committed) -- for the Both capture. */
   peekShapes(): Shape[]
   /** Time and live drawings for the projector mirror (read on demand, not kept in Stage state). */
-  getMirror(): { time: number; playing: boolean; shapes: Shape[]; baseImagePath: string | null; burnedShapeIds?: string[]; view: SideView }
+  getMirror(): { time: number; playing: boolean; shapes: Shape[]; baseImagePath: string | null; burnedShapeIds?: string[]; viewInFile?: boolean; view: SideView }
   /** The saved annotation of the picture on this side (null for videos and un-annotated pictures). */
   getAnnotation(): Annotation | null
   /** This side's version token for `recordingId` (sent with an in-place save); null when none is known. */
@@ -47,15 +50,15 @@ export interface ComparePanelHandle {
    * After this side's in-place save: takes `savedShapesJson` as burned in straight away (and
    * `updatedAt`, the save result's version token, so a quick second save isn't refused), then re-reads the annotation.
    */
-  reloadAnnotation(savedShapesJson: string, updatedAt?: string): void
+  reloadAnnotation(savedShapesJson: string, updatedAt: string | undefined, view: AnnotationView): void
   /**
    * The picture shown here was saved elsewhere (the other side, or a "Save as new picture" that
-   * moved this side's edits into a copy): this layer becomes `saved`'s shapes, history cleared,
+   * moved this side's edits into a copy): this layer becomes `saved`'s shapes and brightness, history cleared,
    * and its version token becomes `saved.updatedAt`. Without `force`, only when this side has
    * no unsaved drawings (otherwise it keeps its layer and old token, so its next save is refused).
    * True when adopted.
    */
-  adoptSaved(recordingId: number, saved: { shapesJson: string; updatedAt: string }, force?: boolean): boolean
+  adoptSaved(recordingId: number, saved: { shapesJson: string; updatedAt: string; view?: AnnotationView | null }, force?: boolean): boolean
   undo(): void
   redo(): void
   /** False when there was nothing to clear. */
@@ -159,31 +162,40 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   const tokenRef = drawing.tokenRef
   useEffect(() => {
     setAnnotation(null)
-    viewSeededRef.current = null
+    setViewSeededFor(null)
     loadAnnotation(compareRecording)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [compareRecording?.id, compareRecording?.kind, loadAnnotation])
   // Ids/content of the shapes burned into the annotated file on disk.
   const savedById = useMemo(() => parseSavedShapes(annotation?.shapesJson), [annotation])
   // The recording whose saved brightness/contrast this side has taken (once per recording, D9).
-  const viewSeededRef = useRef<number | null>(null)
+  const [viewSeededFor, setViewSeededFor] = useState<number | null>(null)
   useEffect(() => {
     if (annotation && annotation.recordingId === compareRecording?.id) {
       tokenRef.current = tokenAfterRead(tokenRef.current, annotation)
       drawing.seed([...savedById.values()])
       // D9: re-editing starts from the brightness/contrast baked into the saved picture.
       const saved = annotation.view
-      if (saved && viewSeededRef.current !== annotation.recordingId) {
-        viewSeededRef.current = annotation.recordingId
-        onViewChangeRef.current((v) => ({ ...v, brightness: saved.brightness, contrast: saved.contrast }))
+      if (viewSeededFor !== annotation.recordingId) {
+        setViewSeededFor(annotation.recordingId)
+        if (saved) onViewChangeRef.current((v) => ({ ...v, brightness: saved.brightness, contrast: saved.contrast }))
       }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotation])
-  // While drawing on an annotated picture: its pristine base with every shape;
-  // otherwise the annotated file with only the shapes not yet burned into it.
-  const showingBase = drawMode && activePane === 1 && !!annotation
-  const shownShapes = showingBase ? drawing.shapes : drawing.shapes.filter((sh) => !savedById.has(sh.id))
+  // While drawing on an annotated picture, or at another brightness than its saved one: its pristine base
+  // with every shape; otherwise the annotated file with only the shapes not yet burned into it.
+  const picture = useShownPicture({
+    recordingId: compareRecording?.id ?? null,
+    fileSrc: compareRecording?.kind === 'image' && playbackPath ? toFileUrl(playbackPath, thumbVersion) : null,
+    annotation,
+    viewSeededFor,
+    drawing: drawMode && activePane === 1,
+    view,
+    version: thumbVersion
+  })
+  const shapesOver = (base: boolean): Shape[] => (base ? drawing.shapes : drawing.shapes.filter((sh) => !savedById.has(sh.id)))
+  const shownShapes = shapesOver(picture.showsBase)
   const unsavedCount = useMemo(
     () => unsavedDrawingCount(drawing.shapes, drawing.saved, savedById, null),
     [drawing.shapes, drawing.saved, savedById]
@@ -204,8 +216,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
 
   // A label being edited is hidden under its editor (like the main stage).
   const editingId = drawing.textDraft?.editing?.id ?? null
-  const visibleShapes = editingId ? shownShapes.filter((sh) => sh.id !== editingId) : shownShapes
-  const liveShapes = drawing.inProgress ? [...visibleShapes, ...drawing.laser, drawing.inProgress] : [...visibleShapes, ...drawing.laser]
+  const live = (shapes: Shape[]): Shape[] => [...shapes.filter((sh) => sh.id !== editingId), ...drawing.laser, ...(drawing.inProgress ? [drawing.inProgress] : [])]
+  const liveShapes = live(shownShapes)
   // Toolbar state: only when it actually changes (Stage re-renders on it).
   useEffect(() => {
     onStateChange({ canUndo: drawing.canUndo, canRedo: drawing.canRedo, unsavedCount })
@@ -217,16 +229,16 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
     useAppStore.setState({ compareRightUnsaved: rightUnsaved })
   }, [rightUnsaved])
   // Time (for Swap) and the projector mirror: no Stage state, just a nudge.
-  const baseImagePath = showingBase && annotation ? annotation.basePath : null
+  const baseImagePath = picture.wantsBase && annotation ? annotation.basePath : null
   // The recording this side's time, drawings and view belong to: it catches up with a new one in the
   // same update that resets them, so the projector never gets the old file's under the new id.
   const [mirrorOwnerId, setMirrorOwnerId] = useState<number | null>(null)
-  type Mirrored = { time: number; shapes: Shape[]; baseImagePath: string | null; burnedShapeIds?: string[]; view: SideView }
+  type Mirrored = { time: number; shapes: Shape[]; baseImagePath: string | null; burnedShapeIds?: string[]; viewInFile?: boolean; view: SideView }
   const mirrorRef = useRef<Mirrored>({ time: 0, shapes: [], baseImagePath: null, view })
   mirrorRef.current = whenOwned<Mirrored>(
     mirrorOwnerId,
     compareRecording?.id ?? null,
-    () => ({ time: currentTime, shapes: liveShapes, baseImagePath, burnedShapeIds: baseImagePath ? [...savedById.keys()] : undefined, view }),
+    () => ({ time: currentTime, shapes: live(shapesOver(picture.wantsBase)), viewInFile: picture.viewInFile, baseImagePath, burnedShapeIds: baseImagePath ? [...savedById.keys()] : undefined, view }),
     { time: 0, shapes: [], baseImagePath: null, view: DEFAULT_SIDE_VIEW }
   )
   useEffect(() => {
@@ -235,7 +247,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   useEffect(() => {
     onMirrorChange()
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, editingId, savedById, view, mediaSize, mirrorOwnerId])
+  }, [currentTime, drawing.shapes, drawing.laser, drawing.inProgress, baseImagePath, picture.viewInFile, editingId, savedById, view, mediaSize, mirrorOwnerId])
   useEffect(() => () => useAppStore.setState({ compareRightUnsaved: 0, compareRightTime: 0 }), [])
   // The mirrored pan (media px) depends on this surface's size: re-push when it resizes on its own.
   const hasMirrorSurface = !!playbackPath && !!compareRecording
@@ -347,8 +359,9 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             el,
             width: el.naturalWidth,
             height: el.naturalHeight,
+            filter: picture.filter,
             currentTime: 0,
-            burnedShapes: baseImagePath ? [...savedById.values()] : undefined
+            burnedShapes: picture.showsBase ? [...savedById.values()] : undefined
           }
         }
         const el = videoRef.current
@@ -357,6 +370,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           el,
           width: el.videoWidth,
           height: el.videoHeight,
+          filter: picture.filter,
           currentTime: el.currentTime
         }
       },
@@ -378,10 +392,10 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       },
       getAnnotation: () => annotation,
       getToken: (recordingId) => tokenFor(tokenRef.current, recordingId),
-      reloadAnnotation(savedShapesJson, updatedAt) {
+      reloadAnnotation(savedShapesJson, updatedAt, savedView) {
         if (compareRecording) tokenRef.current = tokenAfterSave(tokenRef.current, compareRecording.id, updatedAt)
         // Right away, so the busted image doesn't show the just-saved shapes twice until the re-read lands.
-        setAnnotation((a) => (a ? { ...a, shapesJson: savedShapesJson, ...(updatedAt ? { updatedAt } : {}) } : a))
+        setAnnotation((a) => (a ? { ...a, shapesJson: savedShapesJson, view: savedView, ...(updatedAt ? { updatedAt } : {}) } : a))
         loadAnnotation(compareRecording)
       },
       adoptSaved(recordingId, saved, force = false) {
@@ -401,7 +415,11 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
         annotationReqRef.current++
         if (drawing.textDraft) drawing.cancelText()
         drawing.replaceWithSaved([...parseSavedShapes(saved.shapesJson).values()])
-        setAnnotation((a) => (a && a.recordingId === recordingId ? { ...a, shapesJson: saved.shapesJson, updatedAt: saved.updatedAt } : a))
+        // N85: its brightness too, or this side's next save would undo it.
+        const taken = saved.view
+        setViewSeededFor(recordingId)
+        if (taken) onViewChangeRef.current((v) => ({ ...v, brightness: taken.brightness, contrast: taken.contrast }))
+        setAnnotation((a) => (a && a.recordingId === recordingId ? { ...a, shapesJson: saved.shapesJson, updatedAt: saved.updatedAt, view: taken ?? a.view } : a))
         return true
       },
       undo: drawing.undo,
@@ -428,7 +446,7 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       }
     }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [compareRecording, playbackPath, loadError, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, rightUnsaved, mediaSize, baseImagePath, savedById]
+    [compareRecording, playbackPath, loadError, drawing, shownShapes, annotation, loadAnnotation, unsavedCount, rightUnsaved, mediaSize, picture.showsBase, picture.filter, savedById]
   )
 
   // The label editor is placed for the view it opened in: a zoom or pan commits it (like clicking elsewhere).
@@ -623,22 +641,27 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
             {compareRecording.kind === 'image' ? (
               <img
                 ref={imgRef}
-                src={baseImagePath ? toFileUrl(baseImagePath) : toFileUrl(playbackPath, thumbVersion)}
+                src={picture.src ?? undefined}
                 alt={maskForDisplay(compareRecording.fileName)}
                 draggable={false}
-                onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
+                onLoad={(e) => {
+                  setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
+                  picture.onLoad()
+                }}
                 onError={() => {
+                  // A base that can't be shown: the saved file stands in for it.
+                  if (picture.onError()) return
                   setMediaSize(null)
                   setLoadError(true)
                 }}
-                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: picture.filter }}
               />
             ) : (
               <video
                 ref={videoRef}
                 src={toFileUrl(playbackPath)}
                 loop={rightVideoLoops(repeat, linkActive)}
-                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: viewFilterCss(view) }}
+                style={{ width: '100%', height: '100%', objectFit: 'contain', display: 'block', filter: picture.filter }}
                 onLoadedMetadata={(e) => {
                   const el = e.currentTarget
                   applyPlaybackSpeed(el, speed)

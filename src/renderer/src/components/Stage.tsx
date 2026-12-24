@@ -6,6 +6,7 @@ import { isTypingTarget } from '../lib/isTypingTarget'
 import { DrawingLayer, drawShapesToCanvas } from '../lib/drawingShapes'
 import { countPendingSavedEdits, mergeSavedShapes, parseSavedShapes, shapesNotInSnapshot, snapshotSaved, type SavedSnapshot } from '../lib/annotationDiff'
 import { BRIGHTNESS_DEFAULT, CONTRAST_DEFAULT, DEFAULT_SIDE_VIEW, ZOOM_MAX, ZOOM_MIN, ZOOM_STEP, ZOOM_TOGGLE, clampZoom, viewFilterCss, zoomAt, type SideView } from '../lib/sideView'
+import { useShownPicture } from '../lib/useShownPicture'
 import { SPACE_IDLE, boxOrClickView, minimapViewport, panForMapPoint, rightClickView, spaceCancel, spaceDrag, spacePress, spaceRelease, type SpaceHold } from '../lib/zoomMode'
 import { formatTime, stageInfoLine } from '../lib/playerChrome'
 import { applyPlaybackSpeed, frozenPayload, idlePayload, stillPayload, whenOwned } from '../lib/projectorMirror'
@@ -29,7 +30,7 @@ import DrawToolbar, {
   type TextSizePresetKey,
   type WidthPresetKey
 } from './DrawToolbar'
-import type { Annotation, DrawTool, Point, ProjectorSyncPayload, Recording, SaveResult, SaveWarning, Shape } from '@shared/types'
+import type { Annotation, AnnotationView, DrawTool, Point, ProjectorSyncPayload, Recording, SaveResult, SaveWarning, Shape } from '@shared/types'
 import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import Masked from './Masked'
 import LeaveDrawingsDialog from './LeaveDrawingsDialog'
@@ -278,7 +279,10 @@ export default function Stage(): JSX.Element {
   projectorOpenRef.current = projectorOpen
   const fps = selectedRecording?.fps ?? null
   const frameCount = selectedRecording?.frameCount ?? null
-  const filterCss = `brightness(${brightness}%) contrast(${contrast}%)`
+  const filterCss = viewFilterCss({ brightness, contrast })
+  // The recording whose saved brightness/contrast the left side has taken (once per recording, D9). Apart from
+  // the drawings' own mark: Swap hands drawings over, not brightness (N85).
+  const [viewSeededFor, setViewSeededFor] = useState<number | null>(null)
 
   useEffect(() => {
     setPlaying(false)
@@ -288,8 +292,12 @@ export default function Stage(): JSX.Element {
     setZoomMode(false)
     zoomBoxRef.current = null
     setZoomBox(null)
-    setBrightness(BRIGHTNESS_DEFAULT)
-    setContrast(CONTRAST_DEFAULT)
+    // Saved values may have been taken before the path came: they stay.
+    if (viewSeededFor === null || viewSeededFor !== selectedRecording?.id) {
+      setBrightness(BRIGHTNESS_DEFAULT)
+      setContrast(CONTRAST_DEFAULT)
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [playbackPath])
 
   // Drawing layers are per-recording and in-memory only -- clear them (but
@@ -310,6 +318,7 @@ export default function Stage(): JSX.Element {
     setPan({ x: 0, y: 0 })
     setBrightness(BRIGHTNESS_DEFAULT)
     setContrast(CONTRAST_DEFAULT)
+    setViewSeededFor(null)
     setShapes(restored.shapes)
     setUndoStack(restored.undoStack)
     setRedoStack(restored.redoStack)
@@ -345,14 +354,18 @@ export default function Stage(): JSX.Element {
     // only. A later re-read (re-selecting the same recording) must not advance it while the layer
     // still holds the older drawings -- only a save result or an adopt does.
     leftTokenRef.current = tokenAfterRead(leftTokenRef.current, annotation)
-    if (!annotation || seededForRecordingRef.current === annotation.recordingId) return
-    seededForRecordingRef.current = annotation.recordingId
+    if (!annotation) return
     // D9: re-editing starts from the brightness/contrast baked into the saved picture, so a save
     // doesn't silently bring it back to 100%.
-    if (annotation.view) {
-      setBrightness(annotation.view.brightness)
-      setContrast(annotation.view.contrast)
+    if (viewSeededFor !== annotation.recordingId) {
+      setViewSeededFor(annotation.recordingId)
+      if (annotation.view) {
+        setBrightness(annotation.view.brightness)
+        setContrast(annotation.view.contrast)
+      }
     }
+    if (seededForRecordingRef.current === annotation.recordingId) return
+    seededForRecordingRef.current = annotation.recordingId
     try {
       const parsed: unknown = JSON.parse(annotation.shapesJson)
       if (Array.isArray(parsed)) {
@@ -362,6 +375,7 @@ export default function Stage(): JSX.Element {
     } catch {
       // Corrupt shapesJson -- leave shapes as they are.
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [annotation])
 
   // Swap snapshots this side's layer to hand it to the right (guide §7). The
@@ -392,7 +406,18 @@ export default function Stage(): JSX.Element {
   // always), overlaying those shapes again would draw them twice.
   const savedShapesById = useMemo(() => parseSavedShapes(annotation?.shapesJson), [annotation])
   const savedShapeIds = useMemo(() => new Set(savedShapesById.keys()), [savedShapesById])
-  const showingBase = drawMode && !!annotation
+  // While drawing on an annotated picture, or at another brightness than its saved one, its pristine base is
+  // shown instead of the public annotated file (which already has the saved shapes and brightness burned in),
+  // so the live view and the Ctrl+S composite both start from clean pixels.
+  const picture = useShownPicture({
+    recordingId: selectedRecording?.id ?? null,
+    fileSrc: isImage && playbackPath ? toFileUrl(playbackPath, thumbVersion) : null,
+    annotation,
+    viewSeededFor,
+    drawing: drawMode,
+    view: { brightness, contrast },
+    version: thumbVersion
+  })
   const unsavedShapes = useMemo(() => shapes.filter((s) => !savedShapeIds.has(s.id)), [shapes, savedShapeIds])
   // Saved (burned-in) shapes that were since erased, cleared, moved or edited.
   // Those changes only reach the annotated file -- and so the stage outside
@@ -436,16 +461,9 @@ export default function Stage(): JSX.Element {
         ]
           .filter(Boolean)
           .join('; ') + ' — click to edit'
-  const stageShapes = showingBase ? shapes : unsavedShapes
-
-  // While drawing on an annotated picture, show its pristine base instead of
-  // the public annotated file (which already has the saved shapes burned in),
-  // so the live view and the Ctrl+S composite both start from clean pixels.
-  const imageSrc = playbackPath
-    ? drawMode && annotation
-      ? toFileUrl(annotation.basePath)
-      : toFileUrl(playbackPath, thumbVersion)
-    : null
+  const stageShapes = picture.showsBase ? shapes : unsavedShapes
+  // The projector loads its own images: it gets the shapes that go with the one asked for.
+  const projectedShapes = picture.wantsBase ? shapes : unsavedShapes
 
   function syncFrame(time: number): void {
     setCurrentTime(time)
@@ -732,7 +750,7 @@ export default function Stage(): JSX.Element {
     const capture = comparePanelRef.current?.getCaptureSource()
     if (!target || !capture || !capture.width || !capture.height) return false
     const frame = target.fps ? Math.round(capture.currentTime * target.fps) : 0
-    framePng({ source: capture.el, width: capture.width, height: capture.height, filter: viewFilterCss(rightView), shapes: capture.burnedShapes })
+    framePng({ source: capture.el, width: capture.width, height: capture.height, filter: capture.filter, shapes: capture.burnedShapes })
       .then((buf) => window.api.library.saveCapture(target.id, frame, buf))
       .then((res) => onCaptureSaved(res, target.id))
       .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
@@ -773,7 +791,7 @@ export default function Stage(): JSX.Element {
     }
 
     try {
-      ctx.filter = filterCss
+      ctx.filter = picture.filter
       ctx.drawImage(mainSource, 0, 0, mainDrawWidth, targetHeight)
       ctx.filter = 'none'
       // Each side's drawings, scaled from its own media pixels (laser strokes are skipped).
@@ -781,7 +799,7 @@ export default function Stage(): JSX.Element {
       ctx.scale(mainDrawWidth / mainWidth, targetHeight / mainHeight)
       drawShapesToCanvas(ctx, stageShapes)
       ctx.restore()
-      ctx.filter = viewFilterCss(rightView)
+      ctx.filter = compareCapture.filter
       ctx.drawImage(compareCapture.el, mainDrawWidth, 0, compareDrawWidth, targetHeight)
       ctx.filter = 'none'
       const rightShapes = comparePanelRef.current?.peekShapes() ?? []
@@ -828,12 +846,12 @@ export default function Stage(): JSX.Element {
       showToast('Nothing to capture yet.')
       return
     }
-    // F67: draw mode shows an annotated picture's clean base; its saved drawings go back on, so C saves
+    // F67: over an annotated picture's clean base, its saved drawings go back on, so C saves
     // the picture as it is saved in either mode (drawings not yet saved are never part of C).
-    const burned = img && showingBase ? [...savedShapesById.values()] : undefined
+    const burned = img && picture.showsBase ? [...savedShapesById.values()] : undefined
     const recordingId = selectedRecording.id
     // The on-screen brightness/contrast is baked in, so the saved PNG matches what's visible.
-    framePng({ source, width, height, filter: filterCss, shapes: burned })
+    framePng({ source, width, height, filter: picture.filter, shapes: burned })
       .then((buf) => window.api.library.saveCapture(recordingId, frame, buf))
       .then((res) => onCaptureSaved(res, recordingId))
       .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
@@ -932,13 +950,19 @@ export default function Stage(): JSX.Element {
     setShapes([...parseSavedShapes(saved.shapesJson).values()])
     setUndoStack([])
     setRedoStack([])
+    // N85: its brightness too, or this side's next save would undo it.
+    setViewSeededFor(recordingId)
+    if (saved.view) {
+      setBrightness(saved.view.brightness)
+      setContrast(saved.view.contrast)
+    }
     seededForRecordingRef.current = recordingId
     leftTokenRef.current = tokenAfterSave(leftTokenRef.current, recordingId, saved.updatedAt)
     useAppStore.setState({ annotation: saved })
   }
 
   /** After the right side saved `recordingId` in place: the left adopts it if it shows that picture with no unsaved drawings. */
-  function adoptOnLeftIfClean(recordingId: number, shapesJson: string, updatedAt: string): void {
+  function adoptOnLeftIfClean(recordingId: number, shapesJson: string, updatedAt: string, view: AnnotationView): void {
     const { annotation: current, selectedRecording: shown } = useAppStore.getState()
     // Not loaded yet: its pending read brings the new version anyway. Unsaved drawings stay,
     // with the old token: the left's next save is refused instead.
@@ -949,13 +973,13 @@ export default function Stage(): JSX.Element {
       unsavedCount: hasUnsavedDrawingsRef.current ? 1 : 0
     })
     if (!may || !current) return
-    adoptSavedOnLeft(recordingId, { ...current, shapesJson, updatedAt })
+    adoptSavedOnLeft(recordingId, { ...current, shapesJson, updatedAt, view })
   }
 
   /** After the left saved `recordingId` in place: the right adopts it if it shows that picture with no unsaved drawings. */
-  function adoptOnRightIfClean(recordingId: number, shapesJson: string, updatedAt: string): void {
+  function adoptOnRightIfClean(recordingId: number, shapesJson: string, updatedAt: string, view: AnnotationView): void {
     const { compareOpen: open, compareRecording: right } = useAppStore.getState()
-    if (open && right?.id === recordingId) comparePanelRef.current?.adoptSaved(recordingId, { shapesJson, updatedAt })
+    if (open && right?.id === recordingId) comparePanelRef.current?.adoptSaved(recordingId, { shapesJson, updatedAt, view })
   }
 
   function activeUndo(): void {
@@ -1026,8 +1050,8 @@ export default function Stage(): JSX.Element {
           rightInPlaceSavingRef.current = false
           // If the drawings weren't recorded, keep the old saved set: the next save re-sends them all anyway.
           if (!warnings.includes('shapes-not-recorded')) {
-            if (stillShown()) comparePanelRef.current?.reloadAnnotation(shapesJson, annotationUpdatedAt)
-            if (annotationUpdatedAt) adoptOnLeftIfClean(target.id, shapesJson, annotationUpdatedAt)
+            if (stillShown()) comparePanelRef.current?.reloadAnnotation(shapesJson, annotationUpdatedAt, view)
+            if (annotationUpdatedAt) adoptOnLeftIfClean(target.id, shapesJson, annotationUpdatedAt, view)
           }
           onLibrarySaved(`Saved right side to ${path}`, true, warnings)
         })
@@ -1163,7 +1187,7 @@ export default function Stage(): JSX.Element {
             useAppStore.setState((st) =>
               st.annotation?.recordingId === recordingId ? { annotation: { ...st.annotation, shapesJson, view, updatedAt: annotationUpdatedAt } } : {}
             )
-            adoptOnRightIfClean(recordingId, shapesJson, annotationUpdatedAt)
+            adoptOnRightIfClean(recordingId, shapesJson, annotationUpdatedAt, view)
           }
           // Refresh the saved-shape set to what's now burned into the file
           // (the seed-once guard keeps this from re-merging shapes).
@@ -1622,13 +1646,14 @@ export default function Stage(): JSX.Element {
       brightness,
       contrast,
       // Mirror exactly what the Stage shows: while drawing on an annotated
-      // picture that's its pristine base with every shape (so pending edits to
+      // picture, or at a changed brightness, that's its pristine base with every shape (so pending edits to
       // saved drawings match); otherwise the annotated file at its current
       // version, overlaid only with shapes not yet burned into it.
-      shapes: [...stageShapes, ...laserStrokes],
+      shapes: [...projectedShapes, ...laserStrokes],
       inProgress: inProgress ?? null,
-      baseImagePath: showingBase && annotation ? annotation.basePath : null,
-      burnedShapeIds: showingBase && annotation ? [...savedShapeIds] : undefined,
+      baseImagePath: picture.wantsBase && annotation ? annotation.basePath : null,
+      burnedShapeIds: picture.wantsBase ? [...savedShapeIds] : undefined,
+      viewInFile: picture.viewInFile,
       playing,
       time: currentTime,
       speed: settings.playbackSpeed,
@@ -1647,7 +1672,7 @@ export default function Stage(): JSX.Element {
       if (syncStateRef.current) projectorMemory.send(syncStateRef.current)
     })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [projectorOpen, selectedRecording, viewOwnerId, currentFrame, playing, currentTime, zoom, pan, brightness, contrast, stageShapes, laserStrokes, inProgress, showingBase, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick, settings.playbackSpeed])
+  }, [projectorOpen, selectedRecording, viewOwnerId, currentFrame, playing, currentTime, zoom, pan, brightness, contrast, projectedShapes, laserStrokes, inProgress, picture.wantsBase, picture.viewInFile, annotation?.basePath, thumbVersion, hidePatientNames, compareOpen, compareRecording, compareMirrorTick, mediaSize, stagePaneTick, settings.playbackSpeed])
 
   // Leaving the Player tab freezes the projector, paused where both sides stand. A layout effect:
   // its cleanup runs while the video and the compare panel are still there to be read.
@@ -2402,11 +2427,15 @@ export default function Stage(): JSX.Element {
               {playbackPath && isImage ? (
                 <img
                   ref={imgRef}
-                  src={imageSrc ?? undefined}
+                  src={picture.src ?? undefined}
                   alt={mask(selectedRecording.fileName)}
                   draggable={false}
-                  onLoad={(e) => setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })}
-                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', filter: filterCss }}
+                  onLoad={(e) => {
+                    setMediaSize({ w: e.currentTarget.naturalWidth, h: e.currentTarget.naturalHeight })
+                    picture.onLoad()
+                  }}
+                  onError={() => picture.onError()}
+                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain', filter: picture.filter }}
                 />
               ) : playbackPath && isOther ? (
                 <UnpreviewablePlaceholder />

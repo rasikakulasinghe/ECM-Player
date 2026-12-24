@@ -1,5 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SIDE_VIEW, ZOOM_MAX, clampZoom, viewFilterCss, zoomAt } from './sideView'
+import { DEFAULT_SIDE_VIEW, ZOOM_MAX, clampZoom, pictureFilterCss, viewFilterCss, wantsCleanBase, zoomAt } from './sideView'
+
+describe('an annotated picture saved at 130% (N84)', () => {
+  const saved = { brightness: 130, contrast: 100 }
+  const at = (view: typeof saved, over: Partial<Parameters<typeof wantsCleanBase>[0]> = {}): boolean =>
+    wantsCleanBase({ drawing: false, seeded: true, view, savedView: saved, ...over })
+  it('reopened: the file as it is, never brightened a second time', () => {
+    expect(at(saved)).toBe(false)
+    expect(pictureFilterCss(saved, { base: false, viewInFile: true })).toBe('none')
+  })
+  it('at any other value, or while drawing: the clean base with the full values', () => {
+    expect(at({ brightness: 100, contrast: 100 })).toBe(true)
+    expect(at({ brightness: 130, contrast: 120 })).toBe(true)
+    expect(at(saved, { drawing: true })).toBe(true)
+    expect(pictureFilterCss(saved, { base: true, viewInFile: true })).toBe(viewFilterCss(saved))
+  })
+  it('does not compare before the saved values were taken', () => {
+    expect(at({ brightness: 100, contrast: 100 }, { seeded: false })).toBe(false)
+  })
+  it('takes a picture without recorded values as saved at 100%', () => {
+    expect(at({ brightness: 100, contrast: 100 }, { savedView: null })).toBe(false)
+    expect(at(saved, { savedView: null })).toBe(true)
+  })
+  it('a picture never annotated gets the full values over its file', () => {
+    expect(pictureFilterCss(saved, { base: false, viewInFile: false })).toBe(viewFilterCss(saved))
+  })
+})
 
 describe('sideView', () => {
   it('clamps zoom to its range', () => {

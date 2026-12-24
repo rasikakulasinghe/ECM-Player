@@ -1,4 +1,4 @@
-import type { Point } from '@shared/types'
+import type { AnnotationView, Point } from '@shared/types'
 
 export const ZOOM_MIN = 1
 export const ZOOM_MAX = 4
@@ -25,6 +25,24 @@ export function clampZoom(z: number): number {
 
 export function viewFilterCss(v: Pick<SideView, 'brightness' | 'contrast'>): string {
   return `brightness(${v.brightness}%) contrast(${v.contrast}%)`
+}
+
+// An annotated picture has two images: the file, with its saved brightness/contrast and drawings already in
+// it, and the clean base it was made from (N84).
+
+/**
+ * Whether the clean base is shown instead of the file: while drawing, and when the brightness or contrast is
+ * not the saved one. Brightening clips pixels for good, so the file can't be corrected to another value.
+ * `seeded`: this side has taken the saved values; before that its own say nothing.
+ */
+export function wantsCleanBase(input: { drawing: boolean; seeded: boolean; view: AnnotationView; savedView: AnnotationView | null | undefined }): boolean {
+  const saved = input.savedView ?? DEFAULT_SIDE_VIEW
+  return input.drawing || (input.seeded && (input.view.brightness !== saved.brightness || input.view.contrast !== saved.contrast))
+}
+
+/** The filter over the image painted now: none over a file that already has the brightness in it, else the full one. */
+export function pictureFilterCss(view: AnnotationView, shown: { base: boolean; viewInFile: boolean }): string {
+  return shown.viewInFile && !shown.base ? 'none' : viewFilterCss(view)
 }
 
 /**

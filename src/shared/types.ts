@@ -616,11 +616,13 @@ export interface ProjectorSyncPayload {
   /** The shape currently being drawn, if any -- so the projector mirrors mid-stroke too. */
   inProgress?: Shape | null
   /**
-   * Set while the Stage shows an annotated picture's pristine base (draw mode):
+   * Set while the Stage shows an annotated picture's pristine base (draw mode, or a changed brightness):
    * the projector shows this image with `shapes` (all of them) instead of the
    * burned-in file, so erased/moved saved drawings match the presenter's screen.
    */
   baseImagePath?: string | null
+  /** The file itself already has the brightness/contrast in it: they apply over the base only (N84). */
+  viewInFile?: boolean
   /** The Stage is playing (the projector plays along instead of only seeking). */
   playing?: boolean
   /** The Stage's position in seconds (works without a known frame rate). */
@@ -646,8 +648,10 @@ export interface ProjectorSyncPayload {
     /** The right side's video is running: the projector plays it too instead of seeking along. */
     playing?: boolean
     shapes: Shape[]
-    /** Set while drawing on an annotated picture: show its pristine base. */
+    /** Set while that side shows an annotated picture's pristine base. */
     baseImagePath?: string | null
+    /** As for the main side. */
+    viewInFile?: boolean
     /** With `baseImagePath`: shapes already in the annotated file, left out if that file has to stand in. */
     burnedShapeIds?: string[]
     /** That side's magnifier and sun; `pan` in native media px, like the main side's. */

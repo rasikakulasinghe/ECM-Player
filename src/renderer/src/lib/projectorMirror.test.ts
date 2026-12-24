@@ -113,6 +113,10 @@ describe('stillPayload', () => {
 })
 
 describe('frozenPayload', () => {
+  it('still says the saved brightness is in the file, also once a discarded side falls back to it (N84)', () => {
+    const f = frozenPayload({ ...live, brightness: 130, viewInFile: true, baseImagePath: 'C:/base.png' }, { discardLeft: true })
+    expect(f).toMatchObject({ baseImagePath: null, viewInFile: true, brightness: 130 })
+  })
   it('pauses at the given positions and drops the stroke in progress and laser', () => {
     const f = frozenPayload(live, { time: 2.2, frame: 55, compareTime: 5.2 })
     expect(f).toMatchObject({ playing: false, time: 2.2, frame: 55, zoom: 2, inProgress: null, shapes: [line] })
