@@ -128,6 +128,54 @@ describe('parseDicomDir structure (T12)', () => {
     expect(result.files.get('1.1')).toEqual([join(root, 'IMG', 'A1'), join(root, 'IMG', 'A2')])
   })
 
+  const numbered = (f: string, n: string): Buffer[] => [...img(f), element(0x0020, 0x0013, 'IS', n)]
+
+  it('puts the files in instance order; ties and missing numbers keep the directory’s order, missing last (N32)', async () => {
+    const files = ['F1', 'F2', 'F3', 'F4', 'F5', 'F6']
+    const content = dicomDir([
+      record('PATIENT', element(0x0010, 0x0020, 'LO', 'P1')),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '1.1')),
+      numbered('F1', '10'),
+      img('F2'),
+      numbered('F3', '2'),
+      numbered('F4', '1'),
+      img('F5'),
+      numbered('F6', '2')
+    ])
+    const root = disc('shuffled', files, content)
+    const result = await parseDicomDir(root)
+    expect(result.files.get('1.1')).toEqual(['F4', 'F3', 'F6', 'F1', 'F2', 'F5'].map((f) => join(root, 'IMG', f)))
+  })
+
+  it('joins a series listed twice, with every file once (N36)', async () => {
+    const content = dicomDir([
+      record('PATIENT', element(0x0010, 0x0020, 'LO', 'P1')),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '1.1')),
+      numbered('F3', '3'),
+      numbered('F1', '1'),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '1.2')),
+      img('G1'),
+      record('SERIES', element(0x0020, 0x000e, 'UI', '1.1')),
+      numbered('F2', '2'),
+      numbered('F3', '3')
+    ])
+    const root = disc('twice', ['F1', 'F2', 'F3', 'G1'], content)
+    const result = await parseDicomDir(root)
+    expect(result.series.map((s) => [s.seriesUid, s.instanceCount])).toEqual([
+      ['1.1', 3],
+      ['1.2', 1]
+    ])
+    expect(result.files.get('1.1')).toEqual(['F1', 'F2', 'F3'].map((f) => join(root, 'IMG', f)))
+  })
+
+  it('makes the key of a series without a UID from the directory’s order, so saved jobs still find it (N32)', async () => {
+    const content = dicomDir([record('PATIENT', element(0x0010, 0x0020, 'LO', 'P1')), record('SERIES'), numbered('F2', '2'), numbered('F1', '1')])
+    const root = disc('no-uid', ['F1', 'F2'], content)
+    const [series] = (await parseDicomDir(root)).series
+    const refs = ['IMG\\F2', 'IMG\\F1']
+    expect(series.seriesUid).toBe(seriesKeys([{ seriesUid: '', patientId: 'P1', patientName: 'Unknown patient', studyDate: null, seriesDescription: 'Series', refs }])[0])
+  })
+
   it('leaves out a series with no images', async () => {
     const content = dicomDir([
       record('PATIENT', element(0x0010, 0x0010, 'PN', 'ONE^A')),

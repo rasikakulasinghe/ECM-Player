@@ -1,7 +1,7 @@
 import { createHash } from 'node:crypto'
 import { existsSync } from 'node:fs'
 import { basename, dirname, extname, join } from 'node:path'
-import { isDicomFile, readInstanceHeader, type DicomInstanceHeader } from './dicomHeader'
+import { byInstanceNumber, isDicomFile, readInstanceHeader, type DicomInstanceHeader } from './dicomHeader'
 import { isUnder } from './discCopies'
 import { walkFiles } from './folderWalk'
 import { IMAGE_EXT } from './mediaTypes'
@@ -38,11 +38,7 @@ export function groupSeries(headers: DicomInstanceHeader[]): DicomSeriesSummary[
   }
 
   return [...groups].map(([key, list]) => {
-    list.sort(
-      (a, b) =>
-        (a.instanceNumber ?? Number.MAX_SAFE_INTEGER) - (b.instanceNumber ?? Number.MAX_SAFE_INTEGER) ||
-        a.path.localeCompare(b.path, undefined, { numeric: true })
-    )
+    list.sort((a, b) => byInstanceNumber(a, b) || a.path.localeCompare(b.path, undefined, { numeric: true }))
     // The same instance copied into two places is listed once. The number is compared too: a faulty
     // anonymiser can give every instance one UID.
     const seen = new Set<string>()

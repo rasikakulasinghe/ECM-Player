@@ -3,10 +3,17 @@ import { readdir } from 'node:fs/promises'
 import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import * as dicomParser from 'dicom-parser'
+import { byInstanceNumber, instanceNumberOf } from './dicomHeader'
 import { resolveReferencedFile } from './dicomRefs'
+import { pathKey } from './pathKey'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
 
 // Electron-free reading of a DICOMDIR, so its error texts (CR-11) can be tested.
+
+interface DirInstance {
+  path: string
+  instanceNumber: number | null
+}
 
 export interface SeriesAccumulator {
   seriesUid: string
@@ -14,7 +21,8 @@ export interface SeriesAccumulator {
   patientName: string
   patientId: string
   studyDate: string | null
-  instanceFiles: string[]
+  /** In the directory's own order. */
+  instances: DirInstance[]
   /** The DICOMDIR's own references (Referenced File ID): the same on the disc and on a copy of it. */
   refs: string[]
 }
@@ -37,6 +45,26 @@ export function seriesKeys(list: readonly Pick<SeriesAccumulator, 'seriesUid' | 
   return list.map((s) => {
     if (!s.seriesUid) return `dicomdir-${sha1([s.patientId, s.patientName, s.studyDate, s.seriesDescription, s.refs])}`
     return patientsByUid.get(s.seriesUid)!.size > 1 ? `${s.seriesUid}#${sha1([s.patientId, s.patientName])}` : s.seriesUid
+  })
+}
+
+/**
+ * Joins the records of a series that the directory lists more than once (N36), then puts each series'
+ * files in instance order (N32), each file once. Ties and files without a number keep the directory's
+ * order, the latter last. The keys come first: they are made from the references in directory order, so
+ * jobs saved earlier still find their series.
+ */
+export function mergeSeries(list: readonly SeriesAccumulator[]): { key: string; series: SeriesAccumulator; files: string[] }[] {
+  const keys = seriesKeys(list)
+  const merged = new Map<string, SeriesAccumulator>()
+  list.forEach((s, i) => {
+    const first = merged.get(keys[i])
+    merged.set(keys[i], first ? { ...first, instances: [...first.instances, ...s.instances] } : s)
+  })
+  return [...merged].map(([key, series]) => {
+    const files = new Map<string, string>()
+    for (const { path } of [...series.instances].sort(byInstanceNumber)) if (!files.has(pathKey(path))) files.set(pathKey(path), path)
+    return { key, series, files: [...files.values()] }
   })
 }
 
@@ -116,14 +144,14 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
     } else if (recordType === 'STUDY') {
       currentStudyDate = rec.string('x00080020') ?? null
     } else if (recordType === 'SERIES') {
-      if (current && current.instanceFiles.length > 0) seriesList.push(current)
+      if (current && current.instances.length > 0) seriesList.push(current)
       current = {
         seriesUid: rec.string('x0020000e') ?? '',
         seriesDescription: rec.string('x0008103e') ?? 'Series',
         patientName: currentPatientName,
         patientId: currentPatientId,
         studyDate: currentStudyDate,
-        instanceFiles: [],
+        instances: [],
         refs: []
       }
     } else if (recordType === 'IMAGE' || recordType === 'PRIVATE') {
@@ -131,24 +159,24 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
       const ref = rec.string('x00041500')
       const filePath = resolveReferencedFile(folder, ref)
       if (filePath) {
-        current.instanceFiles.push(filePath)
+        current.instances.push({ path: filePath, instanceNumber: instanceNumberOf(rec) })
         current.refs.push(ref ?? '')
       } else missingFiles++
     }
   }
-  if (current && current.instanceFiles.length > 0) seriesList.push(current)
+  if (current && current.instances.length > 0) seriesList.push(current)
 
-  const keys = seriesKeys(seriesList)
-  const series: DicomSeriesSummary[] = seriesList.map((s, i) => ({
-    seriesUid: keys[i],
+  const merged = mergeSeries(seriesList)
+  const series: DicomSeriesSummary[] = merged.map(({ key, series: s, files }) => ({
+    seriesUid: key,
     seriesDescription: s.seriesDescription,
     patientName: s.patientName,
     patientId: s.patientId,
     studyDate: s.studyDate,
-    instanceCount: s.instanceFiles.length,
+    instanceCount: files.length,
     rootPath
   }))
 
   const errors = missingFiles > 0 ? [`${missingFiles} referenced file${missingFiles === 1 ? '' : 's'} could not be found on disk.`] : []
-  return { series, errors, files: new Map(seriesList.map((s, i) => [keys[i], s.instanceFiles])) }
+  return { series, errors, files: new Map(merged.map((m) => [m.key, m.files])) }
 }

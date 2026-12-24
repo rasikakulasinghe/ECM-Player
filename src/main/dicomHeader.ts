@@ -22,6 +22,17 @@ export interface DicomInstanceHeader {
   studyDate: string | null
 }
 
+/** Instance Number (0020,0013); null when there is none. */
+export function instanceNumberOf(ds: Pick<dicomParser.DataSet, 'string'>): number | null {
+  const n = Number.parseInt(ds.string('x00200013') ?? '', 10)
+  return Number.isNaN(n) ? null : n
+}
+
+/** Sort order of a series' files: by instance number, those without one last; 0 for a tie. */
+export function byInstanceNumber(a: { instanceNumber: number | null }, b: { instanceNumber: number | null }): number {
+  return (a.instanceNumber ?? Number.MAX_SAFE_INTEGER) - (b.instanceNumber ?? Number.MAX_SAFE_INTEGER)
+}
+
 /** True when `bytes` (the start of a file) carry the `DICM` marker after the 128-byte preamble. */
 export function hasDicomMarker(bytes: Uint8Array): boolean {
   return bytes.length >= 132 && bytes[128] === 0x44 && bytes[129] === 0x49 && bytes[130] === 0x43 && bytes[131] === 0x4d
@@ -66,14 +77,13 @@ export async function readInstanceHeader(path: string): Promise<DicomInstanceHea
         continue
       }
       if (!ds.uint16('x00280010') || !ds.uint16('x00280011')) return null
-      const instanceNumber = Number.parseInt(ds.string('x00200013') ?? '', 10)
       return {
         path,
         seriesUid: ds.string('x0020000e') ?? '',
         sopUid: ds.string('x00080018') ?? '',
         seriesDescription: ds.string('x0008103e') ?? '',
         seriesNumber: ds.string('x00200011') ?? '',
-        instanceNumber: Number.isNaN(instanceNumber) ? null : instanceNumber,
+        instanceNumber: instanceNumberOf(ds),
         patientName: (ds.string('x00100010') ?? '').replace(/\^/g, ' ').trim(),
         patientId: ds.string('x00100020') ?? '',
         studyDate: ds.string('x00080020') ?? null
