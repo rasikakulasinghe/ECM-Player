@@ -19,7 +19,7 @@ import { annotationAfterLoad } from '../lib/annotationAfterLoad'
 import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from '../lib/playQueueIndex'
 import { dropPlayStart } from '../lib/dropPlay'
 import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll } from '../lib/storeRules'
-import { restoreSummary } from './restorePlaylist'
+import { deletePlaylistThenReload, restorePlaylistItems, restoreSummary } from './restorePlaylist'
 import { INITIAL_SETTINGS } from './initialSettings'
 import { maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
@@ -268,7 +268,8 @@ interface AppState {
   loadPlaylists: () => Promise<void>
   createPlaylist: (name: string) => Promise<PlaylistSummary>
   renamePlaylist: (playlistId: number, name: string) => Promise<void>
-  removePlaylist: (playlistId: number) => Promise<void>
+  /** Rejects only when the delete failed; a list that couldn't be read again afterwards is in `reloadError`. */
+  removePlaylist: (playlistId: number) => Promise<{ reloadError: string | null }>
   /** Deletes a playlist immediately, then offers a 6s "Undo" toast that recreates it (best-effort) from a pre-delete snapshot. */
   deletePlaylistWithUndo: (playlistId: number) => Promise<void>
   /** Bumped by Settings › "Show tips again" so the first-run tips restart from tip 1. */
@@ -1042,7 +1043,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   createPlaylist: async (name) => {
     const playlist = await window.api.playlists.create(name)
-    await get().loadPlaylists()
+    // N107: it exists whether or not the list can be read again, so that failure is only reported.
+    try {
+      await get().loadPlaylists()
+    } catch (err) {
+      get().showToast(`The list of playlists could not be refreshed: ${cleanIpcError(err) || 'unknown error'}`, 5000)
+    }
     return playlist
   },
   renamePlaylist: async (playlistId, name) => {
@@ -1051,11 +1057,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (get().activePlaylistId === playlistId) await get().refreshActivePlaylist()
   },
   removePlaylist: async (playlistId) => {
-    await window.api.playlists.remove(playlistId)
-    await get().loadPlaylists()
-    if (get().activePlaylistId === playlistId) set({ activePlaylistId: null, playlistDetail: null })
-    const q = get().playQueue
-    if (q && q.playlistId !== null && q.playlistId === playlistId) get().stopPlayAll()
+    const { reloadError } = await deletePlaylistThenReload({
+      remove: () => window.api.playlists.remove(playlistId),
+      takeOutOfView: () => {
+        set((s) => ({ playlists: s.playlists.filter((p) => p.id !== playlistId) }))
+        if (get().activePlaylistId === playlistId) set({ activePlaylistId: null, playlistDetail: null })
+        const q = get().playQueue
+        if (q && q.playlistId !== null && q.playlistId === playlistId) get().stopPlayAll()
+      },
+      reload: () => get().loadPlaylists()
+    })
+    return { reloadError }
   },
   tipsReplay: 0,
   replayTips: () => {
@@ -1077,14 +1089,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     } catch {
       snapshot = null
     }
+    let reloadError: string | null
     try {
-      await get().removePlaylist(playlistId)
+      reloadError = (await get().removePlaylist(playlistId)).reloadError
     } catch (err) {
       get().showToast(`Could not delete playlist: ${cleanIpcError(err)}`)
       return
     }
+    if (reloadError) get().showToast(`${snapshot ? '' : 'Playlist deleted. '}The list of playlists could not be refreshed: ${reloadError}`, 5000)
     if (!snapshot) {
-      get().showToast('Playlist deleted.')
+      if (!reloadError) get().showToast('Playlist deleted.')
       return
     }
     get().showUndoToast(`Deleted "${maskForDisplay(snapshot.name)}".`, () => {
@@ -1092,24 +1106,19 @@ export const useAppStore = create<AppState>((set, get) => ({
     })
   },
   restorePlaylistFromSnapshot: async (snapshot) => {
-    const failures: string[] = []
-    let playlist: PlaylistSummary | null = null
+    let failures: string[]
     try {
-      playlist = await get().createPlaylist(snapshot.name)
+      failures = (
+        await restorePlaylistItems({
+          create: () => window.api.playlists.create(snapshot.name),
+          putBack: (playlistId) => window.api.playlists.restoreItems(playlistId, null, snapshot.items),
+          reload: () => get().loadPlaylists(),
+          open: (playlistId) => get().selectPlaylist(playlistId)
+        })
+      ).failures
     } catch (err) {
       get().showToast(`Could not restore "${maskForDisplay(snapshot.name)}": ${cleanIpcError(err)}`)
       return
-    }
-    try {
-      failures.push(...(await window.api.playlists.restoreItems(playlist.id, null, snapshot.items)))
-    } catch (err) {
-      failures.push(cleanIpcError(err))
-    }
-    try {
-      await get().loadPlaylists()
-      await get().selectPlaylist(playlist.id)
-    } catch (err) {
-      failures.push(cleanIpcError(err))
     }
     get().showToast(maskForDisplay(restoreSummary(snapshot.name, failures)), failures.length > 0 ? 8000 : undefined)
   },

@@ -383,7 +383,7 @@ The product owner chose option (a), the recommended one, for every question. Bui
 
 ## Group 8 — Playlists
 
-- [ ] **N107 · High · Verified · Fix. Deleting a playlist, or undoing it, can lose its contents when the list fails to refresh.**
+- [x] **N107 · High · Verified · Fix. Deleting a playlist, or undoing it, can lose its contents when the list fails to refresh.**
 
   - `removePlaylist` (`state/store.ts:1071-1077`): the delete worked, but the failed reload is reported as "Could not delete". Undo is never offered, and the deleted playlist stays open.
   - `restorePlaylistFromSnapshot` (`:1115-1120`) through `createPlaylist`: a failed reload stops before the items are put back, leaves an empty playlist, and uses up the Undo.
@@ -391,6 +391,8 @@ The product owner chose option (a), the recommended one, for every question. Bui
   Fix: treat the reload as a separate step whose failure is only reported.
 
   *(blind-hunter, edge-case)*
+
+  **Resolution:** Fixed. The reload is a separate step whose failure is only reported: a deleted playlist leaves the view and offers Undo, and Undo puts the items back before the list is reloaded (`deletePlaylistThenReload`, `restorePlaylistItems` in `src/renderer/src/state/restorePlaylist.ts`).
 - [ ] **N108 · Medium · Verified · Fix. Dragging an item from one group to another drops it at the top level.** `PlaylistTree.tsx:257-264` moves it into the group, then the same drop reaches the list handler (`405-410`), which moves it out. Dropping it on its own group does the same. Fix: `stopPropagation()`, and a pure `dropMove` rule with tests. *(blind-hunter, edge-case, verification-gap)*
 - [ ] **N109 · Medium · Verified · Fix (ND7: a). Dragging to reorder, promised by guide §11 and the status bar, doesn't exist.** See ND7. *(blind-hunter)*
 - [ ] **N110 · Medium · Verified · Fix. Groups light up for drops they ignore.** `PlaylistTree.tsx:234-265` accepts any drag. A thumbnail from the file list or a file from Explorer dropped on a group does nothing, and the app's own drop handling is blocked. Fix: add a dragged recording to the group, and let Explorer files through. *(edge-case)*
