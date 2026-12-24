@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_DICOM_FPS, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels } from './dicomPixels'
+import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels } from './dicomPixels'
 
 describe('planRawPixels', () => {
   it('plain 8-bit gray and RGB need no filter', () => {
@@ -13,7 +13,23 @@ describe('planRawPixels', () => {
     const plan = planRawPixels({ samplesPerPixel: 1, bitsAllocated: 16, bitsStored: 12, photometric: 'MONOCHROME2' })
     expect(plan).toMatchObject({ ok: true, format: 'gray16le' })
     // Pinned: `lutyuv` and `lut` are not exact on gray16, and geq needs nearest interpolation (CR-14).
-    expect(plan.ok && plan.filter).toBe('geq=lum=clip(lum(X\\,Y)*16\\,0\\,65535):interpolation=nearest')
+    expect(plan.ok && plan.filter).toBe('geq=lum=bitand(lum(X\\,Y)\\,4095)*16:interpolation=nearest')
+  })
+  it('8-bit grey in fewer bits is masked and scaled the same way; colour is refused (N37)', () => {
+    const plan = planRawPixels({ samplesPerPixel: 1, bitsAllocated: 8, bitsStored: 6, highBit: 5, photometric: 'MONOCHROME1' })
+    expect(plan).toEqual({ ok: true, format: 'gray8', filter: 'geq=lum=bitand(lum(X\\,Y)\\,63)*4:interpolation=nearest,negate' })
+    expect(planRawPixels({ samplesPerPixel: 3, bitsAllocated: 8, bitsStored: 6, photometric: 'RGB' }).ok).toBe(false)
+  })
+  it('refuses unusual bit layouts (N37)', () => {
+    const gray = { samplesPerPixel: 1, bitsAllocated: 16, photometric: 'MONOCHROME2' }
+    expect(planRawPixels({ ...gray, bitsStored: 12, highBit: 11 }).ok).toBe(true)
+    // Stored in the upper bits of the word.
+    expect(planRawPixels({ ...gray, bitsStored: 12, highBit: 15 }).ok).toBe(false)
+    expect(planRawPixels({ ...gray, bitsStored: 17, highBit: 16 }).ok).toBe(false)
+    expect(planRawPixels({ ...gray, bitsAllocated: 8, bitsStored: 12, highBit: 11 }).ok).toBe(false)
+    expect(planRawPixels({ ...gray, bitsStored: 0 }).ok).toBe(false)
+    expect(bitLayoutError({ bitsAllocated: 8 })).toBeNull()
+    expect(bitLayoutError({ bitsAllocated: 8, bitsStored: 8, highBit: 6 })).toMatch(/high bit=6/)
   })
   it('refuses combinations it cannot show correctly', () => {
     expect(planRawPixels({ samplesPerPixel: 3, bitsAllocated: 8, photometric: 'YBR_FULL' }).ok).toBe(false)

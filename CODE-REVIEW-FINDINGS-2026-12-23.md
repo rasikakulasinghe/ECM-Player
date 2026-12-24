@@ -192,7 +192,7 @@ The product owner chose option (a), the recommended one, for every question. Bui
 - [ ] **N34 · High · Verified · Fix. After a restart, a disc series is converted with frames missing and reported as done.** `src/main/converterSources.ts:192-193` re-reads the DICOMDIR and ignores its errors ("N referenced files could not be found"). The branch for loose files refuses in the same case. Fix: refuse here too. *(verification-gap)*
 - [ ] **N35 · High · Verified · Fix. Swapping the disc before a queued job runs can save another patient's images under the first patient's name.** `decodeSeries` (`src/main/dicom.ts:87-137`) opens files by path and never checks that they belong to the queued series. Discs often use identical file names. Fix: compare each file's Series Instance UID (0020,000E) and patient ID with the queued series, and refuse on a mismatch. Test with files from another series. *(edge-case)*
 - [ ] **N36 · High · Verified · Fix. A series listed twice in a DICOMDIR loses one half without notice.** `src/main/dicomDir.ts:119-153`: `seriesKeys` gives both records the same key for the same patient, so the second overwrites the first in the `files` map. Fix: merge records with equal keys. *(edge-case)*
-- [ ] **N37 · High · Verified · Fix. Unusual bit layouts produce a wrong picture without an error.**
+- [x] **N37 · High · Verified · Fix. Unusual bit layouts produce a wrong picture without an error.**
 
   - `src/main/dicomPixels.ts:42-47` never reads High Bit (0028,0102). Data in the upper bits, or old overlay bits, clips to white.
   - `src/main/dicom.ts:192-196` accepts a JPEG precision above Bits Allocated, and the high bits are dropped.
@@ -200,6 +200,8 @@ The product owner chose option (a), the recommended one, for every question. Bui
   Fix: refuse when High Bit is not Bits Stored − 1, mask to Bits Stored, and refuse a precision above Bits Allocated.
 
   *(edge-case, verification-gap)*
+
+  **Resolution:** Fixed. `planRawPixels` reads High Bit and refuses a layout other than the low bits of the word (`bitLayoutError`, also used for ordinary JPEG), and masks grey to Bits Stored with `bitand` before scaling. 8-bit grey in fewer bits gets the same; 8-bit colour in fewer bits is refused. `decodeJpegLosslessFrame` refuses a precision above Bits Allocated. Tests: `dicomPixels.test.ts`, `dicomCodecs.test.ts`; `check:ffmpeg` has two cases with other bits set above the picture.
 - [ ] **N38 · Medium · Verified · Fix (ND4: a). Window and rescale values in DICOM files are ignored.** `src/main/dicomPixels.ts` scales by Bits Stored only. A 12-bit image with a narrow useful range becomes a nearly flat, dark video. See ND4. *(blind-hunter)*
 - [ ] **N39 · Medium · Verified · Fix. DICOM files that a DICOMDIR doesn't mention are dropped without being counted.** `src/main/converterSources.ts:158-160` discards a file whose series is on the disc but which the DICOMDIR doesn't reference. Fix: add it to that series, or count it as skipped. *(blind-hunter, edge-case)*
 - [ ] **N40 · Medium · Unverified · Fix. Baseline JPEG series tagged RGB may convert with wrong colours.** `src/main/dicom.ts:214-243` hands the frames to ffmpeg, which may read them as YCbCr when they lack an Adobe marker. A sample file of this kind would settle it. If confirmed, tell ffmpeg the colour model or refuse the series. *(edge-case)*

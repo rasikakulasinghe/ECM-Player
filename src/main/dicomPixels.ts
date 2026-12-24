@@ -3,11 +3,17 @@
 
 export type RawPixelFormat = 'gray8' | 'rgb24' | 'gray16le'
 
-export interface PixelTags {
-  samplesPerPixel: number
+/** Where a sample's bits sit in its word. */
+export interface BitLayout {
   bitsAllocated: number
   /** (0028,0101); defaults to bitsAllocated when absent. */
   bitsStored?: number
+  /** (0028,0102); defaults to bitsStored - 1 when absent. */
+  highBit?: number
+}
+
+export interface PixelTags extends BitLayout {
+  samplesPerPixel: number
   /** (0028,0004), e.g. MONOCHROME2. */
   photometric?: string
   /** (0028,0006): 0 = interleaved (R1G1B1R2...), 1 = by plane. */
@@ -18,10 +24,16 @@ export interface PixelTags {
 
 export type PixelPlan = { ok: true; format: RawPixelFormat; filter: string | null } | { ok: false; error: string }
 
+/** Why samples laid out like this can't be read, or null: they must fill the low bits of their word (N37). */
+export function bitLayoutError({ bitsAllocated, bitsStored = bitsAllocated, highBit = bitsStored - 1 }: BitLayout): string | null {
+  if (bitsStored >= 1 && bitsStored <= bitsAllocated && highBit === bitsStored - 1) return null
+  return `Unsupported bit layout (allocated=${bitsAllocated}, stored=${bitsStored}, high bit=${highBit}).`
+}
+
 /**
  * The ffmpeg raw pixel format and (when needed) a video filter that make the picture look as the
- * DICOM says: MONOCHROME1 is shown inverted, 16-bit data stored in fewer bits is scaled up to the full
- * range. Combinations that cannot be shown correctly are refused instead of coming out wrong.
+ * DICOM says: MONOCHROME1 is shown inverted, grey stored in fewer bits than its word has is scaled up to
+ * the full range, without whatever the unused bits hold (such as old overlays, N37). Combinations that cannot be shown correctly are refused instead of coming out wrong.
  */
 export function planRawPixels(tags: PixelTags): PixelPlan {
   const { samplesPerPixel, bitsAllocated } = tags
@@ -33,17 +45,22 @@ export function planRawPixels(tags: PixelTags): PixelPlan {
   }
   if (tags.pixelRepresentation === 1) return { ok: false, error: 'Signed pixel data is not supported.' }
 
+  const layoutError = bitLayoutError(tags)
+  if (layoutError) return { ok: false, error: layoutError }
+
   if (samplesPerPixel === 3 && bitsAllocated === 8) {
+    if (bitsStored < 8) return { ok: false, error: `Colour data stored in ${bitsStored} bits is not supported.` }
     if (tags.planarConfiguration === 1) return { ok: false, error: 'Colour data stored by plane is not supported.' }
     return { ok: true, format: 'rgb24', filter: null }
   }
   if (samplesPerPixel === 1 && (bitsAllocated === 8 || bitsAllocated === 16)) {
     const filters: string[] = []
-    if (bitsAllocated === 16 && bitsStored > 0 && bitsStored < 16) {
+    if (bitsStored < bitsAllocated) {
       // 12-bit data in a 16-bit word would look nearly black: scale it to the full 16-bit range.
       // `geq` works on gray16 itself and is exact. `lutyuv` converted to YUV first (frames came out
       // white) and `lut` clips at 65280. Without nearest interpolation the last column is wrong.
-      filters.push(`geq=lum=clip(lum(X\\,Y)*${2 ** (16 - bitsStored)}\\,0\\,65535):interpolation=nearest`)
+      // The mask keeps the stored bits, so the result always fits.
+      filters.push(`geq=lum=bitand(lum(X\\,Y)\\,${2 ** bitsStored - 1})*${2 ** (bitsAllocated - bitsStored)}:interpolation=nearest`)
     }
     if (photometric === 'MONOCHROME1') filters.push('negate')
     return { ok: true, format: bitsAllocated === 8 ? 'gray8' : 'gray16le', filter: filters.length ? filters.join(',') : null }

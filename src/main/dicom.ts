@@ -4,7 +4,7 @@ import * as dicomParser from 'dicom-parser'
 import { cacheDir, encodeJpegSequence, encodeRawVideo } from './ffmpeg'
 import { writeAll } from './writeAll'
 import { parseDicomDir } from './dicomDir'
-import { DEFAULT_DICOM_FPS, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels, type PixelPlan } from './dicomPixels'
+import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels, type PixelPlan } from './dicomPixels'
 import { TS_JPEG_LOSSLESS_SV1, TS_RLE_LOSSLESS, decodeJpegLosslessFrame, decodeRleFrame, unsupportedSyntaxMessage } from './dicomCodecs'
 import { discardPartial, registerPartial } from './partials'
 import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
@@ -158,6 +158,7 @@ export async function decodeSeries(
             samplesPerPixel,
             bitsAllocated,
             bitsStored: ds.uint16('x00280101'),
+            highBit: ds.uint16('x00280102'),
             photometric: ds.string('x00280004'),
             // The decoders below give interleaved samples whatever the tag says.
             planarConfiguration: decoder ? 0 : ds.uint16('x00280006'),
@@ -220,7 +221,8 @@ export async function decodeSeries(
         await checkpoint(signal)
         const ds = parse(filePath)
         if (!ds) return { error: 'Could not parse an instance in this series.' }
-        const wrong = mismatch(ds)
+        const wrong =
+          mismatch(ds) ?? bitLayoutError({ bitsAllocated: ds.uint16('x00280100') ?? 8, bitsStored: ds.uint16('x00280101'), highBit: ds.uint16('x00280102') })
         if (wrong) return { error: wrong }
         const pixelEl = ds.elements['x7fe00010']
         if (!pixelEl) return { error: 'An instance in this series has no pixel data.' }

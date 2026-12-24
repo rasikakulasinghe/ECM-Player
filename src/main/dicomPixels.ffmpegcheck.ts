@@ -152,6 +152,27 @@ const CASES: Case[] = [
     shownFormat: 'gray'
   },
   {
+    // Unused upper bits, such as old overlay planes, must not reach the picture (N37).
+    name: '12-bit gray in 16 bits with other bits set above it',
+    tags: { samplesPerPixel: 1, bitsAllocated: 16, bitsStored: 12, highBit: 11, photometric: 'MONOCHROME2' },
+    source: [[0xf000 + 640], [0x8000 + 2048], [0x1000 + 3520]],
+    bytesPerSample: 2,
+    stored: [[10240], [32768], [56320]],
+    storedFormat: 'gray16le',
+    shown: grays,
+    shownFormat: 'gray'
+  },
+  {
+    name: '6-bit gray in 8 bits with other bits set above it',
+    tags: { samplesPerPixel: 1, bitsAllocated: 8, bitsStored: 6, highBit: 5, photometric: 'MONOCHROME2' },
+    source: [[0xc0 + 10], [0x80 + 32], [0x40 + 55]],
+    bytesPerSample: 1,
+    stored: grays,
+    storedFormat: 'gray',
+    shown: grays,
+    shownFormat: 'gray'
+  },
+  {
     name: '16-bit MONOCHROME1 (shown inverted)',
     tags: { samplesPerPixel: 1, bitsAllocated: 16, photometric: 'MONOCHROME1' },
     source: [[10240], [32768], [56320]],
