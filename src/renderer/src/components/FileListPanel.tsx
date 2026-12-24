@@ -10,7 +10,7 @@ import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import { activateOnKey } from '../lib/activateOnKey'
 import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
 import { revealScrollTop, type Span } from '../lib/revealScroll'
-import { matchesFileFilters, type KindFilter as Kind, type StudyFilter } from '../lib/fileStep'
+import { matchesFileFilters, stillListed, type KindFilter as Kind, type StudyFilter } from '../lib/fileStep'
 
 type Layout = '1' | '2' | 'list'
 type Size = 's' | 'm' | 'l'
@@ -324,6 +324,7 @@ export default function FileListPanel(): JSX.Element | null {
   const recordings = useMemo<Recording[]>(() => {
     return allRecordings.filter((r) => matchesFileFilters(r, kind, studyType))
   }, [allRecordings, kind, studyType])
+  useEffect(() => setMultiSelect((picked) => stillListed(picked, recordings)), [recordings])
 
   // Keep the open recording in view, with the one after it below it where both fit: auto-advance,
   // Play all and the file arrows move the selection with no click here. Also re-run on any change

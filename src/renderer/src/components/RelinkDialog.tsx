@@ -54,16 +54,19 @@ export default function RelinkDialog(): JSX.Element | null {
   if (!target) return null
   const activeTarget = target
 
+  /** It is relinked by then: a failed refresh is no failed relink (N118). */
+  const reload = (refresh: () => Promise<unknown>): Promise<unknown> => refresh().catch((err: unknown) => console.warn('[relink] refresh failed:', err))
+
   async function relinkTo(newPath: string): Promise<void> {
     setRelinking(true)
     try {
       if (activeTarget.kind === 'linked_folder') {
         const result = await window.api.playlists.relinkFolder(activeTarget.itemId, newPath)
-        await refreshActivePlaylist()
+        await reload(refreshActivePlaylist)
         showToast(result.added > 0 || result.skipped.length > 0 ? `Relinked. ${describeRescan(result)}` : 'Relinked.')
       } else {
         await window.api.import.relink(activeTarget.packageId, newPath)
-        await loadSettings()
+        await reload(loadSettings)
         showToast('Relinked.')
       }
       closeRelink()

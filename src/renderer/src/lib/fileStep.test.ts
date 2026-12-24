@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { skipStep, skippedMessage, playOnceLoaded, carriedPlay, carryOnLoad, fileStepTargets, advanceStillWanted, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked, frameAt } from './fileStep'
+import { skipStep, skippedMessage, playOnceLoaded, carriedPlay, carryOnLoad, fileStepTargets, advanceStillWanted, matchesFileFilters, queueStepAvailable, arrowKeyAction, autoAdvanceTarget, countdownApplies, chainAfter, dwellApplies, endedAction, seekedByHand, switchBlocked, frameAt, stillListed } from './fileStep'
 
 const f = (id: number, kind: string, studyType = 'ECHO') => ({ id, kind, studyType })
 const list = [f(1, 'video'), f(2, 'image'), f(3, 'video', 'CATH'), f(4, 'video'), f(5, 'other')]
@@ -270,4 +270,10 @@ it('frameAt stops at the last frame (N99)', () => {
   expect(frameAt(2, 30, 60)).toBe(59)
   expect(frameAt(1, 30, 60)).toBe(30)
   expect(frameAt(2, 30, null)).toBe(60)
+})
+
+it('stillListed drops a picked file that left the list (N123)', () => {
+  const picked = [{ id: 1 }]
+  expect(stillListed(picked, [{ id: 1 }, { id: 2 }])).toBe(picked)
+  expect(stillListed(picked, [{ id: 2 }])).toEqual([])
 })

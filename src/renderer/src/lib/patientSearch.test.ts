@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { PatientTreeNode } from '@shared/types'
-import { effectiveSourceFilter, filterPatients, folderLabel, unreadableSourcesMessage } from './patientSearch'
+import { effectiveSourceFilter, filterPatients, folderLabel, searchOpened, searchTyped, unreadableSourcesMessage } from './patientSearch'
 
 const visit = (id: number, patientId: string, rawFolderName: string, date: string | null, sourceFolder: string | null) => ({
   id,
@@ -53,6 +53,15 @@ describe('filterPatients (M7)', () => {
     const hideNames = (folderName: string): string => folderName.replace(/ALVAREZ MARIA|CHEN LI|IMPORTED PAT/g, 'Patient')
     expect(ids(filterPatients(masked, 'alvarez', null, hideNames))).toEqual([])
     expect(ids(filterPatients(masked, 'stress', null, hideNames))).toEqual(['2109'])
+  })
+
+  it('lists only the patient opened by id, also when others match the name (N119)', () => {
+    const ann = [{ ...patients[0], id: '1', name: 'Ann' }, { ...patients[0], id: '12', name: 'Joanne' }, { ...patients[0], id: '3', name: 'Ann' }]
+    expect(ids(filterPatients(ann, 'Ann', null, asIs))).toEqual(['1', '12', '3'])
+    expect(ids(filterPatients(ann, 'Ann', null, asIs, '1'))).toEqual(['1'])
+    expect(ids(filterPatients(ann, 'Ann', null, asIs, '9'))).toEqual(['1', '12', '3'])
+    expect(searchOpened(ann[0])).toEqual({ query: 'Ann', onlyPatientId: '1', sourceFilter: null })
+    expect(searchTyped('An')).toEqual({ query: 'An', onlyPatientId: null })
   })
 
   it('finds nothing for a query no patient matches', () => {

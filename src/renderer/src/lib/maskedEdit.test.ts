@@ -34,6 +34,9 @@ describe('matchingShown', () => {
     expect(find('apex', hide)).toEqual([note])
     expect(find('patient #1042', hide)).toEqual([note])
   })
+  it('keeps the one being edited though it no longer matches (N122)', () => {
+    expect(matchingShown(notes, 'apex', show, (n) => [n.note], (n) => n.note === 'mitral')).toEqual(notes)
+  })
   it('finds the name when names are shown, and everything without a query', () => {
     expect(find('jane', show)).toEqual([note])
     expect(find('', hide)).toHaveLength(2)

@@ -862,6 +862,8 @@ State only the player needs, such as strokes, zoom and the exact playing time, s
 | `stageRules.ts` | Esc order, which side a key acts on |
 | `stageKeys.ts` | What a held key or a Ctrl shortcut does |
 | `fileStep.ts` | What follows when a video ends |
+| `newestLoad.ts`, `rowHold.ts` | Overlapping reads of the patient list; the row being edited in a filtered list |
+| `scanStatus.ts`, `missingCheck.ts` | What the panels say about scans that overlap; the missing-files check while files are opened |
 | `playQueueIndex.ts` | Where Play all stands after changes |
 | `playlistDrop.ts`, `playlistAdd.ts`, `playlistUndo.ts` | Where a dragged item goes, what adding and linking put in, what Undo puts back |
 | `compareRules.ts` | Swap, offset and borrowed files |
@@ -1142,46 +1144,11 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 - When you fix one, put the rule in a pure module with a test that fails before the fix, update the user guide if behaviour changes, and delete the line here.
 - All are Medium unless marked High or Low.
 
-### Database, library and import
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-
-### Converter, DICOM and media
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-
 ### App start, quit and communication
 
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
 | **N58 (High)** | Electron 33 gets no security fixes, and the app opens media from outside discs and packages | `package.json` | ND5 |
-
-### Playing and resuming
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-
-### Sources, search and notes
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-| N117 | Two scans at once confuse the status and hide warnings | `store.ts` | Count running scans; keep warnings per source |
-| N118 | Work that succeeded is reported as failed when only the refresh failed | `store.ts`, `RelinkDialog.tsx` | Catch refresh errors separately |
-| N119 | Opening a patient from a bookmark or Ctrl+K can show the wrong list or none | `store.ts`, `SearchEverything.tsx` | Search by id; clear the source filter |
-| N120 | Ctrl+K misses most bookmarks, and the highlighted row can scroll out of view | `SearchEverything.tsx` | Match patient and file; scroll into view |
-| N121 | Notes on linked-folder videos show "Unknown patient" and no file name | `VideoNotes.tsx` | Look recordings up by id |
-| N122 | A note disappears while being edited in a filtered list | `Bookmarks.tsx`, `VideoNotes.tsx` | Keep rows with a draft or focus |
-| N123 (Low) | Bookmarks and selections can point at things that are gone | `Bookmarks.tsx`, `store.ts`, `FileListPanel.tsx` | Refresh or clear them |
-
-### Missing tests
-
-The code looked right when reviewed, but nothing would fail if it broke.
-
-| Id | Needs a test |
-| --- | --- |
-| NT29 | Both sides count as open during the missing check, and a change asks again |
 
 ### Checked and rejected
 

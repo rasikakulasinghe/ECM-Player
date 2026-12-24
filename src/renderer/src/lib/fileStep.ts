@@ -234,6 +234,12 @@ export function nextComparePick<T extends { id: number }>(picked: readonly T[], 
   return next.length === 2 ? { picked: [], open: [next[0], next[1]] } : { picked: next, open: null }
 }
 
+/** The files picked for Compare that are still listed (the same array when all are): one the user can't see must not open (N123). */
+export function stillListed<T extends { id: number }>(picked: T[], listed: readonly { id: number }[]): T[] {
+  const kept = picked.filter((p) => listed.some((r) => r.id === p.id))
+  return kept.length === picked.length ? picked : kept
+}
+
 /** The frame shown at `seconds`; at the very end that is the last one, not one past it (N99). */
 export function frameAt(seconds: number, fps: number, frameCount: number | null | undefined): number {
   const frame = Math.max(0, Math.round(seconds * fps))

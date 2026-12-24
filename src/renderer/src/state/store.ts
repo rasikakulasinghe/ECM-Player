@@ -36,7 +36,10 @@ import { carryOutKeepDecision, keepQuestion, markShown, mergeKeepItems, planComp
 import { sidePlace } from '../lib/sidePlaces'
 import { playlistCopy } from '../lib/playlistUndo'
 import { describeRescan } from '../lib/playlistAdd'
-import { folderLabel, unreadableSourcesMessage } from '../lib/patientSearch'
+import { folderLabel, searchOpened, searchTyped } from '../lib/patientSearch'
+import { createNewestLoad } from '../lib/newestLoad'
+import { checkWhileOpen, openIds } from '../lib/missingCheck'
+import { forSources, NO_SCANS, scanEnded, scanMessage, scanRead, scanStarted, type ScanStatus } from '../lib/scanStatus'
 
 export type Tab = 'player' | 'playlists' | 'converter'
 export type SideTab = 'search' | 'sources' | 'bookmarks' | 'notes' | 'lists'
@@ -176,6 +179,8 @@ interface AppState {
   rawPatients: PatientTreeNode[]
   /** Every library patient, also those not in the tree (removed source, missing files): what masking looks for. */
   patientNames: { id: string; name: string }[]
+  /** Behind `scanning` and `scanError`, which follow it. */
+  scanStatus: ScanStatus
   scanning: boolean
   scanError: string | null
   loadPatients: () => Promise<void>
@@ -202,7 +207,13 @@ interface AppState {
   resolveMissing: (choice: 'delete' | 'keep') => Promise<void>
 
   query: string
+  /** Typing lists by text again, no longer one patient. */
   setQuery: (query: string) => void
+  /** The one patient the Search panel lists, opened from a bookmark or Ctrl+K: a name can fit several (N119). */
+  onlyPatientId: string | null
+  /** The source the Search panel is filtered by (as chosen; see `effectiveSourceFilter`). */
+  sourceFilter: string | null
+  setSourceFilter: (source: string | null) => void
 
   panelOpen: boolean
   sideTab: SideTab
@@ -256,7 +267,8 @@ interface AppState {
   requestSeekToFrame: (frame: number, recordingId?: number) => void
   clearSeekRequest: () => void
   /** Show a patient in the side Search panel (bookmarks, search results). */
-  goToPatient: (patientId: string) => void
+  /** False, with a message, when the patient is no longer listed. */
+  goToPatient: (patientId: string) => boolean
 
   marks: Mark[]
   loadMarks: () => Promise<void>
@@ -414,8 +426,11 @@ export const projectorMemory = createSyncMemory(
   () => useAppStore.getState().projectorOpen
 )
 
-const patientsRequest = createLatestRequest()
-let patientsLoad: Promise<void> = Promise.resolve()
+const loadPatientTree = createNewestLoad({
+  read: () => readLibrary(window.api.library, (names) => useAppStore.setState((s) => ({ patientNames: namesWhileLoading(s.patientNames, names) }))),
+  apply: (read) => useAppStore.setState((s) => ({ ...read, patients: displayedPatients(read.rawPatients, s.settings.hidePatientNames), libraryReadFailed: false })),
+  failed: () => useAppStore.setState({ libraryReadFailed: true })
+})
 
 function closeCompareNow(): void {
   const { getState: get, setState: set } = useAppStore
@@ -498,10 +513,9 @@ export function maskForDisplay(text: string): string {
   return displayedText(text, settings.hidePatientNames, patientNames)
 }
 
-/** The recordings on either side of the player: a check for missing files never removes their rows. */
 function openRecordingIds(): number[] {
   const { selectedRecording, compareRecording } = useAppStore.getState()
-  return [selectedRecording, compareRecording].flatMap((r) => (r ? [r.id] : []))
+  return openIds(selectedRecording, compareRecording)
 }
 
 /** Checks for missing files running now (a rescan's own can overlap an automatic one). */
@@ -510,28 +524,35 @@ let answeringMissing = false
 
 /** One check for missing files; a recording opened while it runs is reported too, so its row is not removed. */
 async function findMissing(): Promise<MissingCheckResult> {
-  const ask = (): Promise<MissingCheckResult> => {
-    const answer = window.api.library.checkMissing(openRecordingIds())
-    // Awaited below; this only stops an overtaken one counting as unhandled.
-    answer.catch(() => undefined)
-    return answer
-  }
   missingChecks++
-  let request = ask()
-  const unsubscribe = useAppStore.subscribe((now, before) => {
-    if (now.selectedRecording !== before.selectedRecording || now.compareRecording !== before.compareRecording) request = ask()
-  })
   try {
-    let changed = false
-    for (;;) {
-      const current = request
-      const result = await current
-      changed = changed || result.changed
-      if (current === request) return { changed, ask: result.ask }
-    }
+    return await checkWhileOpen({
+      open: openRecordingIds,
+      check: (ids) => window.api.library.checkMissing(ids),
+      onOpenChanged: (changed) =>
+        useAppStore.subscribe((now, before) => {
+          if (now.selectedRecording !== before.selectedRecording || now.compareRecording !== before.compareRecording) changed()
+        })
+    })
   } finally {
-    unsubscribe()
     missingChecks--
+  }
+}
+
+/** Applies one step of a scan's status to what the panels show. */
+function setScan(step: (status: ScanStatus) => ScanStatus): void {
+  useAppStore.setState((s) => {
+    const scanStatus = step(s.scanStatus)
+    return { scanStatus, scanning: scanStatus.running > 0, scanError: scanMessage(scanStatus) }
+  })
+}
+
+/** Reloads the patient list after work that is done: a failed read is not a failure of that work (N118). */
+async function reloadAfter(done: string): Promise<void> {
+  try {
+    await useAppStore.getState().loadPatients()
+  } catch (err) {
+    useAppStore.getState().showToast(`${done}, but the patient list could not be reloaded: ${cleanIpcError(err) || 'unknown error'}`, 5000)
   }
 }
 
@@ -704,6 +725,7 @@ function settingsPatch(state: AppState, settings: AppSettings): Partial<AppState
     settingsLoaded: true,
     patients: displayedPatients(state.rawPatients, settings.hidePatientNames),
     query: queryAfterHideChange(state.query, state.settings.hidePatientNames, settings.hidePatientNames),
+    onlyPatientId: state.settings.hidePatientNames === settings.hidePatientNames ? state.onlyPatientId : null,
     converterForm: formAfterHideChange(state.converterForm, state.settings.hidePatientNames, settings.hidePatientNames)
   }
 }
@@ -759,16 +781,23 @@ export const useAppStore = create<AppState>((set, get) => ({
       return
     }
     set((state) => ({ settings: { ...state.settings, sourceFolders: removed.sourceFolders } }))
+    const unreadable = get().scanStatus.unreadable.includes(path)
+    setScan((s) => forSources(s, removed.sourceFolders))
     if (removed.index < 0) return
     // Masked now, while the patient list still holds this source's patients (R4).
     const label = maskForDisplay(folderLabel(path))
     await get().loadPatients().catch((err: unknown) => get().showToast(cleanIpcError(err) || 'Could not reload the patient list.'))
+    // Its patient is not left selected: Bookmarks would offer to bookmark someone no longer listed (N123).
+    const deselected = get().selectedPatientId
+    if (deselected && !get().rawPatients.some((p) => p.id === deselected)) set({ selectedPatientId: null })
     get().showUndoToast(`Removed source "${label}". Its files are not deleted.`, () => {
       void (async () => {
         try {
           const sourceFolders = await window.api.settings.restoreSourceFolder(path, removed.index)
           set((state) => ({ settings: { ...state.settings, sourceFolders } }))
-          await get().loadPatients()
+          if (unreadable) setScan((s) => scanRead(s, path, [path]))
+          await reloadAfter('The source folder is back')
+          if (deselected && get().selectedPatientId === null && get().rawPatients.some((p) => p.id === deselected)) set({ selectedPatientId: deselected })
         } catch (err) {
           get().showToast(cleanIpcError(err) || 'Could not put the source folder back.', 5000)
         }
@@ -800,6 +829,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   patients: [],
   rawPatients: [],
   patientNames: [],
+  scanStatus: NO_SCANS,
   scanning: false,
   scanError: null,
   thumbVersion: 0,
@@ -815,23 +845,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     await refreshAfterMissing()
   },
   libraryReadFailed: false,
-  loadPatients: () => {
-    const token = patientsRequest.begin()
-    const load = (async () => {
-      let read: Awaited<ReturnType<typeof readLibrary>>
-      try {
-        read = await readLibrary(window.api.library, (names) => set((s) => ({ patientNames: namesWhileLoading(s.patientNames, names) })))
-      } catch (err) {
-        if (patientsRequest.isLatest(token)) set({ libraryReadFailed: true })
-        throw err
-      }
-      // Loads can finish out of order: an overtaken one leaves the screen to the newer one, and waits for it.
-      if (!patientsRequest.isLatest(token)) return patientsLoad
-      set({ ...read, patients: displayedPatients(read.rawPatients, get().settings.hidePatientNames), libraryReadFailed: false })
-    })()
-    patientsLoad = load
-    return load
-  },
+  loadPatients: loadPatientTree,
   setStudyType: async (recordingId, studyType) => {
     await window.api.library.setStudyType(recordingId, studyType)
     set((s) => ({
@@ -839,27 +853,27 @@ export const useAppStore = create<AppState>((set, get) => ({
       compareRecording: withStudyType(s.compareRecording, recordingId, studyType),
       playQueue: s.playQueue && { ...s.playQueue, items: s.playQueue.items.map((r) => withStudyType(r, recordingId, studyType)) }
     }))
-    await get().loadPatients()
+    await reloadAfter('The study type is saved')
   },
   rescan: async (source) => {
-    set({ scanning: true, scanError: null })
+    setScan(scanStarted)
     try {
       const result = await window.api.library.scan(source)
       // M5: an unplugged drive doesn't stop the other sources; say which could not be read.
-      if (result.unreadableSources.length > 0) set({ scanError: unreadableSourcesMessage(result.unreadableSources) })
+      setScan((s) => forSources(scanRead(s, source, result.unreadableSources), get().settings.sourceFolders))
       // The scan only adds: the same pass takes missing files off. A failed check leaves them listed.
       const missing = await findMissing().catch((err: unknown) => {
         console.warn('[library] check for missing files failed:', err)
         return null
       })
-      await get().loadPatients()
+      await reloadAfter('Scanned')
       // Also when the check reports no change: the scan itself may have brought a missing file back.
       await refreshAfterMissing()
       if (missing) askAboutMissing(missing.ask)
     } catch (err) {
-      set({ scanError: cleanIpcError(err) })
+      setScan((s) => ({ ...s, failed: cleanIpcError(err) || 'The scan failed.' }))
     } finally {
-      set({ scanning: false })
+      setScan(scanEnded)
     }
   },
   checkMissing: async () => {
@@ -868,7 +882,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     try {
       const { changed, ask } = await findMissing()
       if (changed) {
-        await get().loadPatients()
+        await get()
+          .loadPatients()
+          .catch((err: unknown) => console.warn('[library] refresh after the missing-files check failed:', err))
         await refreshAfterMissing()
       }
       askAboutMissing(ask)
@@ -893,7 +909,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       }
       // Taken down before the patients reload: a deleted patient's name could no longer be masked in it.
       set({ missingPrompt: null })
-      await get().loadPatients()
+      await reloadAfter(choice === 'keep' ? 'Kept' : 'Deleted')
       await refreshAfterMissing()
     } catch (err) {
       get().showToast(cleanIpcError(err) || (choice === 'keep' ? 'Could not save that choice.' : 'Could not delete the missing recordings.'), 5000)
@@ -904,7 +920,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   query: '',
-  setQuery: (query) => set({ query }),
+  setQuery: (query) => set(searchTyped(query)),
+  onlyPatientId: null,
+  sourceFilter: null,
+  setSourceFilter: (sourceFilter) => set({ sourceFilter }),
 
   panelOpen: true,
   sideTab: 'search',
@@ -1029,10 +1048,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
   clearSeekRequest: () => set({ seekRequest: null }),
   goToPatient: (patientId) => {
+    const patient = get().patients.find((p) => p.id === patientId)
+    if (!patient) {
+      get().showToast('This patient is no longer in the patient list.')
+      return false
+    }
     // Force the side panel open on Search (togglePanel would close it if already open there).
-    // Search by the (displayed) name: the side search matches names exactly, IDs only by substring.
-    const name = get().patients.find((p) => p.id === patientId)?.name ?? patientId
-    set({ tab: 'player', panelOpen: true, sideTab: 'search', query: name, selectedPatientId: patientId })
+    set({ tab: 'player', panelOpen: true, sideTab: 'search', ...searchOpened(patient), selectedPatientId: patientId })
+    return true
   },
 
   marks: [],

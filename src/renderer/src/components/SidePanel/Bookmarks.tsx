@@ -1,10 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
-import type { Recording } from '@shared/types'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { useAppStore } from '../../state/store'
 import MaskedInput from '../MaskedInput'
 import { usePatientMask } from '../../lib/usePatientMask'
 import { matchingShown } from '../../lib/maskedEdit'
-import { idsToLookUp, lookUpRecordings } from '../../lib/bookmarkLookup'
+import { useExtraRecordings } from '../../lib/useExtraRecordings'
+import { useFocusedRow } from '../../lib/useFocusedRow'
 import { reportFailure } from '../../lib/reportFailure'
 import { cleanIpcError } from '../../lib/ipcError'
 import { createDebouncedSaver } from '../../lib/debouncedSaver'
@@ -67,18 +67,9 @@ export default function Bookmarks(): JSX.Element {
     }
   }, [saver])
 
-  // A bookmarked recording that is only in a linked folder is not in the patient tree: look it up by id (A-32).
-  const [extraRecordings, setExtraRecordings] = useState<Record<string, Recording>>({})
-  // Each id is looked up once: one that is no longer in the library would otherwise be asked for without end (CR-15).
-  const lookedUp = useRef(new Set<string>())
-  useEffect(() => {
-    lookUpRecordings(
-      idsToLookUp(marks, patients, lookedUp.current),
-      lookedUp.current,
-      (id) => window.api.library.getRecording(id),
-      (id, rec) => setExtraRecordings((prev) => ({ ...prev, [id]: rec }))
-    )
-  }, [marks, patients])
+  const fileIds = useMemo(() => marks.filter((m) => m.kind === 'file').map((m) => Number(m.refId)), [marks])
+  const extraRecordings = useExtraRecordings(fileIds)
+  const { focusedId, rowFocus } = useFocusedRow()
 
   useEffect(() => {
     if (!undo) return
@@ -96,7 +87,7 @@ export default function Bookmarks(): JSX.Element {
         if (rec) return rec.fileName
       }
     }
-    return extraRecordings[refId]?.fileName ?? `File ${refId}`
+    return extraRecordings.get(Number(refId))?.fileName ?? `File ${refId}`
   }
 
   /** Guide §9 "Open: click a bookmark's name". */
@@ -115,7 +106,7 @@ export default function Bookmarks(): JSX.Element {
         }
       }
     }
-    const extra = extraRecordings[refId]
+    const extra = extraRecordings.get(Number(refId))
     if (extra) {
       setTab('player')
       selectRecording(extra, null)
@@ -127,7 +118,7 @@ export default function Bookmarks(): JSX.Element {
   // Guide §9: A–Z / Newest order, and a search over names and reminders.
   const q = search.trim().toLowerCase()
   const labelled = marks.map((m) => ({ m, label: mask(labelFor(m.kind, m.refId)) }))
-  const shown = matchingShown(labelled, q, mask, ({ m, label }) => [label, m.note])
+  const shown = matchingShown(labelled, q, mask, ({ m, label }) => [label, m.note], ({ m }) => m.id === focusedId || drafts[m.id] !== undefined)
     .sort((a, b) => (sort === 'az' ? a.label.localeCompare(b.label, undefined, { sensitivity: 'base', numeric: true }) : b.m.createdAt.localeCompare(a.m.createdAt)))
 
   async function handleRemove(id: number, kind: 'patient' | 'file', refId: string, note: string): Promise<void> {
@@ -182,7 +173,7 @@ export default function Bookmarks(): JSX.Element {
           <div style={{ padding: '20px 8px', fontSize: 15, color: 'var(--text-muted)', textAlign: 'center' }}>No bookmark matches "{search}".</div>
         ) : (
           shown.map(({ m, label }) => (
-            <div key={m.id} style={{ padding: 10, borderRadius: 8, background: 'var(--bg-button)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <div key={m.id} {...rowFocus(m.id)} style={{ padding: 10, borderRadius: 8, background: 'var(--bg-button)', display: 'flex', flexDirection: 'column', gap: 6 }}>
               <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                 <span
                   style={{

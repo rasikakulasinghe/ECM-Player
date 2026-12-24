@@ -165,7 +165,7 @@ If the list says **"Add a source folder in Sources, then Rescan."**, no patients
 
 *Picture 6 — Echo + Images: only the echo still pictures are shown.*
 
-**Search everything (Ctrl + K).** Click the **Search everything** box at the top, or press <kbd>Ctrl</kbd>+<kbd>K</kbd> on any screen (not while a dialog is open). Type part of a name, an ID, a date, words from a note, or a playlist name. The results are grouped into **Patients**, **Files**, **Video notes**, **Bookmarks** and **Playlists**. Click a result, or use <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd>. **Esc** closes it.
+**Search everything (Ctrl + K).** Click the **Search everything** box at the top, or press <kbd>Ctrl</kbd>+<kbd>K</kbd> on any screen (not while a dialog is open). Type part of a name, an ID, a date, words from a note, or a playlist name. A bookmark is found by its reminder, its patient or its file. The results are grouped into **Patients**, **Files**, **Video notes**, **Bookmarks** and **Playlists**. Click a result, or use <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd>. **Esc** closes it.
 
 <img src="../docs/screenshots/06-search-everything.png" alt="Search everything for teach" width="100%">
 
@@ -369,7 +369,7 @@ A video note marks one exact moment in a recording with your own words, such as 
 - **Jump to a note:** click its pink time (for example 00:01.92), or click its mark on the time line.
 - **Move a note** to the frame on screen now: click **Move here** on the note.
 - **Delete a note:** click **✕**. A message lets you undo it for a few seconds.
-- **This video / All videos:** show notes for the open recording only, or for every recording, grouped by patient.
+- **This video / All videos:** show notes for the open recording only, or for every recording, grouped by patient. Notes on videos whose patient is not listed (only in a linked folder, or from a removed source) are grouped under **Not in the patient list**.
 - **By time / Newest:** change the order. The search box finds words in any note.
 
 Pictures have no frames, so notes are for videos only. Notes travel with exported teaching sets.

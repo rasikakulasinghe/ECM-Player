@@ -5,6 +5,8 @@ import Masked from '../Masked'
 import MaskedInput from '../MaskedInput'
 import { usePatientMask } from '../../lib/usePatientMask'
 import { matchingShown } from '../../lib/maskedEdit'
+import { useExtraRecordings } from '../../lib/useExtraRecordings'
+import { useFocusedRow } from '../../lib/useFocusedRow'
 import { formatTime } from '../../lib/playerChrome'
 import { createDebouncedSaver } from '../../lib/debouncedSaver'
 import { reportFailure } from '../../lib/reportFailure'
@@ -98,15 +100,20 @@ export default function VideoNotes(): JSX.Element {
     }
   }, [scope, videoNotes, missingVersion])
 
+  // Recordings only in a linked folder are not in the patient tree: looked up by id (N121).
+  const notedIds = useMemo(() => allNotes.map((n) => n.recordingId), [allNotes])
+  const extraRecordings = useExtraRecordings(notedIds)
+  const { focusedId, rowFocus } = useFocusedRow()
   const recordingInfo = useMemo(() => {
-    const map = new Map<number, { recording: Recording; patientId: string; patientName: string }>()
+    const map = new Map<number, { recording: Recording; patientId: string | null; patientName: string }>()
+    for (const [id, recording] of extraRecordings) map.set(id, { recording, patientId: null, patientName: 'Not in the patient list' })
     for (const p of patients) for (const a of p.assessments) for (const r of a.recordings) map.set(r.id, { recording: r, patientId: p.id, patientName: p.name })
     return map
-  }, [patients])
+  }, [patients, extraRecordings])
 
   const q = search.trim().toLowerCase()
   const sortNotes = (notes: VideoNote[]): VideoNote[] =>
-    matchingShown(notes, q, mask, (n) => [n.note])
+    matchingShown(notes, q, mask, (n) => [n.note], (n) => n.id === focusedId || drafts[n.id] !== undefined)
       .sort((a, b) => (order === 'time' ? a.recordingId - b.recordingId || a.frame - b.frame : b.createdAt.localeCompare(a.createdAt)))
 
   /** Jump to a note: open its recording first if it's another one, then seek once it has loaded. */
@@ -114,7 +121,7 @@ export default function VideoNotes(): JSX.Element {
     setTab('player')
     if (selectedRecording?.id !== n.recordingId) {
       const info = recordingInfo.get(n.recordingId)
-      if (info) {
+      if (info?.patientId) {
         selectRecording(info.recording, info.patientId, () => requestSeekToFrame(n.frame, n.recordingId))
         return
       }
@@ -168,7 +175,7 @@ export default function VideoNotes(): JSX.Element {
     const onThisVideo = selectedRecording?.id === n.recordingId
     const info = recordingInfo.get(n.recordingId)
     return (
-      <div key={n.id} style={{ padding: 10, borderRadius: 8, background: 'var(--bg-button)', display: 'flex', flexDirection: 'column', gap: 6 }}>
+      <div key={n.id} {...rowFocus(n.id)} style={{ padding: 10, borderRadius: 8, background: 'var(--bg-button)', display: 'flex', flexDirection: 'column', gap: 6 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
           <button
             type="button"
@@ -221,12 +228,13 @@ export default function VideoNotes(): JSX.Element {
     const groups = new Map<string, { name: string; notes: VideoNote[] }>()
     for (const n of sortNotes(allNotes)) {
       const info = recordingInfo.get(n.recordingId)
-      const key = info?.patientId ?? '?'
+      const key = info ? `patient ${info.patientId ?? ''}` : '?'
       if (!groups.has(key)) groups.set(key, { name: info?.patientName ?? 'Unknown patient', notes: [] })
       groups.get(key)!.notes.push(n)
     }
     return [...groups.entries()]
-  }, [allNotes, recordingInfo, order, q, mask])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [allNotes, recordingInfo, order, q, mask, focusedId, drafts])
 
   const isVideo = selectedRecording?.kind === 'video'
   const thisList = sortNotes(videoNotes)

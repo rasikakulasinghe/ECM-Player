@@ -80,11 +80,13 @@ export default function Search(): JSX.Element {
   const showSidePanel = useAppStore((s) => s.showSidePanel)
   const mask = usePatientMask()
   // M8: the source filter, offered only with two or more sources.
-  const [chosenSource, setChosenSource] = useState<string | null>(null)
+  const chosenSource = useAppStore((s) => s.sourceFilter)
+  const setChosenSource = useAppStore((s) => s.setSourceFilter)
+  const onlyPatientId = useAppStore((s) => s.onlyPatientId)
   const sourceFilter = effectiveSourceFilter(chosenSource, sourceFolders)
 
   // M7: name, ID, visit date or visit folder name (as shown, so a hidden name can't be searched for).
-  const filtered = useMemo(() => filterPatients(patients, query, sourceFilter, mask), [patients, query, sourceFilter, mask])
+  const filtered = useMemo(() => filterPatients(patients, query, sourceFilter, mask, onlyPatientId), [patients, query, sourceFilter, mask, onlyPatientId])
 
   function togglePatient(id: string): void {
     setExpandedPatients((prev) => {

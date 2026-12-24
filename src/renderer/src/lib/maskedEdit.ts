@@ -18,7 +18,16 @@ export function keyOpensBox(key: string): boolean {
   return key === 'Enter' || key === 'F2'
 }
 
-/** The items whose text, as shown, holds `query` (trimmed and lower-cased; empty finds all). */
-export function matchingShown<T>(items: readonly T[], query: string, mask: (text: string) => string, textsOf: (item: T) => readonly string[]): T[] {
-  return query ? items.filter((item) => textsOf(item).some((text) => mask(text).toLowerCase().includes(query))) : [...items]
+/**
+ * The items whose text, as shown, holds `query` (trimmed and lower-cased; empty finds all). One being edited
+ * (`editing`) stays, or it would vanish once its text no longer matches (N122).
+ */
+export function matchingShown<T>(
+  items: readonly T[],
+  query: string,
+  mask: (text: string) => string,
+  textsOf: (item: T) => readonly string[],
+  editing: (item: T) => boolean = () => false
+): T[] {
+  return query ? items.filter((item) => editing(item) || textsOf(item).some((text) => mask(text).toLowerCase().includes(query))) : [...items]
 }

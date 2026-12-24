@@ -5,6 +5,7 @@ import type { Mark, PatientTreeNode, PlaylistSummary, Recording, VideoNote } fro
 import { activateOnKey } from '../lib/activateOnKey'
 import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import { matchTitles, searchTitles } from '../lib/searchTitles'
+import { useExtraRecordings } from '../lib/useExtraRecordings'
 
 // The Ctrl+K "search everything" modal -- distinct from the in-player file
 // search in SidePanel/Search.tsx. Its index is the state the renderer already
@@ -46,7 +47,6 @@ export default function SearchEverything(): JSX.Element | null {
   const missingVersion = useAppStore((s) => s.missingVersion)
   const recentRecordingIds = useAppStore((s) => s.recentRecordingIds)
   const setTab = useAppStore((s) => s.setTab)
-  const setQuery = useAppStore((s) => s.setQuery)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const selectPlaylist = useAppStore((s) => s.selectPlaylist)
 
@@ -83,20 +83,34 @@ export default function SearchEverything(): JSX.Element | null {
   const notes = allNotes ?? videoNotes
 
   const allRecordings = useMemo(() => flattenRecordings(patients), [patients])
+  // Notes and bookmarks can be on recordings only in a linked folder.
+  const markedIds = useMemo(() => (open ? [...notes.map((n) => n.recordingId), ...marks.filter((m) => m.kind === 'file').map((m) => Number(m.refId))] : []), [open, notes, marks])
+  const extraRecordings = useExtraRecordings(markedIds)
+  const recordingsById = useMemo(() => {
+    const map = new Map<number, { fileName: string; patientName: string | null }>()
+    for (const [id, r] of extraRecordings) map.set(id, { fileName: r.fileName, patientName: null })
+    for (const r of allRecordings) map.set(r.recording.id, { fileName: r.recording.fileName, patientName: r.patientName })
+    return map
+  }, [allRecordings, extraRecordings])
+  /** Each bookmark with what it marks: the patient's name, or the file and its patient. */
+  const bookmarks = useMemo(
+    () =>
+      marks.map((m) => {
+        if (m.kind === 'patient') return { ...m, about: [patients.find((p) => p.id === m.refId)?.name ?? '', m.refId].filter(Boolean) }
+        const file = recordingsById.get(Number(m.refId))
+        return { ...m, about: file ? [file.fileName, file.patientName ?? ''].filter(Boolean) : [] }
+      }),
+    [marks, patients, recordingsById]
+  )
   // `patients` is already masked in the store; the other texts are masked here (CR-1).
   const mask = usePatientMask()
-  const shown = useMemo(
-    () => searchTitles(open ? { files: allRecordings, playlists, notes, bookmarks: marks } : { files: [], playlists: [], notes: [], bookmarks: [] }, mask),
-    [open, allRecordings, playlists, notes, marks, mask]
-  )
+  // Apart: a name looked up for a bookmark must not mask every file name again.
+  const shownFiles = useMemo(() => searchTitles({ files: open ? allRecordings : [], playlists: open ? playlists : [], notes: [], bookmarks: [] }, mask), [open, allRecordings, playlists, mask])
+  const shownMarks = useMemo(() => searchTitles({ files: [], playlists: [], notes: open ? notes : [], bookmarks: open ? bookmarks : [] }, mask), [open, notes, bookmarks, mask])
+  const shown = useMemo(() => ({ files: shownFiles.files, playlists: shownFiles.playlists, notes: shownMarks.notes, bookmarks: shownMarks.bookmarks }), [shownFiles, shownMarks])
 
-  function goToPatient(patientName: string): void {
-    setTab('player')
-    // Force the search side panel open on its 'search' tab -- `togglePanel`
-    // would instead CLOSE it if it was already open on that tab.
-    useAppStore.setState({ panelOpen: true, sideTab: 'search' })
-    setQuery(patientName)
-    closeSearch()
+  function goToPatient(patientId: string): void {
+    if (useAppStore.getState().goToPatient(patientId)) closeSearch()
   }
 
   function goToRecording(recording: Recording, patientId: string): void {
@@ -140,10 +154,8 @@ export default function SearchEverything(): JSX.Element | null {
 
   function goToMark(mark: Mark): void {
     if (mark.kind === 'patient') {
-      const patient = patients.find((p) => p.id === mark.refId)
       // F89: a bookmark whose target is gone says so instead of doing nothing.
-      if (patient) goToPatient(patient.name)
-      else gone()
+      goToPatient(mark.refId)
       return
     }
     openRecordingById(Number(mark.refId))
@@ -174,7 +186,7 @@ export default function SearchEverything(): JSX.Element | null {
           key: `patient-${p.id}`,
           title: p.name,
           subtitle: `ID ${p.id}`,
-          action: () => goToPatient(p.name)
+          action: () => goToPatient(p.id)
         }))
       },
       {
@@ -196,7 +208,7 @@ export default function SearchEverything(): JSX.Element | null {
           key: `note-${n.id}`,
           title,
           subtitle: (() => {
-            const file = allRecordings.find((r) => r.recording.id === n.recordingId)?.recording.fileName
+            const file = recordingsById.get(n.recordingId)?.fileName
             return file ? `${maskForDisplay(file)} — frame ${n.frame}` : `Frame ${n.frame}`
           })(),
           action: () => goToNote(n)
@@ -205,11 +217,11 @@ export default function SearchEverything(): JSX.Element | null {
       {
         label: 'Bookmarks',
         totalMatches: bookmarkMatches.length,
-        entries: bookmarkMatches.slice(0, GROUP_CAP).map(({ item: m, title }) => ({
+        entries: bookmarkMatches.slice(0, GROUP_CAP).map(({ item: m, title, also }) => ({
           kind: 'bookmark' as const,
           key: `mark-${m.id}`,
           title: title || (m.kind === 'patient' ? 'Patient bookmark' : 'File bookmark'),
-          subtitle: m.kind === 'patient' ? 'Patient bookmark' : 'File bookmark',
+          subtitle: [m.kind === 'patient' ? 'Patient bookmark' : 'File bookmark', ...(m.kind === 'patient' ? (also ?? []).slice(0, 1) : (also ?? []))].join(' · '),
           action: () => goToMark(m)
         }))
       },
@@ -226,7 +238,7 @@ export default function SearchEverything(): JSX.Element | null {
       }
       // eslint-disable-next-line react-hooks/exhaustive-deps
     ]
-  }, [query, patients, shown, allRecordings])
+  }, [query, patients, shown, allRecordings, recordingsById])
 
   const recentFiles = useMemo(
     () =>
@@ -272,7 +284,7 @@ export default function SearchEverything(): JSX.Element | null {
           key: `recent-patient-${p.id}`,
           title: p.name,
           subtitle: `ID ${p.id}`,
-          action: () => goToPatient(p.name)
+          action: () => goToPatient(p.id)
         }))
       }
     ],
@@ -285,6 +297,16 @@ export default function SearchEverything(): JSX.Element | null {
   const current = Math.min(activeIndex, Math.max(0, flatEntries.length - 1))
   const optionId = (index: number): string => `${listId}-option-${index}`
 
+  // The arrow keys keep the highlighted row in view (N120); the mouse is over it already.
+  const movedByKey = useRef(false)
+  useEffect(() => {
+    if (movedByKey.current) document.getElementById(`${listId}-option-${current}`)?.scrollIntoView({ block: 'nearest' })
+    movedByKey.current = false
+  }, [current, listId])
+  // Typing highlights the first result: back to the top.
+  useEffect(() => document.getElementById(listId)?.scrollTo(0, 0), [query, listId])
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+
   // Its input focuses itself on open, so don't move focus to the panel.
   const dialog = useModalDialog({ onClose: closeSearch, open, focusPanelOnOpen: false, ariaLabel: 'Search' })
 
@@ -293,9 +315,11 @@ export default function SearchEverything(): JSX.Element | null {
   function onKeyDown(e: React.KeyboardEvent): void {
     if (e.key === 'ArrowDown') {
       e.preventDefault()
+      movedByKey.current = true
       setActiveIndex(Math.min(current + 1, Math.max(0, flatEntries.length - 1)))
     } else if (e.key === 'ArrowUp') {
       e.preventDefault()
+      movedByKey.current = true
       setActiveIndex(Math.max(current - 1, 0))
     } else if (e.key === 'Enter') {
       e.preventDefault()
@@ -373,7 +397,12 @@ export default function SearchEverything(): JSX.Element | null {
                       tabIndex={-1}
                       onClick={entry.action}
                       onKeyDown={(e) => activateOnKey(e, entry.action)}
-                      onMouseEnter={() => setActiveIndex(index)}
+                      onMouseMove={(e) => {
+                        // Not when the list scrolled under a still pointer: the highlight belongs to the arrow keys then.
+                        const last = pointer.current
+                        pointer.current = { x: e.clientX, y: e.clientY }
+                        if (last && (last.x !== e.clientX || last.y !== e.clientY)) setActiveIndex(index)
+                      }}
                       style={rowStyle(active)}
                     >
                       <div style={{ fontSize: 14, fontWeight: 600, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{entry.title}</div>
