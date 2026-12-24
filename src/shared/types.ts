@@ -543,7 +543,14 @@ export interface ImportResolutions {
   copyTo?: string | null
 }
 
+/** A file of the package that was not imported (guide §15). 'unsupported': not a kind of file the app keeps. */
+export interface ImportLeftOutFile {
+  relativePath: string
+  why: 'damaged' | 'missing' | 'unsupported'
+}
+
 export interface ImportRunResult {
+  filesLeftOut: ImportLeftOutFile[]
   /** Pictures that came with re-editable drawings (v3 packages). */
   annotations: number
   /** The playlists created or merged into, in export order (guide §15 "Open playlist"). */

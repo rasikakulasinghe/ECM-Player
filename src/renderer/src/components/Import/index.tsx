@@ -15,7 +15,7 @@ import type {
 import { usePatientMask } from '../../lib/usePatientMask'
 import { maskedPatientName } from '@shared/patientMask'
 import { errorWithoutPaths } from '../../lib/ipcError'
-import { leftOutMessage, verifyHeading } from '../../lib/importCheck'
+import { filesLeftOutGroups, leftOutMessage, verifyHeading } from '../../lib/importCheck'
 
 type Step = 'check' | 'resolve' | 'run' | 'done'
 /** What the step bar shows for each step (F82: not the raw ids). */
@@ -65,6 +65,8 @@ export default function ImportModal(): JSX.Element | null {
 
   useEffect(() => {
     if (!open) return
+    // N129: a folder that arrives while an import runs must not reset it, or let a second one start.
+    if (step === 'run') return
     verifyRequest.current.begin()
     resolveRequest.current.begin()
     setBusy(false)
@@ -382,6 +384,16 @@ export default function ImportModal(): JSX.Element | null {
                 {runResult.annotations > 0 ? ` · ${runResult.annotations} re-editable drawing${runResult.annotations === 1 ? '' : 's'}` : ''}
               </div>
               {leftOut ? <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>{leftOut}</div> : null}
+              {filesLeftOutGroups(runResult.filesLeftOut).map((g) => (
+                <div key={g.title} role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: 13 }}>
+                  <div style={{ fontWeight: 600, marginBottom: 4 }}>{g.title}</div>
+                  <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 140, overflow: 'auto', wordBreak: 'break-all' }}>
+                    {g.relativePaths.map((path) => (
+                      <li key={path}>{mask(path)}</li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
             </div>
           ) : null}
         </div>

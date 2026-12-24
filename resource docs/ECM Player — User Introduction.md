@@ -604,7 +604,7 @@ Import opens an export folder made on another computer and adds everything in it
 
 Importing the same export again never replaces a picture that has drawings in your app: your version stays.
 
-7. When it is done, a summary lists what was added. It also says how many notes and bookmarks were left out because the export does not say which recording they belong to (early versions of the app), or because that recording was not imported. Click **Open playlist** to go straight to it, or **Done**.
+7. When it is done, a summary lists what was added. Files that were left out, because they are damaged or missing from the export, are counted and named. It also says how many notes and bookmarks were left out because the export does not say which recording they belong to (early versions of the app), or because that recording was not imported. Click **Open playlist** to go straight to it, or **Done**.
 
 <img src="../docs/screenshots/32-import-done.png" alt="Import complete" width="100%">
 

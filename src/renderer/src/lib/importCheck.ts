@@ -1,4 +1,4 @@
-import type { ImportRunResult, ImportVerifyResult } from '@shared/types'
+import type { ImportLeftOutFile, ImportRunResult, ImportVerifyResult } from '@shared/types'
 
 // Guide §15: what the Import window says after checking a package and after importing it.
 
@@ -12,6 +12,20 @@ export function verifyHeading(r: Pick<ImportVerifyResult, 'ok' | 'badFileCount' 
   if (r.badFileCount > 0) parts.push(`${count(r.badFileCount, 'file')} damaged or missing`)
   if (r.unverifiedCount > 0) parts.push(`${count(r.unverifiedCount, 'file')} could not be verified`)
   return `${parts.join(' · ')}.`
+}
+
+const WHY: Record<ImportLeftOutFile['why'], string> = {
+  damaged: 'damaged',
+  missing: 'missing from the export',
+  unsupported: 'not a recording the app can keep'
+}
+
+/** The done step's lists of files that were not imported, one per reason (N128); empty when all were. */
+export function filesLeftOutGroups(files: readonly ImportLeftOutFile[]): { title: string; relativePaths: string[] }[] {
+  return (Object.keys(WHY) as ImportLeftOutFile['why'][])
+    .map((why) => ({ why, relativePaths: files.filter((f) => f.why === why).map((f) => f.relativePath) }))
+    .filter((g) => g.relativePaths.length > 0)
+    .map(({ why, relativePaths }) => ({ title: `${count(relativePaths.length, 'file')} left out (${WHY[why]})`, relativePaths }))
 }
 
 /** The done step's line about notes and bookmarks that were left out, or null when there are none. */

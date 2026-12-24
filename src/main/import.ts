@@ -20,6 +20,7 @@ import type {
   ImportConflicts,
   ImportProgress,
   ImportResolutions,
+  ImportLeftOutFile,
   ImportRunResult,
   ImportVerifyResult,
   PatientConflict,
@@ -418,11 +419,15 @@ export async function runImport(
   // Annotation base images (v3) are checksummed but are not recordings -- they're used further down.
   const allMediaPaths = mediaKeysToImport(manifest.checksums, exportedPlaylists)
   const probedFiles: ProbedImportFile[] = []
+  const filesLeftOut: ImportLeftOutFile[] = []
   for (let i = 0; i < allMediaPaths.length; i++) {
     const relativePath = allMediaPaths[i]
     emit({ phase: 'importing', current: i + 1, total: allMediaPaths.length, label: relativePath })
     const sourcePath = packageFile(folderPath, relativePath)
-    if (!sourcePath || !existsSync(sourcePath)) continue
+    if (!sourcePath || !existsSync(sourcePath)) {
+      filesLeftOut.push({ relativePath, why: 'missing' })
+      continue
+    }
 
     // relativePath looks like media/<patient-folder>/<kind>/<id>_<file>, where
     // <patient-folder> is slug(patient.id) when the export hid patient names
@@ -433,7 +438,10 @@ export async function runImport(
     const matchedPatient = matchImportedPatient(relativePath, manifest, importedPatients)
 
     let destPath = safePackagePath(join(destRoot, '_media'), relativePath.replace(/^media[\\/]/, ''))
-    if (!destPath) continue
+    if (!destPath) {
+      filesLeftOut.push({ relativePath, why: 'unsupported' })
+      continue
+    }
     // N1: a picture with a drawing here is never replaced by the package's version of it.
     const kept = localPictureToKeep(getDb(), destPath, existsSync)
     // The same teaching set imported before under another export id: reuse that copy instead of copying
@@ -450,14 +458,16 @@ export async function runImport(
       try {
         await copyViaPart(sourcePath, destPath, manifest.checksums?.[relativePath])
       } catch (err) {
-        // Guide §15: a damaged file is named at the check step; the rest still import (F7).
-        if (err instanceof ChecksumMismatchError) continue
-        throw err
+        // Guide §15: a damaged file is named, here and at the check step; the rest still import (F7).
+        if (!(err instanceof ChecksumMismatchError)) throw err
+        filesLeftOut.push({ relativePath, why: 'damaged' })
+        continue
       }
     }
 
     const probed = await probeImportedFile(destPath)
     if (probed) probedFiles.push({ ...probed, relativePath, importedPatientId: matchedPatient?.id ?? null, reusedEarlierCopy: !!reused })
+    else filesLeftOut.push({ relativePath, why: 'unsupported' })
   }
 
   // Annotations (v3): copy each re-editable picture's exported base now; its row is written in phase 3.
@@ -639,7 +649,7 @@ export async function runImport(
     })
     setSetting('imported_packages', JSON.stringify(packageList))
 
-    return { annotations: annotationCount, playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount, notesLeftOut, bookmarksLeftOut }
+    return { annotations: annotationCount, playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount, notesLeftOut, bookmarksLeftOut, filesLeftOut }
   })
 
   emit({ phase: 'done', current: allMediaPaths.length, total: allMediaPaths.length, label: 'Done' })

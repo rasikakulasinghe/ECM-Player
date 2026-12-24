@@ -474,8 +474,10 @@ The product owner chose option (a), the recommended one, for every question. Bui
   **Resolution:** Fixed. Starting a new batch asks before an interrupted one is discarded (`ReplaceBatchDialog.tsx`), and the banner shows only when main has no jobs of this session (`interruptedBatch`). Guide §17 updated. Tests: `converterRules.test.ts`.
 - [x] **N127 · Medium · Verified · Fix. Ticks changed while a disc is being copied are ignored.** `DicomPickerModal.tsx:121`, `150`: the boxes stay active, but the selection was already taken. Disable them while copying. *(blind-hunter)*
   **Resolution:** Fixed. The boxes are disabled while the disc is copied.
-- [ ] **N128 · Medium · Verified · Fix. "Import complete" doesn't say that files were left out.** `Import/index.tsx:370` shows only totals after an import with damaged or missing files, and `ImportRunResult` has no field for them. Add the count and names (masked), as the Export dialog does. *(blind-hunter)*
-- [ ] **N129 · Medium · Verified · Fix. A dropped folder can reset the Import window while an import is running.** `Import/index.tsx:65-82` resets on every new `initialFolder`, even in the run step, and a second import can then be started. Ignore a new folder while `step === 'run'`. *(blind-hunter, edge-case)*
+- [x] **N128 · Medium · Verified · Fix. "Import complete" doesn't say that files were left out.** `Import/index.tsx:370` shows only totals after an import with damaged or missing files, and `ImportRunResult` has no field for them. Add the count and names (masked), as the Export dialog does. *(blind-hunter)*
+  **Resolution:** Fixed. `ImportRunResult.filesLeftOut` carries the skipped files, and the last step counts and names them (masked) per reason. Guide §15 updated. Tests: `importCheck.test.ts`.
+- [x] **N129 · Medium · Verified · Fix. A dropped folder can reset the Import window while an import is running.** `Import/index.tsx:65-82` resets on every new `initialFolder`, even in the run step, and a second import can then be started. Ignore a new folder while `step === 'run'`. *(blind-hunter, edge-case)*
+  **Resolution:** Fixed. A new folder is ignored while an import runs. N131 also refuses a drop that finishes behind an open dialog.
 
 ## Group 11 — App window
 

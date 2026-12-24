@@ -1,5 +1,23 @@
 import { describe, expect, it } from 'vitest'
-import { leftOutMessage, verifyHeading } from './importCheck'
+import { filesLeftOutGroups, leftOutMessage, verifyHeading } from './importCheck'
+
+describe('filesLeftOutGroups (N128)', () => {
+  it('says nothing when every file was imported', () => {
+    expect(filesLeftOutGroups([])).toEqual([])
+  })
+  it('counts and names the files per reason', () => {
+    expect(
+      filesLeftOutGroups([
+        { relativePath: 'media/a/1.mp4', why: 'missing' },
+        { relativePath: 'media/a/2.mp4', why: 'damaged' },
+        { relativePath: 'media/b/3.mp4', why: 'missing' }
+      ])
+    ).toEqual([
+      { title: '1 file left out (damaged)', relativePaths: ['media/a/2.mp4'] },
+      { title: '2 files left out (missing from the export)', relativePaths: ['media/a/1.mp4', 'media/b/3.mp4'] }
+    ])
+  })
+})
 
 const file = { relativePath: 'media/a/1_x.mp4', status: 'ok' as const }
 
