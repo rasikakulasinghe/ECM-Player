@@ -20,6 +20,7 @@ import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } fro
 import { dropPlayStart } from '../lib/dropPlay'
 import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll } from '../lib/storeRules'
 import { restoreSummary } from './restorePlaylist'
+import { INITIAL_SETTINGS } from './initialSettings'
 import { maskText } from '@shared/patientMask'
 import { shouldSaveResume, type ResumePoint } from '../lib/resumeThrottle'
 import { createLatestRequest } from '../lib/latestRequest'
@@ -59,28 +60,6 @@ function saveRecentRecordingIds(ids: number[]): void {
   } catch {
     // per-viewer convenience only -- ignore storage failures
   }
-}
-
-const DEFAULT_SETTINGS: AppSettings = {
-  sourceFolders: [],
-  lastRecordingId: null,
-  lastPositionSeconds: null,
-  textSize: 'medium',
-  fileListPosition: 'right',
-  hidePatientNames: false,
-  saveCapturesToImagesFolder: false,
-  firstRunTips: true,
-  playAllPictureDurationSeconds: 5,
-  afterVideoEndsMode: 'next',
-  autoAdvancePictureSeconds: 5,
-  playbackSpeed: 1,
-  wheelStepFramesEnabled: true,
-  rememberPosition: true,
-  recentExportFolders: [],
-  recentImportFolders: [],
-  importedPackages: [],
-  rememberLastExportFolder: true,
-  compareSearchFolders: []
 }
 
 export function flattenRecordings(items: PlaylistItemNode[]): Recording[] {
@@ -152,6 +131,8 @@ interface AppState {
   openSettings: (section?: SettingsSection) => void
   closeSettings: () => void
   setSettingsSection: (section: SettingsSection) => void
+  /** False until the settings have been read: `settings` is then `INITIAL_SETTINGS`, not the user's choices. */
+  settingsLoaded: boolean
   loadSettings: () => Promise<void>
   updateSettings: (partial: AppSettingsUpdate) => Promise<void>
   /** Sources › Add folder…: picks a folder, adds it (or says why not) and scans it (M1, M2). */
@@ -667,7 +648,8 @@ export const useAppStore = create<AppState>((set, get) => ({
     leave()
   },
 
-  settings: DEFAULT_SETTINGS,
+  settings: INITIAL_SETTINGS,
+  settingsLoaded: false,
   settingsOpen: false,
   settingsSection: 'general',
   openSettings: (section) => set((state) => ({ settingsOpen: true, settingsSection: section ?? state.settingsSection })),
@@ -675,12 +657,12 @@ export const useAppStore = create<AppState>((set, get) => ({
   setSettingsSection: (section) => set({ settingsSection: section }),
   loadSettings: async () => {
     const settings = await window.api.settings.get()
-    set({ settings, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
+    set({ settings, settingsLoaded: true, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
   },
   updateSettings: async (partial) => {
     const settings = await window.api.settings.update(partial)
     // Re-derive the displayed tree so toggling Hide patient names applies at once.
-    set({ settings, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
+    set({ settings, settingsLoaded: true, patients: displayedPatients(get().rawPatients, settings.hidePatientNames) })
   },
   addSourceFolder: async () => {
     let result: Awaited<ReturnType<typeof window.api.settings.addSourceFolder>>

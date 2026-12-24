@@ -1,5 +1,6 @@
 import { reportFailure } from './lib/reportFailure'
 import { runStartupLoads } from './lib/startupLoads'
+import { isFirstRun } from './state/initialSettings'
 import { appEscapeAction } from './lib/escapeLayer'
 import { useEffect, useMemo, useState } from 'react'
 import { projectorMemory, refreshAfterMissing, useAppStore } from './state/store'
@@ -65,7 +66,8 @@ export default function App(): JSX.Element {
         ['playlists', loadPlaylists]
       ])
       // No source folder yet: open the Sources panel, which says how to add one.
-      if (useAppStore.getState().settings.sourceFolders.length === 0) useAppStore.getState().showSidePanel('sources')
+      const { settings: startSettings, settingsLoaded } = useAppStore.getState()
+      if (isFirstRun(settingsLoaded, startSettings)) useAppStore.getState().showSidePanel('sources')
       else checkResumePrompt()
       if (failures.length) useAppStore.getState().showToast(`Some data could not be loaded (${failures.join('; ')}).`, 8000)
       // Subscribed only now: the reload must not run before the settings (Hide patient names) are in.

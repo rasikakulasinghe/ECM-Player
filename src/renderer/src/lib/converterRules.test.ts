@@ -1,5 +1,17 @@
 import { describe, expect, it } from 'vitest'
-import { isUnfinishedJob, nextPresetState, unfinishedSources } from './converterRules'
+import { deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, unfinishedSources } from './converterRules'
+
+describe('deIdentifyAfterHideChange (N72)', () => {
+  it('ticks the box when hiding is turned on, whatever it was', () => {
+    expect(deIdentifyAfterHideChange(false, false, true)).toBe(true)
+    expect(deIdentifyAfterHideChange(true, false, true)).toBe(true)
+  })
+  it('keeps what the user chose while hiding stays on, and when it is turned off', () => {
+    expect(deIdentifyAfterHideChange(false, true, true)).toBe(false)
+    expect(deIdentifyAfterHideChange(true, true, false)).toBe(true)
+    expect(deIdentifyAfterHideChange(false, true, false)).toBe(false)
+  })
+})
 
 describe('isUnfinishedJob / unfinishedSources (T30)', () => {
   it('treats queued, running and paused as unfinished', () => {

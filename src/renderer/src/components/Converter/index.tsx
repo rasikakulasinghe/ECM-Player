@@ -21,7 +21,7 @@ import { toFileUrl } from '../../lib/fileUrl'
 import { sourceScanMessage } from '../../lib/sourceScanMessage'
 import { reportFailure } from '../../lib/reportFailure'
 import { batchCrf, sliderQuality } from '../../lib/converterQuality'
-import { JOB_STATUS_LABELS, isUnfinishedJob, nextPresetState, unfinishedSources, type PresetAction } from '../../lib/converterRules'
+import { JOB_STATUS_LABELS, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, unfinishedSources, type PresetAction } from '../../lib/converterRules'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -85,6 +85,12 @@ export default function Converter(): JSX.Element {
   }
   const [stripAudio, setStripAudio] = useState(false)
   const [deIdentify, setDeIdentify] = useState(defaultHidePatientNames)
+  // N72: set while rendering, so the box is never shown (or a batch started) with the old value.
+  const [hidBefore, setHidBefore] = useState(defaultHidePatientNames)
+  if (hidBefore !== defaultHidePatientNames) {
+    setHidBefore(defaultHidePatientNames)
+    setDeIdentify(deIdentifyAfterHideChange(deIdentify, hidBefore, defaultHidePatientNames))
+  }
   const [destination, setDestination] = useState<string | null>(null)
   const [encoders, setEncoders] = useState<ConverterEncoderSupport>({ h265: false, ffv1: false })
   const [jobs, setJobs] = useState<ConverterJobState[]>([])
@@ -222,7 +228,8 @@ export default function Converter(): JSX.Element {
     setQuality(sliderQuality(resumeBanner.options.quality, resumeBanner.options))
     setScalePercent(resumeBanner.options.scalePercent)
     setStripAudio(resumeBanner.options.stripAudio)
-    setDeIdentify(resumeBanner.options.deIdentify)
+    // The resumed jobs keep their own setting (below); the box is for the next batch.
+    setDeIdentify(resumeBanner.options.deIdentify || defaultHidePatientNames)
     setDestination(resumeBanner.destinationFolder === PATIENT_FOLDER_DESTINATION ? null : resumeBanner.destinationFolder)
     const pending = unfinishedSources(resumeBanner.sources, resumeBanner.jobs)
     // Only what didn't finish -- re-running everything would make duplicate copies.

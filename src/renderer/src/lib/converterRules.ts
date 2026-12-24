@@ -10,6 +10,14 @@ export function unfinishedSources<S extends { key: string }>(sources: readonly S
   return sources.filter((s) => jobs.some((j) => j.sourceKey === s.key && (isUnfinishedJob(j.status) || j.status === 'error')))
 }
 
+/**
+ * The De-identify box when Hide patient names changes under an open Converter (N72): turning hiding on
+ * always ticks it; the user can untick it afterwards. Turning hiding off leaves it as it is.
+ */
+export function deIdentifyAfterHideChange(ticked: boolean, hidBefore: boolean, hidesNow: boolean): boolean {
+  return ticked || (hidesNow && !hidBefore)
+}
+
 /** Job statuses as the queue shows them (F83: not the raw values). */
 export const JOB_STATUS_LABELS: Record<ConverterJobStatus, string> = {
   queued: 'Waiting',
