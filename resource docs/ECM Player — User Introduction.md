@@ -91,6 +91,10 @@ The app reads patients from your **source folders**. You can have as many as you
 
 Each source shows its folder name and, under it, its full path (hidden like a patient name while **Hide patient names** is on). A folder that is already a source, a folder inside one, or a folder that holds one can't be added; a short message says why.
 
+<img src="../docs/screenshots/45-sources.png" alt="The Sources panel with one source folder" width="100%">
+
+*Picture 1 — The Sources panel: your source folders, with Add folder… at the bottom.*
+
 **Removing a source.** Click **✕** on its row. Its patients leave the list at once (a patient who also has visits in another source stays, with just those visits). Nothing is deleted: not your files, and not your notes, bookmarks or drawings. Click **Undo** on the message straight away, or add the same folder again later, and its patients come back. Recordings you imported (section 15) or added from the computer never depend on a source, so they always stay.
 
 **If a source can't be read** (for example its USB drive is unplugged), a rescan still looks through the other sources and a message names the one it could not read. Its patients stay in the list. They also stay when a different USB drive is plugged in under the same letter.
@@ -102,6 +106,10 @@ Each source shows its folder name and, under it, its full path (hidden like a pa
 - **Keep** (also <kbd>Esc</kbd>) stores it, hidden. When the file is back in its folder, the recording returns to the list with all its work.
 - **Delete permanently** removes the notes, bookmarks, drawings and playlist entries for good.
 
+<img src="../docs/screenshots/46-missing-files.png" alt="The question about a missing recording with saved work" width="100%">
+
+*Picture 2 — The app asks what to do with the saved work of a missing recording.*
+
 Until the file is back, the missing recording and its work are hidden everywhere, also before you answer: the patient list, Bookmarks, Video notes, Search everything, the compare window, playlists (with their counts and **Play all**) and exports. A recording that is open in the player keeps showing its bookmark and notes until you open another one.
 
 The app never deletes a file in your source folders. Nothing leaves the list because a drive is unplugged. A renamed file counts as a missing one, plus a new one after the next refresh.
@@ -110,7 +118,7 @@ The app never deletes a file in your source folders. Nothing leaves the list bec
 
 <img src="../docs/screenshots/01-main-screen.png" alt="The main screen of the Video Player" width="100%">
 
-*Picture 1 — The main screen with a recording open.*
+*Picture 3 — The main screen with a recording open.*
 
 1. **Main tabs** (top left): Video Player (watch), Playlists Manager (organise), Converter (make copies).
 2. **Search everything, projector, Import, Export and Settings** (top).
@@ -126,13 +134,13 @@ The app never deletes a file in your source folders. Nothing leaves the list bec
 
 <img src="../docs/screenshots/02-first-run-tip-1.png" alt="The first of the three first-time tips" width="100%">
 
-*Picture 2 — The first of the three first-time tips.*
+*Picture 4 — The first of the three first-time tips.*
 
 **Continue where you left off.** Next time you open the app, it offers to go back to the last video at the same moment. Click **Continue**, or **Start fresh**. You can turn this off in Settings › Playback.
 
 <img src="../docs/screenshots/03-continue.png" alt="The Continue where you left off message at the bottom right" width="100%">
 
-*Picture 3 — The "Continue where you left off?" message.*
+*Picture 5 — The "Continue where you left off?" message.*
 
 ## 2. Finding a patient
 
@@ -145,7 +153,7 @@ Type part of a name, a patient ID, a visit date or a folder name in the search b
 
 <img src="../docs/screenshots/04-search-chen.png" alt="Searching for the ID 2109" width="100%">
 
-*Picture 4 — Searching for "2109". The list shows only matching patients.*
+*Picture 6 — Searching for "2109". The list shows only matching patients.*
 
 **Only one source.** With two or more source folders, a second box with a folder icon appears under the search box, set to **All sources**. Click it and choose a source to list only the visits found in it (and only the patients who have such visits); choose **All sources** to see everyone again.
 
@@ -157,19 +165,19 @@ If the list says **"Add a source folder in Sources, then Rescan."**, no patients
 
 <img src="../docs/screenshots/44-file-type-menu.png" alt="Right-click menu in the file list: Set study type" width="100%">
 
-*Picture 5 — Right-click a recording to set its type.*
+*Picture 7 — Right-click a recording to set its type.*
 
 **Filters.** The file list on the right has two rows of buttons. The top row picks **All**, **Echo** or **Cath**; the row under it picks **All**, **Images** (still pictures) or **Videos**. Pick one from each row and they work together: for example **Echo** + **Images** shows only echo still pictures. When a filter hides some files, a line says, for example, "Showing 1 of 4"; click **Clear filters** to see everything again.
 
 <img src="../docs/screenshots/05-filters-echo-images.png" alt="Echo and Images filters applied" width="100%">
 
-*Picture 6 — Echo + Images: only the echo still pictures are shown.*
+*Picture 8 — Echo + Images: only the echo still pictures are shown.*
 
 **Search everything (Ctrl + K).** Click the **Search everything** box at the top, or press <kbd>Ctrl</kbd>+<kbd>K</kbd> on any screen (not while a dialog is open). Type part of a name, an ID, a date, words from a note, or a playlist name. A bookmark is found by its reminder, its patient or its file. The results are grouped into **Patients**, **Files**, **Video notes**, **Bookmarks** and **Playlists**. Click a result, or use <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd>. **Esc** closes it.
 
 <img src="../docs/screenshots/06-search-everything.png" alt="Search everything for teach" width="100%">
 
-*Picture 7 — Search everything, looking for "teach": a bookmark and a playlist.*
+*Picture 9 — Search everything, looking for "teach": a bookmark and a playlist.*
 
 **Bookmark ribbon.** The small ribbon at the right of a patient or recording bookmarks it (see section 9).
 
@@ -207,7 +215,7 @@ Click the round **Play** button under the video, or press <kbd>Space</kbd>. Pres
 
 <img src="../docs/screenshots/07-file-list-large.png" alt="File list shown as a list with large pictures" width="100%">
 
-*Picture 8 — The file list as a list with large pictures.*
+*Picture 10 — The file list as a list with large pictures.*
 
 **What the file list shows.** It shows the folder of the patient you clicked. Open a playlist, a group or a linked folder in the **Lists** panel and it shows just those files, with a link at the top to go back to the patient folder.
 
@@ -236,19 +244,19 @@ While zoomed, the **− / +** box at the top shows how much (for example 200%). 
 
 <img src="../docs/screenshots/08-zoom.png" alt="Zoomed in with the small map in the corner" width="100%">
 
-*Picture 9 — Zoomed in, with the small map showing where you are.*
+*Picture 11 — Zoomed in, with the small map showing where you are.*
 
 **Brightness and contrast.** Click the sun to open two sliders. Drag the top one for brightness and the bottom one for contrast. **Reset** puts both back to normal.
 
 <img src="../docs/screenshots/09-brightness.png" alt="Brightness and contrast sliders" width="100%">
 
-*Picture 10 — The brightness and contrast sliders.*
+*Picture 12 — The brightness and contrast sliders.*
 
 **Full screen.** Press <kbd>F</kbd>, double-click the video, or click the corners button. The side panels hide and the video fills the window. While comparing, full screen shows both sides with the compare toolbar and the play bar. Press <kbd>F</kbd> or <kbd>Esc</kbd> to come back.
 
 <img src="../docs/screenshots/10-full-screen.png" alt="Full screen" width="100%">
 
-*Picture 11 — Full screen.*
+*Picture 13 — Full screen.*
 
 ## 5. Saving a picture of a frame
 
@@ -261,7 +269,7 @@ Pause on the frame you want and press <kbd>C</kbd> (or click the camera button o
 
 <img src="../docs/screenshots/11-capture-saved.png" alt="The Saved message with its Undo button" width="100%">
 
-*Picture 12 — The "Saved" message with its Undo button, and the new capture in the file list.*
+*Picture 14 — The "Saved" message with its Undo button, and the new capture in the file list.*
 
 By default the picture is saved next to the video, named after it with the frame number (for example `Parasternal long axis_f110.png`). If you prefer all pictures in an `images` folder inside the visit folder, turn on **Save pictures in the images folder** in Settings › General. Recordings on a CD always save into the images folder, because a CD cannot be written to.
 
@@ -273,7 +281,7 @@ Press <kbd>D</kbd> (or click the pen button on the video) and draw straight onto
 
 <img src="../docs/screenshots/12-draw.png" alt="Drawing mode with an arrow, a circle, a line and a text label" width="100%">
 
-*Picture 13 — Drawing mode: an arrow, a circle, a line and a text label.*
+*Picture 15 — Drawing mode: an arrow, a circle, a line and a text label.*
 
 **The drawing toolbar** is the narrow column on the left of the video. From top to bottom:
 
@@ -305,7 +313,7 @@ Press <kbd>D</kbd> (or click the pen button on the video) and draw straight onto
 
 <img src="../docs/screenshots/13-text-label.png" alt="Typing a text label on the video" width="100%">
 
-*Picture 14 — Typing a text label on the video.*
+*Picture 16 — Typing a text label on the video.*
 
 **Good to know**
 
@@ -326,19 +334,19 @@ Compare shows two recordings next to each other, for example before and after a 
 
 <img src="../docs/screenshots/14-compare-chooser.png" alt="Choosing the recording for the right side, with a preview and warnings" width="100%">
 
-*Picture 15 — Choosing the recording for the right side. The preview warns about a different frame rate.*
+*Picture 17 — Choosing the recording for the right side. The preview warns about a different frame rate.*
 
 **A file that is not in the app yet.** Choose **This PC**, then click **Browse this PC…** for the normal Windows window, or drag a file from Windows Explorer onto the window. When you close compare (or the app), the app asks whether to add the file to a patient (and, if you like, to a playlist); the file itself stays where it is. To let the search box look in your own folders too, click **Choose folders…** once and tick the folders. If they hold more than the search looks through, the window says so.
 
 <img src="../docs/screenshots/15-compare-this-pc.png" alt="The This PC page of the compare chooser" width="100%">
 
-*Picture 16 — Choosing a file from this computer.*
+*Picture 18 — Choosing a file from this computer.*
 
 Another way: in the file list, hold <kbd>Ctrl</kbd>, click two thumbnails, then click **Compare**.
 
 <img src="../docs/screenshots/16-compare.png" alt="Two recordings side by side" width="100%">
 
-*Picture 17 — Two recordings side by side, with one play bar under both.*
+*Picture 19 — Two recordings side by side, with one play bar under both.*
 
 **The compare toolbar above the two pictures**
 
@@ -364,7 +372,7 @@ A video note marks one exact moment in a recording with your own words, such as 
 
 <img src="../docs/screenshots/17-video-notes.png" alt="The Video notes panel" width="100%">
 
-*Picture 18 — Video notes for the open video. The pink marks on the time line are notes.*
+*Picture 20 — Video notes for the open video. The pink marks on the time line are notes.*
 
 - **Jump to a note:** click its pink time (for example 00:01.92), or click its mark on the time line.
 - **Move a note** to the frame on screen now: click **Move here** on the note.
@@ -386,7 +394,7 @@ Bookmarks keep the patients and recordings you come back to often one click away
 
 <img src="../docs/screenshots/18-bookmarks.png" alt="The Bookmarks panel with one patient and one file" width="100%">
 
-*Picture 19 — The Bookmarks panel with one file and one patient.*
+*Picture 21 — The Bookmarks panel with one file and one patient.*
 
 ## 10. Playlists in the Video Player
 
@@ -406,7 +414,7 @@ A playlist can hold three kinds of things, in any mix:
 
 <img src="../docs/screenshots/19-lists.png" alt="The Lists panel with Teaching cases open" width="100%">
 
-*Picture 20 — The Lists panel with "Teaching cases" open: single files, a group and a linked folder.*
+*Picture 22 — The Lists panel with "Teaching cases" open: single files, a group and a linked folder.*
 
 **The buttons under the list**
 
@@ -429,7 +437,7 @@ The **Playlists Manager** tab is the big, comfortable place to build and arrange
 
 <img src="../docs/screenshots/22-playlists-manager.png" alt="The Playlists Manager with Teaching cases open" width="100%">
 
-*Picture 21 — The Playlists Manager with "Teaching cases" open.*
+*Picture 23 — The Playlists Manager with "Teaching cases" open.*
 
 **On the left:** **+ New playlist**, **New playlist from folder…** and **Export…**. Under them, all your playlists with how many videos each holds and their total playing time.
 
@@ -439,13 +447,13 @@ The **Playlists Manager** tab is the big, comfortable place to build and arrange
 
 <img src="../docs/screenshots/20-playlist-menu.png" alt="The right-click menu on a playlist" width="100%">
 
-*Picture 22 — The right-click menu on a playlist.*
+*Picture 24 — The right-click menu on a playlist.*
 
 Before deleting, the app asks you to confirm. The recordings themselves are always kept.
 
 <img src="../docs/screenshots/21-delete-playlist.png" alt="Confirming a playlist delete" width="100%">
 
-*Picture 23 — Confirming a playlist delete.*
+*Picture 25 — Confirming a playlist delete.*
 
 **Arranging items**
 
@@ -465,7 +473,7 @@ Before deleting, the app asks you to confirm. The recordings themselves are alwa
 
 <img src="../docs/screenshots/23-add-videos.png" alt="Choosing recordings to add" width="100%">
 
-*Picture 24 — Choosing recordings to add.*
+*Picture 26 — Choosing recordings to add.*
 
 **Files that are not in the app yet.** Click **Browse files on disk…** at the bottom of the same window. In the Windows window, hold <kbd>Ctrl</kbd> to pick several files (or <kbd>Shift</kbd> for a run of files), then click **Add**. The files join the library and are added to the playlist. They stay where they are on the computer.
 
@@ -479,7 +487,7 @@ Before deleting, the app asks you to confirm. The recordings themselves are alwa
 
 <img src="../docs/screenshots/24-linked-folder.png" alt="What the app found in the chosen folder" width="100%">
 
-*Picture 25 — What the app found in the folder.*
+*Picture 27 — What the app found in the folder.*
 
 From then on, anything saved into that folder appears in the playlist automatically. The round arrow button on a linked folder looks again right now.
 
@@ -493,7 +501,7 @@ From then on, anything saved into that folder appears in the playlist automatica
 
 <img src="../docs/screenshots/25-play-all.png" alt="Play all running" width="100%">
 
-*Picture 26 — Play all running. The bar above the video has previous, next and Stop buttons.*
+*Picture 28 — Play all running. The bar above the video has previous, next and Stop buttons.*
 
 - Videos play to the end, then the next item starts.
 - Still pictures stay on screen for a few seconds (5 by default; change it in Settings › Playback under **Play-all picture duration**).
@@ -524,18 +532,18 @@ From then on, anything saved into that folder appears in the playlist automatica
 
 <img src="../docs/screenshots/26-projector.png" alt="The projector window" width="100%">
 
-*Picture 27 — The projector window: the picture and your drawings, with a slim header line.*
+*Picture 29 — The projector window: the picture and your drawings, with a slim header line.*
 
 The projector copies what you see: the playing video, zoom, brightness, drawings and the laser pointer as you make them, and both sides in Compare. A slim header line shows the kind of recording, the patient and the file name (the patient is shown as "Patient #…" when names are hidden). Menus and lists are never shown on it.
 
 - **Change files:** just open the next one. The window stays open and switches to it.
-- **Blank the projector:** press <kbd>K</kbd>. The projector goes black while you look for the next case, and stays black as you change files. The projector button in the top bar turns amber while it is blank. Press <kbd>K</kbd> again to bring the picture back.
+- **Blank the projector:** press <kbd>K</kbd>, or click the crossed-out screen button that appears in the top bar, left of the projector button, while the projector window is open. The projector goes black while you look for the next case, and stays black as you change files. The crossed-out button is amber while it is blank. Press <kbd>K</kbd> or click it again to bring the picture back.
 - **Close the projector window:** click the screen button again, press <kbd>U</kbd>, or close the window itself. It also closes when you close ECM Player.
 - If nothing opens, the computer may be blocking pop-up windows. Allow them for ECM Player.
 
 <img src="../docs/screenshots/26b-projector-blank.png" alt="The main window with the projector blanked" width="100%">
 
-*Picture 28 — While the projector is blank, its button in the top bar turns amber.*
+*Picture 30 — While the projector is blank, the crossed-out screen button in the top bar is amber.*
 
 **Hiding patient names**
 
@@ -553,7 +561,7 @@ Before teaching or sharing your screen, turn on **Hide patient names by default*
 
 <img src="../docs/screenshots/27-hide-names.png" alt="The app with patient names replaced by Patient numbers" width="100%">
 
-*Picture 29 — The app with patient names hidden.*
+*Picture 31 — The app with patient names hidden.*
 
 ## 14. Sending a teaching set to another computer (Export)
 
@@ -569,7 +577,7 @@ Export saves the playlists you choose into **one folder** that you can copy to a
 
 <img src="../docs/screenshots/28-export.png" alt="The Export window" width="100%">
 
-*Picture 30 — Exporting a playlist: playlists on the left, contents below, your data underneath, and a preview of the files on the right.*
+*Picture 32 — Exporting a playlist: playlists on the left, contents below, your data underneath, and a preview of the files on the right.*
 
 **If the Export button is grey,** the line beside it says why, for example "Nothing ticked to export", "Choose where to save it" or a message about free space. When the export names three or more patients, you must tick a box confirming that the drive is kept safe, or turn on Hide patient names. If a folder with the same name is already there, the new export gets "(2)" added to its name, so nothing is overwritten.
 
@@ -581,7 +589,7 @@ Export saves the playlists you choose into **one folder** that you can copy to a
 
 <img src="../docs/screenshots/29-export-done.png" alt="Export finished" width="100%">
 
-*Picture 31 — Export finished: the number of files, their size and where they were saved.*
+*Picture 33 — Export finished: the number of files, their size and where they were saved.*
 
 ## 15. Receiving a teaching set (Import)
 
@@ -593,7 +601,7 @@ Import opens an export folder made on another computer and adds everything in it
 
 <img src="../docs/screenshots/30-import-verified.png" alt="An export folder after it was checked" width="100%">
 
-*Picture 32 — The export has been checked.*
+*Picture 34 — The export has been checked.*
 
 4. Under **Copy files to**, keep the suggested folder or pick another with **Change…**. Keep this folder after importing; the videos stay there.
 5. Leave **Apply view settings from the export** ticked to use the sender's zoom, brightness and contrast, when the export has them.
@@ -601,7 +609,7 @@ Import opens an export folder made on another computer and adds everything in it
 
 <img src="../docs/screenshots/31-import-choices.png" alt="Choices when a playlist with the same name exists" width="100%">
 
-*Picture 33 — Choices when a playlist already exists.*
+*Picture 35 — Choices when a playlist already exists.*
 
 **If something already exists** the app asks before importing:
 
@@ -614,7 +622,7 @@ Importing the same export again never replaces a picture that has drawings in yo
 
 <img src="../docs/screenshots/32-import-done.png" alt="Import complete" width="100%">
 
-*Picture 34 — Import complete.*
+*Picture 36 — Import complete.*
 
 ## 16. When the app can't find files
 
@@ -632,7 +640,7 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 <img src="../docs/screenshots/33-converter-empty.png" alt="The Converter, ready for sources" width="100%">
 
-*Picture 35 — The Converter. Sources and settings are on the left; progress appears on the right.*
+*Picture 37 — The Converter. Sources and settings are on the left; progress appears on the right.*
 
 **Setting up (left side, top to bottom)**
 
@@ -647,13 +655,13 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 | --- | --- |
 | Visually lossless (default) | Teaching, projector and compare. Looks the same as the original |
 | Balanced | Everyday sharing between computers |
-| Small for sharing | Email, messaging, slow USB sticks |
+| Small for sharing | Email, messaging, slow USB sticks. The picture is made smaller (75% of its width and height) |
 | Lossless archive | Shrinking DICOM CD copies without losing any detail |
 | Custom | Your own quality, size and options |
 
 <img src="../docs/screenshots/33b-converter-options.png" alt="The Converter's presets and options" width="100%">
 
-*Picture 36 — Presets, Strip audio, De-identify copies and where the copies are saved.*
+*Picture 38 — Presets, Strip audio, De-identify copies and where the copies are saved.*
 
 **Lossless archive (MKV).** For DICOM series only. The copy is an MKV video file that keeps every pixel of the picture as the app shows it. It is not a DICOM file: it holds no patient or study details, and PACS systems and DICOM viewers can't open it, so keep the original CD or files. PowerPoint and some players can't play it; choose MP4 for sharing.
 
@@ -661,11 +669,11 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 <img src="../docs/screenshots/34-converter-single.png" alt="Converting one file" width="100%">
 
-*Picture 37 — One file: its details and a size estimate on the right, the Convert button at the bottom left.*
+*Picture 39 — One file: its details and a size estimate on the right, the Convert button at the bottom left.*
 
 <img src="../docs/screenshots/35-converter-done.png" alt="A finished conversion" width="100%">
 
-*Picture 38 — The finished copy, with Open copy and Show in folder.*
+*Picture 40 — The finished copy, with Open copy and Show in folder.*
 
 **Many files.** With several files the right side becomes a queue. Click **Start batch**. Two files convert at a time. Each line has buttons to pause, cancel or remove it. **Pause all**, **Cancel all** and **Clear finished** act on the whole queue. When the batch ends, its lines stay on the screen: a failed file shows the reason and a **Retry** button. If the app is closed in the middle, it offers to carry on next time. Each file then keeps the format, folder and De-identify choice it was started with. If you start a new batch instead, the app asks first, because the interrupted one can then no longer be resumed.
 
@@ -673,7 +681,7 @@ You can switch to another tab while you prepare or run a batch: the files you ch
 
 <img src="../docs/screenshots/38-converter-batch-done.png" alt="A batch: two finished, two converting" width="100%">
 
-*Picture 39 — A batch: two finished and two converting.*
+*Picture 41 — A batch: two finished and two converting.*
 
 **From a DICOM CD**
 
@@ -708,7 +716,7 @@ Click the **gear** at the top right (or **Setup** in the side menu). Changes tak
 
 <img src="../docs/screenshots/39-settings-general.png" alt="Settings, General" width="100%">
 
-*Picture 40 — Settings › General.*
+*Picture 42 — Settings › General.*
 
 **Playback**
 
@@ -723,7 +731,7 @@ Click the **gear** at the top right (or **Setup** in the side menu). Changes tak
 
 <img src="../docs/screenshots/40-settings-playback.png" alt="Settings, Playback" width="100%">
 
-*Picture 41 — Settings › Playback.*
+*Picture 43 — Settings › Playback.*
 
 **Import & export**
 
@@ -736,13 +744,13 @@ Click the **gear** at the top right (or **Setup** in the side menu). Changes tak
 
 <img src="../docs/screenshots/41-settings-import-export.png" alt="Settings, Import and export" width="100%">
 
-*Picture 42 — Settings › Import & export.*
+*Picture 44 — Settings › Import & export.*
 
 **Keyboard & mouse shortcuts** lists every key and mouse action (the same list as section 20). Press <kbd>?</kbd> at any time to open it.
 
 <img src="../docs/screenshots/42-settings-keyboard.png" alt="Settings, Keyboard and mouse shortcuts" width="100%">
 
-*Picture 43 — Settings › Keyboard & mouse shortcuts.*
+*Picture 45 — Settings › Keyboard & mouse shortcuts.*
 
 ## 19. About the developer
 
@@ -752,7 +760,7 @@ The window shows the ECM Player name and tagline, the developer's contact detail
 
 <img src="../docs/screenshots/43-settings-about.png" alt="Settings, About Developer" width="100%">
 
-*Picture 44 — Settings › About Developer.*
+*Picture 46 — Settings › About Developer.*
 
 ## 20. Keyboard and mouse shortcuts
 

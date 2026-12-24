@@ -226,8 +226,9 @@ The screenshots in `docs\screenshots\` are used by the README and the user guide
    npm run build
    .\node_modules\electron\dist\electron.exe . --user-data-dir="D:\ECM Demo\profile"
    ```
-5. Choose the demo folder in Settings › General, turn on **Hide patient names by default**, and capture the window at 1500 × 816, keeping the same file names.
-6. Check every picture before committing, then regenerate the user guide PDF.
+5. Add the demo folder with **Sources › Add folder…**, turn on **Hide patient names by default** in Settings › General, and capture the window at 1500 × 816, keeping the same file names. If you add a picture to the user guide, renumber the "Picture N" captions after it.
+6. Check every picture before committing.
+7. Regenerate the PDFs in `resource docs\` from the Markdown files whenever a document or its pictures change: turn the Markdown into HTML (for example with `marked`, and `mermaid` for the diagrams in the Architecture document), then print that page to A4 PDF with backgrounds on. Check that all pictures and diagrams appear and that the page numbers run to the end.
 
 Publishing de-identified images still needs patient consent or your institution's approval.
 

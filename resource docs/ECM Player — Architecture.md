@@ -104,7 +104,7 @@ Approximate size, without tests and styles:
 
 | Folder | Files | Lines |
 | --- | --- | --- |
-| `src/main` | 118 | 14,400 |
+| `src/main` | 120 | 14,800 |
 | `src/renderer` | 129 | 20,700 |
 | `src/shared` | 10 | 1,600 |
 | `src/preload` | 3 | 400 |
@@ -1102,7 +1102,7 @@ Comments cite short codes. The surrounding comment explains the point, so the so
 | `Stage.tsx` has about 3,000 lines and `store.ts` about 1,600 | Harder to change safely; keep moving rules into `lib/` |
 | No tests of components or windows | Manual checks are needed |
 | Windows x64 only; the installer is self-signed | Windows shows an "Unknown publisher" warning |
-| The user guide's PDF is made by hand | It may be behind the text |
+| The PDFs of these documents are made by hand | They may be behind the text; the Markdown files count |
 
 No known faults are open (§30).
 
