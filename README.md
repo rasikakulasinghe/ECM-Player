@@ -293,7 +293,7 @@ ECM Player is an Electron app with a React renderer, written in TypeScript.
 
 | Part | Technology |
 | --- | --- |
-| Shell and build | Electron 33, electron-vite, electron-builder (NSIS installer) |
+| Shell and build | Electron 45, electron-vite, electron-builder (NSIS installer) |
 | Renderer | React 18, zustand |
 | Database | sql.js (SQLite compiled to WebAssembly), kept in memory and written atomically to disk after every change |
 | Media | Bundled `ffmpeg` and `ffprobe` (`ffmpeg-static`, `ffprobe-static`); DICOM via `dicom-parser` |
@@ -301,12 +301,12 @@ ECM Player is an Electron app with a React renderer, written in TypeScript.
 
 ### Run from source
 
-You need **Node.js 22 LTS** and **Git** on Windows. No native build tools are needed, because the database is WebAssembly.
+You need **Node.js 22 LTS** (22.12 or later) and **Git** on Windows. No native build tools are needed, because the database is WebAssembly.
 
 ```powershell
 git clone https://github.com/rasikakulasinghe/ECM-Player.git
 cd ECM-Player
-npm ci          # also downloads the bundled ffmpeg
+npm ci          # also downloads Electron and the bundled ffmpeg
 npm run dev     # start the app with hot reload
 ```
 

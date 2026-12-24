@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
+import { pickPaths } from '../pickPaths'
 import { getDb, getSetting, setSetting } from '../db'
 import { readSettings, writeResume, writeSettings } from '../settingsCodec'
 import { addSource, readSourceFolders, removeSource, SOURCE_FOLDERS_KEY, restoreSource } from '../sourceFolders'
@@ -24,10 +25,10 @@ export function registerSettingsHandlers(getWindow: () => BrowserWindow | null):
   ipcMain.handle('settings:addSourceFolder', async (): Promise<AddSourceFolderResult> => {
     const win = getWindow()
     const options = { properties: ['openDirectory' as const], title: 'Add a folder that holds your patient folders' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
+    const result = await pickPaths(win, options)
     const list = readSourceFolders(getSetting)
-    if (result.canceled || result.filePaths.length === 0) return { sourceFolders: list, added: null, refused: null }
-    const folder = result.filePaths[0]
+    if (result.length === 0) return { sourceFolders: list, added: null, refused: null }
+    const folder = result[0]
     const { list: next, refused } = addSource(list, folder)
     if (refused) return { sourceFolders: list, added: null, refused }
     saveSources(next)
@@ -55,8 +56,8 @@ export function registerSettingsHandlers(getWindow: () => BrowserWindow | null):
   ipcMain.handle('settings:pickFolder', async (_event, title: string): Promise<string | null> => {
     const win = getWindow()
     const options = { properties: ['openDirectory' as const], title: title || 'Choose a folder' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
+    const result = await pickPaths(win, options)
+    if (result.length === 0) return null
+    return result[0]
   })
 }

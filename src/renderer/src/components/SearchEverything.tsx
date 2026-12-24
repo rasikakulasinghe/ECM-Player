@@ -304,7 +304,10 @@ export default function SearchEverything(): JSX.Element | null {
     movedByKey.current = false
   }, [current, listId])
   // Typing highlights the first result: back to the top.
-  useEffect(() => document.getElementById(listId)?.scrollTo(0, 0), [query, listId])
+  useEffect(() => {
+    // In braces: scrollTo gives a promise in newer Chromium, which React would call as the clean-up and crash.
+    document.getElementById(listId)?.scrollTo(0, 0)
+  }, [query, listId])
   const pointer = useRef<{ x: number; y: number } | null>(null)
 
   // Its input focuses itself on open, so don't move focus to the panel.

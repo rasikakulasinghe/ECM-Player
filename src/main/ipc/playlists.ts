@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
+import { pickPaths } from '../pickPaths'
 import * as playlists from '../playlists'
 import { findRelinkCandidates } from '../import'
 import { libraryWork } from '../runningWork'
@@ -93,9 +94,9 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
   ipcMain.handle('playlists:selectFolder', async (): Promise<string | null> => {
     const win = getWindow()
     const options = { properties: ['openDirectory' as const], title: 'Choose a folder to link' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
+    const result = await pickPaths(win, options)
+    if (result.length === 0) return null
+    return result[0]
   })
 
   // Relink (shared by Playlists' linked folders and imported packages) ---

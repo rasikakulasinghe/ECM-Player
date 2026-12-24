@@ -3,7 +3,7 @@
 How to turn the source code into an installable `.exe` for Windows, and how to roll it out to other PCs.
 
 > **Read this first — Windows version support.**
-> The app is on **Electron 33**, which runs on **Windows 10 and Windows 11 only**.
+> The app is on **Electron 45**, which runs on **Windows 10 and Windows 11 only**.
 > Electron dropped Windows 7, 8 and 8.1 after **Electron 22**. To reach Windows 7–8.1 you need a separate *legacy build* on Electron 22 (Part 7). That build is slower to maintain, receives no security fixes, and has **not been tested** with this app — treat Part 7 as an experiment and test on a real Windows 7 machine before you hand it out.
 >
 > | Windows | Build to use |
@@ -19,7 +19,7 @@ Packaging is **already set up** in the repository (`electron-builder`, the `dist
 
 Use a Windows 10/11 PC with internet access (needed once, to download tools).
 
-1. Install **Node.js 22 LTS (64-bit)** from <https://nodejs.org>. Accept the defaults.
+1. Install **Node.js 22 LTS (64-bit)**, 22.12 or later, from <https://nodejs.org>. Accept the defaults.
 2. Install **Git** if it is not already there.
 3. Open **PowerShell** and check:
    ```powershell
@@ -33,14 +33,16 @@ Use a Windows 10/11 PC with internet access (needed once, to download tools).
    git status          # should be clean on the branch you intend to release (Release 1: release/v1.0)
    npm ci
    ```
-   `npm ci` also downloads the bundled `ffmpeg.exe` (via `ffmpeg-static`). If it fails behind a proxy, fix the proxy first — the installer is useless without ffmpeg.
+   `npm ci` also downloads Electron (through the `postinstall` script, because Electron no longer does it by itself) and the bundled `ffmpeg.exe` (via `ffmpeg-static`). If it fails behind a proxy, fix the proxy first — the installer is useless without ffmpeg.
 
 No Visual Studio / node-gyp is needed: the database is sql.js (WASM), so nothing is compiled natively.
 
 ## Part 2 — Packaging setup (already in place)
 
 ### 2.1 The packager
-`electron-builder@25` is a dev dependency, so `npm ci` installs it. `@25` supports Electron 33. Do not use a different major without checking.
+`electron-builder@25` is a dev dependency, so `npm ci` installs it. `@25` packages Electron 45 (checked 24 December 2026). Do not use a different major without checking.
+
+After changing the Electron version (`npm install --save-dev electron@…`), run `npx install-electron`: npm does not download the program itself then.
 
 ### 2.2 App icon
 The icon files are in `icons\` (see `icons\README.txt`). The build uses one of them, `icons\ecm-player.ico` (10 sizes, 16 to 256 px), named by `build.win.icon`. The SVG masters and PNGs are not used by the build.
@@ -185,7 +187,9 @@ Do this on a **separate branch** (`legacy/win7`), never on `main`.
    ```powershell
    npm install --save-dev electron@22.3.27 electron-builder@24
    ```
-2. Re-run `npm run typecheck` and `npm test`. Expect breakage: the code is written against Electron 33 / Node 22 and may use newer APIs. Fix each error on the legacy branch only.
+
+   Then remove the `postinstall`, `predev` and `prepreview` lines from `package.json`: Electron 22 downloads itself and has no `install-electron`.
+2. Re-run `npm run typecheck` and `npm test`. Expect breakage: the code is written against Electron 45 (Node 24 inside) and may use newer APIs. Fix each error on the legacy branch only.
 3. Decide the architecture:
    - 64-bit Windows 7 → `--x64` (same as above).
    - 32-bit Windows 7 → also needs `--ia32`: set `npm_config_arch=ia32` **before** `npm ci` so `ffmpeg-static` fetches the 32-bit binary, remove the `!…/win32/ia32/**` line from `files`, and use `"arch": ["ia32"]`. A 32-bit machine will be slow for video and is not recommended.
@@ -232,7 +236,7 @@ Publishing de-identified images still needs patient consent or your institution'
 | Symptom | Cause / fix |
 |---|---|
 | Installed app plays nothing, no thumbnails | `ffmpeg`/`ffprobe` not unpacked — fix `asarUnpack` (2.3) |
-| `npm ci` fails downloading ffmpeg | Proxy/firewall; set `HTTPS_PROXY` and retry |
+| `npm ci` fails downloading Electron or ffmpeg | Proxy/firewall; set `HTTPS_PROXY`, and `ELECTRON_GET_USE_PROXY=1` for Electron, and retry |
 | Blank window after install | Run from a terminal: `& "$env:LOCALAPPDATA\Programs\ECM Player\ECM Player.exe"` and read the output; check the CSP in `electron.vite.config.ts` was not changed |
 | SmartScreen warning | Installer not signed by a trusted certificate authority — Part 5 |
 | "Not a valid Win32 application" on old PC | Wrong architecture (32 vs 64-bit) or Windows older than 10 on the standard build |

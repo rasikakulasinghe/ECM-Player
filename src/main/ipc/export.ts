@@ -1,4 +1,5 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron'
+import { BrowserWindow, ipcMain } from 'electron'
+import { pickPaths } from '../pickPaths'
 import { exportPreflight, getExportOptions, runExport } from '../export'
 import { defaultImportCopyTo, detectConflicts, relinkImportedPackage, runImport, verifyImportPackage } from '../import'
 import type {
@@ -36,9 +37,9 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('export:selectDestination', async (): Promise<string | null> => {
     const win = getWindow()
     const options = { properties: ['openDirectory' as const], title: 'Choose where to save the export' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
+    const result = await pickPaths(win, options)
+    if (result.length === 0) return null
+    return result[0]
   })
 
   ipcMain.handle('export:preflight', (_event, destinationFolder: string | null, playlistIds: number[], excludedItemIds?: number[]): ExportPreflight =>
@@ -53,9 +54,9 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('import:selectPackageFolder', async (): Promise<string | null> => {
     const win = getWindow()
     const options = { properties: ['openDirectory' as const], title: 'Choose an exported package folder (contains export.json)' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
+    const result = await pickPaths(win, options)
+    if (result.length === 0) return null
+    return result[0]
   })
 
   // `run` comes back with every progress message, so the dialog can tell its runs apart (N66).
@@ -74,8 +75,8 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
   ipcMain.handle('import:selectCopyTo', async (): Promise<string | null> => {
     const win = getWindow()
     const options = { title: 'Keep the imported videos in…', properties: ['openDirectory' as const, 'createDirectory' as const] }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    return result.canceled || result.filePaths.length === 0 ? null : result.filePaths[0]
+    const result = await pickPaths(win, options)
+    return result.length === 0 ? null : result[0]
   })
   ipcMain.handle(
     'import:run',

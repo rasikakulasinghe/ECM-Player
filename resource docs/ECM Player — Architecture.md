@@ -90,7 +90,7 @@ These rules shape most of the code. The rest of the document refers back to them
 
 | Part | Choice | Notes |
 | --- | --- | --- |
-| Shell | Electron 33 | Out of security support; upgrade is planned (§28) |
+| Shell | Electron 45 | Electron supports only its latest three major versions, so upgrade regularly (§28) |
 | Bundling | electron-vite 2, Vite 5 | Three bundles: main, preload, renderer |
 | Interface | React 18, zustand 4 | One store; CSS variables plus inline styles |
 | Language | TypeScript 5.7 | Separate projects for Node and web code |
@@ -225,7 +225,7 @@ Import aliases: `@shared` is `src/shared`, `@renderer` is `src/renderer/src`.
 | DICOM | `dicom.ts`, `dicomDir.ts`, `dicomRefs.ts`, `dicomHeader.ts`, `dicomPixels.ts`, `dicomCodecs.ts`, `dicomClips.ts`, `dicomIdentity.ts`, `dicomText.ts`, `discCopy.ts`, `discCopies.ts` |
 | Projector | `ipc/projector.ts`, `projectorRelay.ts`, `projectorOpener.ts`, `projectorHeader.ts` |
 | Start and quit | `closeGuard.ts`, `quitCleanup.ts`, `runningWork.ts` |
-| Shared helpers | `partFiles.ts`, `partials.ts`, `renameRetry.ts`, `writeAll.ts`, `pathKey.ts`, `singleFlight.ts`, `mapLimit.ts` |
+| Shared helpers | `pickPaths.ts` and `lastFolder.ts` (every file and folder window), `partFiles.ts`, `partials.ts`, `renameRetry.ts`, `writeAll.ts`, `pathKey.ts`, `singleFlight.ts`, `mapLimit.ts` |
 
 ## 6. Communication between processes
 
@@ -456,7 +456,7 @@ There is no version number. At each start, `createTables` runs first. Then each 
 
 ### Settings
 
-Settings are rows of text in `settings`. `settingsCodec.ts` turns them into `AppSettings`, checking every value and falling back to a default. A few keys are for the main process only: `imported_packages`, `borrowed_recordings` and `converter_queue_state`. The old single-folder key `root_folder` is still read when `source_folders` has never been saved.
+Settings are rows of text in `settings`. `settingsCodec.ts` turns them into `AppSettings`, checking every value and falling back to a default. A few keys are for the main process only: `imported_packages`, `borrowed_recordings`, `converter_queue_state` and `last_picked_folder` (where the last file or folder window was used: Electron no longer remembers it). The old single-folder key `root_folder` is still read when `source_folders` has never been saved.
 
 ## 9. Library: sources, scanning and missing files
 
@@ -1061,7 +1061,7 @@ Comments cite these codes. **Not built yet** means the choice is made but the wo
 | ND2 | Import old packages without checksums, and say they could not be verified |
 | ND3 | One copy per clip when a series has clips of different speeds |
 | ND4 | Use a DICOM file's own window for viewing formats, and the full range for the lossless archive |
-| ND5 | Upgrade Electron as its own task, then check playback, the projector, the installer and `check:ffmpeg`. **Not built yet** |
+| ND5 | Upgrade Electron as its own task, then check playback, the projector, the installer and `check:ffmpeg`. Now on 45 |
 | ND6 | While names are hidden, edit boxes show masked text until clicked, and note searches match the masked text |
 | ND7 | Build dragging to reorder a playlist |
 | ND8 | Don't ask again about a patient settled in an earlier import; say which one is used |
@@ -1089,7 +1089,7 @@ Comments cite short codes. The surrounding comment explains the point, so the so
 
 | Limit | Effect |
 | --- | --- |
-| **Electron 33 is out of support** (N58) | No security fixes. The upgrade is decided but not done |
+| **Electron versions age quickly** | A new major version comes about every eight weeks and only the latest three get security fixes. Upgrade before 45 drops out, then run `npx install-electron` |
 | Every write saves the whole library | Slower as the library grows |
 | `Stage.tsx` has about 3,000 lines and `store.ts` about 1,500 | Harder to change safely; keep moving rules into `lib/` |
 | No tests of components or windows | Manual checks are needed |
@@ -1144,11 +1144,7 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 - When you fix one, put the rule in a pure module with a test that fails before the fix, update the user guide if behaviour changes, and delete the line here.
 - All are Medium unless marked High or Low.
 
-### App start, quit and communication
-
-| Id | Problem | Where | Fix |
-| --- | --- | --- | --- |
-| **N58 (High)** | Electron 33 gets no security fixes, and the app opens media from outside discs and packages | `package.json` | ND5 |
+None: all of them are fixed.
 
 ### Checked and rejected
 

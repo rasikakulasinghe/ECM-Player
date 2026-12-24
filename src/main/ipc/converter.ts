@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain, shell } from 'electron'
+import { app, BrowserWindow, ipcMain, shell } from 'electron'
+import { pickPaths } from '../pickPaths'
 import { readdir, rm, stat } from 'node:fs/promises'
 import { rmSync } from 'node:fs'
 import { isAbsolute, join } from 'node:path'
@@ -98,18 +99,18 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
             ]
           }
         : { properties: ['openDirectory' as const], title: 'Choose a folder, or a DICOM CD/DVD/USB drive' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    const scan = await scanSources(result.filePaths, mode === 'files' ? 'files' : 'folder', { findDicomDir, readDicomDir, seriesFiles })
+    const result = await pickPaths(win, options)
+    if (result.length === 0) return null
+    const scan = await scanSources(result, mode === 'files' ? 'files' : 'folder', { findDicomDir, readDicomDir, seriesFiles })
     return { ...scan, media: withVisits(scan.media) }
   })
 
   ipcMain.handle('converter:selectDestination', async (): Promise<string | null> => {
     const win = getWindow()
     const options = { properties: ['openDirectory' as const], title: 'Choose where to save converted files' }
-    const result = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (result.canceled || result.filePaths.length === 0) return null
-    return result.filePaths[0]
+    const result = await pickPaths(win, options)
+    if (result.length === 0) return null
+    return result[0]
   })
 
   ipcMain.handle('converter:enqueue', (_event, batches: ConverterBatch[]): ConverterJobState[] => converter.enqueue(getWindow, batches))

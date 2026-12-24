@@ -1,4 +1,5 @@
-import { app, BrowserWindow, dialog, ipcMain } from 'electron'
+import { app, BrowserWindow, ipcMain } from 'electron'
+import { pickPaths } from '../pickPaths'
 import { assemblePatientTree, createMtimeCache, type TreeAssessmentRow } from '../patientTree'
 import { annotatedSaveOutcome, saveResult } from '../saveOutcome'
 import { deleteCapture, deleteCaptureRows } from '../captureDelete'
@@ -381,9 +382,9 @@ export function registerLibraryHandlers(): void {
         { name: 'All files', extensions: ['*'] }
       ]
     }
-    const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
-    if (picked.canceled || picked.filePaths.length === 0) return { recordings: [], skipped: [], ...(isBorrowOption(addOptions) ? { borrowed: [] } : {}) }
-    return withBorrow(await addFiles(picked.filePaths, isBorrowOption(addOptions)), addOptions)
+    const picked = await pickPaths(win, options)
+    if (picked.length === 0) return { recordings: [], skipped: [], ...(isBorrowOption(addOptions) ? { borrowed: [] } : {}) }
+    return withBorrow(await addFiles(picked, isBorrowOption(addOptions)), addOptions)
   })
 
   // Guide §7 drag from Windows Explorer onto the compare chooser: the dropped files join the
