@@ -1,10 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { createHash } from 'node:crypto'
 import { chmodSync, existsSync, mkdirSync, mkdtempSync, promises as fsp, readFileSync, readdirSync, rmSync, statSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { configurePartials, registerPartial, registeredPartials, sweepPartials, unregisterPartial } from './partials'
-import { copyViaPart, renamePartFolderToFinal, reservePartFolder, writeFileViaTemp } from './partFiles'
+import { copyPackageFile, copyViaPart, renamePartFolderToFinal, reservePartFolder, writeFileViaTemp } from './partFiles'
 
 const sha1 = (path: string): string => createHash('sha1').update(readFileSync(path)).digest('hex')
 
@@ -178,6 +178,42 @@ describe('import copy via .part (E-43)', () => {
     expect(existsSync(dest)).toBe(false)
     expect(existsSync(`${dest}.part`)).toBe(false)
     expect(registeredPartials()).toEqual([])
+  })
+
+  describe('copyPackageFile (N13)', () => {
+    let dir: string
+    let good: string
+    beforeEach(() => {
+      dir = mkdtempSync(join(tmpdir(), 'ecm-src-'))
+      good = join(dir, 'good.mp4')
+      writeFileSync(good, 'data')
+    })
+    afterEach(() => rmSync(dir, { recursive: true, force: true }))
+
+    it('reports a source it cannot read', async () => {
+      // A folder can be neither copied nor read as a file.
+      expect(await copyPackageFile(dir, join(dir, 'a.mp4'), undefined)).toBe('unreadable')
+    })
+    it('reports a damaged source', async () => {
+      expect(await copyPackageFile(good, join(dir, 'b.mp4'), 'not-its-checksum')).toBe('damaged')
+    })
+    it('throws when the destination is at fault', async () => {
+      await expect(copyPackageFile(good, join(dir, 'no-such-folder', 'c.mp4'), undefined)).rejects.toThrow()
+    })
+    it('tries once more when the source was only busy for a moment, but not on a full disk', async () => {
+      let calls = 0
+      const failing = (code: string, times: number) => async (): Promise<'copied'> => {
+        if (calls++ < times) throw Object.assign(new Error(code), { code })
+        return 'copied'
+      }
+      expect(await copyPackageFile(good, 'x', undefined, failing('EIO', 1))).toBeNull()
+      calls = 0
+      await expect(copyPackageFile(good, 'x', undefined, failing('ENOSPC', 1))).rejects.toThrow('ENOSPC')
+      expect(calls).toBe(1)
+    })
+    it('returns null for a finished copy', async () => {
+      expect(await copyPackageFile(good, join(dir, 'd.mp4'), undefined)).toBeNull()
+    })
   })
 
   it('copies a read-only file, as on a CD; the copy is writable and the source is unchanged (N12)', async () => {

@@ -605,11 +605,11 @@ Import opens an export folder made on another computer and adds everything in it
 **If something already exists** the app asks before importing:
 
 - **A playlist with the same name:** **Merge** (add only the new items) or **Keep both** (import it under a new name).
-- **A patient ID used with a different name:** say whether it is the **same patient** (**Merge into** that patient) or a different patient (**Keep both**). You must choose for each such patient before **Import** works.
+- **A patient ID used with a different name:** say whether it is the **same patient** (**Merge into** that patient) or a different patient (**Keep both**). You must choose for each such patient before **Import** works. When you import the same export again, the app does not ask again: it says which patient it uses.
 
 Importing the same export again never replaces a picture that has drawings in your app: your version stays.
 
-7. When it is done, a summary lists what was added. Files that were left out, because they are damaged, missing from the export or of a kind the app does not keep, are counted and named. So are pictures whose editable drawings could not be read. It also says how many notes and bookmarks were left out because the export does not say which recording they belong to (early versions of the app), or because that recording was not imported. Click **Open playlist** to go straight to it, or **Done**.
+7. When it is done, a summary lists what was added. Files that were left out, because they are damaged, can't be read, are missing from the export or of a kind the app does not keep, are counted and named. So are pictures whose editable drawings could not be read. It also says how many notes and bookmarks were left out because the export does not say which recording they belong to (early versions of the app), or because that recording was not imported. Click **Open playlist** to go straight to it, or **Done**.
 
 <img src="../docs/screenshots/32-import-done.png" alt="Import complete" width="100%">
 

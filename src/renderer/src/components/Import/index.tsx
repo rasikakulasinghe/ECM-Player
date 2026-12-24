@@ -146,7 +146,7 @@ export default function ImportModal(): JSX.Element | null {
   const allResolved = useMemo(() => {
     if (!conflicts) return true
     const patientsOk = conflicts.patientConflicts.every((c) => !!patientChoices[c.importedId])
-    const playlistsOk = conflicts.playlistConflicts.every((c) => !!playlistChoices[c.importedName])
+    const playlistsOk = conflicts.playlistConflicts.every((c) => !!playlistChoices[c.index])
     return patientsOk && playlistsOk
   }, [conflicts, patientChoices, playlistChoices])
 
@@ -308,6 +308,11 @@ export default function ImportModal(): JSX.Element | null {
               {conflicts && conflicts.patientConflicts.length === 0 && conflicts.playlistConflicts.length === 0 ? (
                 <div style={{ fontSize: 14, color: 'var(--text-muted)' }}>No conflicts found -- ready to import.</div>
               ) : null}
+              {conflicts?.settledPatients.map((c) => (
+                <div key={c.importedId} style={{ fontSize: 13.5, color: 'var(--text-muted)' }}>
+                  Patient ID <b>{mask(c.importedId)}</b> goes to <b>{maskedPatientLabel(c.localId, c.localName)}</b>, as when this package was imported before.
+                </div>
+              ))}
               {conflicts?.patientConflicts.map((c) => (
                 <div key={c.importedId} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 13.5 }}>
@@ -332,22 +337,31 @@ export default function ImportModal(): JSX.Element | null {
                 </div>
               ))}
               {conflicts?.playlistConflicts.map((c) => (
-                <div key={c.importedName} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div key={c.index} style={{ padding: 12, borderRadius: 8, border: '1px solid var(--border)', display: 'flex', flexDirection: 'column', gap: 8 }}>
                   <div style={{ fontSize: 13.5 }}>
-                    A local playlist is already named <b>{mask(c.importedName)}</b>.
+                    {c.occurrence > 1 || c.localName !== c.importedName ? (
+                      <>
+                        The package&rsquo;s playlist <b>{mask(c.importedName)}</b>
+                        {c.occurrence > 1 ? ` (number ${c.occurrence} of that name)` : ''} can be merged into your playlist <b>{mask(c.localName)}</b>.
+                      </>
+                    ) : (
+                      <>
+                        A local playlist is already named <b>{mask(c.importedName)}</b>.
+                      </>
+                    )}
                   </div>
                   <div style={{ display: 'flex', gap: 8 }}>
                     <button type="button"
                       className="btn"
-                      style={playlistChoices[c.importedName] === 'keep-separate' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
-                      onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.importedName]: 'keep-separate' }))}
+                      style={playlistChoices[c.index] === 'keep-separate' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.index]: 'keep-separate' }))}
                     >
                       Keep both
                     </button>
                     <button type="button"
                       className="btn"
-                      style={playlistChoices[c.importedName] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
-                      onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.importedName]: 'merge' }))}
+                      style={playlistChoices[c.index] === 'merge' ? { border: '1px solid var(--accent)', color: 'var(--accent-light)' } : undefined}
+                      onClick={() => setPlaylistChoices((prev) => ({ ...prev, [c.index]: 'merge' }))}
                     >
                       Merge
                     </button>

@@ -218,7 +218,7 @@ Import aliases: `@shared` is `src/shared`, `@renderer` is `src/renderer/src`.
 | Captures and drawings | `annotations.ts`, `annotationBases.ts`, `annotationConflict.ts`, `annotationThumb.ts`, `captureInput.ts`, `captureDelete.ts`, `pictureFolders.ts`, `pictureWrite.ts`, `saveOutcome.ts` |
 | Playlists | `playlists.ts`, `playlistRows.ts`, `playlistTree.ts` |
 | Export | `export.ts`, `exportNaming.ts`, `exportMarks.ts`, `exportClean.ts`, `pictureClean.ts` |
-| Import | `import.ts`, `importShape.ts`, `importDedupe.ts`, `importIds.ts`, `packagePaths.ts` |
+| Import | `import.ts`, `importShape.ts`, `importDedupe.ts`, `importIds.ts`, `importPatients.ts`, `importPlaylists.ts`, `importAnnotations.ts`, `packagePaths.ts` |
 | Converter | `converter.ts`, `converterPlan.ts`, `converterFinish.ts`, `converterStop.ts`, `converterSchedule.ts`, `converterIdle.ts`, `converterName.ts`, `converterOutput.ts`, `converterRetention.ts`, `converterFormat.ts`, `converterSources.ts` |
 | DICOM | `dicom.ts`, `dicomDir.ts`, `dicomRefs.ts`, `dicomHeader.ts`, `dicomPixels.ts`, `dicomCodecs.ts`, `dicomClips.ts`, `dicomIdentity.ts`, `discCopy.ts`, `discCopies.ts` |
 | Projector | `ipc/projector.ts`, `projectorRelay.ts`, `projectorHeader.ts` |
@@ -722,7 +722,10 @@ A failure can therefore leave copied files, which a retry reuses, but never half
 - **Paths** must stay inside the package, including through links (`packagePaths.ts`).
 - **Importing again** adds only what is missing. Copies with matching checksums are reused, even from another export.
 - **Local drawings win.** A picture annotated here is never replaced.
-- **Damaged, missing or unsupported files** are left out and named at the end; the rest import. A file that can't be read at all still stops the import (N13).
+- **Damaged, missing or unsupported files** are left out and named at the end; so is a file that can't be read. The rest import. A full disk, or an export folder that disappears, stops the import.
+- **Patients and visits** are written only when a new file or a patient bookmark needs them. A second export of a set adds none, and its bookmarks go to the patient that has the files.
+- **A patient settled by an earlier import** of the same package is found by the export id in its visit folder, and is not asked about again. Nor is one whose files are here already, checked by their content.
+- **Playlist answers** are kept by the playlist's place in the package, as two may share a name. The `imported_packages` setting records where each one went, so importing again offers the same ones. Each local playlist is merged into once.
 - **Shape checks** also refuse unknown item kinds, repeated patient ids, invalid note frames and nesting deeper than 64 levels.
 - **Relinking** a package accepts only a folder whose `export.json` has the same export id.
 - **Older packages** still work: `manifest.json` instead of `export.json`, and packages without checksums, which are shown as not verified.
@@ -1047,7 +1050,7 @@ Comments cite these codes. **Not built yet** means the choice is made but the wo
 | ND5 | Upgrade Electron as its own task, then check playback, the projector, the installer and `check:ffmpeg`. **Not built yet** |
 | ND6 | While names are hidden, edit boxes show masked text until clicked, and note searches match the masked text |
 | ND7 | Build dragging to reorder a playlist. **Not built yet** |
-| ND8 | Don't ask again about a patient settled in an earlier import; say which one is used. **Not built yet** |
+| ND8 | Don't ask again about a patient settled in an earlier import; say which one is used |
 | ND9 | Closing the app asks the same question about borrowed files as closing compare. **Not built yet** |
 | ND10 | Change guide §10 to match the + button on a group, not the button. **Not built yet** |
 
@@ -1135,12 +1138,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
 | N7 | Another USB stick under the same drive letter makes a source look deleted | `missingFiles.ts` | Remember the volume id per source; answer "unknown" when it differs |
-| N10 | A second export of the same set adds empty visits, and empty patients with hidden names | `import.ts` | Create them only when something needs them |
-| N11 | Importing again asks the patient question and ignores the answer | `import.ts`, `importIds.ts` | ND8 |
-| N13 | One unreadable file stops the whole import | `import.ts` | Skip and report source read errors; still stop on a full disk |
-| N14 | A damaged `annotations.json` is refused only after every question is answered | `import.ts` | Read it in the verify step |
-| N15 | Two playlists with the same name in one package are merged | `import.ts`, Import window | Map names before the loop; key choices by position |
-| N16 | "Don't add" can leave a new visit and patient behind | `importVisits.ts` | Record the created visit, but never register a linked folder's row as borrowed |
 | N20 | Very large playlists can fail or freeze | `playlists.ts`, `playlistRows.ts` | Use a subquery instead of one parameter per item; work out the position once |
 | N21 | Relinking or removing a linked folder during its scan leaves stray rows | `playlists.ts` | Read the item again before each write |
 | N22 | Linking a folder on a mapped drive adds its recordings a second time | `playlists.ts` | Store the path the user chose; use the real path only to detect loops |
@@ -1255,8 +1252,6 @@ The code looked right when reviewed, but nothing would fail if it broke.
 
 | Id | Needs a test |
 | --- | --- |
-| NT1 | `readAnnotations`: bad JSON or a non-list refuses the package; `view` survives |
-| NT2 | Import's Merge and Keep both pick the right playlist |
 | NT3 | `updateAnnotationShapes` changes `updated_at`, and keeps `base_path` and `view_json` |
 | NT4 | `moveItemToGroup` refuses a loop, a linked folder's child and another playlist's group |
 | NT6 | Writing to the path of a missing row reuses it and clears the flag |

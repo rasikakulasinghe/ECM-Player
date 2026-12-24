@@ -381,7 +381,7 @@ export function registerLibraryHandlers(): void {
     }
     const picked = win ? await dialog.showOpenDialog(win, options) : await dialog.showOpenDialog(options)
     if (picked.canceled || picked.filePaths.length === 0) return { recordings: [], skipped: [], ...(isBorrowOption(addOptions) ? { borrowed: [] } : {}) }
-    return withBorrow(await importFilesIntoLibrary(picked.filePaths), addOptions)
+    return withBorrow(await importFilesIntoLibrary(picked.filePaths, isBorrowOption(addOptions)), addOptions)
   })
 
   // Guide §7 drag from Windows Explorer onto the compare chooser: the dropped files join the
@@ -389,7 +389,7 @@ export function registerLibraryHandlers(): void {
   ipcMain.handle('library:addPaths', async (_event, paths: unknown, options?: unknown): Promise<LibraryAddResult> => {
     if (!isPathList(paths)) throw new Error('Expected a list of file paths.')
     const { files, skipped: notFiles } = await partitionDroppedPaths(paths, pathKind)
-    const result = files.length ? await importFilesIntoLibrary(files) : { recordings: [], skipped: [], added: [] }
+    const result = files.length ? await importFilesIntoLibrary(files, isBorrowOption(options)) : { recordings: [], skipped: [], added: [] }
     return withBorrow({ ...result, skipped: [...notFiles, ...result.skipped] }, options)
   })
 

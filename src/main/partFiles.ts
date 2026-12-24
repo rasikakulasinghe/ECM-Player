@@ -118,6 +118,35 @@ export async function copyViaPart(sourcePath: string, destPath: string, expected
   return 'copied'
 }
 
+/**
+ * Copies one file of an import package. A source that is damaged or can't be read is that file's own problem and
+ * is returned, so the rest still import (F7, N13); a full disk or an unwritable destination throws. The error
+ * doesn't say which side failed, so the source is read on its own; if it can be, the copy is tried once more,
+ * as a stick or a scanner may only have been busy for a moment.
+ */
+export async function copyPackageFile(
+  sourcePath: string,
+  destPath: string,
+  expectedSha1: string | undefined,
+  copy: typeof copyViaPart = copyViaPart
+): Promise<'damaged' | 'unreadable' | null> {
+  for (let tryNo = 1; ; tryNo++) {
+    try {
+      await copy(sourcePath, destPath, expectedSha1)
+      return null
+    } catch (err) {
+      if (err instanceof ChecksumMismatchError) return 'damaged'
+      if ((err as NodeJS.ErrnoException).code === 'ENOSPC') throw err
+      const readable = await sha1Stream(sourcePath).then(
+        () => true,
+        () => false
+      )
+      if (!readable) return 'unreadable'
+      if (tryNo === 2) throw err
+    }
+  }
+}
+
 /** Flushes a written file to disk before it is renamed into place (F7), so a power loss can't leave an empty file. */
 export async function fsyncPath(path: string): Promise<void> {
   const handle = await fsp.open(path, 'r+')

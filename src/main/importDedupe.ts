@@ -209,6 +209,19 @@ export async function pickReusableCopy(
   return null
 }
 
+/** The library's own copy of a package file (`pickReusableCopy`), whatever import brought it here. */
+export function findReusableCopy(
+  db: Db,
+  relativeMediaPath: string,
+  expectedSha1: string | undefined,
+  sha1: (path: string) => Promise<string>,
+  exists: (path: string) => boolean
+): Promise<string | null> {
+  const name = relativeMediaPath.split(/[\\/]/).pop() ?? ''
+  const rows = db.prepare('SELECT file_path FROM recordings WHERE file_name = ?').all(name) as { file_path: string }[]
+  return pickReusableCopy(rows.map((r) => r.file_path), relativeMediaPath, expectedSha1, sha1, exists)
+}
+
 /** The earlier import of this export id, if any (a re-import is allowed; the dialog just says so). */
 export function findPreviousImport(list: readonly ImportedPackageStatus[], exportId: string): ImportedPackageStatus | undefined {
   return list.find((p) => p.id === exportId)

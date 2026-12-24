@@ -141,6 +141,17 @@ describe('importFilesCore (F4, T5)', () => {
     expect(d.prepare('SELECT missing FROM assessments WHERE id = 2').get()).toEqual({ missing: null })
   })
 
+  it('leaves a linked folder\'s file without a visit when compare picks it, and files it when it is added (N16)', async () => {
+    const d = await full()
+    d.prepare("INSERT INTO recordings (assessment_id, file_path, file_name, kind) VALUES (NULL, 'C:\\pc\\P1_x\\a.mp4', 'a.mp4', 'video')").run()
+    const deps = { probe: async () => probed, classify, parse, platform: 'win32' }
+    const res = await importFilesCore(d, ['C:\\pc\\P1_x\\a.mp4'], { ...deps, borrow: true })
+    expect(res).toEqual({ recordingIds: [1], skipped: [], added: [] })
+    expect([count(d, 'patients'), count(d, 'assessments')]).toEqual([0, 0])
+    await importFilesCore(d, ['C:\\pc\\P1_x\\a.mp4'], deps)
+    expect([count(d, 'patients'), count(d, 'assessments')]).toEqual([1, 1])
+  })
+
   it('skips DICOM and unknown files with a pointer to the Converter', async () => {
     const d = await full()
     const res = await importFilesCore(d, ['C:\\pc\\x\\a.dcm', 'C:\\pc\\x\\b.xyz'], { probe: async () => probed, classify, parse, platform: 'win32' })

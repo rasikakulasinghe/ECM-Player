@@ -12,8 +12,11 @@ import { basename, dirname, join } from 'node:path'
 import { getDb, getSetting, setSetting } from './db'
 import { classify } from './mediaTypes'
 import { probeAndThumbnail } from './recordings'
-import { ChecksumMismatchError, copyViaPart, sha1Stream } from './partFiles'
-import { assessmentFolderNames, localPatientIdFor, resolveImportedPatient } from './importIds'
+import { copyPackageFile, sha1Stream } from './partFiles'
+import { assessmentFolderNames, patientQuestions, settledPatients } from './importIds'
+import { readAnnotations } from './importAnnotations'
+import { filePatients, mainOwner, visitOfReusedCopy } from './importPatients'
+import { playlistQuestions, writeImportedPlaylists } from './importPlaylists'
 import * as playlists from './playlists'
 import type {
   AnnotationView,
@@ -23,12 +26,9 @@ import type {
   ImportLeftOutFile,
   ImportRunResult,
   ImportVerifyResult,
-  PatientConflict,
-  PlaylistConflict,
   RelinkResult
 } from '@shared/types'
 import { createAnnotation, newAnnotationBasePath } from './annotations'
-import { parseAnnotationView } from '@shared/annotationView'
 import { UNSAFE_PACKAGE_MESSAGE, findUnsafeManifestEntry, isOutside, packageFile, safeFolderName, safePackagePath } from './packagePaths'
 import { pathKey } from './pathKey'
 import {
@@ -44,14 +44,13 @@ import {
 } from './importShape'
 import {
   findPreviousImport,
+  findReusableCopy,
   hasAnnotation,
   insertFileMarkIfNew,
   insertNoteIfNew,
   insertPatientMarkIfNew,
   localPictureToKeep,
-  mergeExportedItems,
   parseImportedPackages,
-  pickReusableCopy,
   upsertImportedPackage,
   upsertImportedRecording
 } from './importDedupe'
@@ -216,40 +215,11 @@ function readPackageContents(folderPath: string): PackageContents {
   }
 }
 
-function readAnnotations(folderPath: string): { mediaPath: string; shapesJson: string; basePath: string; view: AnnotationView | null }[] {
-  // A link inside the package that leads outside it is refused like any other unsafe path (E-67).
-  const path = packageFile(folderPath, 'annotations.json')
-  if (!path) throw new Error(UNSAFE_PACKAGE_MESSAGE)
-  let text: string
-  try {
-    text = readFileSync(path, 'utf-8')
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return [] // Older packages have no annotations.json.
-    throw err
-  }
-  // F5: a damaged annotations.json refuses the package like any other damaged JSON, rather than
-  // silently importing it without its drawings.
-  let parsed: unknown
-  try {
-    parsed = JSON.parse(text)
-  } catch (err) {
-    console.warn(`[import] refusing a package: unreadable annotations.json (${(err as Error).message})`)
-    throw new Error(DAMAGED_PACKAGE_MESSAGE)
-  }
-  if (!Array.isArray(parsed)) throw new Error(DAMAGED_PACKAGE_MESSAGE)
-  return (parsed as { mediaPath: unknown; shapesJson: unknown; basePath: unknown; view?: unknown }[])
-    .filter(
-      (a): a is { mediaPath: string; shapesJson: string; basePath: string; view?: unknown } =>
-        typeof a?.mediaPath === 'string' && typeof a?.shapesJson === 'string' && typeof a?.basePath === 'string' && /^annotations\/[^\\/]+\.png$/.test(a.basePath)
-    )
-    // D9: the brightness/contrast baked into the picture (absent in older packages).
-    .map((a) => ({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, basePath: a.basePath, view: parseAnnotationView(a.view ?? null) }))
-}
-
 export async function verifyImportPackage(folderPath: string, onProgress?: (p: ImportProgress) => void): Promise<ImportVerifyResult> {
   const emit = onProgress ?? (() => {})
-  // Same read + shape check as runImport, so a damaged package is refused here, before conflict choices.
+  // Same read + shape checks as runImport, so a damaged package is refused here, before conflict choices.
   const { manifest, patients, playlists: exportedPlaylists } = readPackageContents(folderPath)
+  readAnnotations(folderPath) // N14
   const playlistNames = manifest.playlists.map((p) => p.name)
 
   // The annotation bases are checked too, when the package has checksums.
@@ -283,31 +253,36 @@ export async function verifyImportPackage(folderPath: string, onProgress?: (p: I
   }
 }
 
-export function detectConflicts(folderPath: string): ImportConflicts {
-  const { manifest, patients: importedPatients } = readPackageContents(folderPath)
+/** Each package patient's visit folder, by exported id. Only named here: one is made when something is filed in it (N10). */
+function visitFoldersIn(destRoot: string, patients: readonly ExportedPatient[]): Map<string, string> {
+  const names = assessmentFolderNames(patients)
+  return new Map(patients.map((p) => [p.id, join(destRoot, names.get(p.id) ?? safeFolderName(p.name))]))
+}
 
-  const localPatients = getDb().prepare('SELECT id, name FROM patients').all() as { id: string; name: string }[]
-  const localPatientById = new Map(localPatients.map((p) => [p.id, p.name]))
-  const patientConflicts: PatientConflict[] = []
-  for (const p of importedPatients) {
-    const localName = localPatientById.get(localPatientIdFor(manifest, p.id))
-    if (localName !== undefined && localName !== p.name) {
-      patientConflicts.push({ importedId: p.id, importedName: p.name, localName })
+export async function detectConflicts(folderPath: string): Promise<ImportConflicts> {
+  const { manifest, patients: importedPatients, playlists: exportedPlaylists } = readPackageContents(folderPath)
+  const media = mediaKeysToImport(manifest.checksums, exportedPlaylists)
+  /** The local patient that has this patient's files already. Reads those files, so only asked about a clashing id. */
+  const ownerOf = async (importedId: string): Promise<string | null> => {
+    const owners: string[] = []
+    for (const path of media) {
+      if (matchImportedPatient(path, manifest, importedPatients)?.id !== importedId) continue
+      const copy = await findReusableCopy(getDb(), path, manifest.checksums?.[path], sha1Stream, existsSync)
+      const at = copy === null ? null : visitOfReusedCopy(getDb(), { destPath: copy, importedPatientId: importedId, reusedEarlierCopy: true })
+      if (at) owners.push(at.patientId)
     }
+    return mainOwner(owners)
   }
-
-  const localPlaylistNames = new Set(
-    (getDb().prepare('SELECT name FROM playlists').all() as { name: string }[]).map((p) => p.name)
-  )
-  const playlistConflicts: PlaylistConflict[] = manifest.playlists
-    .filter((p) => localPlaylistNames.has(p.name))
-    .map((p) => ({ importedName: p.name }))
 
   // Not a conflict -- a re-import is allowed and adds only what is missing; the dialog just says so.
   const previous = findPreviousImport(parseImportedPackages(getSetting('imported_packages')), manifest.exportId)
   const alreadyImportedAt = previous && typeof previous.importedAt === 'string' ? previous.importedAt : null
 
-  return { patientConflicts, playlistConflicts, alreadyImportedAt }
+  return {
+    ...(await patientQuestions(getDb(), manifest, importedPatients, visitFoldersIn(join(defaultImportCopyTo(), manifest.exportId), importedPatients), ownerOf)),
+    playlistConflicts: playlistQuestions(getDb(), manifest.playlists.map((p) => p.name), previous?.playlistIds),
+    alreadyImportedAt
+  }
 }
 
 /** Where an import's files are kept: the chosen "Copy files to" folder, else `<first source folder>/_Imported`; one subfolder per export. */
@@ -331,14 +306,6 @@ export function defaultImportCopyTo(): string {
   return join(firstExistingSource(readSourceFolders(getSetting), existsSync) ?? app.getPath('userData'), '_Imported')
 }
 
-function uniquePlaylistName(desiredName: string): string {
-  const exists = (name: string): boolean => !!getDb().prepare('SELECT 1 FROM playlists WHERE name = ?').get(name)
-  if (!exists(desiredName)) return desiredName
-  let n = 2
-  while (exists(`${desiredName} (imported ${n})`)) n++
-  return `${desiredName} (imported ${n})`
-}
-
 interface ProbedImportFile {
   relativePath: string
   /** The exported patient id this file belongs to, or null for "Unlinked files". */
@@ -351,7 +318,7 @@ interface ProbedImportFile {
   duration: number | null
   codec: string | null
   thumbPath: string | null
-  /** An earlier import's copy was reused: its row keeps the visit it already has. */
+  /** A copy already in the library is used: its row keeps the visit it has. */
   reusedEarlierCopy?: boolean
 }
 
@@ -404,13 +371,7 @@ export async function runImport(
   const destRoot = importDestRoot(manifest.exportId, resolutions.copyTo, folderPath)
   mkdirSync(destRoot, { recursive: true })
 
-  const assessmentFolderByImportedPatientId = new Map<string, string>()
-  const folderNames = assessmentFolderNames(importedPatients)
-  for (const p of importedPatients) {
-    const assessmentFolder = join(destRoot, folderNames.get(p.id) ?? safeFolderName(p.name))
-    mkdirSync(assessmentFolder, { recursive: true })
-    assessmentFolderByImportedPatientId.set(p.id, assessmentFolder)
-  }
+  const visitFolders = visitFoldersIn(destRoot, importedPatients)
   // Fallback assessment for media not tied to any patient ("Unlinked files"
   // in export.ts never appears in patients.json, so it needs its own local
   // patient row rather than going through the conflict-resolution path).
@@ -420,12 +381,17 @@ export async function runImport(
   const allMediaPaths = mediaKeysToImport(manifest.checksums, exportedPlaylists)
   const probedFiles: ProbedImportFile[] = []
   const filesLeftOut: ImportLeftOutFile[] = []
+  // An unplugged stick must not read as "every file is missing".
+  const stopIfPackageGone = (): void => {
+    if (!existsSync(folderPath)) throw new Error('The export folder can’t be reached any more. Nothing was imported.')
+  }
   for (let i = 0; i < allMediaPaths.length; i++) {
     const relativePath = allMediaPaths[i]
     emit({ phase: 'importing', current: i + 1, total: allMediaPaths.length, label: relativePath })
     const sourcePath = packageFile(folderPath, relativePath)
     if (!sourcePath || !existsSync(sourcePath)) {
       // Null: a link leading outside the package, which the check step also calls damaged.
+      stopIfPackageGone()
       filesLeftOut.push({ relativePath, why: sourcePath ? 'missing' : 'damaged' })
       continue
     }
@@ -447,8 +413,7 @@ export async function runImport(
     const kept = localPictureToKeep(getDb(), destPath, existsSync)
     // The same teaching set imported before under another export id: reuse that copy instead of copying
     // every file again, when its content matches the package checksum (guide §15).
-    const earlierCopies = kept ? [] : (getDb().prepare('SELECT file_path FROM recordings WHERE file_name = ?').all(basename(destPath)) as { file_path: string }[]).map((r) => r.file_path)
-    const reused = await pickReusableCopy(earlierCopies, relativePath, manifest.checksums?.[relativePath], sha1Stream, existsSync)
+    const reused = kept ? null : await findReusableCopy(getDb(), relativePath, manifest.checksums?.[relativePath], sha1Stream, existsSync)
     if (kept) {
       destPath = kept
     } else if (reused) {
@@ -456,18 +421,17 @@ export async function runImport(
     } else {
       mkdirSync(dirname(destPath), { recursive: true })
       // E-43: reused only when it matches the package checksum; otherwise copied via a registered ".part".
-      try {
-        await copyViaPart(sourcePath, destPath, manifest.checksums?.[relativePath])
-      } catch (err) {
-        // Guide §15: a damaged file is named, here and at the check step; the rest still import (F7).
-        if (!(err instanceof ChecksumMismatchError)) throw err
-        filesLeftOut.push({ relativePath, why: 'damaged' })
+      // Guide §15: a damaged or unreadable file is named; the rest still import (F7, N13).
+      const problem = await copyPackageFile(sourcePath, destPath, manifest.checksums?.[relativePath])
+      if (problem) {
+        stopIfPackageGone()
+        filesLeftOut.push({ relativePath, why: problem })
         continue
       }
     }
 
     const probed = await probeImportedFile(destPath)
-    if (probed) probedFiles.push({ ...probed, relativePath, importedPatientId: matchedPatient?.id ?? null, reusedEarlierCopy: !!reused })
+    if (probed) probedFiles.push({ ...probed, relativePath, importedPatientId: matchedPatient?.id ?? null, reusedEarlierCopy: !!(kept ?? reused) })
     else filesLeftOut.push({ relativePath, why: 'unsupported' })
   }
 
@@ -479,116 +443,61 @@ export async function runImport(
     const source = packageFile(folderPath, a.basePath)
     const checksum = manifest.checksums?.[a.basePath]
     // Only bases the package itself lists (and checksums), and only well-formed shape lists.
+    stopIfPackageGone()
     if (!source || !checksum || !existsSync(source) || checksum !== (await sha1File(source)) || !isValidShapesJson(a.shapesJson)) {
       filesLeftOut.push({ relativePath: a.mediaPath, why: 'drawings' })
       continue
     }
-    try {
-      const base = newAnnotationBasePath()
-      await copyViaPart(source, base, checksum)
-      annotationCopies.push({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, base, view: a.view })
-    } catch {
+    const base = newAnnotationBasePath()
+    if (await copyPackageFile(source, base, checksum)) {
       // The picture itself imports fine; it just won't be re-editable.
+      stopIfPackageGone()
       filesLeftOut.push({ relativePath: a.mediaPath, why: 'drawings' })
+      continue
     }
-  }
-
-  if (probedFiles.some((f) => f.importedPatientId === null || !assessmentFolderByImportedPatientId.has(f.importedPatientId))) {
-    mkdirSync(unlinkedFolder, { recursive: true })
+    annotationCopies.push({ mediaPath: a.mediaPath, shapesJson: a.shapesJson, base, view: a.view })
   }
 
   // Phase 3: every DB write, in one transaction ---------------------------------
   const result = getDb().transaction((): ImportRunResult => {
-    // Resolve each imported patient to a local patient id -- either an
-    // existing local patient (merge) or a freshly inserted one (no conflict,
-    // or keep-separate with an id suffix).
-    const assessmentIdByImportedPatientId = new Map<string, number>()
-    const localPatientIdByImportedPatientId = new Map<string, string>()
-    let patientCount = 0
-    for (const p of importedPatients) {
-      const assessmentFolder = assessmentFolderByImportedPatientId.get(p.id)!
-      const { localPatientId, created } = resolveImportedPatient(getDb(), {
-        desiredId: localPatientIdFor(manifest, p.id),
-        name: p.name,
-        resolution: resolutions.patients[p.id],
-        assessmentFolder
-      })
-      if (created) patientCount++
-      localPatientIdByImportedPatientId.set(p.id, localPatientId)
-
-      const info = getDb()
-        .prepare(
-          `INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)
-           VALUES (?, ?, ?, NULL)
-           ON CONFLICT(folder_path) DO UPDATE SET patient_id = excluded.patient_id`
-        )
-        .run(localPatientId, assessmentFolder, importedLabel)
-      const row = getDb().prepare('SELECT id FROM assessments WHERE folder_path = ?').get(assessmentFolder) as
-        | { id: number }
-        | undefined
-      assessmentIdByImportedPatientId.set(p.id, row?.id ?? Number(info.lastInsertRowid))
-    }
-
-    // F14: the "Unlinked files" patient and visit only when some file matches no imported patient.
-    const needsUnlinked = probedFiles.some((f) => f.importedPatientId === null || !assessmentIdByImportedPatientId.get(f.importedPatientId))
-    if (needsUnlinked && !getDb().prepare("SELECT 1 FROM patients WHERE id = 'unlinked'").get()) {
-      getDb().prepare("INSERT INTO patients (id, name) VALUES ('unlinked', 'Unlinked files')").run()
-    }
-    if (needsUnlinked) {
-      getDb()
-        .prepare(
-          `INSERT INTO assessments (patient_id, folder_path, raw_folder_name, date)
-           VALUES ('unlinked', ?, ?, NULL)
-           ON CONFLICT(folder_path) DO NOTHING`
-        )
-        .run(unlinkedFolder, importedLabel)
-    }
-    const unlinkedRow = (needsUnlinked ? getDb().prepare('SELECT id FROM assessments WHERE folder_path = ?').get(unlinkedFolder) : undefined) as
-      | { id: number }
-      | undefined
-    const unlinkedAssessmentId = unlinkedRow?.id ?? null
+    const { patientIds, visitIds, unlinkedVisitId, created: patientCount } = filePatients(getDb(), {
+      manifest,
+      patients: importedPatients,
+      files: probedFiles,
+      bookmarked: new Set(bookmarks.flatMap((b) => (b.patientId === undefined ? [] : [b.patientId]))),
+      resolutions: resolutions.patients,
+      settled: settledPatients(getDb(), manifest.exportId),
+      folders: visitFolders,
+      unlinkedFolder,
+      visitName: importedLabel,
+      makeFolder: (path) => mkdirSync(path, { recursive: true })
+    })
 
     const recordingIdByMediaPath = new Map<string, number>()
     let recordingCount = 0
     for (const f of probedFiles) {
-      const assessmentId = (f.importedPatientId !== null && assessmentIdByImportedPatientId.get(f.importedPatientId)) || unlinkedAssessmentId
-      if (!assessmentId) continue
-      const { id, added } = upsertImportedRecording(getDb(), assessmentId, f)
+      const staysIn = visitOfReusedCopy(getDb(), f)
+      const visitId = staysIn?.visitId ?? (f.importedPatientId !== null ? visitIds.get(f.importedPatientId) : undefined) ?? unlinkedVisitId
+      if (visitId === null) continue
+      const { id, added } = upsertImportedRecording(getDb(), visitId, { ...f, reusedEarlierCopy: staysIn !== null })
       recordingIdByMediaPath.set(f.relativePath, id)
       if (added) recordingCount++
     }
 
-    // Playlists -------------------------------------------------------------
-    let playlistCount = 0
-    const importedPlaylistIds: number[] = []
-    manifest.playlists.forEach((ref, i) => {
-      const exported = exportedPlaylists[i]
-      if (!exported) return
-      const resolution = resolutions.playlists[ref.name]
-      const localExisting = getDb().prepare('SELECT id FROM playlists WHERE name = ?').get(ref.name) as
-        | { id: number }
-        | undefined
-
-      let targetPlaylistId: number
-      const merging = !!localExisting && resolution === 'merge'
-      if (merging && localExisting) {
-        targetPlaylistId = localExisting.id
-      } else if (localExisting) {
-        targetPlaylistId = playlists.createPlaylist(uniquePlaylistName(ref.name)).id
-        playlistCount++
-      } else {
-        targetPlaylistId = playlists.createPlaylist(ref.name).id
-        playlistCount++
-      }
-      if (!importedPlaylistIds.includes(targetPlaylistId)) importedPlaylistIds.push(targetPlaylistId)
-      // Merge adds only the new items (guide §15); a new or Keep-both playlist gets the export as-is.
-      mergeExportedItems(getDb(), targetPlaylistId, exported.items, {
+    const packages = parseImportedPackages(getSetting('imported_packages'))
+    const { playlistIds, created: playlistCount } = writeImportedPlaylists(
+      getDb(),
+      manifest.playlists.map((ref) => ref.name),
+      exportedPlaylists,
+      resolutions.playlists,
+      findPreviousImport(packages, manifest.exportId)?.playlistIds ?? [],
+      {
+        create: (name) => playlists.createPlaylist(name).id,
         recordingIdFor: (mediaPath) => recordingIdByMediaPath.get(mediaPath),
         addRecording: playlists.addRecordingToPlaylist,
-        addGroup: (playlistId, parentGroupId, name) => playlists.addGroup(playlistId, parentGroupId, name).id,
-        merge: merging
-      })
-    })
+        addGroup: (playlistId, parentGroupId, name) => playlists.addGroup(playlistId, parentGroupId, name).id
+      }
+    )
 
     // Notes, annotations & bookmarks ---------------------------------------------
     let noteCount = 0
@@ -624,7 +533,7 @@ export async function runImport(
     for (const bookmark of bookmarks) {
       if (bookmark.patientId !== undefined) {
         // Patient bookmark: attach to the resolved local patient (merge, keep-separate or new).
-        const localPatientId = localPatientIdByImportedPatientId.get(bookmark.patientId)
+        const localPatientId = patientIds.get(bookmark.patientId)
         if (!localPatientId) {
           bookmarksLeftOut++
           continue
@@ -645,16 +554,17 @@ export async function runImport(
     // Track this package so Settings' Import & Export tab can show its status
     // and offer "Locate…" if `folderPath` later disappears (e.g. a removable drive).
     // A re-import replaces the package's entry rather than listing it twice.
-    const packageList = upsertImportedPackage(parseImportedPackages(getSetting('imported_packages')), {
+    const packageList = upsertImportedPackage(packages, {
       id: manifest.exportId,
       name: basename(folderPath),
       folderPath,
       importedAt: new Date().toISOString(),
-      missing: false
+      missing: false,
+      playlistIds
     })
     setSetting('imported_packages', JSON.stringify(packageList))
 
-    return { annotations: annotationCount, playlistIds: importedPlaylistIds, patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount, notesLeftOut, bookmarksLeftOut, filesLeftOut }
+    return { annotations: annotationCount, playlistIds: playlistIds.filter((id): id is number => id !== null), patients: patientCount, playlists: playlistCount, recordings: recordingCount, notes: noteCount, bookmarks: bookmarkCount, notesLeftOut, bookmarksLeftOut, filesLeftOut }
   })
 
   emit({ phase: 'done', current: allMediaPaths.length, total: allMediaPaths.length, label: 'Done' })

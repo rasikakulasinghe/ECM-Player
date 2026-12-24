@@ -16,6 +16,7 @@ export function verifyHeading(r: Pick<ImportVerifyResult, 'ok' | 'badFileCount' 
 
 const TITLES: Record<ImportLeftOutFile['why'], (n: number) => string> = {
   damaged: (n) => `${count(n, 'file')} left out (damaged)`,
+  unreadable: (n) => `${count(n, 'file')} left out (could not be read)`,
   missing: (n) => `${count(n, 'file')} left out (missing from the export)`,
   unsupported: (n) => `${count(n, 'file')} left out (a kind of file the app does not keep)`,
   drawings: (n) => `${count(n, 'picture')} imported without editable drawings (damaged or missing)`

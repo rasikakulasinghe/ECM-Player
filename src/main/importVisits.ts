@@ -102,6 +102,11 @@ export interface ImportFilesDeps {
   platform?: string
   /** The listed source folders. Given, a picked file's visit that belongs to a removed source is un-hidden (M9). */
   sources?: readonly string[]
+  /**
+   * Compare's borrow: a file known only through a linked folder already plays, so it is not filed in a visit.
+   * One made for it would be left behind by "Don't add", as such a row is never registered as borrowed (N16).
+   */
+  borrow?: boolean
 }
 
 /**
@@ -122,7 +127,7 @@ const message = (err: unknown): string => (err instanceof Error ? err.message : 
  * Guide §11 "Files that are not in the app yet" (F4, T5). Each new file is probed *first*; only then are
  * its visit (and patient) and its recording row written, in one transaction, so a file that can't be read
  * or a failed write leaves no empty visit or patient behind. A file already known only through a linked
- * folder (no visit) is attached to its folder's visit; any other known file is left untouched.
+ * folder (no visit) is attached to its folder's visit, except for compare (`borrow`); any other known file is left untouched.
  */
 export async function importFilesCore(
   db: Db,
@@ -142,7 +147,7 @@ export async function importFilesCore(
     const existing = recordingRowByPath(db, filePath, platform) as { id: number; assessment_id: number | null; missing?: string | null } | undefined
     if (existing) {
       try {
-        if (existing.assessment_id === null) {
+        if (existing.assessment_id === null && !deps.borrow) {
           db.transaction(() => {
             const visit = visitForFolder(db, dirname(filePath), parse, platform)
             db.prepare('UPDATE recordings SET assessment_id = ? WHERE id = ? AND assessment_id IS NULL').run(visit.id, existing.id)
@@ -150,7 +155,7 @@ export async function importFilesCore(
           })
         } else {
           db.transaction(() => {
-            unhide(Number(existing.assessment_id))
+            if (existing.assessment_id !== null) unhide(Number(existing.assessment_id))
             // The user just picked it from disk, so it is not missing.
             if (existing.missing) db.prepare('UPDATE recordings SET missing = NULL WHERE id = ?').run(existing.id)
           })

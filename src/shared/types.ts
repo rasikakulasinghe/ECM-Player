@@ -156,6 +156,8 @@ export interface ImportedPackageStatus {
   folderPath: string
   importedAt: string
   missing: boolean
+  /** The local playlist each of its playlists went into, in package order; absent on imports by older versions (N15). */
+  playlistIds?: (number | null)[]
 }
 
 export interface AppSettings {
@@ -522,12 +524,26 @@ export interface PatientConflict {
   localName: string
 }
 
+/** A patient whose question an earlier import of this package answered: told, not asked again (ND8). */
+export interface SettledPatient {
+  importedId: string
+  localId: string
+  localName: string
+}
+
 export interface PlaylistConflict {
+  /** The playlist's place in the package: the key of its answer, since two may share a name (N15). */
+  index: number
   importedName: string
+  /** The local playlist Merge adds to. */
+  localName: string
+  /** 1 for the first playlist of this name in the package, 2 for the next… */
+  occurrence: number
 }
 
 export interface ImportConflicts {
   patientConflicts: PatientConflict[]
+  settledPatients: SettledPatient[]
   playlistConflicts: PlaylistConflict[]
   /** When this package (by exportId) was last imported, or null if never; a re-import adds only what is missing. */
   alreadyImportedAt: string | null
@@ -538,6 +554,7 @@ export type PlaylistConflictResolution = 'merge' | 'keep-separate'
 
 export interface ImportResolutions {
   patients: Record<string, PatientConflictResolution>
+  /** Keyed by `PlaylistConflict.index`. */
   playlists: Record<string, PlaylistConflictResolution>
   /** Guide §15 "Copy files to": the folder to keep the imported videos in (default: `<first source folder>/_Imported`). */
   copyTo?: string | null
@@ -549,7 +566,7 @@ export interface ImportResolutions {
  */
 export interface ImportLeftOutFile {
   relativePath: string
-  why: 'damaged' | 'missing' | 'unsupported' | 'drawings'
+  why: 'damaged' | 'unreadable' | 'missing' | 'unsupported' | 'drawings'
 }
 
 export interface ImportRunResult {
