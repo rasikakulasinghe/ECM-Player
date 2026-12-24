@@ -56,8 +56,11 @@ describe('decodeRleFrame (D10)', () => {
   })
 })
 
-/** A minimal lossless JPEG encoder (one scan, a 5-bit code per category) to check the decoder against. */
-function encodeLossless(samples: number[], width: number, height: number, nc: number, precision: number, predictor: number): Uint8Array {
+/**
+ * A minimal lossless JPEG encoder (one scan, a 5-bit code per category) to check the decoder against.
+ * `restartRows` puts an RSTn marker after every that many lines.
+ */
+function encodeLossless(samples: number[], width: number, height: number, nc: number, precision: number, predictor: number, restartRows = 0): Uint8Array {
   const bytes: number[] = [0xff, 0xd8]
   const segment = (marker: number, body: number[]): void => {
     bytes.push(0xff, marker, (body.length + 2) >> 8, (body.length + 2) & 0xff, ...body)
@@ -67,6 +70,7 @@ function encodeLossless(samples: number[], width: number, height: number, nc: nu
   const counts = new Array(16).fill(0)
   counts[4] = 17
   segment(0xc4, [0x00, ...counts, ...Array.from({ length: 17 }, (_, i) => i)])
+  if (restartRows) segment(0xdd, [(restartRows * width) >> 8, (restartRows * width) & 0xff])
   segment(0xda, [nc, ...Array.from({ length: nc }, (_, c) => [c + 1, 0x00]).flat(), predictor, 0, 0])
 
   let acc = 0
@@ -85,11 +89,16 @@ function encodeLossless(samples: number[], width: number, height: number, nc: nu
   }
   const at = (x: number, y: number, c: number): number => samples[(y * width + x) * nc + c]
   for (let y = 0; y < height; y++) {
+    const firstLine = restartRows ? y % restartRows === 0 : y === 0
+    if (firstLine && y > 0) {
+      if (n > 0) put((1 << (8 - n)) - 1, 8 - n)
+      emitted.push(0xff, 0xd0 + ((y / restartRows - 1) % 8))
+    }
     for (let x = 0; x < width; x++) {
       for (let c = 0; c < nc; c++) {
         let pred: number
-        if (x === 0 && y === 0) pred = 1 << (precision - 1)
-        else if (y === 0) pred = at(x - 1, y, c)
+        if (x === 0 && firstLine) pred = 1 << (precision - 1)
+        else if (firstLine) pred = at(x - 1, y, c)
         else if (x === 0) pred = at(x, y - 1, c)
         else if (predictor === 1) pred = at(x - 1, y, c)
         else pred = (at(x - 1, y, c) + at(x, y - 1, c)) >> 1
@@ -128,6 +137,50 @@ describe('decodeJpegLosslessFrame (D10)', () => {
     const samples = [0, 65535, 0, 65535, 32768, 1]
     const decoded = decodeJpegLosslessFrame(encodeLossless(samples, 3, 2, 1, 16, 1), 2)
     expect(read16(decoded.samples)).toEqual(samples)
+  })
+  describe('damaged streams (N31)', () => {
+    const width = 6
+    const height = 20
+    const samples = Array.from({ length: width * height }, (_, i) => (i * 397 + 11) % 4096)
+    const plain = encodeLossless(samples, width, height, 1, 12, 1)
+    // Ten intervals, so the marker number wraps round from 7 to 0.
+    const restarting = encodeLossless(samples, width, height, 1, 12, 1, 2)
+    const markers = (data: Uint8Array): number[] => [...data.keys()].filter((i) => data[i] === 0xff && data[i + 1] >= 0xd0 && data[i + 1] <= 0xd7)
+    const without = (data: Uint8Array, from: number, to: number): Uint8Array => Uint8Array.from([...data.subarray(0, from), ...data.subarray(to)])
+    const decode = (data: Uint8Array): number[] => read16(decodeJpegLosslessFrame(data, 2).samples)
+
+    it('decodes a complete stream, with or without restart markers or its end marker', () => {
+      expect(markers(restarting)).toHaveLength(9)
+      expect(decode(restarting)).toEqual(samples)
+      expect(decode(plain.subarray(0, plain.length - 2))).toEqual(samples)
+    })
+    it('refuses a stream cut short anywhere in its data, with or without an end marker', () => {
+      for (const cut of [3, 4, 40, 100]) {
+        const short = plain.subarray(0, plain.length - cut)
+        expect(() => decode(short)).toThrow(/ends before the frame is complete/)
+        expect(() => decode(Uint8Array.from([...short, 0xff, 0xd9]))).toThrow(/ends before the frame is complete/)
+      }
+    })
+    it('refuses a marker inside the data', () => {
+      const at = plain.length - 60
+      expect(() => decode(Uint8Array.from([...plain.subarray(0, at), 0xff, 0xd0, ...plain.subarray(at)]))).toThrow(/ends before the frame is complete/)
+    })
+    it('refuses a missing restart interval, or one cut short', () => {
+      const [first, second, third] = markers(restarting)
+      expect(() => decode(without(restarting, second, third))).toThrow(/ends before the frame is complete/)
+      expect(() => decode(without(restarting, first + 4, second))).toThrow(/ends before the frame is complete/)
+    })
+    it('refuses a Huffman table cut short', () => {
+      const table = plain.findIndex((b, i) => b === 0xff && plain[i + 1] === 0xc4)
+      const damaged = Uint8Array.from(plain)
+      damaged[table + 3] -= 4
+      expect(() => decode(damaged)).toThrow(/Damaged/)
+    })
+  })
+  it('refuses samples wider than the file says (N37)', () => {
+    const wide = encodeLossless([0, 4095, 1, 2], 2, 2, 1, 12, 1)
+    expect(() => decodeJpegLosslessFrame(wide, 1)).toThrow(/more bits/)
+    expect(() => decodeJpegLosslessFrame(wide, 2)).not.toThrow()
   })
   it('refuses baseline JPEG', () => {
     expect(() => decodeJpegLosslessFrame(Uint8Array.from([0xff, 0xd8, 0xff, 0xc0, 0, 2, 0xff, 0xd9]), 1)).toThrow(/process 14/)

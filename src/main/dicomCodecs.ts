@@ -118,6 +118,8 @@ export function decodeJpegLosslessFrame(data: Uint8Array, bytesPerSample: number
     const next = pos + length
     if (marker === 0xffc3) {
       precision = data[segment]
+      // Samples wider than the DICOM file says would lose their upper bits (N37).
+      if (precision > bytesPerSample * 8) throw new Error('Its samples have more bits than the file says.')
       height = u16(segment + 1)
       width = u16(segment + 3)
       const count = data[segment + 5]
@@ -135,6 +137,7 @@ export function decodeJpegLosslessFrame(data: Uint8Array, bytesPerSample: number
         const id = data[at] & 0x0f
         const counts = data.subarray(at + 1, at + 17)
         const total = counts.reduce((a, b) => a + b, 0)
+        if (at + 17 + total > Math.min(next, data.length)) throw new Error('Damaged lossless JPEG data.')
         tables[id] = buildHuffman(counts, data.slice(at + 17, at + 17 + total))
         at += 17 + total
       }
@@ -180,14 +183,14 @@ function decodeScan(
   let bitCount = 0
   const readBit = (): number => {
     if (bitCount === 0) {
-      let byte = pos < data.length ? data[pos++] : 0
+      // A complete frame never needs a bit past the end or past a marker: a frame that does was cut short,
+      // and reading on would invent the rest of the picture (N31).
+      if (pos >= data.length) throw new Error('Its data ends before the frame is complete.')
+      const byte = data[pos++]
       if (byte === 0xff) {
-        // 0xFF00 is a stuffed 0xFF; any other marker ends the data, read as zero bits.
-        if (data[pos] === 0) pos++
-        else {
-          pos--
-          byte = 0
-        }
+        // 0xFF00 is a stuffed 0xFF; anything else is a marker.
+        if (data[pos] !== 0) throw new Error('Its data ends before the frame is complete.')
+        pos++
       }
       bitBuffer = byte
       bitCount = 8
@@ -208,12 +211,17 @@ function decodeScan(
       len++
     }
     if (len > 16) throw new Error('Damaged lossless JPEG data.')
-    return t.values[t.valptr[len] + code - t.mincode[len]]
+    const category = t.values[t.valptr[len] + code - t.mincode[len]]
+    if (category === undefined || category > 16) throw new Error('Damaged lossless JPEG data.')
+    return category
   }
+  let restarts = 0
   const restart = (): void => {
     bitCount = 0
-    // Skip to and past the RSTn marker.
-    while (pos + 1 < data.length && !(data[pos] === 0xff && data[pos + 1] >= 0xd0 && data[pos + 1] <= 0xd7)) pos++
+    // On to the next marker, which must be the next RSTn: any other means part of the data is missing (N31).
+    while (pos + 1 < data.length && !(data[pos] === 0xff && data[pos + 1] !== 0 && data[pos + 1] !== 0xff)) pos++
+    if (data[pos + 1] !== 0xd0 + (restarts % 8)) throw new Error('Its data ends before the frame is complete.')
+    restarts++
     pos += 2
   }
 
