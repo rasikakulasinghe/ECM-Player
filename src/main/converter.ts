@@ -182,8 +182,8 @@ async function materializeSource(
     return item.filePath
   }
   if (!intermediatePath) throw new Error('No place to decode the DICOM series.')
-  await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
-  const result = await decodeSeries(item.key, intermediatePath, signal, lossless, onProgress)
+  const files = await restoreSeries(item, { readDicomDir, seriesFiles, register: registerSeries })
+  const result = await decodeSeries({ key: item.key, files, identity: item.dicomIdentity }, intermediatePath, signal, lossless, onProgress)
   if ('error' in result) throw new Error(result.error)
   return result.path
 }

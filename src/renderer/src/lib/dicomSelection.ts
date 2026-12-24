@@ -65,6 +65,8 @@ export function toSourceItems(
       isDicom: true,
       ...(discCopy && !s.dicomFiles ? { dicomRoot: discCopy, dicomFallbackRoot: s.rootPath } : { dicomRoot: s.rootPath }),
       dicomFiles: s.dicomFiles,
+      dicomFileCount: s.instanceCount,
+      dicomIdentity: s.identity,
       assessmentId: null
     }))
 }

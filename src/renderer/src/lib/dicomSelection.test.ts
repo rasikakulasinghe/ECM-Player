@@ -34,6 +34,11 @@ describe('toSourceItems', () => {
     expect(a).toMatchObject({ key: 'd', dicomRoot: 'D:\\', dicomFiles: undefined, isDicom: true })
     expect(b).toMatchObject({ key: 'l', dicomFiles: ['a', 'b'], label: 'ROE RICHARD — LV' })
   })
+  it('remembers how many files the series has and whose they are (N34, N35)', () => {
+    const identity = { seriesUid: '1.2', patientId: 'MRN1', patientName: 'DOE JANE' }
+    const [item] = toSourceItems([{ ...disc, instanceCount: 7, identity }], new Set(['d']), true)
+    expect(item).toMatchObject({ dicomFileCount: 7, dicomIdentity: identity })
+  })
   it('puts no name or ID in the label when names are hidden', () => {
     const labels = toSourceItems(all, new Set(['d', 'l']), true).map((i) => i.label)
     expect(labels).toEqual(['Patient 1 — LV', 'Patient 2 — LV'])

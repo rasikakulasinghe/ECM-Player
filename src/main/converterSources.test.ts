@@ -204,7 +204,7 @@ describe('restoreSeries', () => {
     assessmentId: null,
     ...over
   })
-  const deps = (known: string[] = []) => ({ readDicomDir: vi.fn(), seriesFiles: () => known, register: vi.fn() })
+  const deps = (known: string[] = []) => ({ readDicomDir: vi.fn((): DicomDirResult => ({ series: [], errors: [] })), seriesFiles: () => known, register: vi.fn() })
 
   it('registers a loose series’ own files after a restart', async () => {
     const root = folder({ IM1: dicom() })
@@ -215,7 +215,7 @@ describe('restoreSeries', () => {
   it('fails with a count, not paths, when files are gone', async () => {
     const root = folder({ IM1: dicom() })
     const d = deps()
-    const run = (): Promise<void> => restoreSeries(item({ dicomFiles: [join(root, 'IM1'), join(root, 'DOE_JANE')] }), d)
+    const run = () => restoreSeries(item({ dicomFiles: [join(root, 'IM1'), join(root, 'DOE_JANE')] }), d)
     await expect(run()).rejects.toThrow("1 of this series' 2 files can't be found")
     await expect(run()).rejects.not.toThrow(/DOE_JANE/)
     expect(d.register).not.toHaveBeenCalled()
@@ -226,34 +226,35 @@ describe('restoreSeries', () => {
     await restoreSeries(item({ dicomFiles: [join(root, 'IM1')] }), d)
     expect(d.register).not.toHaveBeenCalled()
   })
+  /** `readDicomDir` lists the files of whichever root is present, as dicom.ts does. */
+  const reader = (present: Record<string, string[]>, known: string[] = [], errors: string[] = []) => {
+    let files = known
+    const readDicomDir = vi.fn((root: string): DicomDirResult => {
+      if (present[root]) files = present[root]
+      return { series: [], errors: present[root] ? errors : ['No DICOMDIR found.'] }
+    })
+    return { readDicomDir, seriesFiles: () => files, register: vi.fn() }
+  }
+  const SOME_MISSING = ['1 referenced file could not be found on disk.']
+
   describe('a series added from a disc copy (CR-13)', () => {
-    /** `readDicomDir` lists the files of whichever root is present, as dicom.ts does. */
-    const reader = (present: Record<string, string[]>, known: string[] = [], errors: string[] = []) => {
-      let files = known
-      const readDicomDir = vi.fn((root: string): DicomDirResult => {
-        if (present[root]) files = present[root]
-        return { series: [], errors: present[root] ? errors : ['No DICOMDIR found.'] }
-      })
-      return { readDicomDir, seriesFiles: () => files, register: vi.fn() }
-    }
-    const setUp = () => {
+    const setUp = (count = 1) => {
       const copy = folder({ IM1: dicom() })
-      const original = folder({ IM1: dicom() })
-      return { copy, original, from: item({ dicomRoot: copy, dicomFallbackRoot: original }) }
+      const original = folder({ IM1: dicom(), IM2: dicom() })
+      return { copy, original, from: item({ dicomRoot: copy, dicomFallbackRoot: original, dicomFileCount: count }) }
     }
 
     it('reads the copy, even when the series was last read from the disc', async () => {
       const { copy, original, from } = setUp()
       const d = reader({ [copy]: [join(copy, 'IM1')] }, [join(original, 'IM1')])
-      await restoreSeries(from, d)
+      expect(await restoreSeries(from, d)).toEqual([join(copy, 'IM1')])
       expect(d.readDicomDir.mock.calls).toEqual([[copy]])
-      expect(d.seriesFiles()).toEqual([join(copy, 'IM1')])
     })
 
     it('reads nothing while the copied files are listed', async () => {
       const { copy, from } = setUp()
       const d = reader({}, [join(copy, 'IM1')])
-      await restoreSeries(from, d)
+      expect(await restoreSeries(from, d)).toEqual([join(copy, 'IM1')])
       expect(d.readDicomDir).not.toHaveBeenCalled()
     })
 
@@ -261,28 +262,65 @@ describe('restoreSeries', () => {
       const { copy, original, from } = setUp()
       rmSync(copy, { recursive: true, force: true })
       const d = reader({ [original]: [join(original, 'IM1')] })
-      await restoreSeries(from, d)
-      expect(d.seriesFiles()).toEqual([join(original, 'IM1')])
+      expect(await restoreSeries(from, d)).toEqual([join(original, 'IM1')])
     })
 
     it('reads the disc when listed files have gone, or the copy is incomplete', async () => {
       const { copy, original, from } = setUp()
       const gone = reader({ [original]: [join(original, 'IM1')] }, [join(copy, 'IM2')])
-      await restoreSeries(from, gone)
-      expect(gone.seriesFiles()).toEqual([join(original, 'IM1')])
+      expect(await restoreSeries(from, gone)).toEqual([join(original, 'IM1')])
 
-      const partial = reader({ [copy]: [join(copy, 'IM1')], [original]: [join(original, 'IM1')] }, [], ['1 referenced file could not be found on disk.'])
-      await restoreSeries(from, partial)
-      expect(partial.seriesFiles()).toEqual([join(original, 'IM1')])
+      const both = [join(original, 'IM1'), join(original, 'IM2')]
+      const partial = reader({ [copy]: [join(copy, 'IM1')], [original]: both }, [], SOME_MISSING)
+      expect(await restoreSeries({ ...from, dicomFileCount: 2 }, partial)).toEqual(both)
+    })
+
+    it('fails when neither the copy nor the disc has every file (N34)', async () => {
+      const { copy, original, from } = setUp(3)
+      const both = [join(original, 'IM1'), join(original, 'IM2')]
+      await expect(restoreSeries(from, reader({ [copy]: [join(copy, 'IM1')], [original]: both }))).rejects.toThrow("1 of this series' 3 files")
+      await expect(restoreSeries(from, reader({ [copy]: [join(copy, 'IM1')] }))).rejects.toThrow("2 of this series' 3 files")
     })
   })
 
-  it('reads a disc series’ DICOMDIR again only when its files are unknown', async () => {
-    const cold = deps()
-    await restoreSeries(item({ dicomRoot: 'D:\\' }), cold)
-    expect(cold.readDicomDir).toHaveBeenCalledWith('D:\\')
-    const warm = deps(['f'])
-    await restoreSeries(item({ dicomRoot: 'D:\\' }), warm)
-    expect(warm.readDicomDir).not.toHaveBeenCalled()
+  describe('a disc series after a restart (N34)', () => {
+    it('reads the DICOMDIR again only when its files are not known', async () => {
+      const root = folder({ IM1: dicom() })
+      const files = [join(root, 'IM1')]
+      const from = item({ dicomRoot: root, dicomFileCount: 1 })
+      const cold = reader({ [root]: files })
+      expect(await restoreSeries(from, cold)).toEqual(files)
+      expect(cold.readDicomDir).toHaveBeenCalledWith(root)
+      const warm = reader({ [root]: files }, files)
+      expect(await restoreSeries(from, warm)).toEqual(files)
+      expect(warm.readDicomDir).not.toHaveBeenCalled()
+    })
+
+    it('fails with a count when fewer files are found than when it was added, on every try until they are back', async () => {
+      const root = folder({ IM1: dicom(), IM2: dicom() })
+      const present = { [root]: [join(root, 'IM1')] }
+      const d = reader(present)
+      const from = item({ dicomRoot: root, dicomFileCount: 2 })
+      await expect(restoreSeries(from, d)).rejects.toThrow("1 of this series' 2 files can't be found")
+      await expect(restoreSeries(from, d)).rejects.toThrow("1 of this series' 2 files can't be found")
+      present[root] = [join(root, 'IM1'), join(root, 'IM2')]
+      expect(await restoreSeries(from, d)).toEqual(present[root])
+    })
+
+    it('files that were missing already when it was added, or belong to other series, don’t block it', async () => {
+      const root = folder({ IM1: dicom() })
+      const d = reader({ [root]: [join(root, 'IM1')] }, [], SOME_MISSING)
+      expect(await restoreSeries(item({ dicomRoot: root, dicomFileCount: 1 }), d)).toEqual([join(root, 'IM1')])
+    })
+
+    it('an item saved without a count is refused on any DICOMDIR error, also on a retry or for the next series', async () => {
+      const root = folder({ IM1: dicom() })
+      const files = [join(root, 'IM1')]
+      const old = item({ dicomRoot: root })
+      const d = reader({ [root]: files }, [], SOME_MISSING)
+      await expect(restoreSeries(old, d)).rejects.toThrow(/some of the files its disc lists are missing/)
+      await expect(restoreSeries(old, d)).rejects.toThrow(/some of the files its disc lists are missing/)
+      expect(await restoreSeries(old, reader({ [root]: files }))).toEqual(files)
+    })
   })
 })

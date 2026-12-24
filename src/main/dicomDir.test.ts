@@ -126,6 +126,11 @@ describe('parseDicomDir structure (T12)', () => {
       ['2.1', 'TWO B', 'P2', null, 1]
     ])
     expect(result.files.get('1.1')).toEqual([join(root, 'IMG', 'A1'), join(root, 'IMG', 'A2')])
+    expect(result.series.map((s) => s.identity)).toEqual([
+      { seriesUid: '1.1', patientId: 'P1', patientName: 'ONE A' },
+      { seriesUid: '1.2', patientId: 'P1', patientName: 'ONE A' },
+      { seriesUid: '2.1', patientId: 'P2', patientName: 'TWO B' }
+    ])
   })
 
   const numbered = (f: string, n: string): Buffer[] => [...img(f), element(0x0020, 0x0013, 'IS', n)]

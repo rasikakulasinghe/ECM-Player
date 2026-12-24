@@ -4,9 +4,10 @@ import { dirname, join } from 'node:path'
 import { createHash } from 'node:crypto'
 import * as dicomParser from 'dicom-parser'
 import { byInstanceNumber, instanceNumberOf } from './dicomHeader'
+import { identityOf } from './dicomIdentity'
 import { resolveReferencedFile } from './dicomRefs'
 import { pathKey } from './pathKey'
-import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
+import type { DicomDirResult, DicomIdentity, DicomSeriesSummary } from '@shared/types'
 
 // Electron-free reading of a DICOMDIR, so its error texts (CR-11) can be tested.
 
@@ -21,6 +22,7 @@ export interface SeriesAccumulator {
   patientName: string
   patientId: string
   studyDate: string | null
+  identity: DicomIdentity
   /** In the directory's own order. */
   instances: DirInstance[]
   /** The DICOMDIR's own references (Referenced File ID): the same on the disc and on a copy of it. */
@@ -127,6 +129,8 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
 
   const seriesList: SeriesAccumulator[] = []
   let currentPatientName = ''
+  // As the record says it, blank when it doesn't.
+  let currentIdentity = { patientId: '', patientName: '' }
   let currentPatientId = ''
   let currentStudyDate: string | null = null
   let current: SeriesAccumulator | null = null
@@ -138,6 +142,7 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
 
     if (recordType === 'PATIENT') {
       currentPatientName = (rec.string('x00100010') ?? 'Unknown patient').replace(/\^/g, ' ').trim()
+      currentIdentity = identityOf(rec)
       currentPatientId = rec.string('x00100020') ?? ''
       // A study date belongs to its own patient's studies (F23).
       currentStudyDate = null
@@ -151,6 +156,7 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
         patientName: currentPatientName,
         patientId: currentPatientId,
         studyDate: currentStudyDate,
+        identity: { ...currentIdentity, seriesUid: identityOf(rec).seriesUid },
         instances: [],
         refs: []
       }
@@ -174,6 +180,7 @@ export async function parseDicomDir(rootPath: string): Promise<ParsedDicomDir> {
     patientId: s.patientId,
     studyDate: s.studyDate,
     instanceCount: files.length,
+    identity: s.identity,
     rootPath
   }))
 

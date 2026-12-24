@@ -676,6 +676,8 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 The Converter reads series stored uncompressed, as RLE, as lossless JPEG or as ordinary JPEG. A series stored another way (for example JPEG 2000 or JPEG-LS) fails with a message that names its format; ask for the study in one of these, or open it in a DICOM viewer.
 
+Keep the disc in the drive until its series are done. Before a series is converted, the app checks that all its files are there and belong to the same series and patient. If the disc was changed or files are missing, that line fails and nothing is saved; put the right disc back and click **Retry**.
+
 ## 18. Settings
 
 Click the **gear** at the top right (or **Setup** in the side menu). Changes take effect straight away; close the window with **✕** or <kbd>Esc</kbd>.

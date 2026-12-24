@@ -256,6 +256,14 @@ export interface ConverterEncoderSupport {
   ffv1: boolean
 }
 
+/** What DICOM files say about their series and patient; '' where they say nothing. */
+export interface DicomIdentity {
+  /** Series Instance UID: the files' own, unlike the keys below. */
+  seriesUid: string
+  patientId: string
+  patientName: string
+}
+
 export interface ConverterSourceItem {
   /** A stable key for this source item within the batch (file path, or `${seriesUid}` for a DICOM series). */
   key: string
@@ -272,6 +280,10 @@ export interface ConverterSourceItem {
   dicomFallbackRoot?: string
   /** A series found without a DICOMDIR: its instance files in order, so a restarted batch needs no rescan. */
   dicomFiles?: string[]
+  /** How many files the series had when it was added: fewer later means some are missing (N34). Absent in batches saved before this. */
+  dicomFileCount?: number
+  /** Whose series it was when it was added: the files read later must agree (N35). Absent in batches saved before this. */
+  dicomIdentity?: DicomIdentity
   /** The visit of a picked file that is already in the library -- lets the converted output be re-linked to the same patient. Null otherwise, and for DICOM. */
   assessmentId: number | null
 }
@@ -341,6 +353,7 @@ export interface DicomSeriesSummary {
   instanceCount: number
   /** The folder holding the DICOMDIR (disc series only). */
   rootPath?: string
+  identity?: DicomIdentity
   /** The instance files, in order (loose series only). */
   dicomFiles?: string[]
 }

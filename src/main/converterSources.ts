@@ -60,6 +60,7 @@ export function groupSeries(headers: DicomInstanceHeader[]): DicomSeriesSummary[
       patientId: first.patientId,
       studyDate: first.studyDate,
       instanceCount: files.length,
+      identity: { seriesUid: first.seriesUid.trim(), patientId: first.patientId.trim(), patientName: first.patientName },
       dicomFiles: files
     }
   })
@@ -159,33 +160,45 @@ export async function scanSources(
   return { media, series: [...discSeries, ...groupSeries(headers)], discRoot, dicomErrors, skipped, truncated }
 }
 
+const MISSING_HINT = 'Check that the right disc or folder is there, then retry.'
+
 /**
- * Before a series is decoded: a loose series brings its own file list; a disc series whose files
- * are no longer known (after a restart) has its DICOMDIR read again (E-14). A series added from a
- * "copy the disc first" copy reads the copy, and the original disc only when the copy is gone or
- * incomplete (CR-13).
+ * The files of a series about to be decoded: a loose series brings its own list; a disc series whose files
+ * aren't known in full (after a restart) has its DICOMDIR read again (E-14). A series added from a "copy
+ * the disc first" copy reads the copy, and the original disc only when the copy is gone or incomplete (CR-13).
+ *
+ * Throws, with a count, when there are fewer files than when the series was added (N34). The DICOMDIR's
+ * own errors cover the whole disc, so they only decide for an item saved without a count, whose DICOMDIR
+ * is read every time: the list in memory may come from a read that had errors.
  */
 export async function restoreSeries(
   item: ConverterSourceItem,
   deps: Pick<DiscReader, 'readDicomDir' | 'seriesFiles'> & { register: (seriesUid: string, files: string[]) => void }
-): Promise<void> {
+): Promise<readonly string[]> {
   if (item.dicomFiles) {
     const missing = item.dicomFiles.filter((f) => !existsSync(f)).length
     // A count only: file paths may carry the patient's name.
     if (missing > 0) throw new Error(`${missing} of this series' ${item.dicomFiles.length} files can't be found -- add the source again.`)
     if (deps.seriesFiles(item.key).length === 0) deps.register(item.key, item.dicomFiles)
-  } else if (item.dicomRoot && item.dicomFallbackRoot) {
-    const copy = item.dicomRoot
-    // The map may point at the disc (it was read again), or at copied files that have since been removed.
-    const onCopy = (): boolean => {
-      const files = deps.seriesFiles(item.key)
-      return files.length > 0 && files.every((f) => isUnder(copy, f) && existsSync(f))
-    }
-    if (onCopy()) return
-    const reread = await deps.readDicomDir(copy)
-    // With no disc in the drive the second read changes nothing, so an incomplete copy's files stay listed.
-    if (reread.errors.length > 0 || !onCopy()) await deps.readDicomDir(item.dicomFallbackRoot)
-  } else if (deps.seriesFiles(item.key).length === 0 && item.dicomRoot) {
-    await deps.readDicomDir(item.dicomRoot)
+    return item.dicomFiles
   }
+  const listed = (): readonly string[] => deps.seriesFiles(item.key)
+  const wanted = item.dicomFileCount
+  const complete = (): boolean => wanted !== undefined && listed().length >= wanted && listed().every((f) => existsSync(f))
+
+  // The list may point at the disc (it was read again) although the copy is there.
+  const copy = item.dicomFallbackRoot ? item.dicomRoot : undefined
+  if (complete() && (!copy || listed().every((f) => isUnder(copy, f)))) return listed()
+
+  const roots = [item.dicomRoot, item.dicomFallbackRoot].filter((r): r is string => !!r)
+  for (const root of roots) {
+    // A disc that isn't there changes nothing: the files last found stay listed.
+    const { errors } = await deps.readDicomDir(root)
+    if (wanted === undefined ? errors.length === 0 && listed().length > 0 : complete()) return listed()
+  }
+  if (wanted === undefined) {
+    throw new Error(`This series can't be found, or some of the files its disc lists are missing. ${MISSING_HINT}`)
+  }
+  const found = listed().filter((f) => existsSync(f)).length
+  throw new Error(`${Math.max(1, wanted - found)} of this series' ${wanted} files can't be found. ${MISSING_HINT}`)
 }

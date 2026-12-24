@@ -6,8 +6,9 @@ import { writeAll } from './writeAll'
 import { parseDicomDir } from './dicomDir'
 import { DEFAULT_DICOM_FPS, bitLayoutError, fragmentsForFrame, frameByteSize, frameRateFor, planRawPixels, type PixelPlan } from './dicomPixels'
 import { TS_JPEG_LOSSLESS_SV1, TS_RLE_LOSSLESS, decodeJpegLosslessFrame, decodeRleFrame, unsupportedSyntaxMessage } from './dicomCodecs'
+import { WRONG_SERIES_MESSAGE, createIdentityCheck, identityOf } from './dicomIdentity'
 import { discardPartial, registerPartial } from './partials'
-import type { DicomDirResult, DicomSeriesSummary } from '@shared/types'
+import type { DicomDirResult, DicomIdentity } from '@shared/types'
 
 export { findDicomDir } from './dicomDir'
 
@@ -70,26 +71,25 @@ async function checkpoint(signal: AbortSignal | undefined): Promise<void> {
 }
 
 /**
- * Decodes one DICOM series (previously listed via `readDicomDir`) into a
- * playable MP4 -- or, with `lossless`, a Matroska file holding the source
- * pixels (CR-14) -- written to `destPath`. Uncompressed, RLE Lossless, JPEG Lossless (process 14, SV1)
+ * Decodes the `files` of one DICOM series, in order, into a playable MP4 -- or, with
+ * `lossless`, a Matroska file holding the source pixels (CR-14) -- written to `destPath`. Uncompressed, RLE Lossless, JPEG Lossless (process 14, SV1)
  * and JPEG baseline/extended transfer syntaxes are supported (D10) -- anything else returns a typed
  * per-series error naming the syntax instead of throwing, per the spec's DICOM-import decision.
  * `onProgress` gets the share of the encode done (0-1).
  */
 export async function decodeSeries(
-  seriesUid: string,
+  series: { key: string; files: readonly string[]; identity?: DicomIdentity },
   destPath: string,
   signal?: AbortSignal,
   lossless = false,
   onProgress?: (fraction: number) => void
 ): Promise<DecodeOk | DecodeErr> {
-  const files = seriesInstanceFiles.get(seriesUid)
-  if (!files || files.length === 0) {
+  const { files } = series
+  if (files.length === 0) {
     return { error: 'This series is no longer available -- add the DICOM source again and retry.' }
   }
 
-  const workDir = join(cacheDir(), `dicom-${seriesUid.replace(/[^a-zA-Z0-9.-]/g, '_')}-${Date.now()}`)
+  const workDir = join(cacheDir(), `dicom-${series.key.replace(/[^a-zA-Z0-9.-]/g, '_')}-${Date.now()}`)
   // Registered before it exists, so a crash or kill mid-decode leaves no decoded frames in the cache (E-60).
   registerPartial(workDir)
   mkdirSync(workDir, { recursive: true })
@@ -100,11 +100,14 @@ export async function decodeSeries(
     let columns = 0
     let photometric = ''
     let fps = DEFAULT_DICOM_FPS
+    // Every file is checked as it is decoded: the disc may have been changed at any time (N35).
+    const identity = createIdentityCheck(series.identity)
 
     // Decide the decode path from the first readable instance; every other instance must match it.
     for (const filePath of files) {
       try {
         const ds = dicomParser.parseDicom(new Uint8Array(readFileSync(filePath)))
+        if (!identity.accepts(identityOf(ds))) return { error: WRONG_SERIES_MESSAGE }
         transferSyntax = ds.string('x00020010')?.trim() ?? null
         rows = ds.uint16('x00280010') ?? 0
         columns = ds.uint16('x00280011') ?? 0
@@ -128,6 +131,7 @@ export async function decodeSeries(
     }
     /** The same checks for every instance, whichever path decodes it (F25). */
     const mismatch = (ds: dicomParser.DataSet): string | null => {
+      if (!identity.accepts(identityOf(ds))) return WRONG_SERIES_MESSAGE
       if ((ds.string('x00020010')?.trim() ?? null) !== transferSyntax) return 'This series mixes transfer syntaxes.'
       if ((ds.uint16('x00280010') ?? rows) !== rows || (ds.uint16('x00280011') ?? columns) !== columns) {
         return 'This series mixes frame sizes, which is not supported.'
