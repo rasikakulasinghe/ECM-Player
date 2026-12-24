@@ -7,6 +7,7 @@ import type { Database as SqlJsDatabase, SqlJsStatic } from 'sql.js'
 //   <path>.tmp              -- a persist in progress; promoted at load when it is a valid database (E-62, F1)
 //   <path>.bak              -- the previous persist (always exactly one behind)
 //   <path>.corrupt-<ts>     -- a damaged file set aside at load; never deleted
+//   <path>.unread-<ts>      -- a `.tmp` that could not be read at load (N4), maybe the newest write; never deleted
 
 export interface DbFileIo {
   /** Writes `bytes` to `path` and fsyncs it before returning. */
@@ -80,16 +81,38 @@ export function writeDbFileAtomic(path: string, bytes: Uint8Array, io: DbFileIo 
   }
 }
 
+/**
+ * The persist step for one library file. With `unreadTmp` (see `loadDbFile`), the `.tmp` found at load is
+ * still in place because something blocked its rename: it is moved aside before anything is written, and
+ * while that fails nothing is saved (the caller keeps the change in memory and retries) -- so it is never
+ * overwritten, and never deleted as the leftover of a failed write (N4).
+ */
+export function createDbFileWriter(path: string, unreadTmp: boolean, io: DbFileIo = nodeDbFileIo): (bytes: Uint8Array) => void {
+  let pending = unreadTmp
+  return (bytes) => {
+    if (pending) {
+      setAside(`${path}.tmp`, path, 'unread', io.rename)
+      pending = false
+    }
+    writeDbFileAtomic(path, bytes, io)
+  }
+}
+
 export interface DbRecovery {
-  /** 'backup': the previous persist was loaded. 'fresh': nothing usable was found; the library starts empty. */
-  kind: 'backup' | 'fresh'
-  /** Where the damaged file was kept (null when the main file was simply missing). */
+  /**
+   * 'backup': the previous persist was loaded. 'fresh': nothing usable was found; the library starts empty.
+   * 'unread': the main file loaded, but a newer save next to it could not be read (N4).
+   */
+  kind: 'backup' | 'fresh' | 'unread'
+  /** Where the damaged or unread file was kept (null when the main file was simply missing, or it is still blocked). */
   corruptPath: string | null
 }
 
 export interface LoadedDb {
   db: SqlJsDatabase
   recovery: DbRecovery | null
+  /** An unread `.tmp` is still in place: pass it to `createDbFileWriter`, which moves it before the first save (N4). */
+  unreadTmp: boolean
 }
 
 type OpenResult = { state: 'missing' } | { state: 'bad' } | { state: 'ok'; db: SqlJsDatabase }
@@ -124,24 +147,54 @@ function timestamp(): string {
   return new Date().toISOString().replace(/[:.]/g, '-')
 }
 
-/** Renames a damaged file to `<mainPath>.corrupt-<ts>` (suffixed if taken) and returns the new path. */
-function setAside(file: string, mainPath: string): string {
-  const base = `${mainPath}.corrupt-${timestamp()}`
+/** Renames a file to `<mainPath>.<label>-<ts>` (suffixed if taken) and returns the new path; null when it is not there any more. */
+function setAside(file: string, mainPath: string, label: 'corrupt' | 'unread', rename: DbFileIo['rename'] = renameSync): string | null {
+  if (!existsSync(file)) return null
+  const base = `${mainPath}.${label}-${timestamp()}`
   let target = base
   for (let n = 2; existsSync(target); n++) target = `${base}-${n}`
-  renameSync(file, target)
+  rename(file, target)
   return target
 }
+
+/** What `loadDbFile` does to files, injectable for tests. */
+export interface LoadIo {
+  read: (file: string) => Uint8Array
+  rename: DbFileIo['rename']
+  /** Blocks for `ms`: loading is synchronous, and happens once, before any window exists. */
+  sleep: (ms: number) => void
+}
+
+export const nodeLoadIo: LoadIo = {
+  read: readFileSync,
+  rename: renameSync,
+  sleep: (ms) => void Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+const TMP_READ_TRIES = 5
+const TMP_READ_PAUSE_MS = 200
 
 /**
  * Loads the library file at `path`, falling back to `.bak` and then to a fresh
  * database. Damaged files are renamed aside, never deleted. A leftover `.tmp` that opens as a valid
  * database is the newest write and is promoted to the main file first (F1). `recovery` is null when the
  * main file loaded normally, when a valid `.tmp` was promoted (nothing is lost, so no notice), or on a
- * first run (no file exists). `read` is injectable for tests.
+ * first run (no file exists). A `.tmp` that can't be read is retried briefly; if it stays unreadable and
+ * there is a main file, that is loaded and the `.tmp` is renamed aside, out of the way of the next save (N4).
  */
-export function loadDbFile(SQL: SqlJsStatic, path: string, read: (file: string) => Uint8Array = readFileSync): LoadedDb {
-  const open = (file: string): OpenResult => openChecked(SQL, file, read)
+export function loadDbFile(SQL: SqlJsStatic, path: string, overrides: Partial<LoadIo> = {}): LoadedDb {
+  const io: LoadIo = { ...nodeLoadIo, ...overrides }
+  const open = (file: string): OpenResult => openChecked(SQL, file, io.read)
+  const openPatiently = (file: string): OpenResult => {
+    for (let tryNo = 1; ; tryNo++) {
+      try {
+        return open(file)
+      } catch (err) {
+        if (tryNo >= TMP_READ_TRIES) throw err
+        io.sleep(TMP_READ_PAUSE_MS)
+      }
+    }
+  }
   const bak = `${path}.bak`
   const tmp = `${path}.tmp`
   // E-62 / F1: persist writes and fsyncs .tmp before touching the main file, and a failed write
@@ -151,17 +204,25 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, read: (file: string) 
   let tmpDamaged = false
   let keptTmp: string | null = null
   let tmpUnread = false
+  let unreadTmp = false
+  let unreadKeptAt: string | null = null
   if (existsSync(tmp)) {
     const hadMain = existsSync(path)
     let pending: OpenResult
     try {
-      pending = open(tmp)
+      pending = openPatiently(tmp)
     } catch (err) {
       // Unreadable this moment (e.g. locked by antivirus): with a main file there, load that as before
       // F1 rather than refuse to start; without one, a read error still stops the load.
       if (!hadMain) throw err
-      // Left in place: it may be the newest write, promoted at the next launch.
+      // It may be the newest write, so it is kept -- but not under a name the next save would write to.
       tmpUnread = true
+      try {
+        unreadKeptAt = setAside(tmp, path, 'unread', io.rename)
+      } catch {
+        // Blocked too: `createDbFileWriter` tries again before each save, and doesn't save until it works.
+        unreadTmp = true
+      }
       pending = { state: 'missing' }
     }
     if (pending.state === 'ok') {
@@ -171,12 +232,12 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, read: (file: string) 
       } catch {
         // Loaded anyway; the next persist writes the main file.
       }
-      return { db: pending.db, recovery: null }
+      return { db: pending.db, recovery: null, unreadTmp: false }
     }
     if (pending.state === 'bad' && !hadMain) {
       // It may hold the only copy of the latest write: keep it for recovery (CR-38).
       tmpDamaged = true
-      keptTmp = setAside(tmp, path)
+      keptTmp = setAside(tmp, path, 'corrupt')
     }
   }
   if (!tmpUnread) {
@@ -188,19 +249,19 @@ export function loadDbFile(SQL: SqlJsStatic, path: string, read: (file: string) 
   }
 
   const main = open(path)
-  if (main.state === 'ok') return { db: main.db, recovery: null }
+  if (main.state === 'ok') return { db: main.db, recovery: tmpUnread ? { kind: 'unread', corruptPath: unreadKeptAt } : null, unreadTmp }
 
-  let corruptPath: string | null = main.state === 'bad' ? setAside(path, path) : keptTmp
+  let corruptPath: string | null = main.state === 'bad' ? setAside(path, path, 'corrupt') : keptTmp
 
   const backup = open(bak)
-  if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath } }
+  if (backup.state === 'ok') return { db: backup.db, recovery: { kind: 'backup', corruptPath }, unreadTmp }
   if (backup.state === 'bad') {
-    const keptBak = setAside(bak, path)
+    const keptBak = setAside(bak, path, 'corrupt')
     corruptPath = corruptPath ?? keptBak
   }
 
   const fresh = new SQL.Database()
   // First run (nothing on disk at all) is not a recovery.
-  if (main.state === 'missing' && backup.state === 'missing' && !tmpDamaged) return { db: fresh, recovery: null }
-  return { db: fresh, recovery: { kind: 'fresh', corruptPath } }
+  if (main.state === 'missing' && backup.state === 'missing' && !tmpDamaged) return { db: fresh, recovery: null, unreadTmp }
+  return { db: fresh, recovery: { kind: 'fresh', corruptPath }, unreadTmp }
 }

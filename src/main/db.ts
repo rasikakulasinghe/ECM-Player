@@ -2,7 +2,7 @@ import { app } from 'electron'
 import { mkdirSync } from 'node:fs'
 import { join } from 'node:path'
 import initSqlJs, { type Database as SqlJsDatabase } from 'sql.js'
-import { loadDbFile, writeDbFileAtomic, type DbRecovery } from './dbFile'
+import { createDbFileWriter, loadDbFile, type DbRecovery } from './dbFile'
 import { wrap, type Db } from './dbWrap'
 import { createTables, migrate } from './dbSchema'
 import { createPersistRetry } from './persistRetry'
@@ -19,12 +19,12 @@ export type { DbRecovery } from './dbFile'
 
 let db: Db | null = null
 let rawDb: SqlJsDatabase | null = null
-let dbFilePath: string | null = null
+let writeDbFile: ((bytes: Uint8Array) => void) | null = null
 let startupRecovery: DbRecovery | null = null
 
 function persist(): void {
-  if (!rawDb || !dbFilePath) return
-  writeDbFileAtomic(dbFilePath, rawDb.export())
+  if (!rawDb || !writeDbFile) return
+  writeDbFile(rawDb.export())
 }
 
 let onSaveFailing: (failing: boolean) => void = () => {}
@@ -58,11 +58,12 @@ export async function initDb(): Promise<void> {
 
   const dir = app.getPath('userData')
   mkdirSync(dir, { recursive: true })
-  dbFilePath = join(dir, 'ecm-player.sqlite')
+  const dbFilePath = join(dir, 'ecm-player.sqlite')
 
   const loaded = loadDbFile(SQL, dbFilePath)
   rawDb = loaded.db
   startupRecovery = loaded.recovery
+  writeDbFile = createDbFileWriter(dbFilePath, loaded.unreadTmp)
   rawDb.run('PRAGMA foreign_keys = ON;')
 
   createTables(rawDb)

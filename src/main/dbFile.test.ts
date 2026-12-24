@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
-import { loadDbFile, nodeDbFileIo, writeDbFileAtomic } from './dbFile'
+import { createDbFileWriter, loadDbFile, nodeDbFileIo, writeDbFileAtomic } from './dbFile'
 
 let SQL: SqlJsStatic
 beforeAll(async () => {
@@ -208,28 +208,81 @@ describe('loadDbFile', () => {
     expect(markerOf(new SQL.Database(readFileSync(bak)))).toBe('main')
   })
 
-  it('valid main with an unreadable .tmp (e.g. locked): main loads instead of failing the start (F1)', () => {
+  /** `.tmp` can't be read (locked); `reads` counts the tries. */
+  function lockedTmpIo(rename = renameSync): { reads: () => number; io: { read: (file: string) => Uint8Array; rename: typeof renameSync; sleep: () => void } } {
+    let reads = 0
+    return {
+      reads: () => reads,
+      io: {
+        read: (file) => {
+          if (file !== tmp) return readFileSync(file)
+          reads++
+          throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+        },
+        rename,
+        sleep: () => {}
+      }
+    }
+  }
+  const unreadFiles = (): string[] => readdirSync(dir).filter((f) => f.startsWith('ecm-player.sqlite.unread-'))
+
+  it('valid main with an unreadable .tmp: main loads, and .tmp is moved aside so no save can overwrite it (F1, N4)', () => {
     writeFileSync(main, dbBytes('main'))
     writeFileSync(tmp, dbBytes('newest'))
-    const lockedTmp = (file: string): Uint8Array => {
-      if (file === tmp) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
+    const locked = lockedTmpIo()
+    const { db, recovery, unreadTmp } = loadDbFile(SQL, main, locked.io)
+    expect(locked.reads()).toBeGreaterThan(1)
+    expect(markerOf(db)).toBe('main')
+    expect(unreadTmp).toBe(false)
+    expect(existsSync(tmp)).toBe(false)
+    expect(unreadFiles()).toHaveLength(1)
+    expect(recovery).toEqual({ kind: 'unread', corruptPath: join(dir, unreadFiles()[0]) })
+
+    createDbFileWriter(main, unreadTmp)(dbBytes('saved'))
+    expect(markerOf(new SQL.Database(readFileSync(main)))).toBe('saved')
+    expect(markerOf(new SQL.Database(readFileSync(join(dir, unreadFiles()[0]))))).toBe('newest')
+  })
+
+  it('a .tmp that can be read again after a moment is promoted as usual', () => {
+    writeFileSync(main, dbBytes('main'))
+    writeFileSync(tmp, dbBytes('newest'))
+    let failures = 2
+    const read = (file: string): Uint8Array => {
+      if (file === tmp && failures-- > 0) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
       return readFileSync(file)
     }
-    const { db, recovery } = loadDbFile(SQL, main, lockedTmp)
+    const { db, recovery } = loadDbFile(SQL, main, { read, sleep: () => {} })
     expect(recovery).toBeNull()
+    expect(markerOf(db)).toBe('newest')
+  })
+
+  it('unreadable .tmp whose rename is blocked too: nothing is saved over it until the rename works (N4)', () => {
+    writeFileSync(main, dbBytes('main'))
+    writeFileSync(tmp, dbBytes('newest'))
+    let blocked = true
+    const rename = (from: string, to: string): void => {
+      if (blocked && from === tmp) throw Object.assign(new Error('EBUSY: locked'), { code: 'EBUSY' })
+      renameSync(from, to)
+    }
+    const { db, unreadTmp } = loadDbFile(SQL, main, lockedTmpIo(rename as typeof renameSync).io)
     expect(markerOf(db)).toBe('main')
-    // Kept for the next launch, which promotes it once it can be read.
-    expect(existsSync(tmp)).toBe(true)
-    expect(markerOf(loadDbFile(SQL, main).db)).toBe('newest')
+    expect(unreadTmp).toBe(true)
+
+    const write = createDbFileWriter(main, unreadTmp, { ...nodeDbFileIo, rename })
+    expect(() => write(dbBytes('one'))).toThrow('EBUSY')
+    expect(() => write(dbBytes('two'))).toThrow('EBUSY')
+    expect(markerOf(new SQL.Database(readFileSync(tmp)))).toBe('newest')
+    expect(markerOf(new SQL.Database(readFileSync(main)))).toBe('main')
+
+    blocked = false
+    write(dbBytes('three'))
+    expect(markerOf(new SQL.Database(readFileSync(main)))).toBe('three')
+    expect(markerOf(new SQL.Database(readFileSync(join(dir, unreadFiles()[0]))))).toBe('newest')
   })
 
   it('no main and an unreadable .tmp: the read error still stops the load', () => {
     writeFileSync(tmp, dbBytes('newest'))
-    const lockedTmp = (file: string): Uint8Array => {
-      if (file === tmp) throw Object.assign(new Error('locked'), { code: 'EBUSY' })
-      return readFileSync(file)
-    }
-    expect(() => loadDbFile(SQL, main, lockedTmp)).toThrow('locked')
+    expect(() => loadDbFile(SQL, main, lockedTmpIo().io)).toThrow('locked')
     expect(existsSync(tmp)).toBe(true)
   })
 

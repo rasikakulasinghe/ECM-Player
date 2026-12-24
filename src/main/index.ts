@@ -173,15 +173,19 @@ ipcMain.on('window:close', (event) => {
 
 /** Tells the user, without blocking, that the library file was damaged and what was loaded instead. */
 function showRecoveryNotice(recovery: DbRecovery): void {
-  const kept = recovery.corruptPath ? `\n\nThe damaged file was kept at:\n${recovery.corruptPath}` : ''
+  const kept = recovery.corruptPath ? `\n\nThe ${recovery.kind === 'unread' ? 'unread' : 'damaged'} file was kept at:\n${recovery.corruptPath}` : ''
   const message =
-    recovery.kind === 'backup'
-      ? 'Your library was restored from backup.'
-      : 'Your library could not be read and has been reset to empty.'
+    recovery.kind === 'unread'
+      ? 'Your last changes may be missing.'
+      : recovery.kind === 'backup'
+        ? 'Your library was restored from backup.'
+        : 'Your library could not be read and has been reset to empty.'
   const detail =
-    recovery.kind === 'backup'
-      ? `The library file was damaged or missing, so the previous saved copy was loaded. Recent changes may be lost.${kept}`
-      : `Neither the library file nor its backup could be read, so ECM Player started with an empty library. Rescanning your source folders brings back patients and recordings, but notes, bookmarks, playlists, drawings and settings can't be rebuilt that way. Damaged copies are kept next to the library file, named ecm-player.sqlite.corrupt-<date>.${kept}`
+    recovery.kind === 'unread'
+      ? `The library loaded, but a newer save next to it could not be read. It was not deleted.${kept}`
+      : recovery.kind === 'backup'
+        ? `The library file was damaged or missing, so the previous saved copy was loaded. Recent changes may be lost.${kept}`
+        : `Neither the library file nor its backup could be read, so ECM Player started with an empty library. Rescanning your source folders brings back patients and recordings, but notes, bookmarks, playlists, drawings and settings can't be rebuilt that way. Damaged copies are kept next to the library file, named ecm-player.sqlite.corrupt-<date>.${kept}`
   const win = mainWindow
   const show = (): void => {
     const options = { type: 'warning' as const, title: 'ECM Player', message, detail, buttons: ['OK'] }
@@ -228,7 +232,8 @@ app.whenReady().then(async () => {
     }
     try {
       // Before any IPC handler runs, so no save can be mid-way through writing a new base.
-      sweepOrphanedAnnotationBases()
+      // Not when a newer save could not be read (N4): the drawings it lists are unknown, so none may look orphaned.
+      if (getStartupRecovery()?.kind !== 'unread') sweepOrphanedAnnotationBases()
     } catch {
       // Housekeeping only -- never block startup on it.
     }
