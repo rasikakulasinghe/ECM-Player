@@ -21,7 +21,7 @@ import { toFileUrl } from '../../lib/fileUrl'
 import { sourceScanMessage } from '../../lib/sourceScanMessage'
 import { reportFailure } from '../../lib/reportFailure'
 import { batchCrf, sliderQuality } from '../../lib/converterQuality'
-import { JOB_STATUS_LABELS, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups, type PresetAction } from '../../lib/converterRules'
+import { JOB_STATUS_LABELS, converterPane, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups, type PresetAction } from '../../lib/converterRules'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -253,10 +253,9 @@ export default function Converter(): JSX.Element {
     }
   }
 
-  // Guide §17: the one-file preview gives way only to a batch still going, not to finished lines (F83).
-  const queueActive = jobs.some((j) => isUnfinishedJob(j.status))
   // Guide §17 "One file": one non-DICOM source shows its details, a preview and a size estimate.
   const single = sources.length === 1 ? sources[0] : null
+  const pane = converterPane(jobs, single !== null)
   useEffect(() => {
     setDetails(null)
     setPreviewFailed(false)
@@ -468,7 +467,7 @@ export default function Converter(): JSX.Element {
           </div>
         ) : null}
 
-        {!queueActive && single ? (
+        {pane.preview && single ? (
           // Guide §17 "One file": its details, a preview and the size estimate before Convert.
           <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
             <div style={{ fontSize: 16, fontWeight: 600 }}>{shownSource(single.label, single.label, single.maskedLabel)}</div>
@@ -534,13 +533,15 @@ export default function Converter(): JSX.Element {
               <div style={{ fontSize: 13, color: 'var(--text-muted)' }}>Reading the file…</div>
             )}
           </div>
-        ) : !queueActive ? (
+        ) : null}
+        {pane.hint ? (
           <div style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', color: 'var(--text-muted)', fontSize: 15, textAlign: 'center' }}>
             Pick sources and a format on the left, then start the conversion.
             <br />
             Finished files appear here with progress, and in the library once done.
           </div>
-        ) : (
+        ) : null}
+        {pane.list ? (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
             <div role="toolbar" aria-label="Queue" style={{ display: 'flex', gap: 6, justifyContent: 'flex-end' }}>
               <button type="button" className="btn" style={ROW_BTN} disabled={!jobs.some((j) => j.status === 'queued' || j.status === 'running')} onClick={() => reportFailure(window.api.converter.pauseAll())}>
@@ -636,7 +637,7 @@ export default function Converter(): JSX.Element {
               </div>
             ))}
           </div>
-        )}
+        ) : null}
       </div>
 
       {dicomScan ? (

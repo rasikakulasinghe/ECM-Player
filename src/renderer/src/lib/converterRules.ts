@@ -38,6 +38,16 @@ export function deIdentifyAfterHideChange(ticked: boolean, hidBefore: boolean, h
   return ticked || (hidesNow && !hidBefore)
 }
 
+/**
+ * What the Converter's right side shows. The one-file preview gives way only to a batch still going (F83);
+ * the job list stays as long as there are jobs, as errors, Retry and Open copy are only there (N124).
+ */
+export function converterPane(jobs: readonly { status: ConverterJobStatus }[], oneSource: boolean): { preview: boolean; list: boolean; hint: boolean } {
+  const list = jobs.length > 0
+  const preview = oneSource && !jobs.some((j) => isUnfinishedJob(j.status))
+  return { preview, list, hint: !preview && !list }
+}
+
 /** Job statuses as the queue shows them (F83: not the raw values). */
 export const JOB_STATUS_LABELS: Record<ConverterJobStatus, string> = {
   queued: 'Waiting',

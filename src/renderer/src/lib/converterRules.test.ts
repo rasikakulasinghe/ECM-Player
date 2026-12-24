@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import type { ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
-import { deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups } from './converterRules'
+import { converterPane, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups } from './converterRules'
 
 describe('deIdentifyAfterHideChange (N72)', () => {
   it('ticks the box when hiding is turned on, whatever it was', () => {
@@ -55,6 +55,27 @@ describe('resumeGroups (T30, N30)', () => {
     expect(resumeGroups(state([job('a', 'queued'), job('b', 'queued', { options: options(), destination: 'new' })]))).toMatchObject([
       { sources: [{ key: 'a' }, { key: 'b' }], destinationFolder: 'new', options: options() }
     ])
+  })
+})
+
+describe('converterPane (N124)', () => {
+  const job = (status: ConverterJobState['status']): { status: ConverterJobState['status'] } => ({ status })
+  it('keeps the results on screen when a batch ends, whatever its outcome', () => {
+    for (const status of ['done', 'error', 'skipped', 'canceled'] as const) {
+      expect(converterPane([job(status)], false)).toEqual({ preview: false, list: true, hint: false })
+    }
+  })
+  it('shows the one-file preview together with finished results', () => {
+    expect(converterPane([job('done'), job('error')], true)).toEqual({ preview: true, list: true, hint: false })
+  })
+  it('hides the preview while any job is unfinished', () => {
+    for (const status of ['queued', 'running', 'paused'] as const) {
+      expect(converterPane([job('done'), job(status)], true)).toEqual({ preview: false, list: true, hint: false })
+    }
+  })
+  it('without jobs shows the preview, or else the hint', () => {
+    expect(converterPane([], true)).toEqual({ preview: true, list: false, hint: false })
+    expect(converterPane([], false)).toEqual({ preview: false, list: false, hint: true })
   })
 })
 

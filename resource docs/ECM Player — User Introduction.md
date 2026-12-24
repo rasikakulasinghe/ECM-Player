@@ -651,7 +651,7 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 **Lossless archive (MKV).** For DICOM series only. The copy is an MKV video file that keeps every pixel of the picture as the app shows it. It is not a DICOM file: it holds no patient or study details, and PACS systems and DICOM viewers can't open it, so keep the original CD or files. PowerPoint and some players can't play it; choose MP4 for sharing.
 
-**One file.** When you add a single file, the screen shows its details and a preview. Check the size estimate and click **Convert**. When it finishes, click **Open copy** to watch it, or **Show in folder**.
+**One file.** When you add a single file, the screen shows its details and a preview. Check the size estimate and click **Convert**. When it finishes, click **Open copy** to watch it, or **Show in folder**. The result is listed below the preview.
 
 <img src="../docs/screenshots/34-converter-single.png" alt="Converting one file" width="100%">
 
@@ -661,7 +661,7 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 *Picture 38 — The finished copy, with Open copy and Show in folder.*
 
-**Many files.** With several files the right side becomes a queue. Click **Start batch**. Two files convert at a time. Each line has buttons to pause, cancel or remove it. **Pause all**, **Cancel all** and **Clear finished** act on the whole queue. If the app is closed in the middle, it offers to carry on next time. Each file then keeps the format, folder and De-identify choice it was started with.
+**Many files.** With several files the right side becomes a queue. Click **Start batch**. Two files convert at a time. Each line has buttons to pause, cancel or remove it. **Pause all**, **Cancel all** and **Clear finished** act on the whole queue. When the batch ends, its lines stay on the screen: a failed file shows the reason and a **Retry** button. If the app is closed in the middle, it offers to carry on next time. Each file then keeps the format, folder and De-identify choice it was started with.
 
 <img src="../docs/screenshots/38-converter-batch-done.png" alt="A batch: two finished, two converting" width="100%">
 
