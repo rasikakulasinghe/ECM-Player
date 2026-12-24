@@ -3,12 +3,13 @@ import { assemblePatientTree, createMtimeCache, type TreeAssessmentRow } from '.
 import { annotatedSaveOutcome, saveResult } from '../saveOutcome'
 import { deleteCapture } from '../captureDelete'
 import { existsSync, type Dirent } from 'node:fs'
-import { mkdir, readdir, stat, unlink } from 'node:fs/promises'
+import { mkdir, readdir, stat, unlink, realpath } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { basename, dirname, extname, join } from 'node:path'
 import { isPathList, partitionDroppedPaths, pathKind, planDrop } from '../droppedPaths'
 import { isExportFolder } from '../import'
 import { readdirFollowingLinks } from '../scan'
+import { listedRecordingCheck, treeRecordingRows } from '../recordingRows'
 import { findPatientFolders } from '../patientFolders'
 import { walkFiles } from '../folderWalk'
 import { copyViaPart, writeFileViaTemp } from '../partFiles'
@@ -20,7 +21,7 @@ import { mapLimit } from '../mapLimit'
 import { libraryPatientNames } from '../patientNames'
 import { createSingleFlight } from '../singleFlight'
 import { importFilesIntoLibrary, type ImportedRow } from '../diskImport'
-import { checkMissing, deleteMissing, keepMissing, openRecordings, setOpenRecordings, shownRecordingIds, visitStillThere, type FolderNames, type MissingDeps } from '../missingFiles'
+import { checkMissing, deleteMissing, keepMissing, openRecordings, setOpenRecordings, shownRecordingIds, visitStillThere, listFolder, type MissingDeps } from '../missingFiles'
 import { borrowImported, isBorrowOption, keepBorrowed, releaseBorrowed, type KeepRequest } from '../borrowed'
 import { searchFolders } from '../folderSearch'
 import { pictureFolderCandidates } from '../pictureFolders'
@@ -41,7 +42,7 @@ import type {
   Annotation,
   AnnotationView,
   DropToPlayResult,
-  FolderHit,
+  FolderSearchResult,
   LibraryAddResult,
   MissingCheckResult,
   MissingDeleteResult,
@@ -164,13 +165,10 @@ const ALL_SOURCES = '\u0000all'
 const CHECK_MISSING = '\u0000missing'
 
 const missingDeps: MissingDeps = {
-  list: async (folder): Promise<FolderNames> => {
-    try {
-      return await readdir(folder)
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code
-      return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'unreadable'
-    }
+  list: (folder) => listFolder(folder, readdir),
+  volumeOf: async (folder) => {
+    const { dev } = await stat(folder, { bigint: true })
+    return dev === 0n ? null : String(dev)
   },
   sources: () => readSourceFolders(getSetting),
   openIds: openRecordings,
@@ -256,7 +254,7 @@ export function registerLibraryHandlers(): void {
     // A removed source's visits are left out here, never deleted (M3); untagged visits always show (M6).
     const sources = readSourceFolders(getSetting)
     // Files gone from their source folder are left out too, and so are visits whose folder is.
-    const recordingRows = db.prepare('SELECT * FROM recordings WHERE assessment_id IS NOT NULL AND missing IS NULL ORDER BY captured_at').all() as RecordingRow[]
+    const recordingRows = treeRecordingRows<RecordingRow>(db)
     const liveVisits = new Set(recordingRows.map((row) => Number(row.assessment_id)))
     const isVisible = (row: TreeAssessmentRow): boolean => visibleAssessment(row, sources) && visitStillThere(row, liveVisits)
     const assessmentRows = allAssessmentRows.filter(isVisible)
@@ -445,22 +443,22 @@ export function registerLibraryHandlers(): void {
   })
 
   // Guide §7 "Choose folders…": the chooser's search box also looks in the chosen folders.
-  ipcMain.handle('library:searchFolders', async (_event, query: unknown): Promise<FolderHit[]> => {
-    if (typeof query !== 'string') return []
+  ipcMain.handle('library:searchFolders', async (_event, query: unknown): Promise<FolderSearchResult> => {
+    const nothing: FolderSearchResult = { hits: [], truncated: false }
+    if (typeof query !== 'string') return nothing
     const roots = parseFolderList(getSetting('compare_search_folders'))
-    if (roots.length === 0) return []
-    // Windows paths are case-insensitive: a hit spelled differently from its library row is still in the library.
-    const inLibrary = getDb().prepare('SELECT 1 FROM recordings WHERE file_path = ? COLLATE NOCASE')
+    if (roots.length === 0) return nothing
     try {
       return await searchFolders({
         roots,
         query,
         readdir: async (dir) =>
-          (await readdir(dir, { withFileTypes: true })).map((d) => ({ name: d.name, isDirectory: d.isDirectory(), isFile: d.isFile() })),
-        isExcluded: (path) => !!inLibrary.get(path)
+          (await readdirFollowingLinks(dir)).map((d) => ({ name: d.name, isDirectory: d.isDirectory(), isFile: d.isFile() })),
+        realpath,
+        isExcluded: listedRecordingCheck(getDb(), readSourceFolders(getSetting))
       })
     } catch {
-      return []
+      return nothing
     }
   })
 

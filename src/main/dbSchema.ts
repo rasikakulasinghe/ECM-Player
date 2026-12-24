@@ -22,7 +22,8 @@ const RECORDINGS_COLUMNS = `(
     codec         TEXT,
     thumb_path    TEXT,
     source        TEXT CHECK (source IN ('capture','converted') OR source IS NULL),
-    missing       TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL)
+    missing       TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL),
+    volume        TEXT
   )`
 
 const VIDEO_NOTES_COLUMNS = `(
@@ -75,7 +76,8 @@ export function createTables(rawDb: SqlJsDatabase): void {
       date            TEXT,
       source_folder   TEXT,
       missing         TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL),
-      patient_by_user INTEGER
+      patient_by_user INTEGER,
+      volume          TEXT
     );
 
     CREATE TABLE IF NOT EXISTS marks (
@@ -195,6 +197,8 @@ function migrateSchema(rawDb: SqlJsDatabase): void {
     if (!cols.some((c) => c.name === 'missing')) {
       rawDb.run(`ALTER TABLE ${table} ADD COLUMN missing TEXT CHECK (missing IN ('missing','kept') OR missing IS NULL);`)
     }
+    // The drive the file or folder was last seen on (N7, missingFiles.ts).
+    if (!cols.some((c) => c.name === 'volume')) rawDb.run(`ALTER TABLE ${table} ADD COLUMN volume TEXT;`)
   }
 
   // Additive migration (N5): `patient_by_user` on assessments, 1 once the user filed the visit under a

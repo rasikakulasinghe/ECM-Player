@@ -93,7 +93,7 @@ Each source shows its folder name and, under it, its full path (hidden like a pa
 
 **Removing a source.** Click **✕** on its row. Its patients leave the list at once (a patient who also has visits in another source stays, with just those visits). Nothing is deleted: not your files, and not your notes, bookmarks or drawings. Click **Undo** on the message straight away, or add the same folder again later, and its patients come back. Recordings you imported (section 15) or added from the computer never depend on a source, so they always stay.
 
-**If a source can't be read** (for example its USB drive is unplugged), a rescan still looks through the other sources and a message names the one it could not read. Its patients stay in the list.
+**If a source can't be read** (for example its USB drive is unplugged), a rescan still looks through the other sources and a message names the one it could not read. Its patients stay in the list. They also stay when a different USB drive is plugged in under the same letter.
 
 **How your folders should be named.** The app finds patients by folder name, in the form `ID_code_NAME_YYYYMMDD`, for example `204817_26_ALVAREZ MARIA_20261209`. Such a folder can sit directly in a source folder, or inside day folders named like `09-12-2026`; you can also choose one such patient folder as the source itself. Videos (`.mp4`, `.avi`, `.mov`, `.mkv`, `.webm`) and pictures (`.jpg`, `.png`, `.bmp`, `.tif`) inside it are added. A sub-folder called `images` is read too. Your files are never moved or changed. After adding files, click the **refresh** button next to "Find a patient" (or in the Sources panel) to look through every source again. The same click takes recordings that are no longer there off the list.
 
@@ -327,7 +327,7 @@ Compare shows two recordings next to each other, for example before and after a 
 
 *Picture 15 — Choosing the recording for the right side. The preview warns about a different frame rate.*
 
-**A file that is not in the app yet.** Choose **This PC**, then click **Browse this PC…** for the normal Windows window, or drag a file from Windows Explorer onto the window. When you close compare, the app asks whether to add the file to a patient (and, if you like, to a playlist); the file itself stays where it is. To let the search box look in your own folders too, click **Choose folders…** once and tick the folders.
+**A file that is not in the app yet.** Choose **This PC**, then click **Browse this PC…** for the normal Windows window, or drag a file from Windows Explorer onto the window. When you close compare, the app asks whether to add the file to a patient (and, if you like, to a playlist); the file itself stays where it is. To let the search box look in your own folders too, click **Choose folders…** once and tick the folders. If they hold more than the search looks through, the window says so.
 
 <img src="../docs/screenshots/15-compare-this-pc.png" alt="The This PC page of the compare chooser" width="100%">
 

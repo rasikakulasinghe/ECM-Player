@@ -82,6 +82,8 @@ export default function CompareChooser(): JSX.Element | null {
   // Guide §7 "Choose folders…": the folders dialog, and the search box's hits from those folders.
   const [foldersOpen, setFoldersOpen] = useState(false)
   const [folderHits, setFolderHits] = useState<FolderHit[]>([])
+  /** The chosen folders hold more than the search looks through (N24). */
+  const [folderSearchCut, setFolderSearchCut] = useState(false)
   const folderSearches = useRef(createLatestRequest())
 
   // Fresh state each time the window opens.
@@ -160,12 +162,15 @@ export default function CompareChooser(): JSX.Element | null {
   useEffect(() => {
     const token = folderSearches.current.begin()
     setFolderHits([])
+    setFolderSearchCut(false)
     if (!open || searchFolderCount === 0 || query.trim().length === 0) return
     const timer = window.setTimeout(() => {
       window.api.library
         .searchFolders(query)
-        .then((hits) => {
-          if (folderSearches.current.isLatest(token)) setFolderHits(hits)
+        .then(({ hits, truncated }) => {
+          if (!folderSearches.current.isLatest(token)) return
+          setFolderHits(hits)
+          setFolderSearchCut(truncated)
         })
         .catch(() => undefined)
     }, 250)
@@ -203,7 +208,7 @@ export default function CompareChooser(): JSX.Element | null {
     [searching, all, query, study, media, noteText, sectionList, mask]
   )
   const visible = list?.filter((c) => c.recording.id !== main?.id) ?? null
-  const shownFolderHits = searching ? filterFolderHits(folderHits, query, media, study, mask) : []
+  const shownFolderHits = searching ? filterFolderHits(folderHits, query, media, study, mask).filter((h) => h.path.toLowerCase() !== main?.filePath.toLowerCase()) : []
   // A pick the current list no longer shows can't be confirmed (filters/search changed).
   const pickedVisible = !!picked && !!visible?.some((c) => c.recording.id === picked.id)
   useEffect(() => {
@@ -540,6 +545,7 @@ export default function CompareChooser(): JSX.Element | null {
                     ))}
                   </div>
                 ) : null}
+                {searching && folderSearchCut ? <Muted>Not everything in your chosen folders was searched. Type more of the name, or choose a smaller folder.</Muted> : null}
               </>
             )}
           </div>

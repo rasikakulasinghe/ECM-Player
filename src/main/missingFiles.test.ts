@@ -8,14 +8,17 @@ import {
   deleteMissing,
   hiddenWork,
   keepMissing,
+  listFolder,
   markHidden,
   setOpenRecordings,
+  shownMarkRows,
+  shownNoteRows,
   shownRecordingIds,
   visitStillThere,
   type FolderNames,
   type MissingDeps
 } from './missingFiles'
-import { writeScannedFolder } from './recordingRows'
+import { treeRecordingRows, writeScannedFolder } from './recordingRows'
 
 let SQL: SqlJsStatic
 beforeAll(async () => {
@@ -459,5 +462,124 @@ describe('hiddenWork (M11, M13)', () => {
     const a = file(visit('p1', VISIT), `${VISIT}\\a.mp4`)
     expect(setOpenRecordings(db, [a])).toBe(false)
     expect(setOpenRecordings(db, [])).toBe(false)
+  })
+})
+
+describe('another drive under the same letter (N7)', () => {
+  let volume: string | null
+  let id: number
+  const useVolumes = (of: (folder: string) => string | null): void => {
+    deps.volumeOf = async (folder) => {
+      if (!disk.has(folder.toLowerCase())) throw new Error('ENOENT')
+      return of(folder)
+    }
+  }
+  beforeEach(async () => {
+    volume = 'A'
+    useVolumes(() => volume)
+    id = file(visit('1', VISIT), `${VISIT}\\a.mp4`)
+    await check()
+  })
+  const plugIn = (other: string, folders: Record<string, string[]>): void => {
+    volume = other
+    disk.clear()
+    for (const [folder, names] of Object.entries(folders)) put(folder, names)
+  }
+
+  it('changes nothing while another stick is in, also when asked to delete', async () => {
+    note(id)
+    plugIn('B', { [SRC]: ['holiday'] })
+    expect(await check()).toEqual({ changed: false, ask: NOTHING })
+    db.prepare("UPDATE recordings SET missing = 'missing'").run()
+    expect((await deleteMissing(db, { recordingIds: [id], patientIds: [] }, deps)).deleted).toBe(0)
+    expect(count('recordings')).toBe(1)
+  })
+  it('keeps the first stick\'s recordings after a scan of a second one with patients of its own', async () => {
+    const theirs = `${SRC}\\2_26_JOHN_20260202`
+    plugIn('B', { [SRC]: ['2_26_JOHN_20260202'], [theirs]: ['c.mp4'] })
+    const second = file(visit('2', theirs), `${theirs}\\c.mp4`)
+    expect(await check()).toEqual({ changed: false, ask: NOTHING })
+    // Nor does a visit folder of the same name, with other files in it, prove anything.
+    put(SRC, ['1_26_JANE_20260101', '2_26_JOHN_20260202'])
+    put(VISIT, ['other.mp4'])
+    await check()
+    expect(count('recordings')).toBe(2)
+    // The second stick's own files are judged on it.
+    put(theirs, [])
+    await check()
+    expect(db.prepare('SELECT id FROM recordings').all()).toEqual([{ id }])
+    expect(second).not.toBe(id)
+  })
+  it('does the same for a folder linked from another drive', async () => {
+    const at = { linked: 'L1' }
+    useVolumes((folder) => (folder === VISIT ? at.linked : 'A'))
+    await check()
+    at.linked = 'L2'
+    put(VISIT, [])
+    await check()
+    expect(count('recordings')).toBe(1)
+    at.linked = 'L1'
+    await check()
+    expect(count('recordings')).toBe(0)
+  })
+  it('still finds deleted files on the drive it knows, without saving again each time', async () => {
+    const saved = persists
+    await check()
+    expect(persists).toBe(saved)
+    put(SRC, [])
+    disk.delete(VISIT.toLowerCase())
+    await check()
+    expect([count('recordings'), count('assessments')]).toEqual([0, 0])
+  })
+  it('follows recordings to a new drive', async () => {
+    volume = 'B'
+    await check()
+    put(VISIT, [])
+    await check()
+    expect(count('recordings')).toBe(0)
+  })
+  it('does not judge a file it has never seen, nor a drive swapped during the check', async () => {
+    db.prepare('UPDATE recordings SET volume = NULL').run()
+    put(VISIT, [])
+    await check()
+    db.prepare("UPDATE recordings SET volume = 'V9'").run()
+    let call = 0
+    useVolumes(() => `V${call++}`)
+    await check()
+    expect(count('recordings')).toBe(1)
+  })
+  it('works as before when the drive has no id', async () => {
+    volume = null
+    db.prepare('UPDATE recordings SET volume = NULL').run()
+    put(VISIT, [])
+    await check()
+    expect(count('recordings')).toBe(0)
+  })
+})
+
+describe('listFolder (NT22)', () => {
+  const failing = (code: string) => async (): Promise<string[]> => {
+    throw Object.assign(new Error(code), { code })
+  }
+  it('says absent only when the folder is not there', async () => {
+    expect(await listFolder('x', async () => ['a'])).toEqual(['a'])
+    for (const code of ['ENOENT', 'ENOTDIR']) expect(await listFolder('x', failing(code)), code).toBe('absent')
+    for (const code of ['EPERM', 'EACCES', 'EBUSY', 'UNKNOWN', 'EIO']) expect(await listFolder('x', failing(code)), code).toBe('unreadable')
+  })
+})
+
+describe('a missing recording in the lists (NT24)', () => {
+  it('leaves the tree, the bookmarks and the notes, and comes back', async () => {
+    const id = file(visit('1', VISIT), `${VISIT}\\a.mp4`)
+    note(id)
+    bookmark('file', String(id))
+    const listed = (): number[] => [treeRecordingRows(db).length, shownMarkRows(db).length, shownNoteRows(db).length]
+    expect(listed()).toEqual([1, 1, 1])
+    put(VISIT, [])
+    await check()
+    expect(listed()).toEqual([0, 0, 0])
+    put(VISIT, ['a.mp4'])
+    await check()
+    expect(listed()).toEqual([1, 1, 1])
   })
 })

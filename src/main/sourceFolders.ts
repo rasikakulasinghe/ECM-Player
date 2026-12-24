@@ -131,3 +131,10 @@ export function removeSource(list: readonly string[], folder: string, platform: 
   const index = list.findIndex((source) => samePath(source, folder, platform))
   return index < 0 ? { list: [...list], index } : { list: list.filter((_, i) => i !== index), index }
 }
+
+/** Undo of a removal: `folder` back at its old place. Throws when a source added meanwhile overlaps it. */
+export function restoreSource(list: readonly string[], folder: string, index: number, platform: string = process.platform): string[] {
+  const refused = checkNewSource(list, folder, platform)
+  if (refused && !list.some((source) => samePath(source, folder, platform))) throw new Error(refused)
+  return insertSource(list, folder, index, platform)
+}

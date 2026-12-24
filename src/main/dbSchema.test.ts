@@ -296,3 +296,11 @@ describe("a library from before the 'converted' source (NT5)", () => {
     expect(rows(raw, 'SELECT * FROM annotations')).toEqual([])
   })
 })
+
+it('stores the drive of recordings and visits in an older library too (N7)', () => {
+  const raw = new SQL.Database()
+  createTables(raw)
+  for (const table of ['recordings', 'assessments']) raw.run(`ALTER TABLE ${table} DROP COLUMN volume`)
+  migrate(raw, wrap(raw, () => {}))
+  for (const table of ['recordings', 'assessments']) expect(() => raw.run(`UPDATE ${table} SET volume = 'A'`)).not.toThrow()
+})

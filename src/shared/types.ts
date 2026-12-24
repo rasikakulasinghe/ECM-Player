@@ -204,6 +204,12 @@ export interface FolderHit {
   kind: 'video' | 'image'
 }
 
+/** `truncated`: the chosen folders hold more than the search looks through, so files may be missing from `hits`. */
+export interface FolderSearchResult {
+  hits: FolderHit[]
+  truncated: boolean
+}
+
 /** Guide §7: a file the compare chooser added to the library as borrowed (asked about when compare closes). */
 export interface BorrowedRecording {
   recordingId: number
@@ -810,8 +816,8 @@ export interface PreloadApi {
     releaseBorrowed: (recordingIds: number[]) => Promise<{ removed: number[]; kept: { recordingId: number; fileName: string }[] }>
     /** Guide §7 "Add": keeps borrowed rows, filing each under `patientId` when its visit was borrow-created; `stayed` lists those that couldn't move. */
     keepBorrowed: (requests: { recordingId: number; patientId?: string | null }[]) => Promise<{ moved: number[]; stayed: number[] }>
-    /** Guide §7 "Choose folders…": media files in the chosen folders matching `query` (not already in the library). */
-    searchFolders: (query: string) => Promise<FolderHit[]>
+    /** Guide §7 "Choose folders…": media files in the chosen folders matching `query` that no list of the library shows. */
+    searchFolders: (query: string) => Promise<FolderSearchResult>
     /** Desktop, Documents, Downloads, Videos and Pictures -- those that exist on this PC. */
     defaultSearchFolders: () => Promise<string[]>
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) => Promise<SaveResult>
@@ -859,8 +865,8 @@ export interface PreloadApi {
     rename: (playlistId: number, name: string) => Promise<void>
     remove: (playlistId: number) => Promise<void>
     addRecording: (playlistId: number, recordingId: number, parentGroupId: number | null) => Promise<void>
-    /** Inserts `recordingId` right after `afterRecordingId`'s row (captures made during Play all, guide §5). */
-    insertRecordingAfter: (playlistId: number, afterRecordingId: number, recordingId: number) => Promise<void>
+    /** Inserts `recordingId` right after `afterRecordingId`'s row, the `occurrence`th from 0 in tree order (captures made during Play all, guide §5). */
+    insertRecordingAfter: (playlistId: number, afterRecordingId: number, recordingId: number, occurrence: number) => Promise<void>
     addGroup: (playlistId: number, parentGroupId: number | null, name: string) => Promise<PlaylistItemNode>
     renameItem: (itemId: number, name: string) => Promise<void>
     removeItem: (itemId: number) => Promise<void>

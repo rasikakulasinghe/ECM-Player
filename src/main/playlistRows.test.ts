@@ -2,6 +2,7 @@ import initSqlJs, { type SqlJsStatic } from 'sql.js'
 import { beforeAll, describe, expect, it } from 'vitest'
 import { createTables, migrate } from './dbSchema'
 import { wrap, type Db } from './dbWrap'
+import { exportFileMarks, exportVideoNotes } from './exportMarks'
 import type { PlaylistItemNode, Recording } from '@shared/types'
 import { hiddenWork } from './missingFiles'
 import {
@@ -9,6 +10,11 @@ import {
   childrenByParent,
   insertRecordingAfterRows,
   moveItemRow,
+  linkedFolderPlace,
+  markLinkedFolderScanned,
+  moveItemToGroupRow,
+  playlistRecordingRows,
+  nextPosition,
   playlistItemRows,
   playlistSummaryRows,
   relinkFolderRows,
@@ -124,19 +130,20 @@ describe('writeFolderLevel (T2)', () => {
   it('adds nothing twice on a rescan, and marks NEW only on a rescan', () => {
     const db = library()
     item(db, { id: 1, position: 0, kind: 'linked_folder', folder: 'C:/f' })
-    const first = writeFolderLevel(db, { playlistId: 1, parentItemId: 1, planned, addedAt: null, keyOf: (p) => p.toLowerCase(), recordingFor })
-    expect(first.added).toBe(3)
-    expect(first.subfolders).toHaveLength(1)
+    const first = writeFolderLevel(db, { playlistId: 1, parentItemId: 1, folderPath: 'C:/f', planned, addedAt: null, keyOf: (p) => p.toLowerCase(), recordingFor })
+    expect(first?.added).toBe(3)
+    expect(first?.subfolders).toHaveLength(1)
     const again = writeFolderLevel(db, {
       playlistId: 1,
       parentItemId: 1,
+      folderPath: 'C:/F',
       planned: [...planned, { type: 'file', name: '3.mp4', fullPath: 'C:/v/3.mp4' }, { type: 'dir', name: 'SUB', fullPath: 'C:/F/SUB' }],
       addedAt: '2026-02-02',
       keyOf: (p) => p.toLowerCase(),
       recordingFor
     })
-    expect(again.added).toBe(1)
-    expect(again.subfolders.map((s) => s.id)).toEqual([first.subfolders[0].id, first.subfolders[0].id])
+    expect(again?.added).toBe(1)
+    expect(again?.subfolders.map((s) => s.id)).toEqual([first?.subfolders[0].id, first?.subfolders[0].id])
     const added = db.prepare('SELECT recording_id, added_at FROM playlist_items WHERE parent_group_id = 1 AND kind = ? ORDER BY position').all('recording')
     expect(added).toEqual([
       { recording_id: 1, added_at: null },
@@ -148,9 +155,9 @@ describe('writeFolderLevel (T2)', () => {
   it('reports a file whose recording went missing', () => {
     const db = library()
     item(db, { id: 1, position: 0, kind: 'linked_folder', folder: 'C:/f' })
-    const res = writeFolderLevel(db, { playlistId: 1, parentItemId: 1, planned: [planned[1]], addedAt: null, keyOf: (p) => p, recordingFor: () => null })
-    expect(res.added).toBe(0)
-    expect(res.skipped[0]).toMatch(/went missing/)
+    const res = writeFolderLevel(db, { playlistId: 1, parentItemId: 1, folderPath: 'C:/f', planned: [planned[1]], addedAt: null, keyOf: (p) => p, recordingFor: () => null })
+    expect(res?.added).toBe(0)
+    expect(res?.skipped[0]).toMatch(/went missing/)
   })
 })
 
@@ -346,5 +353,115 @@ describe('restoreItemRows (Undo, M12)', () => {
       [{ ...items[3], children: [{}] }]
     ]
     for (const value of bad) expect(() => assertSnapshotItems(value)).toThrow('Invalid playlist items.')
+  })
+})
+
+describe('writeFolderLevel during a change (N20, N21)', () => {
+  const write = (db: Db, parentItemId: number, folderPath: string): ReturnType<typeof writeFolderLevel> =>
+    writeFolderLevel(db, {
+      playlistId: 1,
+      parentItemId,
+      folderPath,
+      planned: [1, 2, 3].map((n) => ({ type: 'file' as const, name: `${n}.mp4`, fullPath: `${folderPath}/${n}.mp4` })),
+      addedAt: null,
+      keyOf: (p) => p.toLowerCase(),
+      recordingFor: (e) => ({ id: Number(e.name[0]) })
+    })
+
+  it('writes nothing for a folder that was removed or pointed elsewhere meanwhile', () => {
+    const db = library()
+    item(db, { id: 1, position: 0, kind: 'linked_folder', folder: 'C:/new' })
+    expect(write(db, 1, 'C:/old')).toBeNull()
+    expect(write(db, 99, 'C:/old')).toBeNull()
+    expect(db.prepare('SELECT id FROM playlist_items').all()).toHaveLength(1)
+  })
+  it('counts positions up from the last one', () => {
+    const db = library()
+    item(db, { id: 1, position: 0, kind: 'linked_folder', folder: 'C:/f' })
+    item(db, { id: 2, parent: 1, position: 4, kind: 'recording', recordingId: 9 })
+    write(db, 1, 'C:/f')
+    expect(rows(db, 1).map((r) => [r.recording_id, r.position])).toEqual([[9, 4], [1, 5], [2, 6], [3, 7]])
+    expect([nextPosition(db, 1, 1), nextPosition(db, 1, null), nextPosition(db, 1, 77)]).toEqual([8, 1, 0])
+  })
+})
+
+describe('a capture while the same video is in the playlist twice (N25)', () => {
+  const twice = (): Db => {
+    const db = library()
+    item(db, { id: 1, position: 0, kind: 'recording', recordingId: 2 })
+    item(db, { id: 2, position: 5, kind: 'recording', recordingId: 1 })
+    item(db, { id: 3, position: 6, kind: 'group' })
+    // The lowest position of all, but later in the tree.
+    item(db, { id: 4, parent: 3, position: 0, kind: 'recording', recordingId: 1 })
+    return db
+  }
+  it('goes after the one that is playing, or the first in tree order', () => {
+    const second = twice()
+    insertRecordingAfterRows(second, 1, 1, 9, 1)
+    expect(rows(second, 3).map((r) => r.recording_id)).toEqual([1, 9])
+    for (const occurrence of [0, 7]) {
+      const db = twice()
+      insertRecordingAfterRows(db, 1, 1, 9, occurrence)
+      expect(rows(db, null).map((r) => r.recording_id), String(occurrence)).toEqual([2, 1, 9, null])
+    }
+  })
+})
+
+describe('moveItemToGroupRow (NT4)', () => {
+  const parentOf = (db: Db, id: number): unknown => (db.prepare('SELECT parent_group_id FROM playlist_items WHERE id = ?').get(id) as { parent_group_id: unknown }).parent_group_id
+  const setup = (): Db => {
+    const db = library()
+    item(db, { id: 1, position: 0, kind: 'group' })
+    item(db, { id: 2, parent: 1, position: 0, kind: 'group' })
+    item(db, { id: 3, position: 1, kind: 'linked_folder', folder: 'C:/f' })
+    item(db, { id: 4, parent: 3, position: 0, kind: 'recording', recordingId: 1 })
+    item(db, { id: 5, position: 2, kind: 'recording', recordingId: 2 })
+    db.prepare("INSERT INTO playlists (id, name, created_at) VALUES (2, 'Q', 't')").run()
+    db.prepare("INSERT INTO playlist_items (id, playlist_id, position, kind) VALUES (6, 2, 0, 'group')").run()
+    return db
+  }
+  it('moves into a group and back to the top level, at the end', () => {
+    const db = setup()
+    moveItemToGroupRow(db, 5, 1)
+    expect(rows(db, 1).map((r) => r.position)).toEqual([0, 1])
+    moveItemToGroupRow(db, 5, null)
+    expect(rows(db, null).at(-1)).toMatchObject({ recording_id: 2 })
+  })
+  it('refuses a loop, a linked folder\'s file, another playlist\'s group and a target that is no group', () => {
+    const db = setup()
+    for (const [id, target] of [[1, 2], [1, 1], [4, 1], [4, null], [5, 6], [5, 3], [5, 99]] as [number, number | null][]) {
+      const before = parentOf(db, id)
+      moveItemToGroupRow(db, id, target)
+      expect(parentOf(db, id), `${id} to ${target}`).toBe(before)
+    }
+  })
+})
+
+describe('linked folders and very large playlists (N20-N22)', () => {
+  it('stores a linked folder under the path the user chose, and names a whole drive', () => {
+    expect(linkedFolderPlace('Z:/Echo/2026/', 'win32')).toEqual({ path: 'Z:\\Echo\\2026', name: '2026' })
+    expect(linkedFolderPlace('Z:\\', 'win32')).toEqual({ path: 'Z:\\', name: 'Z:\\' })
+  })
+  it('does not stamp a folder relinked during the scan', () => {
+    const db = library()
+    item(db, { id: 1, position: 0, kind: 'linked_folder', folder: 'C:/new' })
+    const stamp = (): unknown => (db.prepare('SELECT linked_at FROM playlist_items').get() as { linked_at: unknown }).linked_at
+    const before = stamp()
+    markLinkedFolderScanned(db, 1, 'C:/old', 'now')
+    expect(stamp()).toBe(before)
+    markLinkedFolderScanned(db, 1, 'C:/new', 'now')
+    expect(stamp()).toBe('now')
+  })
+  it('reads and exports a playlist with more recordings than SQLite takes parameters', () => {
+    const db = library()
+    const N = 33_000
+    db.prepare(`WITH RECURSIVE n(i) AS (SELECT 1000 UNION ALL SELECT i + 1 FROM n WHERE i < ${N + 999}) INSERT INTO recordings (id, file_path, file_name, kind) SELECT i, 'big' || i, 'f', 'video' FROM n`).run()
+    db.prepare("INSERT INTO playlist_items (playlist_id, position, kind, recording_id) SELECT 1, id, 'recording', id FROM recordings WHERE id >= 1000").run()
+    const ids = playlistRecordingRows<{ id: number }>(db, 1).map((r) => r.id)
+    expect(ids).toHaveLength(N)
+    db.prepare("INSERT INTO video_notes (recording_id, frame, note, created_at) VALUES (1000, 1, 'n', 't')").run()
+    db.prepare("INSERT INTO marks (kind, ref_id, note, created_at) VALUES ('file', '1001', 'm', 't')").run()
+    expect(exportVideoNotes(db, ids)).toHaveLength(1)
+    expect(exportFileMarks(db, ids)).toHaveLength(1)
   })
 })

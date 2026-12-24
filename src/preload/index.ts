@@ -17,7 +17,7 @@ import type {
   ExportProgress,
   ExportRequest,
   ExportResult,
-  FolderHit,
+  FolderSearchResult,
   FolderPreviewResult,
   HevcSupport,
   ImportConflicts,
@@ -139,7 +139,7 @@ const api: PreloadApi = {
       ipcRenderer.invoke('library:releaseBorrowed', recordingIds) as Promise<{ removed: number[]; kept: { recordingId: number; fileName: string }[] }>,
     keepBorrowed: (requests: { recordingId: number; patientId?: string | null }[]) =>
       ipcRenderer.invoke('library:keepBorrowed', requests) as Promise<{ moved: number[]; stayed: number[] }>,
-    searchFolders: (query: string) => ipcRenderer.invoke('library:searchFolders', query) as Promise<FolderHit[]>,
+    searchFolders: (query: string) => ipcRenderer.invoke('library:searchFolders', query) as Promise<FolderSearchResult>,
     defaultSearchFolders: () => ipcRenderer.invoke('library:defaultSearchFolders') as Promise<string[]>,
     saveCapture: (recordingId: number, frame: number, pngData: ArrayBuffer) =>
       ipcRenderer.invoke('library:saveCapture', recordingId, frame, pngData) as Promise<SaveResult>,
@@ -198,8 +198,8 @@ const api: PreloadApi = {
     remove: (playlistId) => ipcRenderer.invoke('playlists:remove', playlistId) as Promise<void>,
     addRecording: (playlistId, recordingId, parentGroupId) =>
       ipcRenderer.invoke('playlists:addRecording', playlistId, recordingId, parentGroupId) as Promise<void>,
-    insertRecordingAfter: (playlistId, afterRecordingId, recordingId) =>
-      ipcRenderer.invoke('playlists:insertRecordingAfter', playlistId, afterRecordingId, recordingId) as Promise<void>,
+    insertRecordingAfter: (playlistId, afterRecordingId, recordingId, occurrence) =>
+      ipcRenderer.invoke('playlists:insertRecordingAfter', playlistId, afterRecordingId, recordingId, occurrence) as Promise<void>,
     addGroup: (playlistId, parentGroupId, name) =>
       ipcRenderer.invoke('playlists:addGroup', playlistId, parentGroupId, name) as Promise<PlaylistItemNode>,
     renameItem: (itemId, name) => ipcRenderer.invoke('playlists:renameItem', itemId, name) as Promise<void>,

@@ -7,12 +7,12 @@ import type { AnnotationView, ExportPlaylistOption, ExportPreflight, ExportProgr
 import { parseAnnotationView } from '@shared/annotationView'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, leftOutLines, maskShapesJson, neededBytes, perCopyEntries, pruneExcluded } from '@shared/exportContents'
-import { exportNeedsSafety } from '@shared/exportSafety'
+import { exportHidesNames, exportNeedsSafety } from '@shared/exportSafety'
 import { CannotCleanError, copyVerified, writeCleanCopy, writeCleanPicture, type CleanDeps } from './exportClean'
 import { copyVideoWithoutTags } from './ffmpeg'
 import { createExportNamer, createPatientLabeler, longestExportPath, MAX_EXPORT_PATH, playlistFolderNames, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
-import { exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
+import { exportAnnotationRows, exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
 import { renamePartFolderToFinal, reservePartFolder, sha1Stream } from './partFiles'
 import { renameWithRetry } from './renameRetry'
 
@@ -123,7 +123,7 @@ export async function runExport(
 ): Promise<ExportResult> {
   const { playlistIds, destinationFolder } = request
   // D4: the stored Hide patient names setting wins over whatever the renderer sent.
-  const hidePatientNames = request.hidePatientNames === true || getSetting('hide_patient_names') === '1'
+  const hidePatientNames = exportHidesNames(request.hidePatientNames, getSetting('hide_patient_names'))
   if (playlistIds.length === 0) throw new Error('Choose at least one playlist to export.')
   const confirmed = !!request.confirmedSafe
   // Counting patients walks the playlists, so only when the answer can matter.
@@ -378,10 +378,7 @@ export async function runExport(
     /** Recordings whose drawings are left out because their base picture can't be cleaned. */
     const annotationsUncleaned = new Set<number>()
     if (includeAnnotations && recordingIds.length > 0) {
-      const placeholders = recordingIds.map(() => '?').join(',')
-      const rows = getDb()
-        .prepare(`SELECT recording_id, base_path, shapes_json, view_json FROM annotations WHERE recording_id IN (${placeholders})`)
-        .all(...recordingIds) as { recording_id: number; base_path: string; shapes_json: string; view_json: string | null }[]
+      const rows = exportAnnotationRows(getDb(), recordingIds)
       for (const row of rows) {
         if (!existsSync(row.base_path)) {
           annotationsSkipped++

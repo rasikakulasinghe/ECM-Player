@@ -436,6 +436,7 @@ erDiagram
 | --- | --- |
 | `assessments` | A visit. The interface says "visit"; the table keeps its older name |
 | `assessments.source_folder` | The source it was scanned from. Empty for imported or added files, which are always shown |
+| `recordings.volume`, `assessments.volume` | The drive the file or folder was last seen on; it counts as gone only from that drive |
 | `assessments.patient_by_user` | The user filed this visit under a patient, so a scan must not move it |
 | `assessments.missing`, `recordings.missing` | `missing`: gone, not yet answered. `kept`: gone, and the user chose Keep. Empty: present |
 | `recordings.kind` | `video`, `image` or `other` |
@@ -492,7 +493,7 @@ flowchart TB
 
 ### Missing files
 
-`missingFiles.ts` runs at startup, when the window regains focus and after each rescan.
+`missingFiles.ts` runs at startup, when the window regains focus and after each rescan. Each recording and visit keeps the id of the drive it was last seen on (`volume`), and counts as gone only from that drive: another stick under the same letter proves nothing.
 
 A file is **gone** only when its source can be listed and the nearest readable parent folder doesn't contain the next part of the path. Any other error means **unknown**, and nothing changes.
 
@@ -1137,12 +1138,6 @@ These come from a review of the whole codebase on 23 December 2026, at `32a8e48`
 
 | Id | Problem | Where | Fix |
 | --- | --- | --- | --- |
-| N7 | Another USB stick under the same drive letter makes a source look deleted | `missingFiles.ts` | Remember the volume id per source; answer "unknown" when it differs |
-| N20 | Very large playlists can fail or freeze | `playlists.ts`, `playlistRows.ts` | Use a subquery instead of one parameter per item; work out the position once |
-| N21 | Relinking or removing a linked folder during its scan leaves stray rows | `playlists.ts` | Read the item again before each write |
-| N22 | Linking a folder on a mapped drive adds its recordings a second time | `playlists.ts` | Store the path the user chose; use the real path only to detect loops |
-| N24 | The compare search misses files without saying so | `folderSearch.ts`, `ipc/library.ts` | Limit per folder, report cut-off results, follow links |
-| N25 | A capture during Play all can land in the wrong group | `playlistRows.ts` | Pass the playing item's id |
 
 ### Converter, DICOM and media
 
@@ -1252,11 +1247,6 @@ The code looked right when reviewed, but nothing would fail if it broke.
 
 | Id | Needs a test |
 | --- | --- |
-| NT3 | `updateAnnotationShapes` changes `updated_at`, and keeps `base_path` and `view_json` |
-| NT4 | `moveItemToGroup` refuses a loop, a linked folder's child and another playlist's group |
-| NT6 | Writing to the path of a missing row reuses it and clears the flag |
-| NT9 | The stored hide-names setting overrides the export request |
-| NT10 | A whole hidden-names package contains no library name or id |
 | NT11 | `decodeSeries` refuses mixed sizes, colour models and encodings, and short data |
 | NT12 | Multi-frame data is cut into the right frames, with and without an offset table |
 | NT14 | A cut-off RLE frame and an out-of-range offset are refused |
@@ -1267,9 +1257,6 @@ The code looked right when reviewed, but nothing would fail if it broke.
 | NT19 | The order of quit cleanup |
 | NT20 | Undoing a capture deletes its own bookmark, not a patient's with the same number |
 | NT21 | Save as new picture uses the stored base, never the annotated file |
-| NT22 | Folder read errors map to "absent" or "unreadable" |
-| NT24 | A missing recording leaves the tree, bookmarks and notes, and comes back |
-| NT25 | Undoing a source removal refuses an overlap |
 | NT26 | Closing compare releases a vanished file only after a successful reload |
 | NT27 | The keep question: a failed release doesn't undo the keep; only declined files are released |
 | NT28 | Deleting a playlist includes hidden items in its Undo copy |

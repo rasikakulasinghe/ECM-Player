@@ -1,4 +1,4 @@
-import { existsSync, realpathSync, type Dirent } from 'node:fs'
+import { existsSync, type Dirent } from 'node:fs'
 import { access, readdir } from 'node:fs/promises'
 import { basename, extname, join, relative } from 'node:path'
 import { isHiddenFolder } from './hiddenFolders'
@@ -24,12 +24,15 @@ import type {
 } from '@shared/types'
 import { parsePatientFolder } from './nameParse'
 import { walkFiles } from './folderWalk'
-import { wouldCreateCycle } from './playlistTree'
 import { hiddenWork } from './missingFiles'
 import {
   childrenByParent,
   insertRecordingAfterRows,
   moveItemRow,
+  moveItemToGroupRow,
+  linkedFolderPlace,
+  markLinkedFolderScanned,
+  playlistRecordingRows,
   nextPosition as nextPositionIn,
   playlistItemRows,
   playlistSummaryRows,
@@ -163,13 +166,8 @@ export function getPlaylistTree(playlistId: number, exists: (path: string) => bo
 
   const recordingIds = items.filter((i) => i.recording_id !== null).map((i) => i.recording_id as number)
   const recordingsById = new Map<number, RecordingRow>()
-  if (recordingIds.length > 0) {
-    const placeholders = recordingIds.map(() => '?').join(',')
-    const rows = getDb()
-      .prepare(`SELECT * FROM recordings WHERE id IN (${placeholders})`)
-      .all(...recordingIds) as RecordingRow[]
-    rows.forEach((r) => recordingsById.set(r.id, r))
-  }
+  const rows = playlistRecordingRows<RecordingRow>(getDb(), playlistId)
+  rows.forEach((r) => recordingsById.set(r.id, r))
 
   const tree = buildTree({ byParent: childrenByParent(items), recordingsById, exists }, null)
   let itemCount = 0
@@ -195,16 +193,10 @@ export function addRecordingToPlaylist(playlistId: number, recordingId: number, 
     .run(playlistId, parentGroupId, position, 'recording', recordingId)
 }
 
-/**
- * Inserts `recordingId` right after the first playlist row for `afterRecordingId`
- * (user guide §5: a capture made while playing a playlist goes right after its
- * video). Later siblings shift down by one. A row inside a linked folder (at any
- * depth) is owned by that folder's rescans, so the capture goes after the
- * outermost linked folder instead (F2). Falls back to appending at the top level.
- */
-export function insertRecordingAfter(playlistId: number, afterRecordingId: number, recordingId: number): void {
+/** Guide §5: a capture made while playing a playlist goes right after its video; see `insertRecordingAfterRows`. */
+export function insertRecordingAfter(playlistId: number, afterRecordingId: number, recordingId: number, occurrence: number): void {
   if (!getRecordingById(recordingId)) throw new Error(`Recording ${recordingId} not found`)
-  insertRecordingAfterRows(getDb(), playlistId, afterRecordingId, recordingId)
+  insertRecordingAfterRows(getDb(), playlistId, afterRecordingId, recordingId, occurrence)
 }
 
 export function addGroup(playlistId: number, parentGroupId: number | null, name: string): PlaylistItemNode {
@@ -245,38 +237,7 @@ export function moveItem(itemId: number, direction: 'up' | 'down'): void {
 
 /** Moves an item into a group, or (null) back to the playlist's top level (F87). */
 export function moveItemToGroup(itemId: number, newParentGroupId: number | null): void {
-  const item = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(itemId) as
-    | PlaylistItemRow
-    | undefined
-  if (!item) return
-  if (newParentGroupId === item.parent_group_id) return
-  // Files inside a linked folder follow the folder (guide §11): they never move on their own.
-  if (item.parent_group_id !== null) {
-    const parent = getDb().prepare('SELECT kind FROM playlist_items WHERE id = ?').get(item.parent_group_id) as { kind: string } | undefined
-    if (parent?.kind === 'linked_folder') return
-  }
-  if (newParentGroupId === null) {
-    getDb()
-      .prepare('UPDATE playlist_items SET parent_group_id = NULL, position = ? WHERE id = ?')
-      .run(nextPosition(item.playlist_id, null), itemId)
-    return
-  }
-
-  const group = getDb().prepare('SELECT * FROM playlist_items WHERE id = ?').get(newParentGroupId) as
-    | PlaylistItemRow
-    | undefined
-  if (!group || group.kind !== 'group' || group.playlist_id !== item.playlist_id) return
-  // A group can't go inside itself or one of its own descendants (A-19/E-23).
-  const parentOf = (id: number): number | null => {
-    const row = getDb().prepare('SELECT parent_group_id FROM playlist_items WHERE id = ?').get(id) as { parent_group_id: number | null } | undefined
-    return row?.parent_group_id ?? null
-  }
-  if (wouldCreateCycle(parentOf, itemId, newParentGroupId)) return
-
-  const position = nextPosition(item.playlist_id, newParentGroupId)
-  getDb()
-    .prepare('UPDATE playlist_items SET parent_group_id = ?, position = ? WHERE id = ?')
-    .run(newParentGroupId, position, itemId)
+  moveItemToGroupRow(getDb(), itemId, newParentGroupId)
 }
 
 /**
@@ -347,6 +308,7 @@ async function syncFolderChildren(
   const level = writeFolderLevel(getDb(), {
     playlistId,
     parentItemId,
+    folderPath,
     planned,
     addedAt,
     keyOf: pathKey,
@@ -355,6 +317,8 @@ async function syncFolderChildren(
       return getRecordingByPath(item.fullPath) ?? (item.probed && item.kind ? insertRecordingIfMissing(item.fullPath, item.name, item.kind, item.probed) : null)
     }
   })
+  // Removed or relinked meanwhile: this scan is over (a relink runs its own).
+  if (!level) return { added: 0, skipped }
   skipped.push(...level.skipped)
 
   let total = level.added
@@ -367,34 +331,25 @@ async function syncFolderChildren(
   return { added: total, skipped }
 }
 
-/** A linked folder's root path as the OS spells it (case, junctions), so case variants compare equal (E-33). */
-function canonicalFolder(p: string): string {
-  try {
-    return realpathSync.native(p)
-  } catch {
-    return p
-  }
-}
-
 export async function addLinkedFolder(
   playlistId: number,
   parentGroupId: number | null,
   folderPath: string
 ): Promise<LinkedFolderScanResult> {
   if (!existsSync(folderPath)) throw new Error('That folder does not exist.')
-  folderPath = canonicalFolder(folderPath)
+  const { path, name } = linkedFolderPlace(folderPath)
   const position = nextPosition(playlistId, parentGroupId)
   const info = getDb()
     .prepare(
       'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, name, folder_path, linked_at) VALUES (?, ?, ?, ?, ?, ?, ?)'
     )
-    .run(playlistId, parentGroupId, position, 'linked_folder', basename(folderPath), folderPath, new Date().toISOString())
+    .run(playlistId, parentGroupId, position, 'linked_folder', name, path, new Date().toISOString())
   const itemId = Number(info.lastInsertRowid)
 
   // Never a rescan -- the initial link never marks its (possibly nested)
   // discoveries as "NEW".
-  const result = await syncFolderChildren(playlistId, itemId, folderPath, false)
-  getDb().prepare('UPDATE playlist_items SET linked_at = ? WHERE id = ?').run(new Date().toISOString(), itemId)
+  const result = await syncFolderChildren(playlistId, itemId, path, false)
+  markLinkedFolderScanned(getDb(), itemId, path, new Date().toISOString())
   return result
 }
 
@@ -411,8 +366,7 @@ export async function relinkFolder(itemId: number, newFolderPath: string): Promi
     throw new Error(`Playlist item ${itemId} is not a linked folder`)
   }
   if (!existsSync(newFolderPath)) throw new Error('That folder does not exist.')
-  newFolderPath = canonicalFolder(newFolderPath)
-  relinkFolderRows(getDb(), itemId, newFolderPath)
+  relinkFolderRows(getDb(), itemId, linkedFolderPlace(newFolderPath).path)
   return rescanLinkedFolder(itemId)
 }
 
@@ -449,7 +403,7 @@ async function runRescan(itemId: number): Promise<LinkedFolderScanResult> {
     throw new Error(`Playlist item ${itemId} is not a linked folder`)
   }
   const result = await syncFolderChildren(item.playlist_id, itemId, item.folder_path, true)
-  getDb().prepare('UPDATE playlist_items SET linked_at = ? WHERE id = ?').run(new Date().toISOString(), itemId)
+  markLinkedFolderScanned(getDb(), itemId, item.folder_path, new Date().toISOString())
   return result
 }
 

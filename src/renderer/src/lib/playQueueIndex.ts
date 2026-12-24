@@ -40,3 +40,18 @@ export function queueAfterRemoveAll<T extends Item>(items: readonly T[], index: 
   const removedBefore = items.slice(0, index).filter((r) => r.id === id).length
   return { items: kept, index: Math.min(index - removedBefore, kept.length - 1) }
 }
+
+/** Which occurrence of recording `id` is playing, counted from 0 (N25); 0 when another recording is. */
+function playingOccurrence(items: readonly Item[], index: number, id: number): number {
+  if (items[index]?.id !== id) return 0
+  return items.slice(0, index).filter((r) => r.id === id).length
+}
+
+/**
+ * Where a capture of recording `id` goes: after the row that is playing now. Taken when C is pressed, since the
+ * queue may have moved on by the time the picture is saved. Null when no playlist holding it is playing.
+ */
+export function capturePlace(queue: { playlistId: number | null; items: readonly Item[]; index: number } | null, id: number): { playlistId: number; recordingId: number; occurrence: number } | null {
+  if (!queue || queue.playlistId === null || !queue.items.some((r) => r.id === id)) return null
+  return { playlistId: queue.playlistId, recordingId: id, occurrence: playingOccurrence(queue.items, queue.index, id) }
+}

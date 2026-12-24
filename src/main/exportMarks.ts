@@ -16,26 +16,39 @@ export interface PatientMarkRow {
   note: string
 }
 
-const marks = (n: number): string => Array.from({ length: n }, () => '?').join(',')
+/** One parameter for any number of ids: SQLite takes only so many (N20). */
+const IN_LIST = 'IN (SELECT value FROM json_each(?))'
+
+export interface AnnotationExportRow {
+  recording_id: number
+  base_path: string
+  shapes_json: string
+  view_json: string | null
+}
+
+/** The drawings of the given recordings. */
+export function exportAnnotationRows(db: Db, recordingIds: readonly number[]): AnnotationExportRow[] {
+  return db.prepare(`SELECT recording_id, base_path, shapes_json, view_json FROM annotations WHERE recording_id ${IN_LIST}`).all(JSON.stringify(recordingIds)) as AnnotationExportRow[]
+}
 
 /** Every video note of the given recordings, whatever its text (an empty note still marks a moment). */
 export function exportVideoNotes(db: Db, recordingIds: readonly number[]): NoteRow[] {
   if (recordingIds.length === 0) return []
-  return db.prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id IN (${marks(recordingIds.length)})`).all(...recordingIds) as NoteRow[]
+  return db.prepare(`SELECT recording_id, frame, note FROM video_notes WHERE recording_id ${IN_LIST}`).all(JSON.stringify(recordingIds)) as NoteRow[]
 }
 
 /** Every file bookmark of the given recordings, whatever its note (an empty note is the default). */
 export function exportFileMarks(db: Db, recordingIds: readonly number[]): FileMarkRow[] {
   if (recordingIds.length === 0) return []
   return db
-    .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id IN (${marks(recordingIds.length)})`)
-    .all(...recordingIds.map(String)) as FileMarkRow[]
+    .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'file' AND ref_id ${IN_LIST}`)
+    .all(JSON.stringify(recordingIds.map(String))) as FileMarkRow[]
 }
 
 /** Every patient bookmark of the given (real) patient ids. */
 export function exportPatientMarks(db: Db, patientIds: readonly string[]): PatientMarkRow[] {
   if (patientIds.length === 0) return []
   return db
-    .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'patient' AND ref_id IN (${marks(patientIds.length)})`)
-    .all(...patientIds) as PatientMarkRow[]
+    .prepare(`SELECT ref_id, note FROM marks WHERE kind = 'patient' AND ref_id ${IN_LIST}`)
+    .all(JSON.stringify(patientIds)) as PatientMarkRow[]
 }

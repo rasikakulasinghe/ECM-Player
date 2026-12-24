@@ -1,7 +1,7 @@
 import { ipcMain } from 'electron'
 import { getDb } from '../db'
 import { assertId, assertNoteText } from '../captureInput'
-import { hiddenWork } from '../missingFiles'
+import { shownNoteRows } from '../missingFiles'
 import type { VideoNote } from '@shared/types'
 
 interface VideoNoteRow {
@@ -47,9 +47,7 @@ export function registerVideoNoteHandlers(): void {
 
   // Guide §8 "All videos": every note, for the grouped-by-patient view -- but none of a missing recording (guide §1).
   ipcMain.handle('videoNotes:listAll', (): VideoNote[] => {
-    const { recordingIds: hidden } = hiddenWork(getDb())
-    const rows = getDb().prepare('SELECT * FROM video_notes ORDER BY recording_id, frame').all() as VideoNoteRow[]
-    return rows.filter((row) => !hidden.has(row.recording_id)).map(toVideoNote)
+    return shownNoteRows<VideoNoteRow>(getDb()).map(toVideoNote)
   })
 
   // Guide §8 "Move a note to the frame on screen now".

@@ -1,5 +1,6 @@
 import type { Db } from './dbWrap'
 import { pathMatchSql } from './pathKey'
+import { visibleAssessment } from './sourceFolders'
 
 // Electron-free SQL for finding and recording library files, so it can be tested against sql.js.
 
@@ -98,4 +99,63 @@ export function writeScannedFolder(
     removeEmptyTwins.run(...match.params(visit.folderPath), assessmentRow.id)
     return { patientId, patientWritten: !filed }
   })
+}
+
+/** The recordings the patient tree lists, as far as their files go (guide §1). */
+export function treeRecordingRows<T>(db: Db): T[] {
+  return db.prepare('SELECT * FROM recordings WHERE assessment_id IS NOT NULL AND missing IS NULL ORDER BY captured_at').all() as T[]
+}
+
+/**
+ * Whether the patient list shows the recording stored for a path. One known only through a linked folder, of a
+ * removed source, or marked missing is in the library but in no list, so a search has to offer it (N24).
+ */
+export function listedRecordingCheck(db: Db, sources: readonly string[], platform: string = process.platform): (path: string) => boolean {
+  const match = pathMatchSql('r.file_path', platform)
+  const find = db.prepare(`SELECT a.source_folder FROM recordings r JOIN assessments a ON a.id = r.assessment_id WHERE ${match.sql} AND r.missing IS NULL`)
+  return (path) => (find.all(...match.params(path)) as { source_folder: string | null }[]).some((visit) => visibleAssessment(visit, sources, platform))
+}
+
+/** A file the app wrote itself, and what probing it found. */
+export interface OwnFile {
+  assessmentId: number | null
+  filePath: string
+  fileName: string
+  thumbPath: string | null
+}
+
+/**
+ * Records a converted file in its source's visit. A row already stored for the path, under any spelling (F10)
+ * and also one marked missing, is used again and shows again.
+ */
+export function writeConvertedRow(
+  db: Db,
+  file: OwnFile & { kind: 'video' | 'image'; source: 'converted' | null; fps: number | null; frameCount: number | null; duration: number | null; codec: string | null },
+  platform: string = process.platform
+): void {
+  const existing = recordingRowByPath(db, file.filePath, platform) as { id: number } | undefined
+  if (existing) {
+    db.prepare('UPDATE recordings SET assessment_id = ?, source = COALESCE(?, source), missing = NULL WHERE id = ?').run(file.assessmentId, file.source, existing.id)
+    return
+  }
+  db.prepare(
+    `INSERT INTO recordings (assessment_id, file_path, file_name, kind, source, captured_at, fps, frame_count, duration, codec, thumb_path)
+     VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?)`
+  ).run(file.assessmentId, file.filePath, file.fileName, file.kind, file.source, file.fps, file.frameCount, file.duration, file.codec, file.thumbPath)
+}
+
+/** Records a picture the app captured, using a row already stored for the path as `writeConvertedRow` does. */
+export function writeCaptureRow(db: Db, file: OwnFile & { studyType: string | null; capturedAt: string }, platform: string = process.platform): void {
+  const existing = recordingRowByPath(db, file.filePath, platform) as { id: number } | undefined
+  if (existing) {
+    db.prepare(
+      `UPDATE recordings SET assessment_id = ?, file_name = ?, kind = 'image', source = 'capture', study_type = ?, captured_at = ?, thumb_path = ?,
+         fps = NULL, frame_count = NULL, duration = NULL, codec = NULL, missing = NULL WHERE id = ?`
+    ).run(file.assessmentId, file.fileName, file.studyType, file.capturedAt, file.thumbPath, existing.id)
+    return
+  }
+  db.prepare(
+    `INSERT INTO recordings (assessment_id, file_path, file_name, kind, study_type, source, captured_at, thumb_path)
+     VALUES (?, ?, ?, 'image', ?, 'capture', ?, ?)`
+  ).run(file.assessmentId, file.filePath, file.fileName, file.studyType, file.capturedAt, file.thumbPath)
 }

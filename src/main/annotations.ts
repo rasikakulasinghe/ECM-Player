@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, readdirSync, statSync, renameSync, unlinkSync, utimesSync } from 'node:fs'
 import { join } from 'node:path'
 import { getDb } from './db'
+import { updateShapesRow, viewJson } from './annotationRows'
 import { refreshThumbnailWith } from './annotationThumb'
 import { thumbCachePath } from './ffmpeg'
 import { probeAndThumbnail } from './recordings'
@@ -72,25 +73,12 @@ export function createAnnotation(
   return getAnnotation(recordingId)!
 }
 
-function viewJson(view: AnnotationView | null | undefined): string | null {
-  const parsed = parseAnnotationView(view ?? null)
-  return parsed ? JSON.stringify(parsed) : null
-}
-
 /**
  * Updates an existing annotation's shapes (and, when given, the brightness/contrast baked in with them,
  * D9) -- `base_path` is immutable. Returns null (and changes nothing) if the recording has no annotation.
  */
 export function updateAnnotationShapes(recordingId: number, shapesJson: string, view?: AnnotationView | null): Annotation | null {
-  if (view === undefined) {
-    getDb()
-      .prepare('UPDATE annotations SET shapes_json = ?, updated_at = ? WHERE recording_id = ?')
-      .run(shapesJson, new Date().toISOString(), recordingId)
-  } else {
-    getDb()
-      .prepare('UPDATE annotations SET shapes_json = ?, updated_at = ?, view_json = ? WHERE recording_id = ?')
-      .run(shapesJson, new Date().toISOString(), viewJson(view), recordingId)
-  }
+  updateShapesRow(getDb(), recordingId, shapesJson, view, new Date().toISOString())
   return getAnnotation(recordingId)
 }
 

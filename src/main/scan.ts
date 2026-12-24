@@ -17,16 +17,13 @@ import type { ScanResult } from '@shared/types'
  * A folder listing in which a junction or symbolic link to a folder counts as a folder (F17): a
  * patient folder linked into the data folder is scanned like any other.
  */
-export async function readdirFollowingLinks(path: string): Promise<FolderEntry[]> {
+export async function readdirFollowingLinks(path: string): Promise<(FolderEntry & { isFile(): boolean })[]> {
   const entries = await readdir(path, { withFileTypes: true })
   return Promise.all(
-    entries.map(async (entry): Promise<FolderEntry> => {
+    entries.map(async (entry): Promise<FolderEntry & { isFile(): boolean }> => {
       if (!entry.isSymbolicLink()) return entry
-      const isDir = await stat(join(path, entry.name)).then(
-        (s) => s.isDirectory(),
-        () => false
-      )
-      return { name: entry.name, isDirectory: () => isDir }
+      const target = await stat(join(path, entry.name)).catch(() => null)
+      return { name: entry.name, isDirectory: () => target?.isDirectory() ?? false, isFile: () => target?.isFile() ?? false }
     })
   )
 }

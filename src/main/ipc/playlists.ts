@@ -35,8 +35,8 @@ export function registerPlaylistHandlers(getWindow: () => BrowserWindow | null):
 
   ipcMain.handle(
     'playlists:insertRecordingAfter',
-    (_event, playlistId: number, afterRecordingId: number, recordingId: number): void =>
-      playlists.insertRecordingAfter(playlistId, afterRecordingId, recordingId)
+    (_event, playlistId: number, afterRecordingId: number, recordingId: number, occurrence: number): void =>
+      playlists.insertRecordingAfter(playlistId, afterRecordingId, recordingId, occurrence)
   )
 
   ipcMain.handle(

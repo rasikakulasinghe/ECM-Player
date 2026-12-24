@@ -1,7 +1,7 @@
 import { BrowserWindow, dialog, ipcMain } from 'electron'
 import { getDb, getSetting, setSetting } from '../db'
 import { readSettings, writeResume, writeSettings } from '../settingsCodec'
-import { addSource, checkNewSource, insertSource, readSourceFolders, removeSource, samePath, SOURCE_FOLDERS_KEY } from '../sourceFolders'
+import { addSource, readSourceFolders, removeSource, SOURCE_FOLDERS_KEY, restoreSource } from '../sourceFolders'
 import type { AddSourceFolderResult, AppSettings, AppSettingsUpdate, RemoveSourceFolderResult } from '@shared/types'
 
 export function registerSettingsHandlers(getWindow: () => BrowserWindow | null): void {
@@ -47,10 +47,7 @@ export function registerSettingsHandlers(getWindow: () => BrowserWindow | null):
   ipcMain.handle('settings:restoreSourceFolder', (_event, path: unknown, index: unknown): string[] => {
     if (typeof path !== 'string' || !path) throw new Error('Expected a folder path.')
     if (typeof index !== 'number' || !Number.isInteger(index)) throw new Error('Expected a list position.')
-    const list = readSourceFolders(getSetting)
-    const refused = checkNewSource(list, path)
-    if (refused && !list.some((source) => samePath(source, path))) throw new Error(refused)
-    const next = insertSource(list, path, index)
+    const next = restoreSource(readSourceFolders(getSetting), path, index)
     saveSources(next)
     return next
   })

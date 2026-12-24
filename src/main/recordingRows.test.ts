@@ -3,7 +3,7 @@ import { beforeAll, describe, expect, it } from 'vitest'
 import { keepBorrowed, registerBorrowed } from './borrowed'
 import { createTables, migrate } from './dbSchema'
 import { wrap, type Db } from './dbWrap'
-import { recordingRowByPath, storedScanPath, UPSERT_SCANNED_RECORDING, writeScannedFolder, type ScannedFile } from './recordingRows'
+import { type ScannedFile, UPSERT_SCANNED_RECORDING, listedRecordingCheck, recordingRowByPath, storedScanPath, writeCaptureRow, writeConvertedRow, writeScannedFolder } from './recordingRows'
 
 let SQL: SqlJsStatic
 beforeAll(async () => {
@@ -148,5 +148,49 @@ describe('rescanning a visit folder', () => {
     const bad = { ...file('C:\\one\\b.mp4'), kind: 'sound' as 'video' }
     expect(() => writeScannedFolder(db, patient, visit('C:\\one'), [file('C:\\one\\a.mp4'), bad])).toThrow()
     for (const table of ['patients', 'assessments', 'recordings']) expect(db.prepare(`SELECT * FROM ${table}`).all(), table).toEqual([])
+  })
+})
+
+describe('writing a file the app made over a missing row (NT6)', () => {
+  const withMissing = (): Db => {
+    const db = library()
+    db.prepare("INSERT INTO patients (id, name) VALUES ('p1', 'Jane')").run()
+    db.prepare("INSERT INTO assessments (id, patient_id, folder_path, raw_folder_name) VALUES (1, 'p1', 'C:\\v', 'v')").run()
+    db.prepare("INSERT INTO recordings (id, file_path, file_name, kind, missing) VALUES (5, 'C:\\v\\Out.png', 'Out.png', 'image', 'kept')").run()
+    return db
+  }
+  const own = { assessmentId: 1, filePath: 'c:\\V\\out.png', fileName: 'out.png', thumbPath: null }
+  const stored = (db: Db): unknown => db.prepare('SELECT id, assessment_id, source, missing FROM recordings').all()
+
+  it('uses the row again and shows it', () => {
+    const captured = withMissing()
+    writeCaptureRow(captured, { ...own, studyType: null, capturedAt: 't' }, 'win32')
+    expect(stored(captured)).toEqual([{ id: 5, assessment_id: 1, source: 'capture', missing: null }])
+    const converted = withMissing()
+    writeConvertedRow(converted, { ...own, kind: 'image', source: 'converted', fps: null, frameCount: null, duration: null, codec: null }, 'win32')
+    expect(stored(converted)).toEqual([{ id: 5, assessment_id: 1, source: 'converted', missing: null }])
+  })
+  it('makes a new row otherwise', () => {
+    const db = library()
+    writeCaptureRow(db, { ...own, assessmentId: null, studyType: 'ECHO', capturedAt: 't' }, 'win32')
+    writeConvertedRow(db, { ...own, assessmentId: null, filePath: 'C:\\b.mp4', kind: 'video', source: 'converted', fps: 25, frameCount: 5, duration: 1, codec: 'h264' }, 'win32')
+    expect(db.prepare('SELECT kind, study_type, source, fps FROM recordings ORDER BY id').all()).toEqual([
+      { kind: 'image', study_type: 'ECHO', source: 'capture', fps: null },
+      { kind: 'video', study_type: null, source: 'converted', fps: 25 }
+    ])
+  })
+})
+
+describe('listedRecordingCheck (N24)', () => {
+  it('is true only for a recording the patient list shows', () => {
+    const db = library()
+    db.prepare("INSERT INTO patients (id, name) VALUES ('p1', 'Jane')").run()
+    db.prepare("INSERT INTO assessments (id, patient_id, folder_path, raw_folder_name, source_folder) VALUES (1, 'p1', 'C:\\S\\v', 'v', 'C:\\S'), (2, 'p1', 'D:\\Gone\\v', 'v', 'D:\\Gone'), (3, 'p1', 'E:\\i', 'i', NULL)").run()
+    for (const [visit, path, missing] of [[1, 'shown', null], [1, 'missing', 'kept'], [2, 'removed', null], [3, 'imported', null], [null, 'linked', null]]) {
+      db.prepare("INSERT INTO recordings (assessment_id, file_path, file_name, kind, missing) VALUES (?, ?, 'f', 'video', ?)").run(visit, `C:\\${path}.mp4`, missing)
+    }
+    const listed = listedRecordingCheck(db, ['c:\\s'], 'win32')
+    const all = ['shown', 'missing', 'removed', 'imported', 'linked', 'unknown']
+    expect(all.filter((name) => listed(`c:/${name.toUpperCase()}.mp4`))).toEqual(['shown', 'imported'])
   })
 })

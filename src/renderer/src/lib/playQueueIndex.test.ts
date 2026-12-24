@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from './playQueueIndex'
+import { capturePlace, queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from './playQueueIndex'
 
 const q = (...ids: number[]) => ids.map((id) => ({ id }))
 
@@ -42,5 +42,14 @@ describe('queueAfterRemoveAll (F51)', () => {
   })
   it('is null when nothing is left', () => {
     expect(queueAfterRemoveAll(q(5, 5), 0, 5)).toBeNull()
+  })
+})
+
+describe('capturePlace (N25)', () => {
+  it('names the occurrence that is playing, and nothing outside a playlist', () => {
+    const items = [{ id: 1 }, { id: 2 }, { id: 1 }]
+    const at = (index: number, id = 1, playlistId: number | null = 7): unknown => capturePlace({ playlistId, items, index }, id)
+    expect([0, 1, 2].map((index) => at(index))).toEqual([0, 0, 1].map((occurrence) => ({ playlistId: 7, recordingId: 1, occurrence })))
+    expect([at(0, 5), at(0, 1, null), capturePlace(null, 1)]).toEqual([null, null, null])
   })
 })

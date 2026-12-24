@@ -7,6 +7,7 @@ import {
   isInside,
   readSourceFolders,
   removeSource,
+  restoreSource,
   samePath,
   scannableUnder,
   sourceOf,
@@ -150,5 +151,14 @@ describe('scannableUnder: only what a scan finds (N17)', () => {
     expect(under('D:\\Data\\a\\b\\c\\1_2_A')).toBe(false)
     expect(under('D:\\Data\\$RECYCLE.BIN\\1_2_A')).toBe(false)
     expect(under('D:\\Data\\1_2_A\\3_4_B')).toBe(false)
+  })
+})
+
+describe('restoreSource (NT25)', () => {
+  it('puts the folder back, and refuses one that a newer source overlaps', () => {
+    expect(restoreSource(['C:\\b'], 'C:\\a', 0, 'win32')).toEqual(['C:\\a', 'C:\\b'])
+    expect(restoreSource(['C:\\A'], 'c:\\a', 0, 'win32')).toEqual(['C:\\A'])
+    expect(() => restoreSource(['C:\\a\\sub'], 'C:\\a', 0, 'win32')).toThrow('holds a source')
+    expect(() => restoreSource(['C:\\'], 'C:\\a', 0, 'win32')).toThrow('inside a source')
   })
 })

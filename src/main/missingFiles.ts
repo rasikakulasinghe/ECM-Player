@@ -16,6 +16,16 @@ import { isInside, visibleAssessment } from './sourceFolders'
 export type FolderNames = readonly string[] | 'absent' | 'unreadable'
 export type ListFolder = (folder: string) => Promise<FolderNames>
 
+/** Lists a folder through `readdir`. Only an error that proves it isn't there makes it 'absent'. */
+export async function listFolder(folder: string, readdir: (folder: string) => Promise<string[]>): Promise<FolderNames> {
+  try {
+    return await readdir(folder)
+  } catch (err) {
+    const code = (err as NodeJS.ErrnoException).code
+    return code === 'ENOENT' || code === 'ENOTDIR' ? 'absent' : 'unreadable'
+  }
+}
+
 /** 'gone' only on positive proof; anything that can't be told apart from an offline drive is 'unknown'. */
 export type DiskState = 'present' | 'gone' | 'unknown'
 
@@ -68,6 +78,11 @@ export interface MissingDeps {
   list: ListFolder
   /** The listed source folders, read again after the disk was looked at. */
   sources: () => readonly string[]
+  /**
+   * The id of the drive a folder is on, or null when the drive has none. Throws when the folder can't be asked,
+   * e.g. isn't there. Another USB stick under the same letter has another id (N7).
+   */
+  volumeOf?: (folder: string) => Promise<string | null>
   /** Recordings open on either side of the player, read just before anything is removed. */
   openIds: () => ReadonlySet<number>
   /** Removes a thumbnail or an annotation's base picture (the app's own files). A failure is ignored. */
@@ -84,6 +99,8 @@ interface FileRow {
   file_name: string
   thumb_path: string | null
   missing: Flag
+  /** The drive it was last seen on; null when no check has seen it, or the drive has no id. */
+  volume: string | null
   source_folder: string
 }
 
@@ -92,6 +109,8 @@ interface VisitRow {
   patient_id: string
   folder_path: string
   missing: Flag
+  /** The drive it was last seen on; null when no check has seen it, or the drive has no id. */
+  volume: string | null
   source_folder: string
 }
 
@@ -99,13 +118,13 @@ interface VisitRow {
 function checkable(db: Db, deps: MissingDeps): { files: FileRow[]; visits: VisitRow[] } {
   const sources = deps.sources()
   const visits = (
-    db.prepare('SELECT id, patient_id, folder_path, missing, source_folder FROM assessments WHERE source_folder IS NOT NULL').all() as VisitRow[]
+    db.prepare('SELECT id, patient_id, folder_path, missing, volume, source_folder FROM assessments WHERE source_folder IS NOT NULL').all() as VisitRow[]
   ).filter((v) => visibleAssessment(v, sources, deps.platform))
   const visitIds = new Set(visits.map((v) => v.id))
   const files = (
     db
       .prepare(
-        `SELECT r.id, r.assessment_id, r.file_path, r.file_name, r.thumb_path, r.missing, a.source_folder
+        `SELECT r.id, r.assessment_id, r.file_path, r.file_name, r.thumb_path, r.missing, r.volume, a.source_folder
            FROM recordings r JOIN assessments a ON a.id = r.assessment_id
           WHERE a.source_folder IS NOT NULL ORDER BY r.id`
       )
@@ -114,16 +133,71 @@ function checkable(db: Db, deps: MissingDeps): { files: FileRow[]; visits: Visit
   return { files, visits: visits.filter((v) => isInside(v.source_folder, v.folder_path, deps.platform)) }
 }
 
-/** Looks every row's path up on disk. Keyed by path, so a row changed meanwhile reads as 'unknown'. */
-async function lookUp(rows: { files: readonly FileRow[]; visits: readonly VisitRow[] }, deps: MissingDeps): Promise<(source: string, target: string) => DiskState> {
-  const stateOf = createDiskCheck(deps.list, deps.platform)
-  const key = (source: string, target: string): string => `${source}\u0000${target}`
-  const targets = [...rows.files.map((f) => [f.source_folder, f.file_path]), ...rows.visits.map((v) => [v.source_folder, v.folder_path])]
+/** The drive a folder is on, or that of the nearest folder above it that is there; undefined when none can be asked. */
+function createVolumeCheck(deps: MissingDeps): (source: string, target: string) => Promise<string | null | undefined> {
+  const { dirname } = (deps.platform ?? process.platform) === 'win32' ? win32 : posix
+  const asked = new Map<string, Promise<string | null | undefined>>()
+  const volumeOf = (folder: string): Promise<string | null | undefined> => {
+    let volume = asked.get(folder)
+    if (!volume) asked.set(folder, (volume = deps.volumeOf ? deps.volumeOf(folder).catch(() => undefined) : Promise.resolve(null)))
+    return volume
+  }
+  return async (source, target) => {
+    for (let folder = dirname(target); ; folder = dirname(folder)) {
+      const volume = await volumeOf(folder)
+      // The source folder itself is the last one asked.
+      if (volume !== undefined || !isInside(source, folder, deps.platform)) return volume
+    }
+  }
+}
+
+type Row = FileRow | VisitRow
+const pathOf = (row: Row): string => ('file_path' in row ? row.file_path : row.folder_path)
+
+interface Looked {
+  stateOf: (row: Row) => DiskState
+  /** The drive a row that is present was found on, when it is not the one stored for it. */
+  newVolume: (row: Row) => string | null
+}
+
+/**
+ * Looks every row's path up on disk. Keyed by path, so a row changed meanwhile reads as 'unknown'. A row is
+ * 'gone' only from the drive it was last seen on (N7): another stick under the same letter may hold the same
+ * folders, and its own files get rows of their own. One never seen by a check is 'unknown', unless it was
+ * flagged before drives were stored.
+ */
+async function lookUp(rows: { files: readonly FileRow[]; visits: readonly VisitRow[] }, deps: MissingDeps): Promise<Looked> {
+  const diskState = createDiskCheck(deps.list, deps.platform)
+  const key = (row: Row): string => `${row.source_folder}\u0000${pathOf(row)}`
+  const all: Row[] = [...rows.files, ...rows.visits]
+  const volumes = async (): Promise<Map<string, string | null | undefined>> => {
+    const volumeNear = createVolumeCheck(deps)
+    const found = new Map<string, string | null | undefined>()
+    await mapLimit(all, FOLDERS_AT_ONCE, async (row) => void found.set(key(row), await volumeNear(row.source_folder, pathOf(row))))
+    return found
+  }
+  const before = await volumes()
   const states = new Map<string, DiskState>()
-  await mapLimit(targets, FOLDERS_AT_ONCE, async ([source, target]) => {
-    states.set(key(source, target), await stateOf(source, target))
+  await mapLimit(all, FOLDERS_AT_ONCE, async (row) => {
+    states.set(key(row), await diskState(row.source_folder, pathOf(row)))
   })
-  return (source, target) => states.get(key(source, target)) ?? 'unknown'
+  const after = await volumes()
+
+  const stateOf = (row: Row): DiskState => {
+    const state = states.get(key(row)) ?? 'unknown'
+    const volume = after.get(key(row))
+    // Not there to ask, or swapped while it was looked at.
+    if (volume === undefined || before.get(key(row)) !== volume) return 'unknown'
+    if (state !== 'gone' || row.volume === volume) return state
+    return row.volume === null && (volume === null || row.missing) ? 'gone' : 'unknown'
+  }
+  return {
+    stateOf,
+    newVolume: (row) => {
+      const volume = stateOf(row) === 'present' ? (after.get(key(row)) ?? null) : null
+      return volume === row.volume ? null : volume
+    }
+  }
 }
 
 const isBookmarked = (db: Db, patientId: string): boolean =>
@@ -147,14 +221,14 @@ async function removeOwnFiles(db: Db, paths: readonly (string | null)[], deps: M
  * back is shown again. Writes nothing when nothing changed, since each write saves the whole library.
  */
 export async function checkMissing(db: Db, deps: MissingDeps): Promise<MissingCheckResult> {
-  const stateOf = await lookUp(checkable(db, deps), deps)
+  const { stateOf, newVolume } = await lookUp(checkable(db, deps), deps)
 
   // Nothing below waits, so the rows read here are the rows written.
   const { files, visits } = checkable(db, deps)
   const open = deps.openIds()
 
-  const backFiles = files.filter((f) => f.missing && stateOf(f.source_folder, f.file_path) === 'present')
-  const goneFiles = files.filter((f) => stateOf(f.source_folder, f.file_path) === 'gone')
+  const backFiles = files.filter((f) => f.missing && stateOf(f) === 'present')
+  const goneFiles = files.filter((f) => stateOf(f) === 'gone')
   const removeFiles = goneFiles.filter((f) => !open.has(f.id) && !hasSavedData(db, f.id))
   const removed = new Set(removeFiles.map((f) => f.id))
   const flagFiles = goneFiles.filter((f) => !removed.has(f.id) && !f.missing)
@@ -174,10 +248,10 @@ export async function checkMissing(db: Db, deps: MissingDeps): Promise<MissingCh
     return rows
   }
   const allHidden = (visitId: number): boolean => leftIn(visitId).every((r) => flagged.has(r.id) || (!!r.missing && !back.has(r.id)))
-  const goneVisits = visits.filter((v) => stateOf(v.source_folder, v.folder_path) === 'gone' && allHidden(v.id))
+  const goneVisits = visits.filter((v) => stateOf(v) === 'gone' && allHidden(v.id))
   const goneVisitIds = new Set(goneVisits.map((v) => v.id))
   const backVisits = visits.filter(
-    (v) => v.missing && !goneVisitIds.has(v.id) && (stateOf(v.source_folder, v.folder_path) === 'present' || !allHidden(v.id))
+    (v) => v.missing && !goneVisitIds.has(v.id) && (stateOf(v) === 'present' || !allHidden(v.id))
   )
   const backVisitIds = new Set(backVisits.map((v) => v.id))
 
@@ -203,8 +277,14 @@ export async function checkMissing(db: Db, deps: MissingDeps): Promise<MissingCh
   }
 
   const changed = [backFiles, removeFiles, flagFiles, backVisits, removeVisits, flagVisits].some((rows) => rows.length > 0)
-  if (changed) {
+  const seenFiles = files.filter((f) => newVolume(f) !== null)
+  const seenVisits = visits.filter((v) => newVolume(v) !== null)
+  if (changed || seenFiles.length > 0 || seenVisits.length > 0) {
     db.transaction(() => {
+      const seeFile = db.prepare('UPDATE recordings SET volume = ? WHERE id = ?')
+      const seeVisit = db.prepare('UPDATE assessments SET volume = ? WHERE id = ?')
+      for (const f of seenFiles) seeFile.run(newVolume(f), f.id)
+      for (const v of seenVisits) seeVisit.run(newVolume(v), v.id)
       const setFile = db.prepare('UPDATE recordings SET missing = ? WHERE id = ?')
       const setVisit = db.prepare('UPDATE assessments SET missing = ? WHERE id = ?')
       const deleteFile = db.prepare('DELETE FROM recordings WHERE id = ?')
@@ -236,17 +316,17 @@ export async function deleteMissing(db: Db, ids: MissingIds, deps: MissingDeps):
     const theirVisits = new Set(files.map((f) => f.assessment_id))
     return { files, visits: rows.visits.filter((v) => v.missing && (patientIds.has(v.patient_id) || theirVisits.has(v.id))) }
   }
-  const stateOf = await lookUp(wanted(), deps)
+  const { stateOf } = await lookUp(wanted(), deps)
 
   // Nothing below waits until the rows are gone.
   const { files, visits } = wanted()
   const open = deps.openIds()
-  const removeFiles = files.filter((f) => !open.has(f.id) && stateOf(f.source_folder, f.file_path) === 'gone')
+  const removeFiles = files.filter((f) => !open.has(f.id) && stateOf(f) === 'gone')
   const ownFiles: (string | null)[] = []
   let deletedPatients = 0
   db.transaction(() => {
     for (const f of files) {
-      if (stateOf(f.source_folder, f.file_path) === 'present') db.prepare('UPDATE recordings SET missing = NULL WHERE id = ?').run(f.id)
+      if (stateOf(f) === 'present') db.prepare('UPDATE recordings SET missing = NULL WHERE id = ?').run(f.id)
     }
     for (const f of removeFiles) {
       const base = db.prepare('SELECT base_path FROM annotations WHERE recording_id = ?').get(f.id) as { base_path: string } | undefined
@@ -257,7 +337,7 @@ export async function deleteMissing(db: Db, ids: MissingIds, deps: MissingDeps):
     }
     const touched = new Set<string>()
     for (const v of visits) {
-      const state = stateOf(v.source_folder, v.folder_path)
+      const state = stateOf(v)
       if (state === 'present') db.prepare('UPDATE assessments SET missing = NULL WHERE id = ?').run(v.id)
       if (state !== 'gone') continue
       // A bookmark not asked about keeps its patient's last visit row (see checkMissing).
@@ -348,6 +428,18 @@ export function hiddenWork(db: Db, open: ReadonlySet<number> = openIds): HiddenW
 /** Whether a bookmark's target is hidden. */
 export function markHidden(mark: { kind: string; ref_id: string }, hidden: HiddenWork): boolean {
   return mark.kind === 'patient' ? hidden.patientIds.has(mark.ref_id) : hidden.recordingIds.has(Number(mark.ref_id))
+}
+
+/** The bookmarks to list: none of a missing recording or patient (guide §1). */
+export function shownMarkRows<T extends { kind: string; ref_id: string }>(db: Db): T[] {
+  const hidden = hiddenWork(db)
+  return (db.prepare('SELECT * FROM marks ORDER BY created_at DESC').all() as T[]).filter((row) => !markHidden(row, hidden))
+}
+
+/** The notes to list under "All videos": none of a missing recording (guide §1). */
+export function shownNoteRows<T extends { recording_id: number }>(db: Db): T[] {
+  const { recordingIds: hidden } = hiddenWork(db)
+  return (db.prepare('SELECT * FROM video_notes ORDER BY recording_id, frame').all() as T[]).filter((row) => !hidden.has(row.recording_id))
 }
 
 /** Those of `ids` still in the library and not hidden (a Play all queue keeps only these). */

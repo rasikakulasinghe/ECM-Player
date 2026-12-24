@@ -43,6 +43,7 @@ import { captureSnapshot, registerDrawingSide, restoreFromHandoff, takeHandoff, 
 import { keySide, leavePromptAfter, playAllPictureSeconds, stageEscLayer } from '../lib/stageRules'
 import { canvasToPng, composeFrame, framePng, loadImage } from '../lib/frameCapture'
 import { undoCaptureThroughGuard } from '../lib/captureUndo'
+import { capturePlace } from '../lib/playQueueIndex'
 
 const SAVE_WARNING_TEXT: Record<SaveWarning, string> = {
   'not-in-library': 'not added to the library (it won’t show in the file list)',
@@ -766,9 +767,10 @@ export default function Stage(): JSX.Element {
     const capture = comparePanelRef.current?.getCaptureSource()
     if (!target || !capture || !capture.width || !capture.height) return false
     const frame = target.fps ? Math.round(capture.currentTime * target.fps) : 0
+    const place = capturePlace(useAppStore.getState().playQueue, target.id)
     framePng({ source: capture.el, width: capture.width, height: capture.height, filter: capture.filter, shapes: capture.burnedShapes })
       .then((buf) => window.api.library.saveCapture(target.id, frame, buf))
-      .then((res) => onCaptureSaved(res, target.id))
+      .then((res) => onCaptureSaved(res, place))
       .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
     return true
   }
@@ -831,7 +833,7 @@ export default function Stage(): JSX.Element {
 
       void canvasToPng(canvas)
         .then((buf) => window.api.library.saveCompareFrame(selectedRecording.id, frame, buf))
-        .then((res) => onCaptureSaved(res, -1, 'Saved combined frame'))
+        .then((res) => onCaptureSaved(res, null, 'Saved combined frame'))
         .catch((err) => showToast(`Could not save combined frame: ${cleanIpcError(err)}`))
     } catch (err) {
       showToast(`Could not capture this frame: ${(err as Error).message}`)
@@ -866,10 +868,11 @@ export default function Stage(): JSX.Element {
     // the picture as it is saved in either mode (drawings not yet saved are never part of C).
     const burned = img && picture.showsBase ? [...savedShapesById.values()] : undefined
     const recordingId = selectedRecording.id
+    const place = capturePlace(useAppStore.getState().playQueue, recordingId)
     // The on-screen brightness/contrast is baked in, so the saved PNG matches what's visible.
     framePng({ source, width, height, filter: picture.filter, shapes: burned })
       .then((buf) => window.api.library.saveCapture(recordingId, frame, buf))
-      .then((res) => onCaptureSaved(res, recordingId))
+      .then((res) => onCaptureSaved(res, place))
       .catch((err) => showToast(`Could not save frame: ${cleanIpcError(err)}`))
   }
 
@@ -878,15 +881,14 @@ export default function Stage(): JSX.Element {
    * message with Undo for 6 seconds, and (while playing a playlist) the new
    * picture is added to that playlist right after its video.
    */
-  async function onCaptureSaved(res: SaveResult, sourceRecordingId: number, label = 'Saved frame'): Promise<void> {
+  async function onCaptureSaved(res: SaveResult, place: ReturnType<typeof capturePlace>, label = 'Saved frame'): Promise<void> {
     setFlashKey((k) => k + 1)
     const { path, warnings = [], recordingId } = res
-    const q = useAppStore.getState().playQueue
     let playlistNote = ''
     // A drop's queue (no playlist) is left as it is.
-    if (recordingId !== undefined && q && q.playlistId !== null && q.items.some((r) => r.id === sourceRecordingId)) {
+    if (recordingId !== undefined && place) {
       try {
-        await window.api.playlists.insertRecordingAfter(q.playlistId, sourceRecordingId, recordingId)
+        await window.api.playlists.insertRecordingAfter(place.playlistId, place.recordingId, recordingId, place.occurrence)
         // Re-read from the saved playlist so the queue and the next Play all agree on the order.
         await useAppStore.getState().reloadPlayQueue()
       } catch (err) {

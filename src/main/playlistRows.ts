@@ -1,6 +1,7 @@
+import { posix, win32 } from 'node:path'
 import type { PlaylistItemNode } from '@shared/types'
 import type { Db } from './dbWrap'
-import { rewritePathPrefix } from './playlistTree'
+import { rewritePathPrefix, wouldCreateCycle } from './playlistTree'
 
 // Electron-free playlist row writes, so they can be unit-tested against sql.js (T1, T2).
 
@@ -8,29 +9,40 @@ type ItemRow = { id: number; parent_group_id: number | null; position: number; k
 
 /** The position after the last item under `parentGroupId` (top level when null). */
 export function nextPosition(db: Db, playlistId: number, parentGroupId: number | null): number {
-  const rows = (
-    parentGroupId === null
-      ? db.prepare('SELECT position FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS NULL').all(playlistId)
-      : db.prepare('SELECT position FROM playlist_items WHERE playlist_id = ? AND parent_group_id = ?').all(playlistId, parentGroupId)
-  ) as { position: number }[]
-  return rows.reduce((max, r) => Math.max(max, r.position), -1) + 1
+  const row = db.prepare('SELECT MAX(position) AS last FROM playlist_items WHERE playlist_id = ? AND parent_group_id IS ?').get(playlistId, parentGroupId) as { last: number | null }
+  return (row.last ?? -1) + 1
 }
 
 const itemById = (db: Db, id: number): ItemRow | undefined =>
   db.prepare('SELECT id, parent_group_id, position, kind, playlist_id, folder_path FROM playlist_items WHERE id = ?').get(id) as ItemRow | undefined
 
+/** The playlist's rows of one recording, in the order the tree shows them. */
+function rowsOfRecording(db: Db, playlistId: number, recordingId: number): ItemRow[] {
+  const all = db.prepare('SELECT id, parent_group_id, position, kind, playlist_id, folder_path, recording_id FROM playlist_items WHERE playlist_id = ?').all(playlistId) as (ItemRow & {
+    recording_id: number | null
+  })[]
+  const byParent = childrenByParent(all)
+  const out: ItemRow[] = []
+  const walk = (parentId: number | null): void => {
+    for (const row of byParent.get(parentId) ?? []) {
+      if (row.kind === 'recording' && row.recording_id === recordingId) out.push(row)
+      walk(row.id)
+    }
+  }
+  walk(null)
+  return out
+}
+
 /**
- * Inserts `recordingId` right after the first playlist row for `afterRecordingId` (guide §5: a capture made
- * while playing a playlist goes right after its video); later siblings shift down by one. A row inside a
- * linked folder -- at any depth -- is owned by that folder's rescans, so the capture goes after the
- * outermost linked folder instead (F2). Falls back to appending at the top level.
+ * Inserts `recordingId` right after the row for `afterRecordingId` that is playing (guide §5: a capture made
+ * while playing a playlist goes right after its video); later siblings shift down by one. `occurrence` says
+ * which one when the playlist holds it more than once: 0 is the first in tree order, as in the Play all
+ * queue (N25). A row inside a linked folder -- at any depth -- is owned by that folder's rescans, so the capture
+ * goes after the outermost linked folder instead (F2). Falls back to appending at the top level.
  */
-export function insertRecordingAfterRows(db: Db, playlistId: number, afterRecordingId: number, recordingId: number): void {
-  let anchor = db
-    .prepare(
-      "SELECT id, parent_group_id, position, kind, playlist_id, folder_path FROM playlist_items WHERE playlist_id = ? AND kind = 'recording' AND recording_id = ? ORDER BY position LIMIT 1"
-    )
-    .get(playlistId, afterRecordingId) as ItemRow | undefined
+export function insertRecordingAfterRows(db: Db, playlistId: number, afterRecordingId: number, recordingId: number, occurrence = 0): void {
+  const places = rowsOfRecording(db, playlistId, afterRecordingId)
+  let anchor: ItemRow | undefined = places[occurrence] ?? places[0]
   // Climb to the outermost linked folder above the row (a broken, looping chain stops the climb).
   const seen = new Set<number>()
   for (let cursor = anchor; cursor && cursor.parent_group_id !== null && !seen.has(cursor.id); ) {
@@ -145,6 +157,23 @@ export function moveItemRow(db: Db, itemId: number, direction: 'up' | 'down', hi
   })
 }
 
+/**
+ * Moves an item to the end of a group, or (null) back to the playlist's top level (F87). Does nothing for a file
+ * inside a linked folder, which follows the folder (guide §11), for a target that is not a group of the same
+ * playlist, and for a group into itself or one inside it (A-19, E-23).
+ */
+export function moveItemToGroupRow(db: Db, itemId: number, groupId: number | null): void {
+  const item = itemById(db, itemId)
+  if (!item || groupId === item.parent_group_id) return
+  if (item.parent_group_id !== null && itemById(db, item.parent_group_id)?.kind === 'linked_folder') return
+  if (groupId !== null) {
+    const group = itemById(db, groupId)
+    if (!group || group.kind !== 'group' || group.playlist_id !== item.playlist_id) return
+    if (wouldCreateCycle((id) => itemById(db, id)?.parent_group_id ?? null, itemId, groupId)) return
+  }
+  db.prepare('UPDATE playlist_items SET parent_group_id = ?, position = ? WHERE id = ?').run(groupId, nextPosition(db, item.playlist_id, groupId), itemId)
+}
+
 const ITEM_KINDS: readonly unknown[] = ['recording', 'group', 'linked_folder']
 
 function isSnapshotItem(value: unknown): value is PlaylistItemNode {
@@ -222,25 +251,32 @@ export type PlannedFolderEntry =
  * One folder level of a linked-folder sync, in one transaction: adds a row for each new subfolder and each
  * file not already a child of `parentItemId` (matched by recording id, or by `pathKey` of a subfolder path),
  * so re-running it on a rescan only adds what's new. `addedAt` (set only on a rescan) marks new rows NEW.
- * `recordingFor` finds or inserts the file's recording row (null: skipped). Returns what it did.
+ * `recordingFor` finds or inserts the file's recording row (null: skipped). Returns what it did, or null,
+ * having written nothing, when `parentItemId` is gone or was pointed at another folder during the scan (N21).
  */
 export function writeFolderLevel(
   db: Db,
   args: {
     playlistId: number
     parentItemId: number
+    /** The folder that was listed. */
+    folderPath: string
     planned: readonly PlannedFolderEntry[]
     addedAt: string | null
     keyOf: (path: string) => string
     recordingFor: (entry: PlannedFolderEntry & { type: 'file' }) => { id: number } | null
   }
-): { added: number; subfolders: { id: number; fullPath: string }[]; skipped: string[] } {
-  const { playlistId, parentItemId, planned, addedAt, keyOf, recordingFor } = args
+): { added: number; subfolders: { id: number; fullPath: string }[]; skipped: string[] } | null {
+  const { playlistId, parentItemId, folderPath, planned, addedAt, keyOf, recordingFor } = args
   const subfolders: { id: number; fullPath: string }[] = []
   const skipped: string[] = []
   // Children are re-read inside the transaction, so a scan that finished meanwhile is never duplicated (A-50).
   const added = db.transaction(() => {
+    const parent = itemById(db, parentItemId)
+    if (!parent || parent.folder_path === null || keyOf(parent.folder_path) !== keyOf(folderPath)) return null
     let count = 0
+    // Once, then counted up: asking for every file made a big folder take minutes (N20).
+    let position = nextPosition(db, playlistId, parentItemId)
     const existingChildren = db.prepare('SELECT kind, recording_id, folder_path, id FROM playlist_items WHERE parent_group_id = ?').all(parentItemId) as {
       id: number
       kind: string
@@ -261,7 +297,7 @@ export function writeFolderLevel(
             .prepare(
               'INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, name, folder_path, linked_at, added_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?)'
             )
-            .run(playlistId, parentItemId, nextPosition(db, playlistId, parentItemId), 'linked_folder', entry.name, entry.fullPath, new Date().toISOString(), addedAt)
+            .run(playlistId, parentItemId, position++, 'linked_folder', entry.name, entry.fullPath, new Date().toISOString(), addedAt)
           childItemId = Number(info.lastInsertRowid)
           existingFolderByPath.set(keyOf(entry.fullPath), childItemId)
           count++
@@ -280,7 +316,7 @@ export function writeFolderLevel(
           db.prepare('INSERT INTO playlist_items (playlist_id, parent_group_id, position, kind, recording_id, added_at) VALUES (?, ?, ?, ?, ?, ?)').run(
             playlistId,
             parentItemId,
-            nextPosition(db, playlistId, parentItemId),
+            position++,
             'recording',
             recording.id,
             addedAt
@@ -294,5 +330,26 @@ export function writeFolderLevel(
     }
     return count
   })
-  return { added, subfolders, skipped }
+  return added === null ? null : { added, subfolders, skipped }
+}
+
+/** The recordings a playlist holds. By subquery, not one parameter per item: SQLite allows only so many (N20). */
+export function playlistRecordingRows<T>(db: Db, playlistId: number): T[] {
+  return db.prepare('SELECT * FROM recordings WHERE id IN (SELECT recording_id FROM playlist_items WHERE playlist_id = ?)').all(playlistId) as T[]
+}
+
+/**
+ * The path and name of a folder being linked. Kept as the user chose it: the real path of a mapped drive is
+ * \\server\share, under which none of the library's recordings are stored, so each would be added again (N22).
+ */
+export function linkedFolderPlace(chosen: string, platform: string = process.platform): { path: string; name: string } {
+  const { basename, resolve } = platform === 'win32' ? win32 : posix
+  const path = resolve(chosen)
+  // A whole drive has no name of its own.
+  return { path, name: basename(path) || path }
+}
+
+/** Stamps a linked folder as scanned, unless it was pointed at another folder during that scan (N21). */
+export function markLinkedFolderScanned(db: Db, itemId: number, folderPath: string, at: string): void {
+  db.prepare('UPDATE playlist_items SET linked_at = ? WHERE id = ? AND folder_path = ?').run(at, itemId, folderPath)
 }
