@@ -11,6 +11,7 @@ import { runWatched } from './watchedRun'
 import { parseProbe, type ProbeResult } from './probeParse'
 import {
   EVEN_SIZE_FILTER,
+  cleanVideoArgs,
   convertArgs,
   execOptions,
   imageThumbnailArgs,
@@ -18,6 +19,7 @@ import {
   quiet,
   rawEncodeArgs,
   runAttempts,
+  streamHashArgs,
   videoThumbnailAttempts,
   type RawFrameFormat
 } from './ffmpegExec'
@@ -241,6 +243,25 @@ export async function convert(inputPath: string, outputPath: string, options: Co
   const { args, finalOutput } = convertArgs(inputPath, outputPath, options)
   await runEncode(args, inputPath, options)
   return { outputPath: options.format === 'png-sequence' ? outputPath : finalOutput }
+}
+
+/**
+ * Copies a video's streams, untouched, into a new file without any tags, and checks that the copy holds
+ * exactly the same compressed data (N52). Rejects when either isn't possible; `outputPath` may then be partly written.
+ */
+export async function copyVideoWithoutTags(inputPath: string, outputPath: string, extension: string, signal?: AbortSignal): Promise<void> {
+  const args = cleanVideoArgs(inputPath, outputPath, extension)
+  if (!args) throw new Error('Unknown kind of video file.')
+  await runWatched(
+    (runSignal) => {
+      const pending = execFileAsync(ffmpegPath, [...PROGRESS_ARGS, ...args], execOptions('encode', runSignal))
+      return { done: pending, stdout: pending.child.stdout }
+    },
+    { signal }
+  )
+  const streams = async (path: string): Promise<string> => (await execFileAsync(ffmpegPath, streamHashArgs(path), execOptions('streamHash', signal))).stdout.trim()
+  const original = await streams(inputPath)
+  if (!original || original !== (await streams(outputPath))) throw new Error('The copy without tags does not hold the same video.')
 }
 
 // DICOM intermediate helpers ---------------------------------------------

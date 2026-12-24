@@ -449,6 +449,8 @@ export interface ExportResult {
   totalBytes: number
   /** Ticked files left out because they're missing on this computer, named as in summary.txt (masked with names hidden). */
   missingFiles: string[]
+  /** Names hidden: ticked files left out because names stored inside them could not be removed, named the same way. */
+  uncleanedFiles: string[]
 }
 
 /** Pushed from the main process during `export:run` via `export:progress`. */

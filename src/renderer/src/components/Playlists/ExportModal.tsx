@@ -178,6 +178,11 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
               ? 'Confirm the drive is kept safe, or turn on Hide patient names'
               : null
 
+  const leftOut = [
+    { why: 'missing on this computer', names: result?.missingFiles ?? [] },
+    { why: 'names stored inside could not be removed', names: result?.uncleanedFiles ?? [] }
+  ].filter((group) => group.names.length > 0)
+
   async function pickDestination(): Promise<void> {
     try {
       const folder = await window.api.export.selectDestination()
@@ -234,20 +239,20 @@ export default function ExportModal({ initialPlaylistId, onClose }: { initialPla
               {result.fileCount} file{result.fileCount === 1 ? '' : 's'} &middot; {formatBytes(result.totalBytes)}
             </div>
             <div style={{ fontSize: 13, color: 'var(--text-muted)', wordBreak: 'break-all' }}><Masked text={result.destinationPath} /></div>
-            {result.missingFiles.length > 0 ? (
-              <div role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: 13 }}>
+            {leftOut.map(({ why, names }) => (
+              <div key={why} role="status" style={{ padding: '10px 12px', borderRadius: 8, border: '1px solid var(--warning)', color: 'var(--warning)', fontSize: 13 }}>
                 <div style={{ fontWeight: 600, marginBottom: 4 }}>
-                  {result.missingFiles.length} file{result.missingFiles.length === 1 ? '' : 's'} left out (missing on this computer)
+                  {names.length} file{names.length === 1 ? '' : 's'} left out ({why})
                 </div>
                 <ul style={{ margin: 0, paddingLeft: 18, maxHeight: 140, overflow: 'auto' }}>
-                  {result.missingFiles.map((name, i) => (
+                  {names.map((name, i) => (
                     <li key={i}>
                       <Masked text={name} />
                     </li>
                   ))}
                 </ul>
               </div>
-            ) : null}
+            ))}
             <div style={{ display: 'flex', justifyContent: 'flex-end' }}>
               <button type="button" className="btn btn-primary" onClick={onClose}>
                 Done

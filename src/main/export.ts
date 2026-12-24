@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { existsSync, mkdirSync, promises as fsp, statfsSync, statSync, writeFileSync } from 'node:fs'
-import { join } from 'node:path'
+import { dirname, extname, join } from 'node:path'
 import { getDb, getSetting } from './db'
 import { getPlaylistTree } from './playlists'
 import type { AnnotationView, ExportPlaylistOption, ExportPreflight, ExportProgress, ExportRequest, ExportResult, PlaylistItemNode, Recording } from '@shared/types'
@@ -8,14 +8,24 @@ import { parseAnnotationView } from '@shared/annotationView'
 import { folderNameProblem, suggestedFolderName } from '@shared/exportName'
 import { exportCopyPlan, exportPatientRecords, hasFilesToCopy, maskShapesJson, neededBytes, perCopyEntries, pruneExcluded } from '@shared/exportContents'
 import { exportNeedsSafety } from '@shared/exportSafety'
+import { CannotCleanError, copyVerified, writeCleanCopy, writeCleanPicture, type CleanDeps } from './exportClean'
+import { copyVideoWithoutTags } from './ffmpeg'
 import { createExportNamer, createPatientLabeler, longestExportPath, MAX_EXPORT_PATH, playlistFolderNames, slug } from './exportNaming'
 import { withRegisteredPartial } from './partials'
 import { exportFileMarks, exportPatientMarks, exportVideoNotes } from './exportMarks'
 import { renamePartFolderToFinal, reservePartFolder, sha1Stream } from './partFiles'
+import { renameWithRetry } from './renameRetry'
 
-/** Streamed SHA-1 (A-15: never the whole file in memory); '' when unreadable, which Import reports as damaged. */
-async function sha1File(filePath: string): Promise<string> {
-  return sha1Stream(filePath).catch(() => '')
+const cleanDeps: CleanDeps = {
+  copyVideo: copyVideoWithoutTags,
+  freeBytes: (path) => {
+    try {
+      const s = statfsSync(dirname(path))
+      return Number(s.bavail) * Number(s.bsize)
+    } catch {
+      return null
+    }
+  }
 }
 
 interface PatientRow {
@@ -108,7 +118,8 @@ export function exportPreflight(destinationFolder: string | null, playlistIds: n
  */
 export async function runExport(
   request: ExportRequest,
-  onProgress?: (progress: ExportProgress) => void
+  onProgress?: (progress: ExportProgress) => void,
+  signal?: AbortSignal
 ): Promise<ExportResult> {
   const { playlistIds, destinationFolder } = request
   // D4: the stored Hide patient names setting wins over whatever the renderer sent.
@@ -219,11 +230,43 @@ export async function runExport(
     const totalToCopy = plans.reduce((n, plan) => n + plan.present.length, 0)
     let copiedSoFar = 0
 
-    async function copyRecording(recording: Recording, playlistFolder: string): Promise<string> {
+    // Names hidden: files whose stored names can't be removed (N52). They leave no trace in the package but
+    // a line in summary.txt; a file is cleaned once, and a second playlist gets a copy of the clean one.
+    const uncleaned = new Map<number, Recording>()
+    const cleanCopies = new Map<number, string>()
+    const scratch = join(root, 'cleaning.part')
+
+    /** Cleans `recording` into `scratch`; its checksum, or null when it has to be left out. */
+    async function cleanToScratch(recording: Recording): Promise<string | null> {
+      try {
+        return await writeCleanCopy({ path: recording.filePath, kind: recording.kind, extension: extname(recording.filePath) }, scratch, cleanDeps, signal)
+      } catch (err) {
+        if (!(err instanceof CannotCleanError)) throw err
+        // Local log only, without the file's name.
+        console.warn(`[export] recording ${recording.id} left out, its tags could not be removed: ${err.name}`)
+        uncleaned.set(recording.id, recording)
+        return null
+      }
+    }
+
+    /** Copies the file into the playlist's folder; its path in the package, or null when it has to be left out. */
+    async function copyRecording(recording: Recording, playlistFolder: string): Promise<string | null> {
       const key = `${playlistFolder}\u0000${recording.id}`
       const existing = copiesByKey.get(key)
       if (existing) return existing
+      if (uncleaned.has(recording.id)) return null
 
+      const cleanSource = cleanCopies.get(recording.id)
+      let scratchSha1: string | null = null
+      if (hidePatientNames && !cleanSource) {
+        scratchSha1 = await cleanToScratch(recording)
+        if (scratchSha1 === null) {
+          emit({ phase: 'copying', current: ++copiedSoFar, total: totalToCopy, label: 'Left out' })
+          return null
+        }
+      }
+
+      // Only now: a patient whose files are all left out gets no label, so they are not in patients.json either.
       const identity = labelFor(patientForRecording(recording))
       const patientFolder = slug(identity.folderName)
       const folder = join(root, 'media', playlistFolder, patientFolder, recording.kind)
@@ -232,12 +275,19 @@ export async function runExport(
       const destPath = join(folder, namer.mediaFileName(recording, identity.id))
       // Async so the main process (and the progress bar) keeps running during big copies (E-32).
       // Only files found on disk get here; one that vanished since throws and the export is undone.
-      await fsp.copyFile(recording.filePath, destPath)
+      let sha1: string
+      if (scratchSha1 !== null) {
+        await renameWithRetry(scratch, destPath)
+        sha1 = scratchSha1
+        cleanCopies.set(recording.id, destPath)
+      } else {
+        sha1 = await copyVerified(cleanSource ?? recording.filePath, destPath)
+      }
       fileCount++
       totalBytes += fileSize(destPath)
 
       const relative = destPath.slice(root.length + 1).replace(/\\/g, '/')
-      checksums[relative] = await sha1File(destPath)
+      checksums[relative] = sha1
       // The exported patient id (the anonymised label when names are hidden), so Import matches by id.
       mediaPatients[relative] = identity.id
       copiesByKey.set(key, relative)
@@ -255,6 +305,7 @@ export async function runExport(
           // A file missing on this computer has no entry at all (it's listed in summary.txt instead).
           if (!isOnDisk(item.recording)) continue
           const mediaPath = await copyRecording(item.recording, playlistFolder)
+          if (mediaPath === null) continue
           out.push({ kind: 'recording', name: namer.recordingItemName(item.recording.fileName, mediaPath), mediaPath })
         } else {
           out.push({ kind: item.kind, name: namer.itemName(item.name), children: await serializeItems(item.children, playlistFolder) })
@@ -269,6 +320,10 @@ export async function runExport(
       const items = await serializeItems(playlist.items, playlistFolders[index])
       writeFileSync(join(root, 'playlists', fileName), JSON.stringify({ name: playlistNamesOut[index], items }, null, 2))
       playlistManifests.push({ name: playlistNamesOut[index], fileName: `playlists/${fileName}` })
+    }
+
+    if (fileCount === 0) {
+      throw new Error('Nothing was exported: names stored inside the ticked files could not be removed, so with names hidden they are all left out.')
     }
 
     // Patients in the package, and the real id -> exported id mapping that patient bookmarks use too.
@@ -320,6 +375,7 @@ export async function runExport(
     const includeAnnotations = request.includeAnnotations !== false
     const annotationsOut: { mediaPath: string; shapesJson: string; basePath: string; view?: AnnotationView }[] = []
     let annotationsSkipped = 0
+    let annotationsUncleaned = 0
     if (includeAnnotations && recordingIds.length > 0) {
       const placeholders = recordingIds.map(() => '?').join(',')
       const rows = getDb()
@@ -332,10 +388,20 @@ export async function runExport(
         }
         mkdirSync(join(root, 'annotations'), { recursive: true })
         const baseRel = `annotations/${row.recording_id}.png`
-        await fsp.copyFile(row.base_path, join(root, baseRel))
+        if (hidePatientNames) {
+          // A base can be a copy of an original picture, tags and all.
+          try {
+            checksums[baseRel] = await writeCleanPicture(row.base_path, join(root, baseRel))
+          } catch (err) {
+            if (!(err instanceof CannotCleanError)) throw err
+            annotationsUncleaned++
+            continue
+          }
+        } else {
+          checksums[baseRel] = await copyVerified(row.base_path, join(root, baseRel))
+        }
         fileCount++
         totalBytes += fileSize(join(root, baseRel))
-        checksums[baseRel] = await sha1File(join(root, baseRel))
         // D9: the brightness/contrast baked into the picture travels with its drawings.
         const view = parseAnnotationView(row.view_json)
         for (const mediaPath of copiesByRecordingId.get(row.recording_id) ?? [])
@@ -374,7 +440,7 @@ export async function runExport(
       `Exported: ${new Date(manifest.exportedAt).toLocaleString()}`,
       `Files: ${fileCount} (${(totalBytes / (1024 * 1024)).toFixed(1)} MB)`,
       `Patients: ${patientsOut.length}${hidePatientNames ? ' (names hidden)' : ''}`,
-      `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'} · Annotations: ${includeAnnotations ? `${annotationsOut.length}${annotationsSkipped ? ` (${annotationsSkipped} left out: original picture missing)` : ''}` : 'not included'}`,
+      `Notes: ${includeNotes ? notesOut.length : 'not included'} · Bookmarks: ${includeBookmarks ? bookmarksOut.length : 'not included'} · Annotations: ${includeAnnotations ? `${annotationsOut.length}${annotationsSkipped ? ` (${annotationsSkipped} left out: original picture missing)` : ''}${annotationsUncleaned ? ` (${annotationsUncleaned} left out: names stored inside the original picture could not be removed)` : ''}` : 'not included'}`,
       ''
     ]
     // With names hidden, file names are left out of this readable file and group/folder names are masked.
@@ -395,8 +461,8 @@ export async function runExport(
       for (const item of items) {
         const pad = '  '.repeat(depth)
         if (item.kind === 'recording' && item.recording) {
-          // Missing files aren't in the package; they're listed under "Left out (missing)" below.
-          if (isOnDisk(item.recording)) lines.push(`${pad}- ${fileLabel(item.recording)}`)
+          // Files left out aren't in the package; they're listed under "Left out" below.
+          if (exportedRecordingIds.has(item.recording.id)) lines.push(`${pad}- ${fileLabel(item.recording)}`)
         } else {
           const label = namer.summaryLabel(item.kind, item.name)
           lines.push(`${pad}+ ${label}${item.kind === 'linked_folder' ? ' (folder)' : ''}`)
@@ -424,6 +490,12 @@ export async function runExport(
       for (const name of missingFiles) lines.push(`  - ${name}`)
       lines.push('')
     }
+    const uncleanedFiles = [...uncleaned.values()].map(fileLabel)
+    if (uncleanedFiles.length > 0) {
+      lines.push(`Left out (names stored inside the file could not be removed): ${uncleanedFiles.length}`)
+      for (const name of uncleanedFiles) lines.push(`  - ${name}`)
+      lines.push('')
+    }
     // F43: items whose recording was removed from the library are counted, not dropped silently.
     const unavailable = plans.reduce((sum, plan) => sum + plan.unavailable, 0)
     if (unavailable > 0) {
@@ -433,6 +505,6 @@ export async function runExport(
     writeFileSync(join(root, 'summary.txt'), lines.join('\r\n'))
 
     emit({ phase: 'done', current: totalToCopy, total: totalToCopy, label: 'Done' })
-    return { destinationPath: root, fileCount, totalBytes, missingFiles }
+    return { destinationPath: root, fileCount, totalBytes, missingFiles, uncleanedFiles }
   }
 }

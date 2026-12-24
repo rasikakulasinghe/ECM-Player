@@ -25,8 +25,9 @@ export const MAX_BUFFER = 64 * 1024 * 1024
  * - `dicomEncode`: a DICOM series' intermediate (an MP4, or the lossless MKV archive); long, but a hung
  *   ffmpeg is stopped by the stall watchdog, and killed after 30 minutes in any case.
  * - `proxy`: the playback proxy of a recording Chromium can't play; killed after two hours.
+ * - `streamHash`: reads a whole video to compare it with its copy, never decoding it; killed after two hours.
  */
-export type ExecKind = 'probe' | 'encoders' | 'thumbnail' | 'encode' | 'dicomEncode' | 'proxy'
+export type ExecKind = 'probe' | 'encoders' | 'thumbnail' | 'encode' | 'dicomEncode' | 'proxy' | 'streamHash'
 
 const TIMEOUT_MS: Record<ExecKind, number> = {
   probe: 60_000,
@@ -35,7 +36,8 @@ const TIMEOUT_MS: Record<ExecKind, number> = {
   encode: 0,
   dicomEncode: 30 * 60_000,
   // The playback proxy of a long recording can take a while; a hung one is killed after two hours.
-  proxy: 2 * 60 * 60_000
+  proxy: 2 * 60 * 60_000,
+  streamHash: 2 * 60 * 60_000
 }
 
 export interface ExecOptions {
@@ -120,6 +122,29 @@ export function convertArgs(inputPath: string, outputPath: string, options: Conv
   args.push(...partContainerArgs(finalOutput, options.format))
   args.push(finalOutput)
   return { args, finalOutput }
+}
+
+/** What a tag-free copy carries over: every picture stream that is not cover art, and the sound, as they are. */
+const PLAYED_STREAMS: readonly string[] = ['-map', '0:V', '-map', '0:a?', '-c', 'copy']
+
+/** ffmpeg's container for a video extension the library accepts. */
+const CONTAINERS: Record<string, string> = { '.avi': 'avi', '.mp4': 'mp4', '.mov': 'mov', '.mkv': 'matroska', '.webm': 'webm' }
+
+/**
+ * ffmpeg arguments that copy a video into the same kind of file without re-encoding and without anything a
+ * name could be stored in (N52): no tags of the file or its streams, chapters, cover art, subtitles, data or
+ * attachments. `+bitexact` leaves out the writer's name and random ids, so the same video always gives the
+ * same bytes. The container is named, as `output` is a scratch name. Null for an unknown extension.
+ */
+export function cleanVideoArgs(input: string, output: string, extension: string): string[] | null {
+  const container = CONTAINERS[extension.toLowerCase()]
+  if (!container) return null
+  return quiet(['-y', '-i', input, ...PLAYED_STREAMS, '-map_metadata', '-1', '-map_chapters', '-1', '-fflags', '+bitexact', '-f', container, output])
+}
+
+/** ffmpeg arguments that print a checksum of each stream `cleanVideoArgs` copies, over its compressed data. */
+export function streamHashArgs(input: string): string[] {
+  return quiet(['-i', input, ...PLAYED_STREAMS, '-f', 'streamhash', '-hash', 'sha256', 'pipe:1'])
 }
 
 /**

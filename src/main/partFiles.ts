@@ -117,7 +117,7 @@ export async function copyViaPart(sourcePath: string, destPath: string, expected
 }
 
 /** Flushes a written file to disk before it is renamed into place (F7), so a power loss can't leave an empty file. */
-async function fsyncPath(path: string): Promise<void> {
+export async function fsyncPath(path: string): Promise<void> {
   const handle = await fsp.open(path, 'r+')
   try {
     await handle.sync()

@@ -18,6 +18,8 @@ let activeTransfers = 0
 const runningTransfers = new Set<Promise<unknown>>()
 /** Set on quit: the next progress step of every run throws, so each run undoes its own partial work (F20). */
 let stopping = false
+/** Aborted on quit too: ends a video copy ffmpeg is in the middle of. */
+const stopSignal = new AbortController()
 
 /** True while an export or import run is in progress. */
 export function isTransferActive(): boolean {
@@ -31,6 +33,7 @@ export function isTransferActive(): boolean {
  */
 export async function stopTransfers(timeoutMs: number): Promise<void> {
   stopping = true
+  stopSignal.abort()
   if (runningTransfers.size === 0) return
   let timer: NodeJS.Timeout | undefined
   await Promise.race([
@@ -79,7 +82,7 @@ export function registerExportHandlers(getWindow: () => BrowserWindow | null): v
     exportPreflight(destinationFolder, playlistIds, excludedItemIds)
   )
   ipcMain.handle('export:run', async (_event, request: ExportRequest): Promise<ExportResult> =>
-    tracked(() => runExport(request, progressTo(getWindow, 'export:progress')))
+    tracked(() => runExport(request, progressTo(getWindow, 'export:progress'), stopSignal.signal))
   )
 
   // Import --------------------------------------------------------------

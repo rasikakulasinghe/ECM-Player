@@ -550,13 +550,13 @@ Before teaching or sharing your screen, turn on **Hide patient names by default*
 
 ## 14. Sending a teaching set to another computer (Export)
 
-Export saves the playlists you choose into **one folder** that you can copy to a USB stick or a shared drive. The folder holds the original videos and pictures, unchanged and arranged like your playlists, plus files with your notes, bookmarks, annotations and playlists (`export.json` and others) and a plain `summary.txt` you can read.
+Export saves the playlists you choose into **one folder** that you can copy to a USB stick or a shared drive. The folder holds the original videos and pictures, arranged like your playlists and unchanged (except for hidden names, step 5), plus files with your notes, bookmarks, annotations and playlists (`export.json` and others) and a plain `summary.txt` you can read.
 
 1. Click **Export…** at the top right (or right-click a playlist and choose **Export…**).
 2. **Playlists to export:** tick one or more playlists.
 3. **Contents:** every group, linked folder and file of the ticked playlists has a tick box. Untick anything you want to leave out; unticking a group or folder unticks everything inside it.
 4. **Your data:** video notes, bookmarks and annotations (pictures saved with your drawings). Untick a type to leave it out. Tags and player view settings are not part of exports yet.
-5. **Hide patient names:** turn it on before sharing outside your team. Names become Patient 01, 02… and folder names P01, P02…. A patient's name or ID written in video note or bookmark text is replaced by "Patient" too, but only names and IDs of patients in your library are found, so still check the text. While Hide patient names is on in Settings, this box is always ticked.
+5. **Hide patient names:** turn it on before sharing outside your team. Names become Patient 01, 02… and folder names P01, P02…. A patient's name or ID written in video note or bookmark text is replaced by "Patient" too, but only names and IDs of patients in your library are found, so still check the text. Names stored inside the video and picture files (titles, comments, camera details) are removed from the copies too, without changing the picture or the sound; your own files stay as they are. A file this can't be done for is left out, and is listed on the result screen and in `summary.txt`. Text that is part of the picture itself, such as a name the echo machine drew on the screen, is **not** removed, so look at the recordings before you share them. While Hide patient names is on in Settings, this box is always ticked.
 6. Under **Save to**, choose the place with **Browse…** and check the **Folder name**.
 7. Check the numbers along the bottom (playlists, files and total size), then click **Export**.
 
