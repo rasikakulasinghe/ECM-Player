@@ -11,7 +11,7 @@ import { jobsReadUnder } from './discCopies'
 import { getDb, getSetting, setSetting } from './db'
 import { insertRecordingForAssessment } from './recordings'
 import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
-import type { ConverterFormat, ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
+import type { ConverterBatch, ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
 import { retainRecentFinishedJobs } from './converterRetention'
 import { maxConcurrentJobs } from './converterSchedule'
 import { finalOutputName, outputStem } from './converterName'
@@ -23,7 +23,7 @@ import { PAUSED_NOTE, RESUME_PENDING, STOPPING, normaliseRestoredJob, normaliseR
 import { availableParallelism } from 'node:os'
 import { discardPartial, registerPartial, unregisterPartial } from './partials'
 import { safeSend } from './safeSend'
-import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, resolveFormat, skipReason } from './converterPlan'
+import { chooseDestination, encodeOptions, folderErrorMessage, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, resolveFormat, skipReason } from './converterPlan'
 
 // In-memory batch queue -- processed in the main process (up to the AD-11
 // concurrency limit, see processQueue) so a long transcode never blocks the UI thread (the renderer polls/subscribes
@@ -287,7 +287,7 @@ async function convertJob(item: ConverterSourceItem, job: ConverterJobState, req
   try {
     mkdirSync(destination, { recursive: true })
   } catch (err) {
-    throw new Error(`Could not use the output folder: ${(err as Error).message}`)
+    throw new Error(folderErrorMessage(err))
   }
   emitProgress()
 
@@ -461,31 +461,36 @@ function processQueue(): void {
   }
 }
 
-export function enqueue(
-  getWindow: () => BrowserWindow | null,
-  sources: ConverterSourceItem[],
-  destination: string,
-  jobOptions: ConverterJobOptions
-): ConverterJobState[] {
+/**
+ * Adds jobs, each with its own batch's options and folder. Everything comes in one call (N30): the saved
+ * queue is replaced here, so a batch sent later would find it gone.
+ */
+export function enqueue(getWindow: () => BrowserWindow | null, batches: ConverterBatch[]): ConverterJobState[] {
+  const latest = batches[batches.length - 1]
+  if (!latest) return queue
+  prepareFolders(batches.map((b) => b.destinationFolder), (dir) => mkdirSync(dir, { recursive: true }))
   getWindowRef = getWindow
-  destinationFolder = destination
-  activeOptions = jobOptions
-  if (destination !== PATIENT_FOLDER_DESTINATION) mkdirSync(destination, { recursive: true })
+  destinationFolder = latest.destinationFolder
+  activeOptions = latest.options
 
-  const newJobs: ConverterJobState[] = sources.map((s) => ({
-    id: randomUUID(),
-    sourceLabel: s.label,
-    sourceMaskedLabel: s.maskedLabel,
-    sourceKey: s.key,
-    status: 'queued',
-    progressPct: 0,
-    outputPath: null,
-    outputRecordingId: null,
-    message: null,
-    destination,
-    options: jobOptions
-  }))
-  for (const s of sources) sourcesByKey.set(s.key, s)
+  const newJobs = batches.flatMap((batch) =>
+    batch.sources.map(
+      (s): ConverterJobState => ({
+        id: randomUUID(),
+        sourceLabel: s.label,
+        sourceMaskedLabel: s.maskedLabel,
+        sourceKey: s.key,
+        status: 'queued',
+        progressPct: 0,
+        outputPath: null,
+        outputRecordingId: null,
+        message: null,
+        destination: batch.destinationFolder,
+        options: batch.options
+      })
+    )
+  )
+  for (const batch of batches) for (const s of batch.sources) sourcesByKey.set(s.key, s)
   // A source being re-enqueued (e.g. resuming an interrupted batch) replaces
   // its stale queue row instead of appending a second one alongside it.
   // A source whose job is still running is left alone (not re-queued) --

@@ -5,12 +5,11 @@ import type {
   Annotation,
   AppSettings,
   AppSettingsUpdate,
+  ConverterBatch,
   ConverterEncoderSupport,
   RemoveSourceFolderResult,
-  ConverterJobOptions,
   ConverterJobState,
   ConverterQueueState,
-  ConverterSourceItem,
   ConverterSourceScan,
   DicomDirResult,
   ExportPlaylistOption,
@@ -261,8 +260,7 @@ const api: PreloadApi = {
     readDicomDir: (rootPath: string) => ipcRenderer.invoke('converter:readDicomDir', rootPath) as Promise<DicomDirResult>,
     selectSources: (mode: 'files' | 'folder') => ipcRenderer.invoke('converter:selectSources', mode) as Promise<ConverterSourceScan | null>,
     selectDestination: () => ipcRenderer.invoke('converter:selectDestination') as Promise<string | null>,
-    enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) =>
-      ipcRenderer.invoke('converter:enqueue', sources, destinationFolder, options) as Promise<ConverterJobState[]>,
+    enqueue: (batches: ConverterBatch[]) => ipcRenderer.invoke('converter:enqueue', batches) as Promise<ConverterJobState[]>,
     cancelJob: (jobId: string) => ipcRenderer.invoke('converter:cancelJob', jobId) as Promise<void>,
     pauseJob: (jobId: string) => ipcRenderer.invoke('converter:pauseJob', jobId) as Promise<void>,
     sourceDetails: (filePath: string, kind: 'video' | 'image') =>

@@ -13,8 +13,8 @@ import { copyPercent, createCopyRegistry, finishOrRemove, startDiscCopy, untilAb
 import { randomUUID } from 'node:crypto'
 import { isCopyPath, mayRemoveCopy } from '../discCopies'
 import type {
+  ConverterBatch,
   ConverterEncoderSupport,
-  ConverterJobOptions,
   ConverterJobState,
   ConverterQueueState,
   ConverterSourceItem,
@@ -112,11 +112,7 @@ export function registerConverterHandlers(getWindow: () => BrowserWindow | null)
     return result.filePaths[0]
   })
 
-  ipcMain.handle(
-    'converter:enqueue',
-    (_event, sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions): ConverterJobState[] =>
-      converter.enqueue(getWindow, sources, destinationFolder, options)
-  )
+  ipcMain.handle('converter:enqueue', (_event, batches: ConverterBatch[]): ConverterJobState[] => converter.enqueue(getWindow, batches))
 
   ipcMain.handle('converter:cancelJob', (_event, jobId: string): void => converter.cancelJob(jobId))
   // Guide §17 "One file": details for the size estimate (never throws -- unknowns come back null).

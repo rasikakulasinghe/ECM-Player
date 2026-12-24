@@ -21,7 +21,7 @@ import { toFileUrl } from '../../lib/fileUrl'
 import { sourceScanMessage } from '../../lib/sourceScanMessage'
 import { reportFailure } from '../../lib/reportFailure'
 import { batchCrf, sliderQuality } from '../../lib/converterQuality'
-import { JOB_STATUS_LABELS, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, unfinishedSources, type PresetAction } from '../../lib/converterRules'
+import { JOB_STATUS_LABELS, deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups, type PresetAction } from '../../lib/converterRules'
 
 const FORMAT_OPTIONS: { id: ConverterFormat; label: string; needsEncoder?: keyof ConverterEncoderSupport }[] = [
   { id: 'same', label: 'Same kind as input -- videos to MP4, pictures to PNG' },
@@ -213,7 +213,7 @@ export default function Converter(): JSX.Element {
     const options: ConverterJobOptions = { format, preset, quality: crf, scalePercent, stripAudio, deIdentify }
     // No folder chosen = guide §17 default: each copy into its patient's own folder.
     try {
-      await window.api.converter.enqueue(sources, destination ?? PATIENT_FOLDER_DESTINATION, options)
+      await window.api.converter.enqueue([{ sources, destinationFolder: destination ?? PATIENT_FOLDER_DESTINATION, options }])
       setResumeBanner(null)
     } catch (err) {
       showToast(cleanIpcError(err) || 'Could not start the conversion.')
@@ -222,6 +222,8 @@ export default function Converter(): JSX.Element {
 
   async function resumeInterrupted(): Promise<void> {
     if (!resumeBanner) return
+    // Only what didn't finish -- re-running everything would make duplicate copies -- each with its own settings (N30).
+    const pending = resumeGroups(resumeBanner)
     setSources(resumeBanner.sources)
     setFormat(resumeBanner.options.format)
     setPreset(resumeBanner.options.preset ?? 'custom')
@@ -229,12 +231,10 @@ export default function Converter(): JSX.Element {
     setScalePercent(resumeBanner.options.scalePercent)
     setStripAudio(resumeBanner.options.stripAudio)
     // The resumed jobs keep their own setting (below); the box is for the next batch.
-    setDeIdentify(resumeBanner.options.deIdentify || defaultHidePatientNames)
+    setDeIdentify(resumeBanner.options.deIdentify || pending.some((b) => b.options.deIdentify) || defaultHidePatientNames)
     setDestination(resumeBanner.destinationFolder === PATIENT_FOLDER_DESTINATION ? null : resumeBanner.destinationFolder)
-    const pending = unfinishedSources(resumeBanner.sources, resumeBanner.jobs)
-    // Only what didn't finish -- re-running everything would make duplicate copies.
     try {
-      if (pending.length > 0) await window.api.converter.enqueue(pending, resumeBanner.destinationFolder, resumeBanner.options)
+      if (pending.length > 0) await window.api.converter.enqueue(pending)
       else await window.api.converter.clearQueueState()
       setResumeBanner(null)
     } catch (err) {

@@ -1,13 +1,33 @@
-import type { ConverterFormat, ConverterJobStatus, ConverterPreset } from '@shared/types'
+import type { ConverterBatch, ConverterFormat, ConverterJobStatus, ConverterPreset, ConverterQueueState } from '@shared/types'
 
 /** A job still holding the batch: queued, running or paused (T30). */
 export function isUnfinishedJob(status: ConverterJobStatus): boolean {
   return status === 'queued' || status === 'running' || status === 'paused'
 }
 
-/** The sources of an interrupted batch to re-run: those whose job didn't finish, failures included (T30). */
-export function unfinishedSources<S extends { key: string }>(sources: readonly S[], jobs: readonly { sourceKey: string; status: ConverterJobStatus }[]): S[] {
-  return sources.filter((s) => jobs.some((j) => j.sourceKey === s.key && (isUnfinishedJob(j.status) || j.status === 'error')))
+/**
+ * An interrupted queue as the batches to run again: the sources whose job didn't finish, failures included
+ * (T30), each with the options and folder its own job was queued with (N30). The queue can hold jobs of
+ * several batches, and using the newest one's settings for all lost De-identify. A job saved without its
+ * own values has the queue's.
+ */
+export function resumeGroups(state: ConverterQueueState): ConverterBatch[] {
+  const sources = new Map(state.sources.map((s) => [s.key, s]))
+  const groups = new Map<string, ConverterBatch>()
+  for (const job of state.jobs) {
+    if (!isUnfinishedJob(job.status) && job.status !== 'error') continue
+    const source = sources.get(job.sourceKey)
+    if (!source) continue
+    // One job per source, as in the live queue.
+    sources.delete(job.sourceKey)
+    const options = job.options ?? state.options
+    const destinationFolder = job.destination ?? state.destinationFolder
+    const key = JSON.stringify([destinationFolder, Object.entries(options).sort(([a], [b]) => (a < b ? -1 : 1))])
+    const group = groups.get(key)
+    if (group) group.sources.push(source)
+    else groups.set(key, { sources: [source], destinationFolder, options })
+  }
+  return [...groups.values()]
 }
 
 /**

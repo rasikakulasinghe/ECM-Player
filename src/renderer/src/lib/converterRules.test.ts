@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
-import { deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, unfinishedSources } from './converterRules'
+import type { ConverterJobOptions, ConverterJobState, ConverterQueueState, ConverterSourceItem } from '@shared/types'
+import { deIdentifyAfterHideChange, isUnfinishedJob, nextPresetState, resumeGroups } from './converterRules'
 
 describe('deIdentifyAfterHideChange (N72)', () => {
   it('ticks the box when hiding is turned on, whatever it was', () => {
@@ -13,19 +14,47 @@ describe('deIdentifyAfterHideChange (N72)', () => {
   })
 })
 
-describe('isUnfinishedJob / unfinishedSources (T30)', () => {
+describe('isUnfinishedJob (T30)', () => {
   it('treats queued, running and paused as unfinished', () => {
     expect(['queued', 'running', 'paused'].every((s) => isUnfinishedJob(s as never))).toBe(true)
     expect(['done', 'error', 'skipped', 'canceled'].some((s) => isUnfinishedJob(s as never))).toBe(false)
   })
+})
+
+describe('resumeGroups (T30, N30)', () => {
+  const options = (over: Partial<ConverterJobOptions> = {}): ConverterJobOptions => ({ format: 'h264', quality: 18, scalePercent: 100, stripAudio: false, deIdentify: false, ...over })
+  const source = (key: string): ConverterSourceItem => ({ key, label: key, filePath: key, kind: 'video', isDicom: false, assessmentId: null })
+  const job = (sourceKey: string, status: ConverterJobState['status'], over: Partial<ConverterJobState> = {}): ConverterJobState => ({
+    id: sourceKey,
+    sourceLabel: sourceKey,
+    sourceKey,
+    status,
+    progressPct: 0,
+    outputPath: null,
+    message: null,
+    outputRecordingId: null,
+    ...over
+  })
+  const state = (jobs: ConverterJobState[]): ConverterQueueState => ({ destinationFolder: 'new', options: options(), jobs, sources: jobs.map((j) => source(j.sourceKey)) })
+  const brief = (s: ConverterQueueState) => resumeGroups(s).map((g) => [g.sources.map((i) => i.key), g.destinationFolder, g.options.deIdentify])
+
   it('re-runs unfinished and failed sources only', () => {
-    const sources = [{ key: 'a' }, { key: 'b' }, { key: 'c' }, { key: 'd' }]
-    const jobs = [
-      { sourceKey: 'a', status: 'done' as const },
-      { sourceKey: 'b', status: 'error' as const },
-      { sourceKey: 'c', status: 'paused' as const }
-    ]
-    expect(unfinishedSources(sources, jobs).map((s) => s.key)).toEqual(['b', 'c'])
+    const s = state([job('a', 'done'), job('b', 'error'), job('c', 'paused'), job('d', 'canceled'), job('e', 'skipped')])
+    expect(brief(s)).toEqual([[['b', 'c'], 'new', false]])
+    expect(resumeGroups(state([job('a', 'done')]))).toEqual([])
+  })
+  it('gives each job of two mixed batches its own options and folder back', () => {
+    const older = { options: options({ deIdentify: true }), destination: 'old' }
+    const newer = { options: options(), destination: 'new' }
+    expect(brief(state([job('a', 'paused', older), job('b', 'queued', newer), job('c', 'error', older)]))).toEqual([
+      [['a', 'c'], 'old', true],
+      [['b'], 'new', false]
+    ])
+  })
+  it('uses the queue’s values for a job saved without its own', () => {
+    expect(resumeGroups(state([job('a', 'queued'), job('b', 'queued', { options: options(), destination: 'new' })]))).toMatchObject([
+      { sources: [{ key: 'a' }, { key: 'b' }], destinationFolder: 'new', options: options() }
+    ])
   })
 })
 

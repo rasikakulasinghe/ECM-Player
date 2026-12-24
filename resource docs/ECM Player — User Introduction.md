@@ -661,7 +661,7 @@ The **Converter** tab makes new copies of recordings: smaller ones for email, on
 
 *Picture 38 — The finished copy, with Open copy and Show in folder.*
 
-**Many files.** With several files the right side becomes a queue. Click **Start batch**. Two files convert at a time. Each line has buttons to pause, cancel or remove it. **Pause all**, **Cancel all** and **Clear finished** act on the whole queue. If the app is closed in the middle, it offers to carry on next time.
+**Many files.** With several files the right side becomes a queue. Click **Start batch**. Two files convert at a time. Each line has buttons to pause, cancel or remove it. **Pause all**, **Cancel all** and **Clear finished** act on the whole queue. If the app is closed in the middle, it offers to carry on next time. Each file then keeps the format, folder and De-identify choice it was started with.
 
 <img src="../docs/screenshots/38-converter-batch-done.png" alt="A batch: two finished, two converting" width="100%">
 

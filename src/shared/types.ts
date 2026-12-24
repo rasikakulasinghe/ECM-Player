@@ -317,6 +317,14 @@ export interface ConverterJobState {
   options?: ConverterJobOptions
 }
 
+/** Sources to convert with the same options, into the same place. */
+export interface ConverterBatch {
+  sources: ConverterSourceItem[]
+  /** A folder, or `PATIENT_FOLDER_DESTINATION`. */
+  destinationFolder: string
+  options: ConverterJobOptions
+}
+
 export interface ConverterQueueState {
   destinationFolder: string
   options: ConverterJobOptions
@@ -861,7 +869,8 @@ export interface PreloadApi {
     /** Picks files, or a folder / DICOM CD, and sorts what is there. null when the dialog is cancelled. */
     selectSources: (mode: 'files' | 'folder') => Promise<ConverterSourceScan | null>
     selectDestination: () => Promise<string | null>
-    enqueue: (sources: ConverterSourceItem[], destinationFolder: string, options: ConverterJobOptions) => Promise<ConverterJobState[]>
+    /** All batches in one call: a second call could not tell the first one's jobs from an interrupted batch it replaces (N30). */
+    enqueue: (batches: ConverterBatch[]) => Promise<ConverterJobState[]>
     cancelJob: (jobId: string) => Promise<void>
     /** Guide §17 queue controls. */
     pauseJob: (jobId: string) => Promise<void>

@@ -1,4 +1,5 @@
 import { join } from 'node:path'
+import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import type { ConverterFormat, ConverterJobOptions, ConverterJobState, ConverterSourceItem } from '@shared/types'
 
 // Electron-free decisions of one Converter run (T6-T10), so they can be unit-tested; converter.ts wires
@@ -56,6 +57,30 @@ export function pickOutputPath(args: {
 export function chooseDestination(candidates: readonly string[], canWrite: (dir: string) => boolean, fallbackRoot: string): { dir: string; usedFallback: boolean } {
   for (const dir of candidates) if (canWrite(dir)) return { dir, usedFallback: false }
   return { dir: join(fallbackRoot, 'Converted'), usedFallback: true }
+}
+
+/** Why the output folder can't be used, without its path: a folder's name can be a patient's. */
+export function folderErrorMessage(err: unknown): string {
+  const code = (err as NodeJS.ErrnoException | null)?.code
+  return `Could not use the output folder${code ? ` (${code})` : ''}. Check that its drive is connected.`
+}
+
+/**
+ * Makes each batch's folder. One that can't be made is not a reason to stop the others (N30): its jobs
+ * report it themselves when they run. Throws only when there is no usable folder at all.
+ */
+export function prepareFolders(folders: readonly string[], make: (dir: string) => void): void {
+  let failure: unknown
+  let usable = 0
+  for (const dir of folders) {
+    try {
+      if (dir !== PATIENT_FOLDER_DESTINATION) make(dir)
+      usable++
+    } catch (err) {
+      failure ??= err
+    }
+  }
+  if (usable === 0 && failure !== undefined) throw new Error(folderErrorMessage(failure))
 }
 
 /**

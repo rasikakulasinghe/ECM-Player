@@ -1,6 +1,7 @@
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, resolveFormat, skipReason } from './converterPlan'
+import { chooseDestination, encodeOptions, jobReadPaths, mergeEnqueued, pickOutputPath, prepareFolders, resolveFormat, skipReason } from './converterPlan'
+import { PATIENT_FOLDER_DESTINATION } from '@shared/types'
 import { normaliseRestoredJob, RESUME_PENDING } from './converterStop'
 
 describe('format and options (T6)', () => {
@@ -49,6 +50,21 @@ describe('chooseDestination (T9, F30)', () => {
     expect(chooseDestination(['V'], () => false, 'R')).toEqual({ dir: join('R', 'Converted'), usedFallback: true })
     // A patient folder that is itself named "Converted" is not the fallback.
     expect(chooseDestination([join('R', 'Converted')], () => true, 'R')).toEqual({ dir: join('R', 'Converted'), usedFallback: false })
+  })
+})
+
+describe('prepareFolders (N30)', () => {
+  const make = (dir: string): void => {
+    if (dir.startsWith('X:')) throw Object.assign(new Error(`ENOENT: no such file or directory, mkdir '${dir}'`), { code: 'ENOENT' })
+  }
+  it('goes on while any batch has a usable folder', () => {
+    expect(() => prepareFolders(['X:\\DOE JANE', 'C:\\ok'], make)).not.toThrow()
+    expect(() => prepareFolders(['X:\\DOE JANE', PATIENT_FOLDER_DESTINATION], make)).not.toThrow()
+    expect(() => prepareFolders([], make)).not.toThrow()
+  })
+  it('fails when there is none, without naming the folder', () => {
+    expect(() => prepareFolders(['X:\\DOE JANE'], make)).toThrow('Could not use the output folder (ENOENT)')
+    expect(() => prepareFolders(['X:\\DOE JANE'], make)).not.toThrow(/DOE/)
   })
 })
 
