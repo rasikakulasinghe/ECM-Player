@@ -458,7 +458,7 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
             </button>
             {moreButton('color', 'colours')}
             {openMenu === 'color' ? (
-              <div style={FLYOUT} role="group" aria-label="Colours">
+              <div style={FLYOUT} role="group" aria-label="Colours" onKeyDown={onFlyoutKeyDown}>
                 {DRAW_COLORS.map((c) => (
                   <button
                     key={c.value}
@@ -494,7 +494,7 @@ export default function DrawToolbar(props: DrawToolbarProps): JSX.Element {
             </button>
             {moreButton('width', 'line widths')}
             {openMenu === 'width' ? (
-              <div style={FLYOUT} role="group" aria-label="Line widths">
+              <div style={FLYOUT} role="group" aria-label="Line widths" onKeyDown={onFlyoutKeyDown}>
                 {WIDTH_PRESETS.map((w) => (
                   <button
                     key={w.key}

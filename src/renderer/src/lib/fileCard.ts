@@ -25,10 +25,10 @@ export function formatCardDate(iso: string | null | undefined): string | null {
   return `${match[2]}/${match[3]}/${match[1]}`
 }
 
-/** `mm:ss` (rounded to the second); null when the length is unknown. */
+/** `mm:ss` (rounded to the second, a shorter clip shown as one); null when the length is unknown. */
 export function formatCardDuration(seconds: number | null | undefined): string | null {
   if (typeof seconds !== 'number' || !Number.isFinite(seconds) || seconds <= 0) return null
-  const total = Math.round(seconds)
+  const total = Math.max(1, Math.round(seconds))
   return `${two(Math.floor(total / 60))}:${two(total % 60)}`
 }
 

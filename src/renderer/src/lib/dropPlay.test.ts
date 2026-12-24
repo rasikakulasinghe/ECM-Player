@@ -1,6 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import type { Recording } from '@shared/types'
-import { dropPlayStart } from './dropPlay'
+import { dropEnding, dropPlayStart } from './dropPlay'
+
+describe('dropEnding (N131)', () => {
+  it('only the newest drop plays or imports, whichever is read first', () => {
+    expect(dropEnding(true, false)).toBe('go')
+    expect(dropEnding(false, false)).toBe('overtaken')
+    expect(dropEnding(false, true)).toBe('overtaken')
+  })
+  it('starts nothing behind a dialog opened meanwhile', () => {
+    expect(dropEnding(true, true)).toBe('blocked')
+  })
+})
 
 const rec = (id: number): Recording => ({ id }) as Recording
 

@@ -28,6 +28,9 @@ describe('formatCardDuration', () => {
     expect(formatCardDuration(75.4)).toBe('01:15')
     expect(formatCardDuration(59.7)).toBe('01:00')
   })
+  it('never shows a clip as 00:00 (N135)', () => {
+    expect(formatCardDuration(0.3)).toBe('00:01')
+  })
   it('is null when unknown', () => {
     expect(formatCardDuration(null)).toBeNull()
     expect(formatCardDuration(0)).toBeNull()

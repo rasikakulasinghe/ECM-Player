@@ -200,11 +200,13 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
   )
 
   // Swap hands this side a start time (guide §7: each side stays where it was).
+  // N132: these loads follow the recording put here, not a change of its details such as the study type.
+  const loadSeq = useAppStore((s) => s.compareLoadSeq)
   const startTimeRef = useRef<number | null>(null)
   useEffect(() => {
     startTimeRef.current = useAppStore.getState().compareStartTime
     if (startTimeRef.current !== null) useAppStore.setState({ compareStartTime: null })
-  }, [compareRecording])
+  }, [compareRecording?.id, loadSeq])
 
   // Leaving draw mode abandons a stroke or label in progress (like the main stage).
   useEffect(() => {
@@ -303,7 +305,8 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
       cancelled = true
       window.api.playback.cancelPreview(token)
     }
-  }, [compareRecording])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [compareRecording?.id, loadSeq])
 
   /** A time inside the video (F95: never past its end). */
   function clampTime(el: HTMLVideoElement, t: number): number {
@@ -728,10 +731,10 @@ const ComparePanel = forwardRef<ComparePanelHandle, ComparePanelProps>(function 
           <button type="button" className="btn btn-primary" style={{ height: 34, padding: '0 14px' }} onClick={togglePlay} aria-label={playing ? 'Pause right side' : 'Play right side'}>
             {playing ? 'Pause' : 'Play'}
           </button>
-          <button type="button" className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(-1)} title="Previous frame" aria-label="Previous frame (right side)">
+          <button type="button" className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(-1)} disabled={!compareRecording?.fps} title={compareRecording?.fps ? 'Previous frame' : 'The frame rate of this video is not known'} aria-label="Previous frame (right side)">
             −1
           </button>
-          <button type="button" className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(1)} title="Next frame" aria-label="Next frame (right side)">
+          <button type="button" className="btn" style={{ height: 34, padding: '0 10px' }} onClick={() => step(1)} disabled={!compareRecording?.fps} title={compareRecording?.fps ? 'Next frame' : 'The frame rate of this video is not known'} aria-label="Next frame (right side)">
             +1
           </button>
           <div style={{ fontSize: 12, color: 'var(--text-muted)', fontVariantNumeric: 'tabular-nums' }}>{formatTime(currentTime)}</div>

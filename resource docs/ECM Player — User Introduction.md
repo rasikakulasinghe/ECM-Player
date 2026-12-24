@@ -165,7 +165,7 @@ If the list says **"Add a source folder in Sources, then Rescan."**, no patients
 
 *Picture 6 — Echo + Images: only the echo still pictures are shown.*
 
-**Search everything (Ctrl + K).** Click the **Search everything** box at the top, or press <kbd>Ctrl</kbd>+<kbd>K</kbd> on any screen. Type part of a name, an ID, a date, words from a note, or a playlist name. The results are grouped into **Patients**, **Files**, **Video notes**, **Bookmarks** and **Playlists**. Click a result, or use <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd>. **Esc** closes it.
+**Search everything (Ctrl + K).** Click the **Search everything** box at the top, or press <kbd>Ctrl</kbd>+<kbd>K</kbd> on any screen (not while a dialog is open). Type part of a name, an ID, a date, words from a note, or a playlist name. The results are grouped into **Patients**, **Files**, **Video notes**, **Bookmarks** and **Playlists**. Click a result, or use <kbd>↑</kbd> <kbd>↓</kbd> and <kbd>Enter</kbd>. **Esc** closes it.
 
 <img src="../docs/screenshots/06-search-everything.png" alt="Search everything for teach" width="100%">
 
@@ -509,6 +509,7 @@ From then on, anything saved into that folder appears in the playlist automatica
 - **An export folder** (one with `export.json`) opens Import instead (section 15).
 - Files that are new to the app join the library for good, as **Browse files on disk…** does; files already in it are simply opened. Anything that can't be played (for example a text file or an empty folder) is named in one message, and the rest still play.
 - If you have unsaved drawings on screen, you are asked first (Save, Discard or Cancel); Cancel starts nothing.
+- "Reading what was dropped…" stays on the screen until the app is ready. If you drop something else meanwhile, the newest drop is the one that plays. If a dialog is open when the app is ready, nothing starts: close it and drop again.
 
 ## 13. Projector and hiding patient names
 

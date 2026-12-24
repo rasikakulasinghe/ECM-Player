@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from 'vitest'
 import type { Shape } from '@shared/types'
 import { projectorShapes } from './projectorMirror'
 import { snapshotSaved, unsavedDrawingCount } from './annotationDiff'
-import { appEscapeAction, type EscapeState } from './escapeLayer'
+import { appEscapeAction, shortcutMayOpen, type EscapeState } from './escapeLayer'
 import { runStartupLoads } from './startupLoads'
 import { nextComparePick } from './fileStep'
 
@@ -53,7 +53,7 @@ describe('appEscapeAction (T39)', () => {
     compareOpen: false,
     compareChooserOpen: false,
     tab: 'player',
-    anyModal: false
+    otherModal: false
   }
   it('takes the topmost layer first', () => {
     expect(appEscapeAction({ ...idle, searchOpen: true, settingsOpen: true, query: 'x' })).toBe('closeSearch')
@@ -64,10 +64,29 @@ describe('appEscapeAction (T39)', () => {
   })
   it('does nothing behind a busy dialog, and leaves compare alone behind a modal, its chooser or another tab', () => {
     expect(appEscapeAction({ ...idle, busyDialog: true, searchOpen: true })).toBe('none')
-    expect(appEscapeAction({ ...idle, compareOpen: true, anyModal: true })).toBe('none')
+    expect(appEscapeAction({ ...idle, compareOpen: true, otherModal: true })).toBe('none')
     expect(appEscapeAction({ ...idle, compareOpen: true, compareChooserOpen: true })).toBe('none')
     expect(appEscapeAction({ ...idle, compareOpen: true, tab: 'playlists' })).toBe('none')
     expect(appEscapeAction({ ...idle, panelOpen: true })).toBe('none')
+  })
+  it('changes nothing behind another dialog: the search text, the panel or Settings under it (N130)', () => {
+    expect(appEscapeAction({ ...idle, otherModal: true, query: 'x' })).toBe('none')
+    expect(appEscapeAction({ ...idle, otherModal: true, panelOpen: true, focusInPanel: true })).toBe('none')
+    expect(appEscapeAction({ ...idle, otherModal: true, settingsOpen: true })).toBe('none')
+  })
+})
+
+describe('shortcutMayOpen (N130)', () => {
+  it('opens Search and Shortcuts only while no dialog is open', () => {
+    expect(shortcutMayOpen('search', 0, false)).toBe(true)
+    expect(shortcutMayOpen('shortcuts', 0, false)).toBe(true)
+    expect(shortcutMayOpen('search', 1, false)).toBe(false)
+    expect(shortcutMayOpen('shortcuts', 1, false)).toBe(false)
+  })
+  it('still shows Shortcuts inside Settings, unless a dialog is over it', () => {
+    expect(shortcutMayOpen('shortcuts', 1, true)).toBe(true)
+    expect(shortcutMayOpen('shortcuts', 2, true)).toBe(false)
+    expect(shortcutMayOpen('search', 1, true)).toBe(false)
   })
 })
 

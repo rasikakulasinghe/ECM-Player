@@ -2,6 +2,15 @@ import type { Recording } from '@shared/types'
 
 // Guide §12 drop to play: how a drop's recordings start playing.
 
+/**
+ * What a drop may still do once it has been read (N131): a newer drop takes its place, and nothing starts
+ * behind a dialog opened meanwhile.
+ */
+export function dropEnding(newest: boolean, dialogOpen: boolean): 'overtaken' | 'blocked' | 'go' {
+  if (!newest) return 'overtaken'
+  return dialogOpen ? 'blocked' : 'go'
+}
+
 export type DropPlayStart =
   | { kind: 'none' }
   /** D1: one file opens and loops (Repeat on), no Play-all bar. */

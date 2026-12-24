@@ -21,6 +21,11 @@ describe('cleanIpcError', () => {
     expect(cleanIpcError(new Error("Error invoking remote method 'playlists:addRecording': Error: Recording 12 not found"))).toBe('Recording 12 not found')
   })
 
+  it('strips the name of any kind of error (N135)', () => {
+    expect(cleanIpcError(new Error("Error invoking remote method 'x:y': TypeError: Bad id"))).toBe('Bad id')
+    expect(cleanIpcError(new Error("Error invoking remote method 'x:y': Reading failed: Error: disk"))).toBe('Reading failed: Error: disk')
+  })
+
   it('keeps plain messages and handles non-Error values', () => {
     expect(cleanIpcError(new Error('disk full'))).toBe('disk full')
     expect(cleanIpcError('boom')).toBe('boom')

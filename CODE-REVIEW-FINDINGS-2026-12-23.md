@@ -481,12 +481,18 @@ The product owner chose option (a), the recommended one, for every question. Bui
 
 ## Group 11 — App window
 
-- [ ] **N130 · Medium · Verified · Fix. Ctrl+K, Ctrl+H and Esc work through open dialogs.** `App.tsx:142-147`: Search opens over a running import and can move the screen under it, and Settings opens behind higher dialogs. `lib/escapeLayer.ts:34-35`: Esc can clear the search behind a dialog. Fix: check for an open modal first. *(edge-case, blind-hunter)*
-- [ ] **N131 · Medium · Verified · Fix. Dropping files twice, or opening a dialog meanwhile, gives surprising results.** `App.tsx:234-277`: whichever drop is read last takes over the player, whatever the order. "Reading what was dropped…" disappears after 60 seconds although work goes on. Playback or Import can start behind a dialog opened meanwhile. Fix: number the drops, keep the message until done, and check for a dialog again at the end. *(blind-hunter, edge-case)*
-- [ ] **N132 · Medium · Verified · Fix. Changing the study type of the open recording doesn't update the screen.** `FileListPanel.tsx:192` reloads only the patient list. The Compare badge and the "Different study type" warning stay wrong. Update `selectedRecording` and `compareRecording` as well. *(blind-hunter)*
-- [ ] **N133 · Medium · Verified · Fix. Files without a thumbnail can't be told apart in the file list.** `FileListPanel.tsx:163`, `570`: the tile shows "No preview" and a badge, with no name, tooltip or label for screen readers. Add the masked file name. *(blind-hunter)*
-- [ ] **N134 · Medium · Verified · Fix. Arrow keys in the colour and width menus move the video.** `DrawToolbar.tsx:461`, `497` lack `onKeyDown={onFlyoutKeyDown}`, which the tool menus have, so the picture being drawn on changes. Add it. *(blind-hunter)*
-- [ ] **N135 · Low · Verified · Fix. Small faults on screen.**
+- [x] **N130 · Medium · Verified · Fix. Ctrl+K, Ctrl+H and Esc work through open dialogs.** `App.tsx:142-147`: Search opens over a running import and can move the screen under it, and Settings opens behind higher dialogs. `lib/escapeLayer.ts:34-35`: Esc can clear the search behind a dialog. Fix: check for an open modal first. *(edge-case, blind-hunter)*
+  **Resolution:** Fixed. Ctrl+K, Ctrl+H and ? do nothing while a dialog is open (Shortcuts still opens inside Settings), and Esc changes nothing behind one (`escapeLayer.ts`). Guide §2 updated. Tests: `t39Rules.test.ts`.
+- [x] **N131 · Medium · Verified · Fix. Dropping files twice, or opening a dialog meanwhile, gives surprising results.** `App.tsx:234-277`: whichever drop is read last takes over the player, whatever the order. "Reading what was dropped…" disappears after 60 seconds although work goes on. Playback or Import can start behind a dialog opened meanwhile. Fix: number the drops, keep the message until done, and check for a dialog again at the end. *(blind-hunter, edge-case)*
+  **Resolution:** Fixed. The newest drop plays, the message stays while any drop is being read, and nothing starts behind a dialog opened meanwhile: a message says so (`dropEnding`). Guide §12 updated. Tests: `dropPlay.test.ts`.
+- [x] **N132 · Medium · Verified · Fix. Changing the study type of the open recording doesn't update the screen.** `FileListPanel.tsx:192` reloads only the patient list. The Compare badge and the "Different study type" warning stay wrong. Update `selectedRecording` and `compareRecording` as well. *(blind-hunter)*
+  **Resolution:** Fixed. The recordings on both sides, and Play all’s list, take the new study type at once; the right side does not reload (`compareLoadSeq`). Tests: `storeRules.test.ts`.
+- [x] **N133 · Medium · Verified · Fix. Files without a thumbnail can't be told apart in the file list.** `FileListPanel.tsx:163`, `570`: the tile shows "No preview" and a badge, with no name, tooltip or label for screen readers. Add the masked file name. *(blind-hunter)*
+  **Resolution:** Fixed. The tile shows the masked file name under "No preview", and every tile has it as a tooltip.
+- [x] **N134 · Medium · Verified · Fix. Arrow keys in the colour and width menus move the video.** `DrawToolbar.tsx:461`, `497` lack `onKeyDown={onFlyoutKeyDown}`, which the tool menus have, so the picture being drawn on changes. Add it. *(blind-hunter)*
+  **Resolution:** Fixed. Both menus use `onFlyoutKeyDown`.
+- [x] **N135 · Low · Verified · Fix. Small faults on screen.**
+  **Resolution:** All eight fixed. Tests: `ipcError.test.ts`, `fileCard.test.ts`, `fileUrl.test.ts`.
 
   - `Transport.tsx:88-108`: the note marks sit inside a slider, where screen readers may skip them. Make them siblings.
   - `Transport.tsx:42-44`: a drag still in progress carries on in the next file.

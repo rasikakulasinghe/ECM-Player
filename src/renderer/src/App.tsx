@@ -1,8 +1,10 @@
 import { reportFailure } from './lib/reportFailure'
 import { runStartupLoads } from './lib/startupLoads'
 import { isFirstRun } from './state/initialSettings'
-import { appEscapeAction } from './lib/escapeLayer'
-import { useEffect, useMemo, useState } from 'react'
+import { appEscapeAction, shortcutMayOpen } from './lib/escapeLayer'
+import { createLatestRequest } from './lib/latestRequest'
+import { dropEnding } from './lib/dropPlay'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { projectorMemory, refreshAfterMissing, useAppStore } from './state/store'
 import { awayPayload } from './lib/projectorMirror'
 import TitleBar from './components/TitleBar'
@@ -33,6 +35,9 @@ import type { DropToPlayResult } from '@shared/types'
 import ConfirmDeletePlaylistDialog from './components/Playlists/ConfirmDeletePlaylistDialog'
 
 const TEXT_SIZE_PX: Record<string, number> = { small: 13, medium: 14.5, large: 16.5 }
+
+/** How many modal dialogs are on screen. */
+const openModals = (): number => document.querySelectorAll('[aria-modal="true"]').length
 
 export default function App(): JSX.Element {
   const tab = useAppStore((s) => s.tab)
@@ -147,12 +152,12 @@ export default function App(): JSX.Element {
     function onKeyDown(e: KeyboardEvent): void {
       if ((e.key === 'k' || e.key === 'K') && (e.metaKey || e.ctrlKey)) {
         e.preventDefault()
-        openSearch()
+        if (shortcutMayOpen('search', openModals(), useAppStore.getState().settingsOpen)) openSearch()
         return
       }
       if (opensShortcuts(e, isTypingTarget(e.target, e.key))) {
         e.preventDefault()
-        openSettings('shortcuts')
+        if (shortcutMayOpen('shortcuts', openModals(), useAppStore.getState().settingsOpen)) openSettings('shortcuts')
         return
       }
       if (e.key === 'Escape') {
@@ -172,7 +177,7 @@ export default function App(): JSX.Element {
           compareOpen: state.compareOpen,
           compareChooserOpen: !!state.compareChooser,
           tab: state.tab,
-          anyModal: !!document.querySelector('[aria-modal="true"]')
+          otherModal: openModals() > [state.searchOpen, !!state.relinkTarget, state.importOpen, state.exportOpen, state.settingsOpen].filter(Boolean).length
         })
         if (action === 'closeSearch') state.closeSearch()
         else if (action === 'closeRelink') state.closeRelink()
@@ -190,7 +195,7 @@ export default function App(): JSX.Element {
       }
       if (isTypingTarget(e.target, e.key)) return
       // A checkbox or radio in a dialog is no typing target, but P must not act behind the dialog.
-      if (document.querySelector('[aria-modal="true"]')) return
+      if (openModals() > 0) return
       // F94: plain P only, once per press.
       if ((e.key === 'p' || e.key === 'P') && !e.ctrlKey && !e.metaKey && !e.altKey && !e.repeat && useAppStore.getState().tab === 'player') {
         e.preventDefault()
@@ -230,36 +235,47 @@ export default function App(): JSX.Element {
     const files = e.dataTransfer.files
     if (files.length === 0) return
     // F94: not behind another dialog.
-    if (document.querySelector('[aria-modal="true"]')) {
+    if (openModals() > 0) {
       useAppStore.getState().showToast('Close the open dialog first, then drop again.')
       return
     }
     // `File.path` is gone in Electron 33+; ask preload. Read now: the drop's file list is gone after this event.
     const all = Array.from(files, (file) => window.api.getPathForFile(file))
     const paths = all.filter((p): p is string => !!p)
-    void playDropped(paths, all.length - paths.length)
+    void readDrop(paths, all.length - paths.length)
+  }
+
+  // N131: the newest drop wins, and the message stays for as long as any drop is being read.
+  const dropRequests = useRef(createLatestRequest())
+  const [dropsReading, setDropsReading] = useState(0)
+  async function readDrop(paths: string[], pathless: number): Promise<void> {
+    const token = dropRequests.current.begin()
+    setDropsReading((n) => n + 1)
+    try {
+      await playDropped(paths, pathless, () => dropEnding(dropRequests.current.isLatest(token), openModals() > 0))
+    } finally {
+      setDropsReading((n) => n - 1)
+    }
   }
 
   /** Guide §12 / §15: an export set opens Import; anything else plays, and folders of patient folders join Sources. */
-  async function playDropped(paths: string[], pathless: number): Promise<void> {
+  async function playDropped(paths: string[], pathless: number, ending: () => ReturnType<typeof dropEnding>): Promise<void> {
     const store = useAppStore.getState()
     if (paths.length === 0) {
       store.showToast(dropMessage({ playing: 0, skipped: [], sourcesAdded: [], sourceRefusals: [], pathless }) ?? '', 5000)
       return
     }
-    // A big folder is read, probed and thumbnailed before the answer comes; the result's toast replaces this.
-    const reading = 'Reading what was dropped…'
-    store.showToast(reading, 60000)
     let result: DropToPlayResult
     try {
       result = await window.api.library.dropToPlay(paths)
-      // Gone once the answer is in, even when there is nothing more to say.
-      if (useAppStore.getState().toast === reading) useAppStore.setState({ toast: null })
     } catch (err) {
       store.showToast(cleanIpcError(err) || 'Could not open what was dropped.', 5000)
       return
     }
     if ('import' in result) {
+      const end = ending()
+      if (end === 'blocked') store.showToast('A dialog was open, so the export folder was not imported. Close the dialog, then drop it again.', 8000)
+      if (end !== 'go') return
       if (result.others > 0) store.showToast('Only the export folder is imported. Drop one export folder at a time.')
       openImport(result.import)
       return
@@ -277,9 +293,14 @@ export default function App(): JSX.Element {
       // A dropped file may be one that was missing: its bookmark, notes and playlist rows show again.
       void refreshAfterMissing()
     }
-    const message = dropMessage({ playing: result.recordings.length, skipped: result.skipped, sourcesAdded: result.sourcesAdded, sourceRefusals: result.sourceRefusals, pathless })
-    if (message) useAppStore.getState().showToast(message, 8000)
-    if (result.recordings.length) useAppStore.getState().startDropPlay(result.recordings, result.label)
+    const end = ending()
+    const blocked = end === 'blocked' && result.recordings.length > 0
+    const messages = [
+      dropMessage({ playing: result.recordings.length, skipped: result.skipped, sourcesAdded: result.sourcesAdded, sourceRefusals: result.sourceRefusals, pathless }),
+      blocked ? 'A dialog was open, so what was dropped did not start playing. Close the dialog, then drop it again.' : null
+    ].filter(Boolean)
+    if (messages.length) useAppStore.getState().showToast(messages.join(' '), 8000)
+    if (result.recordings.length && end === 'go') useAppStore.getState().startDropPlay(result.recordings, result.label)
   }
 
   return (
@@ -377,6 +398,11 @@ export default function App(): JSX.Element {
             zIndex: 50
           }}
         >
+          {dropsReading > 0 ? (
+            <div style={{ background: 'var(--bg-button)', border: '1px solid var(--border)', borderRadius: 8, padding: '10px 16px', fontSize: 14, boxShadow: '0 8px 24px rgba(0,0,0,.4)' }}>
+              Reading what was dropped&hellip;
+            </div>
+          ) : null}
           {toast ? (
             <div
               style={{

@@ -13,12 +13,13 @@ import type {
   PlaylistSummary,
   ProjectorSyncPayload,
   Recording,
+  StudyType,
   VideoNote
 } from '@shared/types'
 import { annotationAfterLoad } from '../lib/annotationAfterLoad'
 import { queueAfterRemoveAll, queueIndexAfterReload, queueIndexAfterSelect } from '../lib/playQueueIndex'
 import { dropPlayStart } from '../lib/dropPlay'
-import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll } from '../lib/storeRules'
+import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll, withStudyType } from '../lib/storeRules'
 import { deletePlaylistThenReload, restorePlaylistItems, restoreSummary } from './restorePlaylist'
 import { INITIAL_SETTINGS } from './initialSettings'
 import { maskText } from '@shared/patientMask'
@@ -172,6 +173,8 @@ interface AppState {
   scanning: boolean
   scanError: string | null
   loadPatients: () => Promise<void>
+  /** Saves a recording's study type and shows it everywhere it is open (N132). */
+  setStudyType: (recordingId: number, studyType: StudyType) => Promise<void>
   /** The last patient-tree read failed (F99: the status dot says so instead of "connected"). */
   libraryReadFailed: boolean
   /** Bumped after a capture/annotation save so thumbnails re-load even when the file path is unchanged. */
@@ -325,6 +328,8 @@ interface AppState {
 
   compareOpen: boolean
   compareRecording: Recording | null
+  /** Goes up each time a recording is put on the right side, so the panel loads it (not when its details change). */
+  compareLoadSeq: number
   compareLinked: boolean
   compareActivePane: 0 | 1
   /** Ctrl+D / the compare button: closes compare when open, otherwise opens the chooser. */
@@ -446,6 +451,7 @@ function swapSides(then?: () => void): void {
     get().selectRecording(right, patientIdForRecording(get().patients, right), () => {
       set({
         compareRecording: left,
+        compareLoadSeq: get().compareLoadSeq + 1,
         compareOffset: swapOffset(offset),
         ...(plan.compareStartTime !== undefined ? { compareStartTime: plan.compareStartTime } : {})
       })
@@ -778,6 +784,15 @@ export const useAppStore = create<AppState>((set, get) => ({
     })()
     patientsLoad = load
     return load
+  },
+  setStudyType: async (recordingId, studyType) => {
+    await window.api.library.setStudyType(recordingId, studyType)
+    set((s) => ({
+      selectedRecording: withStudyType(s.selectedRecording, recordingId, studyType),
+      compareRecording: withStudyType(s.compareRecording, recordingId, studyType),
+      playQueue: s.playQueue && { ...s.playQueue, items: s.playQueue.items.map((r) => withStudyType(r, recordingId, studyType)) }
+    }))
+    await get().loadPatients()
   },
   rescan: async (source) => {
     set({ scanning: true, scanError: null })
@@ -1308,6 +1323,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   compareOpen: false,
   compareRecording: null,
+  compareLoadSeq: 0,
   compareLinked: true,
   compareActivePane: 0,
   toggleCompare: () => {
@@ -1337,6 +1353,7 @@ export const useAppStore = create<AppState>((set, get) => ({
     const apply = (): void =>
       set((state) => ({
         compareRecording: recording,
+        compareLoadSeq: state.compareLoadSeq + 1,
         compareOffset: offsetAfterRightSelect(state.compareOffset, state.compareRecording?.id ?? null, recording.id),
         compareOpen: true,
         compareChooser: null,

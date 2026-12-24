@@ -20,11 +20,13 @@ export default function RelinkDialog(): JSX.Element | null {
   const mask = usePatientMask()
   const [candidates, setCandidates] = useState<RelinkCandidate[]>([])
   const [loading, setLoading] = useState(false)
+  const [searchFailed, setSearchFailed] = useState(false)
   const [relinking, setRelinking] = useState(false)
 
   useEffect(() => {
     // The previous target's matches must not be offered for this one.
     setCandidates([])
+    setSearchFailed(false)
     if (!target) return
     let cancelled = false
     setLoading(true)
@@ -34,7 +36,9 @@ export default function RelinkDialog(): JSX.Element | null {
         if (!cancelled) setCandidates(result.candidates)
       })
       .catch((err: unknown) => {
-        if (!cancelled) showToast(`Could not search for the folder: ${cleanIpcError(err) || 'unknown error'}`)
+        if (cancelled) return
+        setSearchFailed(true)
+        showToast(`Could not search for the folder: ${cleanIpcError(err) || 'unknown error'}`)
       })
       .finally(() => {
         if (!cancelled) setLoading(false)
@@ -93,7 +97,13 @@ export default function RelinkDialog(): JSX.Element | null {
 
         <div>
           <div style={{ fontSize: 12, fontWeight: 600, color: 'var(--text-muted)', marginBottom: 6 }}>
-            {loading ? 'Looking for candidates…' : candidates.length > 0 ? 'Found nearby folders with the same name:' : 'No matching folder found nearby.'}
+            {loading
+              ? 'Looking for candidates…'
+              : searchFailed
+                ? 'The search for the folder failed. Use Browse… to choose it yourself.'
+                : candidates.length > 0
+                  ? 'Found nearby folders with the same name:'
+                  : 'No matching folder found nearby.'}
           </div>
           <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflow: 'auto' }}>
             {candidates.map((c) => (

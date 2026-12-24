@@ -2909,6 +2909,7 @@ export default function Stage(): JSX.Element {
       </div>
 
       <Transport
+        fileId={selectedRecording?.id ?? null}
         playing={playing}
         onTogglePlay={togglePlay}
         currentTime={isImage ? 0 : currentTime}

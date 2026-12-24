@@ -6,7 +6,7 @@ import { toFileUrl } from '../lib/fileUrl'
 import { captureChip, cardBadge, cardMeta, tileLabel } from '../lib/fileCard'
 import type { Recording, StudyType } from '@shared/types'
 import Masked from './Masked'
-import { maskForDisplay } from '../lib/usePatientMask'
+import { maskForDisplay, usePatientMask } from '../lib/usePatientMask'
 import { activateOnKey } from '../lib/activateOnKey'
 import { RECORDING_DRAG_TYPE } from '../lib/dragTypes'
 import { revealScrollTop, type Span } from '../lib/revealScroll'
@@ -173,7 +173,7 @@ const STUDY_TYPE_CHOICES: { value: StudyType; label: string }[] = [
 /** Right-click (or Shift+F10 / the Menu key) on a recording: set its study type. */
 function StudyTypeMenu({ recording, x, y, onClose }: { recording: Recording; x: number; y: number; onClose: () => void }): JSX.Element {
   const ref = useRef<HTMLDivElement>(null)
-  const loadPatients = useAppStore((s) => s.loadPatients)
+  const setStudyType = useAppStore((s) => s.setStudyType)
   const showToast = useAppStore((s) => s.showToast)
   const items = (): HTMLButtonElement[] => Array.from(ref.current?.querySelectorAll<HTMLButtonElement>('[role^="menuitem"]') ?? [])
 
@@ -189,8 +189,7 @@ function StudyTypeMenu({ recording, x, y, onClose }: { recording: Recording; x: 
   async function choose(studyType: StudyType): Promise<void> {
     onClose()
     try {
-      await window.api.library.setStudyType(recording.id, studyType)
-      await loadPatients()
+      await setStudyType(recording.id, studyType)
     } catch (err) {
       showToast(`Could not set the study type: ${cleanIpcError(err)}`)
     }
@@ -262,6 +261,7 @@ export default function FileListPanel(): JSX.Element | null {
   const selectedRecording = useAppStore((s) => s.selectedRecording)
   const selectRecording = useAppStore((s) => s.selectRecording)
   const showToast = useAppStore((s) => s.showToast)
+  const mask = usePatientMask()
 
   const kind = useAppStore((s) => s.fileKindFilter)
   const studyType = useAppStore((s) => s.fileStudyFilter)
@@ -567,8 +567,18 @@ export default function FileListPanel(): JSX.Element | null {
           }
           const label = tileLabel(r)
           return (
-            <div key={r.id} {...itemProps} className={`file-tile${state}`}>
-              <Thumb recording={r} version={thumbVersion} />
+            <div key={r.id} {...itemProps} className={`file-tile${state}`} title={mask(r.fileName)}>
+              {r.thumbPath ? (
+                <Thumb recording={r} version={thumbVersion} />
+              ) : (
+                // N133: without a picture, the name is what tells it apart.
+                <span className="file-no-thumb file-no-thumb-named">
+                  No preview
+                  <span className="file-no-thumb-name">
+                    <Masked text={r.fileName} />
+                  </span>
+                </span>
+              )}
               <span style={{ position: 'absolute', top: 5, left: 5, display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 3 }}>
                 <span className="file-badge" style={{ background: badge.color }}>
                   {badge.label}
@@ -580,7 +590,7 @@ export default function FileListPanel(): JSX.Element | null {
             </div>
           )
         })}
-        {recordings.length === 0 ? <div style={{ gridColumn: '1 / -1', padding: 20, color: 'var(--text-muted)', fontSize: 13 }}>No files match this filter.</div> : null}
+        {recordings.length === 0 ? <div style={{ gridColumn: '1 / -1', padding: 20, color: 'var(--text-muted)', fontSize: 13 }}>{allRecordings.length === 0 ? 'This patient has no files.' : 'No files match this filter.'}</div> : null}
       </div>
       {typeMenu ? <StudyTypeMenu recording={typeMenu.recording} x={typeMenu.x} y={typeMenu.y} onClose={closeTypeMenu} /> : null}
     </div>

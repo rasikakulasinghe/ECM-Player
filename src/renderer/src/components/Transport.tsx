@@ -1,7 +1,9 @@
-import { useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
+import { useEffect, useRef, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from 'react'
 import { formatTime, seekPercent, sliderKeySeek, timeAtFraction } from '../lib/playerChrome'
 
 interface TransportProps {
+  /** The recording on screen: a drag on the time line ends when it changes. */
+  fileId: number | null
   playing: boolean
   onTogglePlay: () => void
   currentTime: number
@@ -25,6 +27,9 @@ export default function Transport(props: TransportProps): JSX.Element {
   const trackRef = useRef<HTMLDivElement>(null)
   const draggingRef = useRef(false)
   const pct = seekPercent(currentTime, duration)
+  useEffect(() => {
+    draggingRef.current = false
+  }, [props.fileId])
 
   function timeAt(clientX: number): number {
     const rect = trackRef.current?.getBoundingClientRect()
@@ -82,26 +87,29 @@ export default function Transport(props: TransportProps): JSX.Element {
         )}
       </button>
 
-      <div
-        ref={trackRef}
-        className="seek"
-        role="slider"
-        tabIndex={disabled ? -1 : 0}
-        aria-label="Time line"
-        aria-disabled={disabled || undefined}
-        aria-valuemin={0}
-        aria-valuemax={Math.round((duration || 0) * 100) / 100}
-        aria-valuenow={Math.round((currentTime || 0) * 100) / 100}
-        aria-valuetext={isImage ? 'Still image' : `${formatTime(currentTime)} of ${formatTime(duration)}`}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={endDrag}
-        onPointerCancel={endDrag}
-        onKeyDown={onSliderKeyDown}
-      >
-        <div className="seek-track" aria-hidden="true">
-          <div className="seek-fill" style={{ width: `${pct}%` }} />
+      <div className="seek-area">
+        <div
+          ref={trackRef}
+          className="seek"
+          role="slider"
+          tabIndex={disabled ? -1 : 0}
+          aria-label="Time line"
+          aria-disabled={disabled || undefined}
+          aria-valuemin={0}
+          aria-valuemax={Math.round((duration || 0) * 100) / 100}
+          aria-valuenow={Math.round((currentTime || 0) * 100) / 100}
+          aria-valuetext={isImage ? 'Still image' : `${formatTime(currentTime)} of ${formatTime(duration)}`}
+          onPointerDown={onPointerDown}
+          onPointerMove={onPointerMove}
+          onPointerUp={endDrag}
+          onPointerCancel={endDrag}
+          onKeyDown={onSliderKeyDown}
+        >
+          <div className="seek-track" aria-hidden="true">
+            <div className="seek-fill" style={{ width: `${pct}%` }} />
+          </div>
         </div>
+        {/* Beside the slider, not in it: screen readers skip what is inside one. */}
         {marks.map((t, i) => (
           // Guide §8: click a note's mark on the time line to jump to it. A wider
           // transparent hit area around the thin pink line keeps it easy to hit.
@@ -113,8 +121,7 @@ export default function Transport(props: TransportProps): JSX.Element {
             title={`Note at ${formatTime(t)}`}
             aria-label={`Jump to note at ${formatTime(t)}`}
             disabled={disabled}
-            // Don't start a time-line drag (or take focus) from the mark.
-            onPointerDown={(e) => e.stopPropagation()}
+            // Don't take focus from where it is.
             onMouseDown={(e) => e.preventDefault()}
             onClick={() => onSeek(t)}
             style={{ left: `${seekPercent(t, duration)}%` }}

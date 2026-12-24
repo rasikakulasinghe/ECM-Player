@@ -1,10 +1,15 @@
 // Pure rules behind store.ts actions (T21, T22, F50), so they can be tested without the store.
-import type { AppSettings, PatientTreeNode, Recording } from '@shared/types'
+import type { AppSettings, PatientTreeNode, Recording, StudyType } from '@shared/types'
 import { maskPatientNames } from '@shared/patientMask'
 
 /** The patient tree as displayed: names masked while Hide patient names is on. */
 export function displayedPatients(raw: PatientTreeNode[], hideNames: boolean): PatientTreeNode[] {
   return hideNames ? maskPatientNames(raw) : raw
+}
+
+/** `recording` with its new study type when it is the one that was changed (N132); else the same object. */
+export function withStudyType<T extends Pick<Recording, 'id' | 'studyType'> | null>(recording: T, id: number, studyType: StudyType): T {
+  return recording && recording.id === id ? { ...recording, studyType } : recording
 }
 
 /** Shorter than this, a saved position isn't worth a "Continue where you left off?" prompt. */

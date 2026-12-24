@@ -525,6 +525,21 @@ input[type='range'] {
   text-align: center;
 }
 
+.file-no-thumb-named {
+  min-width: 0;
+  padding: 0 8px;
+}
+
+.file-no-thumb-name {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  overflow-wrap: anywhere;
+  margin-top: 2px;
+  color: var(--text);
+}
+
 .file-badge {
   flex: none;
   padding: 1px 7px;
@@ -866,11 +881,17 @@ input[type='range'] {
   background: var(--border);
 }
 
-.seek {
+/* Holds the slider and, beside it, the note marks and the dot, all placed along the same line. */
+.seek-area {
   position: relative;
   flex: 1;
   min-width: 80px;
   height: 28px;
+}
+
+.seek {
+  position: absolute;
+  inset: 0;
   cursor: pointer;
   touch-action: none;
 }

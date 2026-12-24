@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest'
 import type { PatientTreeNode } from '@shared/types'
-import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll } from './storeRules'
+import { displayedPatients, resumeOffer, resumeSeekFor, selectionStopsPlayAll, withStudyType } from './storeRules'
+
+describe('withStudyType (N132)', () => {
+  it('changes only the recording that was changed', () => {
+    const open = { id: 7, studyType: 'ECHO' as const }
+    expect(withStudyType(open, 7, 'CATH')).toEqual({ id: 7, studyType: 'CATH' })
+    expect(withStudyType(open, 8, 'CATH')).toBe(open)
+    expect(withStudyType(null, 7, 'CATH')).toBeNull()
+  })
+})
 
 const tree = [{ id: '204817', name: 'ALVAREZ MARIA', assessments: [] }] as unknown as PatientTreeNode[]
 
